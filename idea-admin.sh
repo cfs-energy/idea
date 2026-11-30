@@ -27,7 +27,7 @@
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 IDEA_REVISION_CHOSEN=${IDEA_REVISION:+true}
-IDEA_REVISION=${IDEA_REVISION:-"v26.11.3"}
+IDEA_REVISION=${IDEA_REVISION:-"v26.11.4"}
 # Filled in with this release's image digest in the idea-admin.sh attached to the release.
 IDEA_IMAGE_DIGEST_DEFAULT=""
 # The release an image holds: ideactl's copy of IDEA_VERSION.txt, kept in every image since 26.10.0
