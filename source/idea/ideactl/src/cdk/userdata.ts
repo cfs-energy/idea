@@ -82,9 +82,9 @@ AWS_CLI_KEY
   for attempt in 1 2; do
     if [[ $attempt -eq 2 ]]; then
       echo "The AWS CLI download did not verify; fetching it and its signature again" >&2
-      curl -fSL --retry 3 --connect-timeout 10 --max-time 120 "$url" -o awscliv2.zip || break
+      curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "$url" -o awscliv2.zip || break
     fi
-    if ! curl -fSL --retry 3 --connect-timeout 10 --max-time 60 "$url.sig" -o awscliv2.zip.sig; then
+    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 "$url.sig" -o awscliv2.zip.sig; then
       echo "Could not download the AWS CLI signature $url.sig; not installing an unverified AWS CLI" >&2
       rm -rf "$gnupg" awscliv2.zip
       return 1
@@ -132,8 +132,8 @@ print("url=https://"+h+"/"+n+"data-raw="+b+"".join(n+"header=%s" % json.dumps(e)
 function fail_userdata () {
   local d s t c k v
   set +x
-  d=$(grep -v -e '^+' -e '^[[]retried]' -e '^Retrying' -e '^ *$' /root/bootstrap/logs/userdata.log | tail -n 3 | LC_ALL=C tr -s ',[:space:]' ' ' | LC_ALL=C tr -cd '[:print:]' | tail -c 150)
-  echo "userdata failed: $1" >&2
+  d=$(grep -v -e '^+' -e '^[[]retried]' -e '^Retrying' -e '^ *$' /root/bootstrap/logs/userdata.log | tail -n 3 | sed 's#//[^/ ]*@#//#g' | LC_ALL=C tr -s ',[:space:]' ' ' | LC_ALL=C tr -cd '[:print:]' | tail -c 150)
+  echo "IDEA userdata failed: $1: $d" | tee /dev/console >&2
   s=$1-failed
   [[ $BOOTSTRAP_FAILURE_TAG != idea:AmiBuilderStatus ]] || s=failed:userdata-$1
   t=$(curl -fsS -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
@@ -187,9 +187,9 @@ function install_aws_cli () {
   cd /root/bootstrap || return $?
   local machine=$(uname -m)
   if [[ \${!machine} == "x86_64" ]]; then
-    curl -fSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_X86_64_URL} -o "awscliv2.zip" || return $?
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_X86_64_URL} -o "awscliv2.zip" || return $?
     elif [[ \${!machine} == "aarch64" ]]; then
-      curl -fSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_AARCH64_URL} -o "awscliv2.zip" || return $?
+      curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_AARCH64_URL} -o "awscliv2.zip" || return $?
   else
     echo "Unsupported AWS CLI architecture: $machine" >&2
     return 1

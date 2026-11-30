@@ -33,6 +33,7 @@ from ideasdk.aws.image_builds import (
     launch_builder,
     root_ebs_mapping,
     SNAPSHOT_STOP_TIMEOUT_SECONDS,
+    SilentBuilderCheck,
     stop_builder,
     unique_build_version,
     USERDATA_FAILED_PREFIX,
@@ -509,6 +510,7 @@ class DcvHostImageBuilder:
         not billed. the caller decides what the tag means (only 'complete' is success).
         """
         deadline = time.time() + BUILDER_READY_TIMEOUT_SECONDS
+        silent = SilentBuilderCheck(self.context.aws().ec2(), instance_id, time.time())
         with self.report.spinner('installing software packages ...'):
             while True:
                 try:
@@ -539,6 +541,11 @@ class DcvHostImageBuilder:
                         ami_builder_status.strip(),
                         builder.get_tag(BOOTSTRAP_DETAIL_TAG),
                     )
+                failed = silent.failure(
+                    instances[0] if instances else None, time.time()
+                )
+                if failed:
+                    return failed
                 if time.time() > deadline:
                     raise exceptions.general_exception(
                         f'builder {instance_id} did not report ready within '

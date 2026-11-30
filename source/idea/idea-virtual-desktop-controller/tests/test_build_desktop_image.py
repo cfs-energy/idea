@@ -6,6 +6,8 @@ row update gate (ami_id moves only to a validated image).
 
 from unittest.mock import Mock
 
+import itertools
+
 import pytest
 
 from ideadatamodel import exceptions
@@ -370,7 +372,7 @@ def test_wait_for_software_packages_gives_up_after_the_deadline(monkeypatch):
     builder.context.aws().ec2().describe_instances.return_value = {
         'Reservations': [{'Instances': [{'InstanceId': 'i-stuck', 'Tags': []}]}]
     }
-    clock = iter([0, 100, 5000])
+    clock = itertools.chain([0, 0, 100], itertools.repeat(5000))
     monkeypatch.setattr(module.time, 'time', lambda: next(clock))
     monkeypatch.setattr(module.time, 'sleep', lambda seconds: None)
 

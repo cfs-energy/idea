@@ -27,7 +27,7 @@ LOG = """+ install_aws_cli
 Retrying apt-get update in 15s (exit 100)
 Err:1 http://us-east-2.ec2.archive.ubuntu.com/ubuntu noble InRelease
   503  Service Unavailable [IP: 192.0.2.1 80]
-E: Failed to fetch http://us-east-2.ec2.archive.ubuntu.com/ubuntu/dists/noble/InRelease  503, Service Unavailable
+E: Failed to fetch http://mirror-user:hunter2@us-east-2.ec2.archive.ubuntu.com/ubuntu/dists/noble/InRelease  503, Service Unavailable
 + return 100
 """
 
@@ -164,5 +164,8 @@ def test_failure_is_tagged_without_the_aws_cli(
     assert detail.endswith('noble/InRelease 503 Service Unavailable')
     assert len(detail) <= 150 and ',' not in detail
     assert '[retried]' not in detail and 'Retrying' not in detail and '+ ' not in detail
+    # a mirror password in the failing line reaches neither the tag nor the console
+    assert 'hunter2' not in detail and 'hunter2' not in result.stderr
+    assert '//us-east-2.ec2.archive.ubuntu.com/' in detail
     # the credentials never reach the trace
     assert SECRET_KEY not in result.stderr and TOKEN not in result.stderr
