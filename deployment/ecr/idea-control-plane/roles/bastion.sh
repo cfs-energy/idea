@@ -12,7 +12,6 @@ install -d -m 0755 -o root -g root /run/idea-tmux
 install -m 0755 /opt/idea/roles/tmux.sh /usr/local/bin/tmux
 cat > /etc/ssh/sshd_config <<'EOF'
 Port 22
-HostKey /etc/ssh/ssh_host_rsa_key
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKey /etc/ssh/ssh_host_ed25519_key
 UsePAM yes

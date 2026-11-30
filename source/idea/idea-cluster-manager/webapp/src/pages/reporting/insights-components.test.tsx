@@ -96,7 +96,7 @@ it('sorts the single job table by unused cores and retains preferences on remoun
     expect(screen.getAllByRole('row')[1]).toHaveTextContent('Study Elm');
     await userEvent.click(screen.getByRole('button', {name: 'Table preferences'}));
     const dialog = screen.getByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('checkbox', {name: 'Job ID'}));
+    await userEvent.click(within(dialog).getByRole('switch', {name: 'Job ID'}));
     await userEvent.click(within(dialog).getByRole('button', {name: 'Confirm'}));
     expect(screen.getByRole('columnheader', {name: 'Job ID'})).toBeInTheDocument();
     unmount();

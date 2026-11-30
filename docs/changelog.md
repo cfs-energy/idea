@@ -6,6 +6,17 @@ Each release starts with **Highlights for users**: what changed for people using
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org/).
 
+## [26.11.3] - 2026-11-30
+
+### Highlights for users
+
+* The login node no longer offers an RSA host key. SSH clients connect with the ed25519 or ECDSA key they already prefer. A client that saved only the login node's RSA key asks once to accept the ed25519 key.
+
+### Changed
+
+* Bastion: `sshd` loads only the ECDSA and ed25519 host keys. The RSA host key stays in the stored host key secret, so an older image still starts with the same identity after a rollback.
+* Dependency updates from Renovate.
+
 ## [26.11.2] - 2026-11-19
 
 > **Upgrade behaviour to check.** Before and after upgrading to 26.11.2. The read-only checks are in [Before you upgrade](first-time-users/cluster-operations/update-idea-cluster/upgrade-cluster.md#before-you-upgrade); [What changes after the upgrade](first-time-users/cluster-operations/update-idea-cluster/upgrade-cluster.md#what-changes-after-the-upgrade) lists the rest in order.

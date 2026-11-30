@@ -13,6 +13,7 @@ import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { Agent, fetch } from 'undici';
 
+// rsa stays in the stored secret so an older image still starts; sshd no longer offers it (roles/bastion.sh).
 const KEY_TYPES = ['rsa', 'ecdsa', 'ed25519'];
 type Env = Record<string, string | undefined>;
 const required = (env: Env, name: string): string => {
