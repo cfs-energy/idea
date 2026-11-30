@@ -53,6 +53,8 @@ MOVE_STUBS = r"""
 eval "$(declare -f dnf | sed '1s/^dnf/repo_dnf/')"
 dnf() {
   local REPO_KERNELS="$REPO_KERNELS" arg spec kernel newest args=()
+  # which client build is for the kernel is not under test here: dnf picks, as it resolves symbols
+  [[ " $* " != *" repoquery "*" kmod-lustre-client "* ]] || return 0
   [[ ! -f "$STATE/idea-rocky-kernel-vault.repo" ]] || REPO_KERNELS="$VAULT_KERNELS $REPO_KERNELS"
   for arg in "$@"; do
     case "$arg" in

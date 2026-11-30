@@ -71,6 +71,39 @@ function lustre_kernel_unsupported () {
     fail_lustre_client lustre-module-missing "${1}"
   fi
 }
+
+# Each client build in an FSx point-release repository provides "kernel-modules >= <the kernel it
+# was built for>", and dnf installs the newest build whatever kernel the host has: el/8.10 builds
+# name no kernel symbols, so on 2026-11-27 hosts on 553.172.1 got the build for 553.190.1 and no
+# module. Install the newest build for the kernel the host boots next (libsolv compares the two in
+# rpm's version order), and stop with the reason when that kernel still has no module.
+function install_lustre_client () {
+  local kernel build packages=(kmod-lustre-client lustre-client) status=0 installed
+  kernel=$(boot_loader_default_kernel 2>/dev/null) || kernel=""
+  [[ -n "${kernel}" ]] || kernel=$(uname -r)
+  build=$(dnf -q repoquery --repo aws-fsx --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null | tail -1)
+  if [[ -n "${build}" ]]; then
+    log_info "Installing FSx for Lustre client ${build}, the newest build for kernel ${kernel}"
+    packages=("kmod-lustre-client-${build}" "lustre-client-${build}")
+  else
+    # no build is for this kernel: dnf chooses as it always did (EL 9 and 10 builds require the
+    # kernel symbols they link against), and the module check below has the last word
+    log_warning "No FSx for Lustre client build is for kernel ${kernel}; installing the newest"
+  fi
+  package_transaction yum install -y "${packages[@]}" || status=$?
+  if [[ ${status} -eq 0 ]]; then
+    # the install can bring its own kernel, which is then the one that boots
+    kernel=$(boot_loader_default_kernel 2>/dev/null) || kernel=$(uname -r)
+    if ! kernel_has_lustre_module "${kernel}"; then
+      installed="$(rpm -q kmod-lustre-client 2>/dev/null), built for kernel $(rpm -q --provides kmod-lustre-client 2>/dev/null | sed -n 's/^kernel-modules >= //p' | head -1)"
+      # removed, so the next bootstrap tries again instead of skipping an installed client
+      package_transaction yum remove -y kmod-lustre-client lustre-client || true
+      fail_lustre_client lustre-module-missing "Kernel ${kernel} has no FSx for Lustre client module. Newest client build for this kernel: ${build:-none, every build is for a newer kernel}. Installed and removed: ${installed}."
+      return 0
+    fi
+  fi
+  lustre_client_installed ${status}
+}
 {% endif %}
 
 {% if context.base_os == 'amazonlinux2023' %}
@@ -102,47 +135,47 @@ if [[ -z "$(rpm -qa lustre-client)" ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.8#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-425"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.7#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-372"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.6#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-348"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.5#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-305"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.4#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-240"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.3#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-193"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.2#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-513"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.9#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"4.18.0-553"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/8/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sed -i 's#8#8.10#' /etc/yum.repos.d/aws-fsx.repo
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     else
       lustre_kernel_unsupported "Can't install FSx for Lustre client as kernel version $kernel isn't matching expected versions: (x86_64: 4.18.0-193, -240, -305, -348, -372, -425, -477, -513, -553)!"
     fi
@@ -170,7 +203,7 @@ if [[ -z "$(rpm -qa lustre-client)" ]]; then
       sudo sed -i 's#10#10.1#' /etc/yum.repos.d/aws-fsx.repo
     fi
     sudo yum clean all
-    package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+    install_lustre_client
   else
     lustre_kernel_unsupported "No FSx for Lustre client build for kernel $kernel (EL 10 builds: 6.12.0-211 for 10.2, 6.12.0-124 for 10.1; none for 10.0)."
   fi
@@ -200,37 +233,37 @@ if [[ -z "$(rpm -qa lustre-client)" ]]; then
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.4#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-362"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.3#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-70"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.0#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-503"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.5#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-570"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.6#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-611"*$machine ]]; then
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.7#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-687"*$machine ]]; then
       # EL 9.8 kernel series; ideasdk/aws/stock_amis.py resolves current RHEL/Rocky
       # base images, so support their kernel before the new AMIs are selected
@@ -238,14 +271,14 @@ if [[ -z "$(rpm -qa lustre-client)" ]]; then
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.8#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     elif [[ $kernel == *"5.14.0-741"*$machine ]]; then
       # EL 9.9 kernel series (el/9.9, published 2026-11-13)
       import_fsx_rpm_key fsx-rpm-public-key || log_error "Failed to import the FSx for Lustre RPM signing key: the lustre-client install will fail its GPG check and Lustre filesystems will NOT be mounted on this node."
       sudo curl https://fsx-lustre-client-repo.s3.amazonaws.com/el/9/fsx-lustre-client.repo -o /etc/yum.repos.d/aws-fsx.repo
       sudo sed -i 's#9#9.9#' /etc/yum.repos.d/aws-fsx.repo
       sudo yum clean all
-      package_transaction yum install -y kmod-lustre-client lustre-client; lustre_client_installed $?
+      install_lustre_client
     else
       lustre_kernel_unsupported "No FSx for Lustre client build for kernel $kernel (EL 9 builds: 5.14.0-70, -362, -427, -503, -570, -611, -687, -741)."
     fi
