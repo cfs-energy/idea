@@ -129,6 +129,19 @@ class SshdConfig(unittest.TestCase):
         }.items():
             self.assertEqual(settings[key], value)
 
+    def test_host_keys_are_ed25519_and_ecdsa_only(self):
+        # the RSA key stays in the stored secret so an older image still starts, but sshd never offers it
+        text = (ROOT / 'deployment/ecr/idea-control-plane/roles/bastion.sh').read_text()
+        block = text.split("cat > /etc/ssh/sshd_config <<'EOF'")[1].split('\nEOF')[0]
+        host_keys = [
+            line.split(None, 1)[1]
+            for line in block.splitlines()
+            if line.startswith('HostKey ')
+        ]
+        self.assertEqual(
+            host_keys, ['/etc/ssh/ssh_host_ecdsa_key', '/etc/ssh/ssh_host_ed25519_key']
+        )
+
 
 class TmuxDirectory(unittest.TestCase):
     """each login gets its own tmux directory under a parent only root writes"""
