@@ -197,3 +197,51 @@ def test_compute_snapshot_stops_the_builder_and_does_not_reboot(monkeypatch, bas
     monkeypatch.setattr(images.time, 'sleep', lambda seconds: None)
     assert builder.build() == 'ami-new'
     assert order == ['stop', ('create', True)]
+
+
+@pytest.mark.parametrize(
+    'status, expected',
+    [
+        (
+            'failed:userdata-aws-cli',
+            'failed:userdata-aws-cli: E: Failed to fetch InRelease 503',
+        ),
+        # a later failure names its check; a detail tag is not its reason
+        ('failed:kernel_default', 'failed:kernel_default'),
+    ],
+)
+def test_a_user_data_failure_fails_the_build_with_its_reason(status, expected):
+    builder = ComputeNodeAmiBuilder.__new__(ComputeNodeAmiBuilder)
+    builder.context = MagicMock()
+    builder.context.aws().ec2().describe_instances.return_value = {
+        'Reservations': [
+            {
+                'Instances': [
+                    {
+                        'InstanceId': 'i-builder',
+                        'Tags': [
+                            {'Key': 'idea:AmiBuilderStatus', 'Value': status},
+                            {
+                                'Key': 'idea:BootstrapDetail',
+                                'Value': 'E: Failed to fetch InRelease 503',
+                            },
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+    assert builder.wait_for_software_packages('i-builder') == expected
+    if expected == status:
+        return
+    # the in-bake checks the user data never installed are not waited for
+    builder.instance_id = 'i-builder'
+    builder.get_image_by_name = lambda: None
+    builder.get_ami_full_name = lambda: 'idea-compute-node-test'
+    builder.keep_for_inspection = MagicMock()
+    builder.read_bake_checks = MagicMock(side_effect=AssertionError('not installed'))
+    with pytest.raises(exceptions.SocaException) as raised:
+        builder.build(progress=lambda update: None)
+    assert raised.value.message == f'builder i-builder reported {expected}'
+    builder.read_bake_checks.assert_not_called()
+    builder.keep_for_inspection.assert_called_once()

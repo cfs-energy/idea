@@ -61,6 +61,19 @@ COMPUTE_IMAGE_PREFIX = 'idea-compute-node-'
 # not reported by then is stuck and gets stopped instead of billing forever
 BUILDER_READY_TIMEOUT_SECONDS = 3600
 
+# a builder whose user data failed before its bootstrap ran tags the last lines the failing
+# step printed here, then failed:userdata-<step>: the row then says why, not just where
+BOOTSTRAP_DETAIL_TAG = 'idea:BootstrapDetail'
+USERDATA_FAILED_PREFIX = 'failed:userdata-'
+
+
+def with_userdata_detail(status: str, detail: Optional[str]) -> str:
+    """the builder status, with the user data's detail after a user data failure"""
+    if status.startswith(USERDATA_FAILED_PREFIX) and detail and detail.strip():
+        return f'{status}: {detail.strip()}'
+    return status
+
+
 # a builder that failed is stopped, not terminated, so its logs can be read; after this
 # long nobody is reading them and the sweep terminates it
 STOPPED_BUILDER_MAX_AGE = timedelta(hours=24)

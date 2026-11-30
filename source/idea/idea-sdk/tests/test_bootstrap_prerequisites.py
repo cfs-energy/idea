@@ -85,6 +85,11 @@ sleep() { :; }
 uname() { echo aarch64; }
 curl() {
   [[ "$SCENARIO" != curl ]] || return 22
+  # the failure tags: a signed CreateTags request read from stdin, on instance role credentials
+  case "$*" in
+    *'-K -'*) cat >> "$CALLS"; echo >> "$CALLS"; return 0 ;;
+    *security-credentials/test-region) echo '{"AccessKeyId": "A", "SecretAccessKey": "S", "Token": "T"}'; return 0 ;;
+  esac
   # curl-minimal speaks http and https only
   [[ "$SCENARIO" != al2023-minimal || "$*" == *http://* || "$*" == *https://* ]] || return 1
   [[ "$* " != *'.sig '* || "$SCENARIO" != signature-unreachable ]] || return 7
@@ -188,9 +193,11 @@ export -f aws curl tar
         assert '[retried] E: Failed to fetch package index' in log
         assert '\nE: Failed to fetch package index' not in log
     if scenario == 'no-cli':
+        # no CLI to tag with: the signed request still reports the step
         assert 'create-tags' not in calls
+        assert 'Tag.1.Value=aws-cli-failed' in calls
     if scenario == 'update':
-        assert calls.count('update') == 4
+        assert calls.count('update') == 5
         assert 'install -y unzip' not in calls
 
 
@@ -307,7 +314,7 @@ def test_builder_userdata_failure_uses_existing_status_tag(substitution):
         substitution_support=substitution,
     ).build()
     assert 'BOOTSTRAP_FAILURE_TAG="idea:AmiBuilderStatus"' in text
-    assert 'status="failed:userdata-$1"' in text
+    assert 's=failed:userdata-$1' in text
 
 
 @pytest.mark.parametrize('failure', ['devel', 'driver', 'installer'])

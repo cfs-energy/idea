@@ -16,6 +16,7 @@ from ideasdk.bootstrap import (
 )
 from ideasdk.metrics import CloudWatchAgentLogFileOptions
 from ideasdk.aws.image_builds import (
+    BOOTSTRAP_DETAIL_TAG,
     BUILDER_READY_TIMEOUT_SECONDS,
     IMAGE_BUILD_TAG,
     BuildReporter,
@@ -29,7 +30,9 @@ from ideasdk.aws.image_builds import (
     SNAPSHOT_STOP_TIMEOUT_SECONDS,
     stop_builder,
     unique_build_version,
+    USERDATA_FAILED_PREFIX,
     wait_until_stopped,
+    with_userdata_detail,
 )
 from ideasdk.aws.stock_amis import trusted_owners
 
@@ -497,13 +500,15 @@ class ComputeNodeAmiBuilder:
                     if reservations
                     else []
                 )
+                builder = EC2Instance(data=instances[0]) if instances else None
                 ami_builder_status = (
-                    EC2Instance(data=instances[0]).get_tag('idea:AmiBuilderStatus')
-                    if instances
-                    else None
+                    builder.get_tag('idea:AmiBuilderStatus') if builder else None
                 )
                 if Utils.is_not_empty(ami_builder_status):
-                    return ami_builder_status.strip()
+                    return with_userdata_detail(
+                        ami_builder_status.strip(),
+                        builder.get_tag(BOOTSTRAP_DETAIL_TAG),
+                    )
                 if time.time() > deadline:
                     raise exceptions.general_exception(
                         f'builder {instance_id} did not report ready within '
@@ -734,6 +739,11 @@ class ComputeNodeAmiBuilder:
                 if progress is not None:
                     progress({'status': 'checking', 'instance_id': instance_id})
                 status = self.wait_for_software_packages(instance_id=instance_id)
+                if status.startswith(USERDATA_FAILED_PREFIX):
+                    # the in-bake checks were never installed: there is nothing to read
+                    raise exceptions.general_exception(
+                        f'builder {instance_id} reported {status}'
+                    )
                 self.read_bake_checks(instance_id, progress, status)
                 self.prepare_snapshot(instance_id)
                 image_id = self.create_image(instance_id=instance_id)
