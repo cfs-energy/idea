@@ -11,7 +11,7 @@ const PKG = resolve(import.meta.dirname, '../..');
 const FLATTEN = join(PKG, 'tools/parity/flatten.py');
 const hasYaml = spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' }).status === 0;
 before(() => {
-  if (!hasYaml) requiredService("python3 with PyYAML", "python3 -m pip install 'PyYAML==6.0.3'");
+  if (!hasYaml) requiredService("python3 with PyYAML", "python3 -m pip install 'PyYAML==6.0.4'");
 });
 
 function flatten(configDir: string, ...args: string[]): { code: number; flat: unknown; err: string } {

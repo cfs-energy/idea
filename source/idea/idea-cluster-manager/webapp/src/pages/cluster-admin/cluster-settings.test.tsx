@@ -242,7 +242,7 @@ describe('account reconciliation mount', () => {
         }});
         renderClusterSettings();
         await userEvent.click(await screen.findByRole('link', {name: 'Users and sign-in'}));
-        expect(await screen.findByRole('checkbox', {name: 'Account synchronization'})).toBeChecked();
+        expect(await screen.findByRole('switch', {name: 'Account synchronization'})).toBeChecked();
         expect(read).toHaveBeenCalledWith({module_id: 'cluster-manager'});
         expect(screen.queryByRole('button', {name: 'Run now (apply)'})).not.toBeInTheDocument();
         expect(screen.getByRole('link', {name: 'View reconciliation history'})).toHaveAttribute('href', '#/cluster/reconciliation-runs');
@@ -330,10 +330,10 @@ it('keeps the maintenance message full width with an accessible feature toggle',
     renderClusterSettings();
     await userEvent.click(await screen.findByRole('link', {name: 'General'}));
     await userEvent.click(await screen.findByRole('button', {name: 'Edit'}));
-    expect(screen.getByRole('checkbox', {name: 'Maintenance notice'})).toBeVisible();
+    expect(screen.getByRole('switch', {name: 'Maintenance notice'})).toBeVisible();
     expect(screen.getByRole('textbox', {name: 'Message'}).tagName).toBe('TEXTAREA');
     expect(screen.getAllByRole('textbox').map(node => node.getAttribute('placeholder'))).toContain('2026-09-15T18:00:00Z');
-    expect(screen.queryByRole('checkbox', {name: /^Enable(?:d)?$/})).toBeNull();
+    expect(screen.queryByRole('switch', {name: /^Enable(?:d)?$/})).toBeNull();
 });
 
 it('links no OpenSearch Dashboards URL from the analytics settings', async () => {

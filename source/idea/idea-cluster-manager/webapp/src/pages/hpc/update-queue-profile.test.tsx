@@ -65,7 +65,7 @@ async function setup(profile: any) {
     return {update, navigate, view, current: () => current};
 }
 
-const scratchBox = () => screen.getByRole('checkbox', {name: /Enable Scratch Storage/});
+const scratchBox = () => screen.getByRole('switch', {name: /Enable Scratch Storage/});
 
 async function toDefaultsStep() {
     await waitFor(() => expect(screen.getAllByRole('button', {name: 'Next'}).length).toBeGreaterThan(0));
@@ -165,7 +165,7 @@ describe('queue profile page: turning Spot off', () => {
         profile.default_job_params.spot_allocation_count = 2;
         return profile;
     };
-    const spotBox = () => screen.getByRole('checkbox', {name: /Use Spot Fleet/});
+    const spotBox = () => screen.getByRole('switch', {name: /Use Spot Fleet/});
 
     it('clears the stored Spot defaults and says so when this edit turns Spot off', async () => {
         const {update} = await setup(withSpot(true));

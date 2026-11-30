@@ -3,4 +3,4 @@ openapi-pydantic
 pytest
 pytest-cov
 # exact: mock_aws behaviour shifts between releases; move it in its own reviewed update
-moto==5.2.5
+moto==5.2.6

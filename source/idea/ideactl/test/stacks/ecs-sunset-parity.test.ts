@@ -60,6 +60,8 @@ export function templateDigest(template: any): string {
 // Host and task roles hold only what their callers use: the gateway task no rendered policy, the
 // broker its tables and metrics, and the controller's instance and command grants this cluster's tag.
 // OpenSearch admits the analytics sink and the three control-plane services, not the VPC range.
+// aws-cdk-lib 2.278.0 ships a new AwsCustomResource handler bundle: only the analytics singleton
+// function's S3Key asset hash moved.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));

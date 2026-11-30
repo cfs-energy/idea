@@ -35,7 +35,7 @@ jobs:
         uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.7
+          version: 2026.11.14
           install_args: node python uv pypi:pip-tools npm:yarn
       - name: Regenerate the npm and yarn locks
         run: |
@@ -77,7 +77,7 @@ jobs:
       - name: Sign in as the repository's app
         id: app
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ secrets.RENOVATE_LOCKS_APP_ID }}
           private-key: ${{ secrets.RENOVATE_LOCKS_APP_PRIVATE_KEY }}
