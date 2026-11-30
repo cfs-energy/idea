@@ -35,6 +35,7 @@ sed() {
 }
 yum() {
   echo "yum $*" >> "$CALLS"
+  [[ " $* " != *" remove "* ]] || rm -f "$CALLS.installed"
   if [[ " $* " == *" install "* && "$*" == *kmod-lustre-client* ]]; then
     local build=newest arguments="$*"
     [[ "$*" != *kmod-lustre-client-* ]] || { build=${arguments##*kmod-lustre-client-}; build=${build%% *}; }
@@ -53,14 +54,19 @@ dnf() {
   local arguments="$*" kernel build newest=""
   kernel=${arguments##*kernel-modules = }
   kernel=${kernel%% *}
-  for build in ${BUILDS}; do built_for "${build}" "${kernel}" && newest=${build%%:*}; done
+  for build in ${BUILDS}; do
+    [[ "${arguments}" != *"--exclude=kmod-lustre-client-${build%%:*} "* ]] || continue
+    built_for "${build}" "${kernel}" && newest=${build%%:*}
+  done
   [[ -z "${newest}" ]] || echo "${newest}"
 }
-# weak-modules links a build's module into a kernel at or above the one it was built for
+# weak-modules links a build's module into a kernel at or above the one it was built for, unless
+# the build is in NO_MODULE (its symbols changed under that kernel)
 modinfo() {
   [[ -n "${BUILDS}" ]] || return 0
   local installed build
   installed=$(cat "$CALLS.installed" 2>/dev/null)
+  [[ -n "${installed}" && " ${NO_MODULE} " != *" ${installed} "* ]] || return 1
   for build in ${BUILDS}; do
     [[ "${installed}" != newest ]] || installed=${build%%:*}
   done
@@ -392,5 +398,46 @@ def test_el8_kernel_older_than_every_client_stops_with_the_reason(tmp_path):
     assert 'remove -y kmod-lustre-client lustre-client' in calls
     failed = (tmp_path / 'bake-failed').read_text()
     assert f'Kernel {kernel} has no FSx for Lustre client module' in failed
-    assert 'Newest client build for this kernel: none' in failed
+    assert 'Client builds tried and removed: no build is for this kernel; ' in failed
+    assert '(reason code: lustre-module-missing)' in failed
+
+
+def test_el8_tries_the_next_older_client_when_the_newest_leaves_no_module(tmp_path):
+    # fsx13 is the newest build for 553.172.1 but weak-modules does not link it: fsx9 does
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        NO_MODULE='2.12.8-1.fsx13.el8',
+    )
+    assert code == 0, out
+    installs = [c for c in calls.splitlines() if ' install -y kmod-lustre-client' in c]
+    assert [i.split('kmod-lustre-client-')[1].split()[0] for i in installs] == [
+        '2.12.8-1.fsx13.el8',
+        '2.12.8-1.fsx9.el8',
+    ]
+    assert 'remove -y kmod-lustre-client lustre-client' in calls
+    assert calls.splitlines()[-1] == 'reboot'
+    assert 'FSx for Lustre client installed' in history
+
+
+def test_el8_stops_after_three_clients_leave_no_module(tmp_path):
+    kernel = '4.18.0-553.172.1.el8_10.x86_64'
+    builds = EL8_BUILDS + ' 2.12.8-1.fsx8.el8:4.18.0-553.1.1.el8_10'
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        kernel,
+        BUILDS=builds,
+        NO_MODULE='2.12.8-1.fsx13.el8 2.12.8-1.fsx9.el8 2.12.8-1.fsx8.el8',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert calls.count(' install -y kmod-lustre-client') == 3
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert f'Kernel {kernel} has no FSx for Lustre client module' in failed
+    for build in ('fsx13', 'fsx9', 'fsx8'):
+        assert f'kmod-lustre-client-2.12.8-1.{build}.el8' in failed
     assert '(reason code: lustre-module-missing)' in failed

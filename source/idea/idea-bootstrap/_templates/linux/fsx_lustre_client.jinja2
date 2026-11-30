@@ -76,33 +76,50 @@ function lustre_kernel_unsupported () {
 # was built for>", and dnf installs the newest build whatever kernel the host has: el/8.10 builds
 # name no kernel symbols, so on 2026-11-27 hosts on 553.172.1 got the build for 553.190.1 and no
 # module. Install the newest build for the kernel the host boots next (libsolv compares the two in
-# rpm's version order), and stop with the reason when that kernel still has no module.
+# rpm's version order). weak-modules can still leave that kernel without the module, so a build
+# that does is removed and the next older one tried, three at most, before stopping with the reason.
 function install_lustre_client () {
-  local kernel build packages=(kmod-lustre-client lustre-client) status=0 installed
+  local kernel next build packages status attempt installed tried=() exclude=()
   kernel=$(boot_loader_default_kernel 2>/dev/null) || kernel=""
   [[ -n "${kernel}" ]] || kernel=$(uname -r)
-  build=$(dnf -q repoquery --repo aws-fsx --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null | tail -1)
-  if [[ -n "${build}" ]]; then
-    log_info "Installing FSx for Lustre client ${build}, the newest build for kernel ${kernel}"
-    packages=("kmod-lustre-client-${build}" "lustre-client-${build}")
-  else
-    # no build is for this kernel: dnf chooses as it always did (EL 9 and 10 builds require the
-    # kernel symbols they link against), and the module check below has the last word
-    log_warning "No FSx for Lustre client build is for kernel ${kernel}; installing the newest"
-  fi
-  package_transaction yum install -y "${packages[@]}" || status=$?
-  if [[ ${status} -eq 0 ]]; then
-    # the install can bring its own kernel, which is then the one that boots
-    kernel=$(boot_loader_default_kernel 2>/dev/null) || kernel=$(uname -r)
-    if ! kernel_has_lustre_module "${kernel}"; then
-      installed="$(rpm -q kmod-lustre-client 2>/dev/null), built for kernel $(rpm -q --provides kmod-lustre-client 2>/dev/null | sed -n 's/^kernel-modules >= //p' | head -1)"
-      # removed, so the next bootstrap tries again instead of skipping an installed client
-      package_transaction yum remove -y kmod-lustre-client lustre-client || true
-      fail_lustre_client lustre-module-missing "Kernel ${kernel} has no FSx for Lustre client module. Newest client build for this kernel: ${build:-none, every build is for a newer kernel}. Installed and removed: ${installed}."
+  next="${kernel}"
+  for attempt in 1 2 3; do
+    build=$(dnf -q repoquery --repo aws-fsx ${exclude[@]+"${exclude[@]}"} --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null | tail -1)
+    if [[ -n "${build}" ]]; then
+      log_info "Installing FSx for Lustre client ${build}, the newest build for kernel ${kernel} not yet tried"
+      packages=("kmod-lustre-client-${build}" "lustre-client-${build}")
+    elif [[ ${attempt} -eq 1 ]]; then
+      # no build is for this kernel: dnf chooses as it always did (EL 9 and 10 builds require the
+      # kernel symbols they link against), and the module check below has the last word
+      log_warning "No FSx for Lustre client build is for kernel ${kernel}; installing the newest"
+      tried+=("no build is for this kernel")
+      packages=(kmod-lustre-client lustre-client)
+    else
+      break
+    fi
+    status=0
+    package_transaction yum install -y "${packages[@]}" || status=$?
+    if [[ ${status} -ne 0 ]]; then
+      lustre_client_installed ${status}
       return 0
     fi
-  fi
-  lustre_client_installed ${status}
+    # the install can bring its own kernel, which is then the one that boots
+    next=$(boot_loader_default_kernel 2>/dev/null) || next=$(uname -r)
+    if kernel_has_lustre_module "${next}"; then
+      lustre_client_installed 0
+      return 0
+    fi
+    installed=$(rpm -q kmod-lustre-client 2>/dev/null)
+    installed="${installed:-kmod-lustre-client-${build:-newest}} (built for kernel $(rpm -q --provides kmod-lustre-client 2>/dev/null | sed -n 's/^kernel-modules >= //p' | head -1))"
+    tried+=("${installed}")
+    log_warning "${installed} has no module for kernel ${next}; removing it"
+    # removed, so the next build or the next bootstrap installs afresh instead of skipping a client
+    package_transaction yum remove -y kmod-lustre-client lustre-client || true
+    [[ -n "${build}" ]] || break
+    exclude+=("--exclude=kmod-lustre-client-${build}")
+  done
+  printf -v build '%s; ' "${tried[@]}"
+  fail_lustre_client lustre-module-missing "Kernel ${next} has no FSx for Lustre client module. Client builds tried and removed: ${build%; }."
 }
 {% endif %}
 
