@@ -115,7 +115,7 @@ it('keeps deployment inputs editable and uses the upgrade effect on save', async
     await renderGroups('/cluster/settings/backup', context);
     expect(screen.getByText('Applies on next upgrade')).toBeVisible();
     await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
-    await userEvent.click(screen.getByRole('checkbox', {name: 'enabled'}));
+    await userEvent.click(screen.getByRole('switch', {name: 'enabled'}));
     await userEvent.click(screen.getByRole('button', {name: 'Save'}));
     expect(await screen.findByText('Saved. Applies on next upgrade.')).toBeVisible();
     expect(context.client().clusterSettings().updateModuleSettings).toHaveBeenCalledWith({module_id: 'cluster', settings: {backups: {enabled: true}}});
@@ -342,7 +342,7 @@ it('renders sixteen notification rows and one distinct cleanup reference, retain
     expect(screen.getAllByText('Follows Job notifications')).toHaveLength(2);
     expect(screen.getByText('dcv_session.stopped_session_cleanup.email_template')).toBeVisible();
     await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
-    const toggles = screen.getAllByRole('checkbox');
+    const toggles = screen.getAllByRole('switch');
     expect(toggles).toHaveLength(16);
     await userEvent.click(toggles[0]); await userEvent.click(toggles[1]);
     await userEvent.click(screen.getByRole('button', {name: 'Save'}));
@@ -1190,7 +1190,7 @@ it('filters notification rows, masters and reads for a desktop administrator', a
     expect(screen.queryByRole('button', {name: 'Email templates'})).not.toBeInTheDocument();
     expect(vi.mocked(context.client().clusterSettings().getModuleSettings).mock.calls.map(([request]) => request.module_id)).toEqual(['vdc']);
     await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
-    expect(screen.getAllByRole('checkbox')).toHaveLength(14);
+    expect(screen.getAllByRole('switch')).toHaveLength(14);
 });
 
 it('keeps unknown configured templates visible and rejects the whole notification draft', async () => {
@@ -1198,11 +1198,11 @@ it('keeps unknown configured templates visible and rejects the whole notificatio
     render(<NotificationHarness/>);
     await waitFor(() => expect(screen.getAllByText(/Unknown template: mail/)).toHaveLength(17));
     await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
-    await userEvent.click(screen.getAllByRole('checkbox')[0]);
+    await userEvent.click(screen.getAllByRole('switch')[0]);
     await userEvent.click(screen.getByRole('button', {name: 'Save'}));
     expect(await screen.findByText(/choose an existing email template before saving/)).toBeVisible();
     expect(context.client().clusterSettings().updateModuleSettings).not.toHaveBeenCalled();
-    expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(screen.getAllByRole('switch')[0]).not.toBeChecked();
 });
 
 
@@ -1250,7 +1250,7 @@ it('keeps collection order and Advanced while locking other card editors', async
     expect(edits.slice(1).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
     const keys = Array.from(document.querySelectorAll('.setting-editor')).slice(0, 6).map(node => node.id.split('.').at(-1));
     expect(keys).toEqual(['enabled', 'lookback_days', 'interval_hours', 'module_tag', 'project_tag', 'owner_tag']);
-    expect(screen.getByRole('checkbox', {name: 'Cost collection'})).toBeVisible();
+    expect(screen.getByRole('switch', {name: 'Cost collection'})).toBeVisible();
     expect(screen.getAllByRole('button', {name: 'Advanced'})[0]).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(screen.getByRole('button', {name: 'Cancel'}));
     expect(screen.getAllByRole('button', {name: 'Edit'}).every(button => !(button as HTMLButtonElement).disabled)).toBe(true);

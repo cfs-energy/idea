@@ -119,8 +119,8 @@ COPY --from=pbs /opt/pbs /opt/pbs
 ARG UV_VERSION=0.13.10
 # PyPI's SHA-256 of that version's manylinux wheel for each build architecture; a new
 # UV_VERSION needs both, or the install fails.
-ARG UV_SHA256_AARCH64=5337c30bb893b4f9ce0ceb921ba2da0d13f649da644f40ad3bef84083bef0203
-ARG UV_SHA256_X86_64=e18a57b8b352eb7c8feb317b9f6f533c8f0ad9673fd6cf34bbe3cf1a9f6a8984
+ARG UV_SHA256_AARCH64=ee3bca6523ed93c3ae0d1a90c2733be307f5f7cc5287c746214e93a3bae0da13
+ARG UV_SHA256_X86_64=7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db6429e5
 RUN set -eux; \
     printf 'uv==%s --hash=sha256:%s --hash=sha256:%s\n' "${UV_VERSION}" "${UV_SHA256_AARCH64}" "${UV_SHA256_X86_64}" > /tmp/uv.txt; \
     python3.13 -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/uv.txt; \
