@@ -84,7 +84,12 @@ function install_lustre_client () {
   [[ -n "${kernel}" ]] || kernel=$(uname -r)
   next="${kernel}"
   for attempt in 1 2 3; do
-    build=$(dnf -q repoquery --repo aws-fsx ${exclude[@]+"${exclude[@]}"} --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null | tail -1)
+    # a query that fails is not "no build": installing the newest then would undo the fix
+    if ! build=$(dnf -q repoquery --repo aws-fsx ${exclude[@]+"${exclude[@]}"} --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null); then
+      fail_lustre_client lustre-client-install-failed "Unable to list the FSx for Lustre client builds for kernel ${kernel}."
+      return 0
+    fi
+    build=$(tail -1 <<< "${build}")
     if [[ -n "${build}" ]]; then
       log_info "Installing FSx for Lustre client ${build}, the newest build for kernel ${kernel} not yet tried"
       packages=("kmod-lustre-client-${build}" "lustre-client-${build}")
@@ -114,7 +119,11 @@ function install_lustre_client () {
     tried+=("${installed}")
     log_warning "${installed} has no module for kernel ${next}; removing it"
     # removed, so the next build or the next bootstrap installs afresh instead of skipping a client
-    package_transaction yum remove -y kmod-lustre-client lustre-client || true
+    if ! package_transaction yum remove -y kmod-lustre-client lustre-client; then
+      # left installed, the next bootstrap would skip the install and keep a client with no module
+      fail_lustre_client lustre-client-install-failed "Unable to remove ${installed}, which has no module for kernel ${next}."
+      return 0
+    fi
     [[ -n "${build}" ]] || break
     exclude+=("--exclude=kmod-lustre-client-${build}")
   done

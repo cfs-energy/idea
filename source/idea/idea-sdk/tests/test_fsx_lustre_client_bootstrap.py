@@ -35,7 +35,10 @@ sed() {
 }
 yum() {
   echo "yum $*" >> "$CALLS"
-  [[ " $* " != *" remove "* ]] || rm -f "$CALLS.installed"
+  if [[ " $* " == *" remove "* ]]; then
+    [[ -z "$FAIL_REMOVE" ]] || return 1
+    rm -f "$CALLS.installed"
+  fi
   if [[ " $* " == *" install "* && "$*" == *kmod-lustre-client* ]]; then
     local build=newest arguments="$*"
     [[ "$*" != *kmod-lustre-client-* ]] || { build=${arguments##*kmod-lustre-client-}; build=${build%% *}; }
@@ -51,6 +54,7 @@ yum() {
 built_for() { [[ "$(printf '%s\n%s\n' "${1#*:}" "$2" | sort -V | head -1)" == "${1#*:}" ]]; }
 dnf() {
   [[ "$*" == *"repoquery "* ]] || { echo "dnf $*" >> "$CALLS"; return 0; }
+  [[ -z "$FAIL_QUERY" ]] || return 1
   local arguments="$*" kernel build newest=""
   kernel=${arguments##*kernel-modules = }
   kernel=${kernel%% *}
@@ -441,3 +445,36 @@ def test_el8_stops_after_three_clients_leave_no_module(tmp_path):
     for build in ('fsx13', 'fsx9', 'fsx8'):
         assert f'kmod-lustre-client-2.12.8-1.{build}.el8' in failed
     assert '(reason code: lustre-module-missing)' in failed
+
+
+def test_el8_a_failed_build_query_stops_instead_of_installing_the_newest(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_QUERY='1',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert ' install -y kmod-lustre-client' not in calls
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to list the FSx for Lustre client builds' in failed
+    assert '(reason code: lustre-client-install-failed)' in failed
+
+
+def test_el8_a_client_that_cannot_be_removed_stops_with_the_reason(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        NO_MODULE='2.12.8-1.fsx13.el8',
+        FAIL_REMOVE='1',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert calls.count(' install -y kmod-lustre-client') == 1
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to remove kmod-lustre-client' in failed
+    assert '(reason code: lustre-client-install-failed)' in failed
