@@ -38,7 +38,7 @@ jobs:
         uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.7
+          version: 2026.11.14
           install_args: node python java actionlint shellcheck
       - name: Setup DynamoDB Local
         uses: ./.github/actions/setup_dynamodb_local
@@ -149,7 +149,7 @@ jobs:
         uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.7
+          version: 2026.11.14
           install_args: node python java actionlint shellcheck
       - name: Install and build
         run: |
@@ -201,12 +201,12 @@ jobs:
         uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.7
+          version: 2026.11.14
           install_args: node python java
       - name: Setup DynamoDB Local
         uses: ./.github/actions/setup_dynamodb_local
       - name: Authenticate for the single private capture object
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
         with:
           aws-region: us-east-2
           role-to-assume: ${{ vars.IDEACTL_PARITY_ROLE_ARN }}

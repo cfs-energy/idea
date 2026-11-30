@@ -31,7 +31,7 @@ jobs:
         if: env.NEEDS_POWERSHELL == 'true'
         env:
           # renovate: datasource=github-releases depName=PowerShell/PowerShell
-          POWERSHELL_VERSION: 7.6.10
+          POWERSHELL_VERSION: 7.7.0
           POWERSHELL_SHA256_X64: e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d
           POWERSHELL_SHA256_ARM64: 439432cdecf4418413b9a8f547e3ab4d9b40e8e4258913ec3d15fc92c67a9235
         run: |
