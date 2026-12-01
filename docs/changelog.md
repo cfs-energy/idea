@@ -18,6 +18,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * Image builders that fail in user data before the AWS CLI is installed are reported instead of waiting out the 60-minute builder limit. The host tags the failure through the EC2 API itself, with the last lines the failing step printed. When the host cannot reach the EC2 API, the scheduler and desktop controller read the builder's console and fail the build from there, and a builder that was terminated fails on the next check.
 * User data retries a failing download step for up to about 4 minutes before giving up (was about 2).
 * Ubuntu desktop images: a Snap Store outage no longer fails the bake after 2.5 minutes. The Firefox snap install retries for about 7.5 minutes, and the desktop package install retries on its own after that.
+* `idea-admin.sh` and `ideactl`: a confirmation prompt with no terminal attached (stdin closed, for example under `nohup`) now fails with exit 1 and says to pass `--force`. It used to exit 0 without upgrading anything.
 * Login node: the sshd log filter could miss that its awk is mawk on a busy host and then hold log lines back until more arrived. It now reads the awk version without a pipe.
 
 ## [26.11.3] - 2026-11-30
