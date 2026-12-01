@@ -14,7 +14,7 @@ function promptWith(input: string) {
 }
 
 test('a confirmation with stdin closed fails with the reason instead of exiting 0 having done nothing', () => {
-  // 2026-12-01: a nohup'd upgrade-cluster on idea-collab printed the first prompt and exited 0 untouched
+  // 2026-12-01: a nohup'd upgrade-cluster printed the first prompt and exited 0 untouched
   const result = promptWith('');
   assert.match(result.stdout, /ERROR no answer to "Continue\?": stdin is closed\. .*--force/);
 });
