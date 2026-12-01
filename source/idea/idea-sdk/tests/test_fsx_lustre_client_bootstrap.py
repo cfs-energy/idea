@@ -53,7 +53,14 @@ yum() {
 # when the build kernel sorts at or below K, which sort -V models for these release strings.
 built_for() { [[ "$(printf '%s\n%s\n' "${1#*:}" "$2" | sort -V | head -1)" == "${1#*:}" ]]; }
 dnf() {
+  if [[ "$*" == *" makecache "* ]]; then
+    # FAIL_MAKECACHE: how many repository fetches fail before one succeeds
+    echo "dnf makecache" >> "$CALLS"
+    [[ $(grep -c '^dnf makecache' "$CALLS") -gt ${FAIL_MAKECACHE:-0} ]]
+    return
+  fi
   [[ "$*" == *"repoquery "* ]] || { echo "dnf $*" >> "$CALLS"; return 0; }
+  [[ "$*" == *" -C "* ]] || { echo "repoquery without the cache" >> "$CALLS"; return 1; }
   [[ -z "$FAIL_QUERY" ]] || return 1
   local arguments="$*" kernel build newest=""
   kernel=${arguments##*kernel-modules = }
@@ -477,4 +484,36 @@ def test_el8_a_client_that_cannot_be_removed_stops_with_the_reason(tmp_path):
     assert calls.count(' install -y kmod-lustre-client') == 1
     failed = (tmp_path / 'bake-failed').read_text()
     assert 'Unable to remove kmod-lustre-client' in failed
+    assert '(reason code: lustre-client-install-failed)' in failed
+
+
+def test_el8_a_transient_repository_error_is_retried_before_the_build_query(tmp_path):
+    """review: the build query became the repository's first fetch and had no retry"""
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_MAKECACHE='2',
+    )
+    assert calls.count('dnf makecache') == 3
+    assert 'repoquery without the cache' not in calls
+    assert ' install -y kmod-lustre-client-' in calls
+    assert not (tmp_path / 'bake-failed').exists()
+
+
+def test_el8_a_repository_that_stays_unreadable_stops_with_the_reason(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_MAKECACHE='99',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert ' install -y kmod-lustre-client' not in calls
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to read the FSx for Lustre client repository' in failed
     assert '(reason code: lustre-client-install-failed)' in failed

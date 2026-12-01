@@ -83,9 +83,16 @@ function install_lustre_client () {
   kernel=$(boot_loader_default_kernel 2>/dev/null) || kernel=""
   [[ -n "${kernel}" ]] || kernel=$(uname -r)
   next="${kernel}"
+  # the query below is the repository's first fetch (the .repo file is new, or yum clean all just
+  # ran): fetch through the retry helper, then query the cache, so a transient S3 or DNS error
+  # gets the retries the install had and the helper's log lines never reach the query's output
+  if ! package_transaction dnf makecache --repo aws-fsx; then
+    fail_lustre_client lustre-client-install-failed "Unable to read the FSx for Lustre client repository for kernel ${kernel}."
+    return 0
+  fi
   for attempt in 1 2 3; do
     # a query that fails is not "no build": installing the newest then would undo the fix
-    if ! build=$(dnf -q repoquery --repo aws-fsx ${exclude[@]+"${exclude[@]}"} --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null); then
+    if ! build=$(dnf -q -C repoquery --repo aws-fsx ${exclude[@]+"${exclude[@]}"} --latest-limit 1 --qf '%{evr}' --whatprovides "kernel-modules = ${kernel}" kmod-lustre-client 2>/dev/null); then
       fail_lustre_client lustre-client-install-failed "Unable to list the FSx for Lustre client builds for kernel ${kernel}."
       return 0
     fi
