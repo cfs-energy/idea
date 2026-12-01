@@ -168,6 +168,9 @@ def test_failure_is_tagged_without_the_aws_cli(
     assert '[retried]' not in detail and 'Retrying' not in detail and '+ ' not in detail
     # a mirror password in the failing line reaches neither the tag nor the console
     assert 'hunter2' not in detail and 'hunter2' not in result.stderr
-    assert '//us-east-2.ec2.archive.ubuntu.com/' in detail
+    # the login goes, the host stays
+    assert re.search(
+        r'fetch http://us-east-2\.ec2\.archive\.ubuntu\.com/ubuntu/', detail
+    )
     # the credentials never reach the trace
     assert SECRET_KEY not in result.stderr and TOKEN not in result.stderr
