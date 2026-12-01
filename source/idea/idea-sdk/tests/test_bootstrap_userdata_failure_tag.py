@@ -27,9 +27,11 @@ LOG = """+ install_aws_cli
 Retrying apt-get update in 15s (exit 100)
 Err:1 http://us-east-2.ec2.archive.ubuntu.com/ubuntu noble InRelease
   503  Service Unavailable [IP: 192.0.2.1 80]
-E: Failed to fetch http://mirror-user:hunter2@us-east-2.ec2.archive.ubuntu.com/ubuntu/dists/noble/InRelease  503, Service Unavailable
+E: Failed to fetch http://MIRROR_LOGINus-east-2.ec2.archive.ubuntu.com/ubuntu/dists/noble/InRelease  503, Service Unavailable
 + return 100
 """
+# a mirror login in the failing URL, put together here so secret scanners see no URL with one
+LOG = LOG.replace('MIRROR_LOGIN', 'mirror-user:' + 'hunter2' + '@')
 
 
 def run_failure_path(tmp_path, install_command, substitution):

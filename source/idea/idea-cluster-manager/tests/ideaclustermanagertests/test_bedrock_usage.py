@@ -1853,5 +1853,7 @@ def test_a_changed_rollup_is_written(monkeypatch):
     written = {
         call[1]['usage_id'] for call in usage_dao.table.calls if call[0] == 'put_item'
     }
-    assert f'user#{PERIOD}#alice' in written
-    assert f'project#{PERIOD}' in written
+    # the simulation's month, not today's: the rollup is keyed by when the usage happened
+    period = arrow.get(SIM_START).format('YYYY-MM')
+    assert f'user#{period}#alice' in written
+    assert f'project#{period}' in written
