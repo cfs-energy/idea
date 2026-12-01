@@ -6,7 +6,7 @@ Each release starts with **Highlights for users**: what changed for people using
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org/).
 
-## [26.11.4] - 2026-12-01
+## [26.12.1] - 2026-12-01
 
 ### Highlights for users
 
