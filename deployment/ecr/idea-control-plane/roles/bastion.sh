@@ -256,7 +256,8 @@ sshd_drop_phrases() {
 # gawk and BSD awk handle each line as the pipe delivers it and are given no extra option.
 sshd_health_check_filter() {
   local interactive=()
-  if awk -W version </dev/null 2>&1 | grep -q '^mawk'; then interactive=(-W interactive); fi
+  # no pipe: under pipefail, grep -q leaving at the first line could fail mawk's later write
+  case "$(awk -W version </dev/null 2>&1)" in mawk*) interactive=(-W interactive) ;; esac
   LC_ALL=C awk ${interactive[@]+"${interactive[@]}"} -v networks="${IDEA_VPC_CIDRS:-}" "${SSHD_HEALTH_CHECK_LINES}"
 }
 sshd_log_filter() {

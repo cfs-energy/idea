@@ -17,6 +17,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * FSx for Lustre client on EL8, EL9 and EL10: the bootstrap installs the newest client build made for the kernel the host boots, checks that it has a Lustre module for that kernel, and falls back to an older build when it does not, up to three builds. An EL8 host no longer picks a client built only for a newer kernel and fails at mount. A host where no build works stops with `lustre-module-missing` and lists the builds it tried. A host where the builds cannot be listed, or a build without a module cannot be removed, stops with `lustre-client-install-failed` instead of keeping a client that cannot mount.
 * Image builders that fail in user data before the AWS CLI is installed are reported instead of waiting out the 60-minute builder limit. The host tags the failure through the EC2 API itself, with the last lines the failing step printed. When the host cannot reach the EC2 API, the scheduler and desktop controller read the builder's console and fail the build from there, and a builder that was terminated fails on the next check.
 * User data retries a failing download step for up to about 4 minutes before giving up (was about 2).
+* Login node: the sshd log filter could miss that its awk is mawk on a busy host and then hold log lines back until more arrived. It now reads the awk version without a pipe.
 
 ## [26.11.3] - 2026-11-30
 
