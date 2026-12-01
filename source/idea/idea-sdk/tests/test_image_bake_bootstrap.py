@@ -1213,22 +1213,52 @@ def test_a_failed_scrub_names_the_command(tmp_path):
     assert state.read_text().strip() == 'scrub: false --scrub-step (exit 1)'
 
 
-@pytest.mark.parametrize('base_os', ['ubuntu2204', 'ubuntu2404'])
-def test_ubuntu_desktop_install_survives_a_snap_store_error(tmp_path, base_os):
-    """the firefox deb's preinst installs the snap once; a store 408 failed the bake"""
+def _ubuntu_desktop_install(tmp_path, base_os, snap_ok_on):
     dcv = render('_templates/linux/dcv_server.jinja2', base_os)
-    apt = dcv.index('apt install -y ubuntu-desktop-minimal')
-    loop = dcv[dcv.rindex('for attempt in', 0, apt) : dcv.rindex('done', 0, apt) + 4]
+    apt = dcv.index('package_transaction apt-get install -y ubuntu-desktop-minimal')
+    loop = dcv[dcv.rindex('for delay in', 0, apt) : dcv.index('\n', apt)]
     calls = tmp_path / 'calls'
     stubs = (
-        f'snap() {{ echo "$*" >> {calls}; [[ $(wc -l < {calls}) -ge 3 ]]; }}\n'
-        'sleep() { :; }\nlog_warning() { :; }\nset -e\n'
+        f'snap() {{ echo "snap $*" >> {calls}; [[ $(wc -l < {calls}) -ge {snap_ok_on} ]]; }}\n'
+        f'sleep() {{ echo "sleep $1" >> {calls}; }}\n'
+        f'package_transaction() {{ echo "pt $1 $2 $DEBIAN_FRONTEND" >> {calls}; }}\n'
+        'log_warning() { :; }\nset -e\n'
     )
     result = subprocess.run(
         ['bash', '-c', stubs + loop], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert calls.read_text().splitlines() == ['install firefox'] * 3
+    return calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize('base_os', ['ubuntu2204', 'ubuntu2404', 'ubuntu2604'])
+def test_ubuntu_desktop_install_survives_a_snap_store_outage(tmp_path, base_os):
+    """the firefox deb's preinst installs the snap once; a 4-minute store outage failed 3 bakes (2026-12-01)"""
+    calls = _ubuntu_desktop_install(tmp_path, base_os, snap_ok_on=7)
+    snaps = [c for c in calls if c.startswith('snap')]
+    assert snaps == ['snap install firefox'] * 4
+    assert [c for c in calls if c.startswith('sleep')] == [
+        'sleep 30',
+        'sleep 60',
+        'sleep 120',
+    ]
+    assert calls[-1] == 'pt apt-get install noninteractive'
+
+
+@pytest.mark.parametrize('base_os', ['ubuntu2204', 'ubuntu2404', 'ubuntu2604'])
+def test_ubuntu_desktop_install_still_runs_the_retried_apt_when_the_store_stays_down(
+    tmp_path, base_os
+):
+    """after ~7.5 min of snap retries the apt transaction (and its preinst) gets its own retries"""
+    calls = _ubuntu_desktop_install(tmp_path, base_os, snap_ok_on=99)
+    assert [c for c in calls if c.startswith('sleep')] == [
+        'sleep 30',
+        'sleep 60',
+        'sleep 120',
+        'sleep 240',
+    ]
+    assert calls.count('snap install firefox') == 5
+    assert calls[-1] == 'pt apt-get install noninteractive'
 
 
 @pytest.mark.parametrize('base_os', WINDOWS)
