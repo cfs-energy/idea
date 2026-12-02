@@ -180,6 +180,9 @@ def record_check(
     return item
 
 
+# a Spot reading older than this is shown as not checked, so a pass that stopped cannot leave a
+# stale Unavailable hiding a size (the 7-day history keeps it)
+STALE_MS = 2 * 60 * 60 * 1000
 # a launch result counts as the reading for this long
 OUTCOME_TTL_MS = 6 * 60 * 60 * 1000
 
@@ -221,10 +224,13 @@ def summarize(
     what the portal shows: the level of the best zone desktops can launch in, every zone's level
     in the region, when, and the week
     """
+    now_ms = now_ms or Utils.current_time_ms()
     scores = {zone: int(score) for zone, score in (item.get('scores') or {}).items()}
+    if scores and now_ms - int(item.get('checked_on') or 0) > STALE_MS:
+        scores = {}
     # a type with no Spot score reads its recent launches
     if not scores:
-        scores = _outcome_scores(item, now_ms or Utils.current_time_ms())
+        scores = _outcome_scores(item, now_ms)
     usable = set(usable) if usable is not None else set(scores)
     best = [score for zone, score in scores.items() if zone in usable]
     return {
@@ -388,19 +394,19 @@ class InstanceAvailability:
     def poll(self, now_ms: Optional[int] = None) -> int:
         allow, deny = self.allow_deny()
         requests = requests_to_make(self.offered(), allow, deny, self.first())
-        if len(requests) > MAX_REQUESTS_PER_PASS:
+        cap = self.context.config().get_int(
+            f'{self.config_prefix}.max_bands', default=MAX_REQUESTS_PER_PASS
+        )
+        refused: List[str] = []
+        if len(requests) > cap:
             skipped = sorted(
-                {
-                    t.split('.')[0]
-                    for sizes, _ in requests[MAX_REQUESTS_PER_PASS:]
-                    for t in sizes
-                }
+                {t.split('.')[0] for sizes, _ in requests[cap:] for t in sizes}
             )
             self._logger.warning(
-                f'availability not checked for {len(requests) - MAX_REQUESTS_PER_PASS} size bands '
+                f'availability not checked for {len(requests) - cap} size bands '
                 f'(EC2 allows about 50 request shapes a day): {", ".join(skipped)}'
             )
-            requests = requests[:MAX_REQUESTS_PER_PASS]
+            requests = requests[:cap]
         zones = self.region_zones()
         usable = set(self.desktop_zones().values())
         region = self.context.aws().aws_region()
@@ -423,6 +429,11 @@ class InstanceAvailability:
                         f'no availability score for {key}: {" ".join(str(e).splitlines())}'
                     )
                     continue
+                if code == 'MaxConfigLimitExceeded':
+                    # a request shape not asked about in the last 24 hours, past EC2's daily
+                    # cap: the shapes already asked about today still answer, so go on
+                    refused.append(key)
+                    continue
                 # throttled or refused: keep what is stored and try the rest next pass
                 self._logger.warning(
                     f'availability check stopped at {key}: {" ".join(str(e).splitlines())}'
@@ -441,6 +452,11 @@ class InstanceAvailability:
                 item['instance_type'] = size
                 self.table().put_item(Item=item)
             checked += 1
+        if refused:
+            self._logger.warning(
+                f'availability not checked for {len(refused)} size bands EC2 refused as new '
+                f'request shapes past its daily cap (MaxConfigLimitExceeded): {", ".join(refused)}'
+            )
         self._logger.info(
             f'availability checked for {checked} of {len(requests)} GPU sizes and size bands'
         )

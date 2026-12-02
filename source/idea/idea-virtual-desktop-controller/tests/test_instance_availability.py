@@ -1,9 +1,23 @@
 from types import SimpleNamespace
 
 from ideavirtualdesktopcontroller.app import instance_availability as ia
+import pytest
+from ideasdk.aws import instance_availability as shared
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    # readings in these tests are stamped 2026-12-02T00:00Z; read them an hour later
+    monkeypatch.setattr(
+        shared.Utils,
+        'current_time_ms',
+        staticmethod(lambda: 1796198400000 + 60 * 60 * 1000),
+    )
+
 
 DAY_MS = 24 * 60 * 60 * 1000
 T0 = 1796198400000  # 2026-12-02T00:00Z
+HOUR_MS = 60 * 60 * 1000
 
 
 def test_levels():
@@ -393,3 +407,31 @@ def test_only_bands_holding_a_pickable_size_are_asked_and_desktop_sizes_go_first
         )
     ]
     assert asked[0] == ['r9g.large', 'r9g.xlarge', 'r9g.2xlarge']
+
+
+def test_a_reading_older_than_two_hours_shows_as_not_checked():
+    item = ia.record_check(None, {'us-east-2a': 1}, T0)
+    assert ia.summarize(item, now_ms=T0 + HOUR_MS)['level'] == 'unavailable'
+    stale = ia.summarize(item, now_ms=T0 + 3 * HOUR_MS)
+    assert stale['level'] is None and stale['zones'] == {}
+    # the history stays
+    assert stale['days'] == {'2026-12-02': {'unavailable': 1}}
+
+
+def test_shapes_past_the_daily_cap_are_skipped_and_the_rest_still_refresh():
+    from botocore.exceptions import ClientError
+
+    ec2 = FakeEc2({'g6e.2xlarge': {'use2-az1': 1}, 'g7e.2xlarge': {'use2-az1': 9}})
+    plain = ec2.get_spot_placement_scores
+
+    def scores(**kwargs):
+        if kwargs['InstanceTypes'] == ['g6e.2xlarge']:
+            raise ClientError(
+                {'Error': {'Code': 'MaxConfigLimitExceeded', 'Message': 'cap'}},
+                'GetSpotPlacementScores',
+            )
+        return plain(**kwargs)
+
+    ec2.get_spot_placement_scores = scores
+    table = FakeTable()
+    assert service(ec2, table).poll(now_ms=T0) == 1 and 'g7e.2xlarge' in table.items

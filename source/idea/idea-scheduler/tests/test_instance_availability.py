@@ -2,6 +2,19 @@ from types import SimpleNamespace
 
 from ideadatamodel import HpcQueueProfile, SocaJobParams, SocaQueueManagementParams
 from ideascheduler.app import instance_availability as ia
+import pytest
+from ideasdk.aws import instance_availability as shared
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    # readings in these tests are stamped 2026-12-02T00:00Z; read them an hour later
+    monkeypatch.setattr(
+        shared.Utils,
+        'current_time_ms',
+        staticmethod(lambda: 1796198400000 + 60 * 60 * 1000),
+    )
+
 
 T0 = 1796198400000  # 2026-12-02T00:00Z
 HOUR = 60 * 60 * 1000
