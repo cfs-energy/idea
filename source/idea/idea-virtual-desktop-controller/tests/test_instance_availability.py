@@ -1,0 +1,117 @@
+from types import SimpleNamespace
+
+from ideavirtualdesktopcontroller.app import instance_availability as ia
+
+DAY_MS = 24 * 60 * 60 * 1000
+T0 = 1796198400000  # 2026-12-02T00:00Z
+
+
+def test_levels():
+    assert [ia.level(s) for s in (None, 1, 3, 4, 6, 7, 10)] == [None, 'scarce', 'scarce', 'limited', 'limited', 'available', 'available']
+
+
+def test_only_allowed_gpu_sizes_are_checked_and_deny_wins():
+    offered = ['g6e.2xlarge', 'g6e.4xlarge', 'g7e.2xlarge', 'g5.2xlarge', 'c7i.2xlarge', 'p5.48xlarge', 'gr6.4xlarge']
+    allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i', 'gr6']
+    deny = ['g5', 'g6e.4xlarge']
+    assert ia.types_to_check(offered, allow, deny) == ['g6e.2xlarge', 'g7e.2xlarge', 'gr6.4xlarge']
+
+
+def test_a_reading_keeps_the_best_zones_level_per_day_for_seven_days():
+    item = None
+    for day in range(9):
+        item = ia.record_check(item, {'us-east-2a': 1, 'us-east-2b': 2, 'us-east-2c': 9 if day % 2 else 3}, T0 + day * DAY_MS)
+    item = ia.record_check(item, {'us-east-2a': 1, 'us-east-2b': None, 'us-east-2c': 2}, T0 + 8 * DAY_MS + 1000)
+    assert sorted(item['days']) == ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+    assert item['days']['2026-12-10'] == {'scarce': 2}
+    assert item['days']['2026-12-09'] == {'available': 1}
+    assert item['scores'] == {'us-east-2a': 1, 'us-east-2c': 2}
+    summary = ia.summarize(item)
+    assert summary['level'] == 'scarce' and summary['zones'] == {'us-east-2a': 'scarce', 'us-east-2c': 'scarce'}
+
+
+def test_a_zone_with_no_score_does_not_count_as_a_reading():
+    item = ia.record_check(None, {'us-east-2a': None}, T0)
+    assert item['days'] == {} and item['scores'] == {}
+    assert ia.summarize(item)['level'] is None
+
+
+class FakeEc2:
+    def __init__(self, scores, fail_on=None):
+        self.scores, self.fail_on, self.asked = scores, fail_on, []
+
+    def get_paginator(self, _):
+        return SimpleNamespace(paginate=lambda **_: [{'InstanceTypeOfferings': [{'InstanceType': t} for t in self.scores]}])
+
+    def describe_subnets(self, SubnetIds):
+        return {'Subnets': [{'AvailabilityZoneId': 'use2-az1', 'AvailabilityZone': 'us-east-2a'},
+                            {'AvailabilityZoneId': 'use2-az3', 'AvailabilityZone': 'us-east-2c'}]}
+
+    def get_spot_placement_scores(self, InstanceTypes, TargetCapacity, SingleAvailabilityZone, RegionNames):
+        (t,) = InstanceTypes
+        assert TargetCapacity == 1 and SingleAvailabilityZone and RegionNames == ['us-east-2']
+        self.asked.append(t)
+        if t == self.fail_on:
+            raise RuntimeError('RequestLimitExceeded')
+        return {'SpotPlacementScores': [{'AvailabilityZoneId': z, 'Score': s} for z, s in self.scores[t].items()]}
+
+
+class FakeTable:
+    def __init__(self):
+        self.items = {}
+
+    def get_item(self, Key):
+        item = self.items.get(Key['instance_type'])
+        return {'Item': item} if item else {}
+
+    def put_item(self, Item):
+        self.items[Item['instance_type']] = Item
+
+    def scan(self, **_):
+        return {'Items': list(self.items.values())}
+
+
+def service(ec2, table):
+    config = {
+        'virtual-desktop-controller.dcv_session.instance_types.allow': ['g6e', 'g7e', 'c7i'],
+        'virtual-desktop-controller.dcv_session.instance_types.deny': [],
+        'vdc.dcv_session.network.private_subnets': ['subnet-a', 'subnet-c'],
+    }
+    cfg = SimpleNamespace(get_list=lambda k, default=None, required=False: config.get(k, default),
+                          get_bool=lambda k, default=None: default, get_int=lambda k, default=None: default)
+    log = SimpleNamespace(info=lambda *_: None, warning=lambda *_: None)
+    context = SimpleNamespace(config=lambda: cfg, logger=lambda _: log,
+                              aws=lambda: SimpleNamespace(aws_region=lambda: 'us-east-2'))
+    return ia.InstanceAvailability(context, ec2_client=ec2, table=table)
+
+
+def test_a_pass_stores_each_desktop_zone_and_the_portal_reads_the_best():
+    ec2 = FakeEc2({'g6e.2xlarge': {'use2-az1': 1, 'use2-az2': 8, 'use2-az3': 1},
+                   'g7e.2xlarge': {'use2-az1': 1, 'use2-az3': 9},
+                   'c7i.2xlarge': {'use2-az1': 9}})
+    table = FakeTable()
+    assert service(ec2, table).poll(now_ms=T0) == 2
+    assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge']
+    readings = service(ec2, table).all()
+    # az2 is not a desktop zone, so its 8 does not make g6e look available
+    assert readings['g6e.2xlarge']['level'] == 'scarce'
+    assert readings['g7e.2xlarge'] == {'level': 'available', 'zones': {'us-east-2a': 'scarce', 'us-east-2c': 'available'},
+                                       'checked_on': T0, 'days': {'2026-12-02': {'available': 1}}}
+
+
+def test_a_refused_call_ends_the_pass_and_keeps_what_was_stored():
+    ec2 = FakeEc2({'g6e.2xlarge': {'use2-az1': 1}, 'g7e.2xlarge': {'use2-az1': 9}}, fail_on='g7e.2xlarge')
+    table = FakeTable()
+    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2a': 9}, T0 - DAY_MS) | {'instance_type': 'g7e.2xlarge'}
+    assert service(ec2, table).poll(now_ms=T0) == 1
+    assert table.items['g7e.2xlarge']['checked_on'] == T0 - DAY_MS
+
+
+def test_annotate_copies_entries_and_leaves_unchecked_types_alone():
+    table = FakeTable()
+    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2c': 9}, T0) | {'instance_type': 'g7e.2xlarge'}
+    svc = service(FakeEc2({}), table)
+    listing = [{'InstanceType': 'g7e.2xlarge'}, {'InstanceType': 'c7i.2xlarge'}]
+    out = svc.annotate(listing)
+    assert out[0]['IdeaAvailability']['level'] == 'available'
+    assert 'IdeaAvailability' not in out[1] and 'IdeaAvailability' not in listing[0]

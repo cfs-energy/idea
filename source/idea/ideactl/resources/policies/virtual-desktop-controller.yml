@@ -38,6 +38,9 @@ Statement:
       - ec2:DescribeInstances
       - ec2:DescribeInstanceStatus
       - ec2:DescribeInstanceTypes
+      # GPU desktop capacity hints (instance_availability.py); neither takes a resource
+      - ec2:DescribeInstanceTypeOfferings
+      - ec2:GetSpotPlacementScores
       - ec2:DeregisterImage
       - fsx:DescribeFileSystems
       - ssm:ListDocuments

@@ -139,8 +139,12 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             username=context.get_username(),
         )
         context.success(
-            ListAllowedInstanceTypesResponse(listing=allowed_instance_types)
+            ListAllowedInstanceTypesResponse(listing=self._with_availability(allowed_instance_types))
         )
+
+    def _with_availability(self, listing):
+        service = getattr(self.context, 'instance_availability', None)
+        return listing if service is None else service.annotate(listing)
 
     def list_allowed_instance_types(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(ListAllowedInstanceTypesRequest)
@@ -157,7 +161,7 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             username=context.get_username(),
         )
         context.success(
-            ListAllowedInstanceTypesResponse(listing=allowed_instance_types)
+            ListAllowedInstanceTypesResponse(listing=self._with_availability(allowed_instance_types))
         )
 
     @staticmethod

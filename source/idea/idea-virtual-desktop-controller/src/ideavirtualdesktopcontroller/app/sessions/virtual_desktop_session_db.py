@@ -186,6 +186,7 @@ class VirtualDesktopSessionDB(VirtualDesktopNotifiableDB, OpenSearchableDB):
 
         session = VirtualDesktopSession(
             recovering=bool(db_entry.get('recovering', False)),
+            previous_instance_type=db_entry.get('previous_instance_type') or None,
             recovery_attempts=int(db_entry.get('recovery_attempts', 0)),
             recovery_next_attempt_at=int(db_entry.get('recovery_next_attempt_at', 0)),
             recovery_deadline=int(db_entry.get('recovery_deadline', 0)),
@@ -387,6 +388,7 @@ class VirtualDesktopSessionDB(VirtualDesktopNotifiableDB, OpenSearchableDB):
 
         db_dict = {
             'recovering': session.recovering,
+            'previous_instance_type': session.previous_instance_type,
             'recovery_attempts': session.recovery_attempts,
             'recovery_next_attempt_at': session.recovery_next_attempt_at,
             'recovery_deadline': session.recovery_deadline,

@@ -214,6 +214,7 @@ export interface BatchCreateSessionRequest {
 }
 export interface VirtualDesktopSession {
   recovering?: boolean;
+  previous_instance_type?: string;
   recovery_attempts?: number;
   recovery_next_attempt_at?: number;
   recovery_deadline?: number;

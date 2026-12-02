@@ -32,6 +32,8 @@ class VirtualDesktopControllerAppContext(SocaContext):
         self.dcv_broker_client: Optional[DCVClientProtocol] = None
         self.event_queue_monitor_service: Optional[SocaService] = None
         self.controller_queue_monitor_service: Optional[SocaService] = None
+        # GPU desktop capacity hints (instance_availability.py), set when services start
+        self.instance_availability = None
         self.projects_client: Optional[ProjectsClient] = None
         self.accounts_client: Optional[AccountsClient] = None
 
