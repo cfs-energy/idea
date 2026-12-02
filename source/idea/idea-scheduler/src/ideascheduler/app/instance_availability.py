@@ -105,7 +105,8 @@ class SchedulerInstanceAvailability(_shared.InstanceAvailability):
         """desktop sizes before queue types: a user picks from the launch list"""
         return list(
             self.context.config().get_list(
-                'virtual-desktop-controller.dcv_session.instance_types.allow', default=[]
+                'virtual-desktop-controller.dcv_session.instance_types.allow',
+                default=[],
             )
             or []
         )
