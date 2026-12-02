@@ -516,6 +516,16 @@ class ListAllowedInstanceTypesResponse(SocaListingPayload):
     listing: List[Any]
 
 
+# VirtualDesktopAdmin.ListInstanceTypeCatalog - Request
+class ListInstanceTypeCatalogRequest(SocaPayload):
+    pass
+
+
+# VirtualDesktopAdmin.ListInstanceTypeCatalog - Response: one row per allow or deny entry
+class ListInstanceTypeCatalogResponse(SocaListingPayload):
+    listing: Optional[List[Any]] = Field(default=None)
+
+
 # VirtualDesktopUtils.ListAllowedInstanceTypesForSession - Request
 class ListAllowedInstanceTypesForSessionRequest(SocaPayload):
     session: Optional[VirtualDesktopSession] = Field(default=None)

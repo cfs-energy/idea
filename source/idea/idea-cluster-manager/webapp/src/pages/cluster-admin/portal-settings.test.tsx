@@ -188,7 +188,7 @@ it('keeps module-only administrators out of cluster policy editors', async () =>
 it('defines unique groups and card destinations', () => {
     expect(SETTINGS_GROUPS).toHaveLength(12);
     expect(Object.keys(SETTINGS_CARDS)).toHaveLength(12);
-    expect(Object.values(SETTINGS_CARDS).flat()).toHaveLength(38);
+    expect(Object.values(SETTINGS_CARDS).flat()).toHaveLength(39);
     expect(new Set(Object.values(SETTINGS_CARDS).flat()).size).toBe(Object.values(SETTINGS_CARDS).flat().length);
 });
 

@@ -141,3 +141,23 @@ def test_each_gpu_launch_outcome_is_logged_with_the_level_shown_for_its_zone():
     svc.record_outcome('launch', 'c7i.2xlarge', 'started', zone='us-east-2a')
     assert lines == ['capacity_outcome action=start instance_type=g6e.2xlarge zone=us-east-2a '
                      'outcome=InsufficientInstanceCapacity zone_level=unavailable best_level=available']
+
+
+def test_catalog_rows_cover_allow_and_deny_with_daily_levels_and_desktops_on_each():
+    readings = {
+        'g6e.2xlarge': ia.summarize(ia.record_check(None, {'us-east-2a': 1}, T0)),
+        'g6e.4xlarge': ia.summarize(ia.record_check(None, {'us-east-2a': 2}, T0)),
+        'g7e.2xlarge': ia.summarize(ia.record_check(None, {'us-east-2c': 9}, T0)),
+    }
+    rows = ia.catalog_rows(
+        allow=['g6e', 'g7e', 'c7i', 'z1d.2xlarge'], deny=['g5'], readings=readings,
+        offered={'g6e.2xlarge', 'g7e.2xlarge', 'c7i.2xlarge', 'g5.2xlarge'}, previous_generation={'g5'},
+        in_use={'g6e.2xlarge': 7, 'g6e.4xlarge': 2, 'c7i.4xlarge': 19},
+    )
+    by = {r['entry']: r for r in rows}
+    assert [r['entry'] for r in rows] == ['g6e', 'g7e', 'c7i', 'z1d.2xlarge', 'g5']
+    assert by['g6e']['level'] == 'unavailable' and by['g6e']['in_use'] == 9
+    assert by['g6e']['days'] == [{'day': '2026-12-02', 'level': 'unavailable'}]
+    assert by['g7e']['level'] == 'available' and by['c7i']['gpu'] is False and by['c7i']['days'] == []
+    assert by['z1d.2xlarge']['offered'] is False and by['z1d.2xlarge']['scope'] == 'size'
+    assert by['g5']['disabled'] and by['g5']['previous_generation']

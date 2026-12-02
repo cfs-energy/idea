@@ -61,6 +61,8 @@ import {
     BuildDesktopImageRequest,
     BuildDesktopImageResponse,
     ListImageRowsRequest,
+    ListInstanceTypeCatalogRequest,
+    ListInstanceTypeCatalogResponse,
     ListImageRowsResponse,
     RefreshImagesRequest,
     RefreshImagesResponse,
@@ -277,6 +279,13 @@ class VirtualDesktopAdminClient extends IdeaBaseClient<VirtualDesktopAdminClient
     buildDesktopImage(req: BuildDesktopImageRequest): Promise<BuildDesktopImageResponse> {
         return this.apiInvoker.invoke_alt<BuildDesktopImageRequest, BuildDesktopImageResponse>(
             'VirtualDesktopAdmin.BuildDesktopImage',
+            req
+        )
+    }
+
+    listInstanceTypeCatalog(req: ListInstanceTypeCatalogRequest): Promise<ListInstanceTypeCatalogResponse> {
+        return this.apiInvoker.invoke_alt<ListInstanceTypeCatalogRequest, ListInstanceTypeCatalogResponse>(
+            'VirtualDesktopAdmin.ListInstanceTypeCatalog',
             req
         )
     }

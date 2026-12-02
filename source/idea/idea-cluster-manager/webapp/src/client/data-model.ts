@@ -2077,6 +2077,14 @@ export interface ImageRowFilter {
 export interface ListImageRowsResponse {
   listing?: ImageBuildRecord[];
 }
+export interface ListInstanceTypeCatalogRequest {}
+export interface ListInstanceTypeCatalogResponse {
+  paginator?: SocaPaginator;
+  sort_by?: SocaSortBy;
+  date_range?: SocaDateRange;
+  listing?: (SocaBaseModel | unknown)[];
+  filters?: SocaFilter[];
+}
 export interface ListJobsRequest {
   paginator?: SocaPaginator;
   sort_by?: SocaSortBy;

@@ -113,6 +113,46 @@ def summarize(item: Dict) -> Dict:
     }
 
 
+def catalog_rows(
+    allow: Iterable[str],
+    deny: Iterable[str],
+    readings: Dict[str, Dict],
+    offered: Set[str],
+    previous_generation: Set[str],
+    in_use: Dict[str, int],
+) -> List[Dict]:
+    """
+    one row per allow or deny entry (a family or one size) for the admin catalog: offered here,
+    previous generation, desktops on it, its readings' current level and 7 days of daily levels.
+    a family's day level is the level its sizes read most often that day.
+    """
+    def matches(entry: str, instance_type: str) -> bool:
+        return instance_type == entry or ('.' not in entry and instance_type.split('.')[0] == entry)
+
+    allow, deny = list(dict.fromkeys(allow)), list(dict.fromkeys(deny))
+    rows = []
+    for entry in allow + [d for d in deny if d not in allow]:
+        sized = [r for t, r in readings.items() if matches(entry, t)]
+        days: Dict[str, Dict[str, int]] = {}
+        for reading in sized:
+            for day, counts in (reading.get('days') or {}).items():
+                for lvl, n in counts.items():
+                    days.setdefault(day, {})[lvl] = days.get(day, {}).get(lvl, 0) + int(n)
+        levels = [r['level'] for r in sized if r.get('level')]
+        rows.append({
+            'entry': entry,
+            'scope': 'size' if '.' in entry else 'family',
+            'disabled': entry in deny,
+            'offered': any(matches(entry, t) for t in offered),
+            'previous_generation': entry.split('.')[0] in previous_generation,
+            'in_use': sum(n for t, n in in_use.items() if matches(entry, t)),
+            'gpu': is_gpu(entry),
+            'level': max(levels, key=levels.count) if levels else None,
+            'days': [{'day': d, 'level': max(c, key=c.get)} for d, c in sorted(days.items())[-HISTORY_DAYS:]],
+        })
+    return rows
+
+
 class InstanceAvailability:
     def __init__(self, context, ec2_client=None, table=None):
         self.context = context

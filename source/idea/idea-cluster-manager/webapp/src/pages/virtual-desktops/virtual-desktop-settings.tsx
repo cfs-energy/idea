@@ -253,7 +253,7 @@ class VirtualDesktopSettings extends Component<VirtualDesktopSettingsProps, Virt
                 config: {
                     name: 'allowed_instance_types',
                     title: 'Allowed Instance Types',
-                    description: 'Instance types that users can select. Leave empty to allow all types.',
+                    description: 'Instance types that users can select. An empty list allows none.',
                     param_type: 'text',
                     data_type: 'str',
                     multiple: true,

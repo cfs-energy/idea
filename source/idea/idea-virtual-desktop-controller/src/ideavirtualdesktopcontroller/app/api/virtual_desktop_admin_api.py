@@ -204,6 +204,7 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
             'VirtualDesktopAdmin.BuildAllDesktopImages': self.build_all_desktop_images,
             'VirtualDesktopAdmin.UseBuiltDesktopImages': self.use_built_desktop_images,
             'VirtualDesktopAdmin.ListImageRows': self.list_image_rows,
+            'VirtualDesktopAdmin.ListInstanceTypeCatalog': self.list_instance_type_catalog,
             'VirtualDesktopAdmin.RefreshImages': self.refresh_images,
             'VirtualDesktopAdmin.RollbackImage': self.rollback_image,
             'VirtualDesktopAdmin.SetImagePinned': self.set_image_pinned,
@@ -1476,6 +1477,38 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
         context.success(
             ListImageRowsResponse(listing=pipeline.list_rows(request.filter))
         )
+
+    def list_instance_type_catalog(self, context: ApiInvocationContext):
+        """the allow and deny entries with availability, offering, generation and desktops on each"""
+        from ideadatamodel import ListInstanceTypeCatalogResponse
+        from ideavirtualdesktopcontroller.app import instance_availability
+
+        config = self.context.config()
+        allow = config.get_list('virtual-desktop-controller.dcv_session.instance_types.allow', default=[])
+        deny = config.get_list('virtual-desktop-controller.dcv_session.instance_types.deny', default=[])
+        service = self.context.instance_availability
+        readings = service.cached() if service is not None else {}
+        offered = service.offered() if service is not None else set()
+        previous = set()
+        for instance_type in offered:
+            try:
+                if self.controller_utils.get_instance_type_info(instance_type).get('CurrentGeneration') is False:
+                    previous.add(instance_type.split('.')[0])
+            except KeyError:
+                continue
+        in_use: Dict[str, int] = {}
+        cursor = None
+        while True:
+            page = self.session_db.list_all_from_db(ListSessionsRequest(cursor=cursor))
+            for session in page.listing or []:
+                if session.state != VirtualDesktopSessionState.DELETED and session.server and session.server.instance_type:
+                    in_use[session.server.instance_type] = in_use.get(session.server.instance_type, 0) + 1
+            cursor = page.paginator.cursor if page.paginator else None
+            if not cursor:
+                break
+        context.success(ListInstanceTypeCatalogResponse(
+            listing=instance_availability.catalog_rows(allow, deny, readings, offered, previous, in_use)
+        ))
 
     def refresh_images(self, context: ApiInvocationContext):
         from ideavirtualdesktopcontroller.app.software_stacks.image_pipeline import (
