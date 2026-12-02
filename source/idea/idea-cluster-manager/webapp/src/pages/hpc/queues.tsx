@@ -23,6 +23,7 @@ import {TableProps} from "@cloudscape-design/components/table";
 import Utils from "../../common/utils";
 import {Box, ColumnLayout, SpaceBetween, StatusIndicator, Tabs} from "@cloudscape-design/components";
 import {KeyValue, KeyValueGroup} from "../../components/key-value";
+import {InstanceTypeLevels} from "../../components/availability/availability";
 import {QueueUtils} from "./hpc-utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -124,6 +125,8 @@ export interface QueuesProps extends IdeaAppLayoutProps, IdeaSideNavigationProps
 export interface QueuesState {
     splitPanelOpen: boolean
     queueSelected: boolean
+    // capacity readings for the queues' instance types (Scheduler.ListInstanceAvailability)
+    availability?: { [key: string]: any }
 }
 
 class Queues extends Component<QueuesProps, QueuesState> {
@@ -136,6 +139,13 @@ class Queues extends Component<QueuesProps, QueuesState> {
             splitPanelOpen: false,
             queueSelected: false
         }
+    }
+
+    componentDidMount() {
+        // a hint only: no readings, no badges
+        AppContext.get().client().scheduler().listInstanceAvailability()
+            .then(result => this.setState({availability: result.readings ?? {}}))
+            .catch(() => undefined)
     }
 
     schedulerAdmin(): SchedulerAdminClient {
@@ -317,8 +327,9 @@ class Queues extends Component<QueuesProps, QueuesState> {
                             id: 'queue-acl',
                             content: (
                                 <ColumnLayout columns={3}>
-                                    <KeyValue title="Allowed Instance Types"
-                                              value={queueParams().allowed_instance_types}/>
+                                    <KeyValue title="Allowed Instance Types">
+                                        <InstanceTypeLevels types={queueParams().allowed_instance_types} readings={this.state.availability}/>
+                                    </KeyValue>
                                     <KeyValue title="Excluded Instance Types"
                                               value={queueParams().excluded_instance_types}/>
                                     <KeyValue title="Restricted Parameters"
@@ -355,7 +366,9 @@ class Queues extends Component<QueuesProps, QueuesState> {
                                     <KeyValueGroup title="Instance Info">
                                         <KeyValue title="Base OS" value={jobParams().base_os}/>
                                         <KeyValue title="Instance AMI" value={jobParams().instance_ami}/>
-                                        <KeyValue title="Instance Types" value={jobParams().instance_types}/>
+                                        <KeyValue title="Instance Types">
+                                            <InstanceTypeLevels types={jobParams().instance_types} readings={this.state.availability}/>
+                                        </KeyValue>
                                         <KeyValue title="Keep EBS Volumes" value={jobParams().keep_ebs_volumes}/>
                                         <KeyValue title="Root Storage Size" value={jobParams().root_storage_size} type="memory"/>
                                         <KeyValue title="Enable Elastic Fabric Adapter (EFA)" value={jobParams().enable_efa_support}/>

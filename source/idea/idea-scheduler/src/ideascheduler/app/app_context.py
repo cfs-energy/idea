@@ -63,6 +63,8 @@ class SchedulerAppContext(SocaContext):
         self.node_monitor: Optional[NodeMonitorProtocol] = None
         self.job_submission_tracker: Optional[JobSubmissionTrackerProtocol] = None
         self.queue_profiles: Optional[HpcQueueProfilesServiceProtocol] = None
+        # queue instance types' capacity hints (instance_availability.py), set at init
+        self.instance_availability = None
         self.applications: Optional[HpcApplicationsProtocol] = None
         self.license_service: Optional[LicenseServiceProtocol] = None
         self.metrics: Optional[JobProvisioningMetrics] = None

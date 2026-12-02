@@ -2078,6 +2078,12 @@ export interface ImageRowFilter {
 export interface ListImageRowsResponse {
   listing?: ImageBuildRecord[];
 }
+export interface ListInstanceAvailabilityRequest {}
+export interface ListInstanceAvailabilityResult {
+  readings?: {
+    [k: string]: unknown;
+  };
+}
 export interface ListInstanceTypeCatalogRequest {}
 export interface ListInstanceTypeCatalogResponse {
   paginator?: SocaPaginator;

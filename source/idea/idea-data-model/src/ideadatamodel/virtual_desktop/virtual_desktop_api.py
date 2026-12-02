@@ -78,6 +78,8 @@ __all__ = (
     'ListAllowedInstanceTypesResponse',
     'ListAllowedInstanceTypesForSessionRequest',
     'ListAllowedInstanceTypesForSessionResponse',
+    'ListInstanceTypeCatalogRequest',
+    'ListInstanceTypeCatalogResponse',
     'ReIndexUserSessionsRequest',
     'ReIndexUserSessionsResponse',
     'ReIndexSoftwareStacksRequest',

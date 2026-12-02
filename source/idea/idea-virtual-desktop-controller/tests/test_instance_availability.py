@@ -356,3 +356,13 @@ def test_a_type_ec2_will_not_score_is_skipped_and_the_pass_goes_on():
         get_int=base.get_int,
     )
     assert svc.poll(now_ms=T0) == 1 and 'g6e.2xlarge' in table.items
+
+
+def test_the_catalog_and_scheduler_availability_models_are_exported_from_the_package():
+    # the admin API imports them from the package root; 26.12.1-rc.5 shipped without the export
+    from ideadatamodel import (  # noqa: F401
+        ListInstanceAvailabilityRequest,
+        ListInstanceAvailabilityResult,
+        ListInstanceTypeCatalogRequest,
+        ListInstanceTypeCatalogResponse,
+    )

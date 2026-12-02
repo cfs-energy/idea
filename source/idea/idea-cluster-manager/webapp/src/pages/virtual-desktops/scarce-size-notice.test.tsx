@@ -107,3 +107,14 @@ describe('newer size', () => {
         expect(onStart).not.toHaveBeenCalled();
     });
 });
+
+describe('scheduler readings', () => {
+    it('a size reads its own reading, else its family (the HPC families read launches by family)', async () => {
+        const { levelFromReadings } = await import('../../components/availability/availability');
+        const readings = { 'c7i.2xlarge': { level: 'limited' }, hpc7a: { level: 'unavailable' } };
+        expect(levelFromReadings(readings, 'c7i.2xlarge')).toBe('limited');
+        expect(levelFromReadings(readings, 'hpc7a.96xlarge')).toBe('unavailable');
+        expect(levelFromReadings(readings, 'm7i.2xlarge')).toBeUndefined();
+        expect(levelFromReadings(undefined, 'c7i.2xlarge')).toBeUndefined();
+    });
+});

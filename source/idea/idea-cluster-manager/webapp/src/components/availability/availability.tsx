@@ -41,6 +41,15 @@ export function AvailabilityBars(props: { level: AvailabilityLevel }) {
     </svg>
 }
 
+/**
+ * A type's level from a readings map keyed by size, or by family for the families read from
+ * launches (the HPC ones).
+ */
+export function levelFromReadings(readings: { [key: string]: any } | undefined, instanceType: string): AvailabilityLevel | undefined {
+    const reading = readings?.[instanceType] ?? readings?.[instanceType.split('.')[0]]
+    return isAvailabilityLevel(reading?.level) ? reading.level : undefined
+}
+
 /** The size listing entry's level for its best zone, or for one zone when given. */
 export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel | undefined {
     const availability = instanceTypeInfo?.IdeaAvailability
@@ -87,4 +96,23 @@ export function newerLikeForLike(wanted: any, candidates: any[], zone?: string):
         .filter(t => t.InstanceType !== wanted.InstanceType && t.CurrentGeneration !== false
             && kind(t) === kind(wanted) && levelOf(t, zone) !== 'unavailable' && fits(wanted, t))
         .sort((a, b) => generation(b) - generation(a) || cpus(a) - cpus(b) || mem(a) - mem(b))[0]
+}
+
+/** Instance types, one per line, each with its level when there is a reading. */
+export function InstanceTypeLevels(props: { types?: string[], readings?: { [key: string]: any } }) {
+    const types = props.types ?? []
+    if (!types.length) {
+        return <span>-</span>
+    }
+    return <span style={{display: 'flex', flexDirection: 'column', gap: '2px'}}>
+        {types.map(type => {
+            const level = levelFromReadings(props.readings, type)
+            return <span key={type} style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+                {type}
+                {level && <span style={{display: 'inline-flex', alignItems: 'center', gap: '4px', color: availabilityColor(level)}}>
+                    <AvailabilityBars level={level}/>{availabilityLabel(level)}
+                </span>}
+            </span>
+        })}
+    </span>
 }
