@@ -10,7 +10,11 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Highlights for users
 
-* No change for people using the cluster. Image bakes for Rocky Linux and RHEL 8 compute nodes and desktops work again, and a bake that fails early now says why within minutes.
+* More desktop instance types to pick from when one is short on capacity, such as `g7e` (NVIDIA RTX PRO 6000) next to `g6e`. Image bakes for Rocky Linux and RHEL 8 compute nodes and desktops work again, and a bake that fails early now says why within minutes.
+
+### Changed
+
+* **Desktop instance types**: `upgrade-cluster` adds the release's desktop instance families (`g4dn g5 g6 g6e g7e gr6 m7i m7g m8a c6i c7i c8g r8g z1d hpc6a hpc6id hpc7a`) that the region offers to `vdc.dcv_session.instance_types.allow`, and never removes an entry. A list that names exact sizes in a class gets the same sizes of the new families in that class, and a list made only of sizes gets nothing in classes it does not use. Entries the region does not offer are named in the upgrade output and kept. Software stacks with their own allow list are not changed. New clusters start from the same families.
 
 ### Fixed
 

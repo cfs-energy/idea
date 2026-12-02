@@ -24,6 +24,7 @@ import {
   type ConfigEntry,
 } from "../../config/generator.ts";
 import { loadRegionAmiConfig, resolveRegionAmi, type RegionsConfig } from "../../config/region-ami.ts";
+import { planDesktopAllowList } from "../../config/desktop-instance-types.ts";
 import {
   compareUpgradeDrift,
   isLiveModuleSetRow,
@@ -859,6 +860,34 @@ async function planModuleHostInstanceTypes(
   return oldKeys.sort().map((key) => ({ key, value: MODULE_HOST_INSTANCE_TYPE }));
 }
 
+/** Add the desktop instance catalog's families the region offers; never removes (desktop-instance-types.ts). */
+async function planDesktopInstanceTypes(
+  deps: UpgradeDeps,
+  options: Pick<UpgradeCommandOptions, "awsRegion">,
+  modules: ModuleInfo[],
+  settings: readonly CurrentConfigRow[],
+): Promise<ConfigEntry[]> {
+  const entries: ConfigEntry[] = [];
+  for (const module of modules.filter((entry) => entry.name === "virtual-desktop-controller")) {
+    const key = `${module.module_id}.dcv_session.instance_types.allow`;
+    const current = settings.find((row) => row.key === key)?.value;
+    if (!Array.isArray(current)) continue;
+    let offered: Set<string>;
+    try {
+      offered = new Set(await deps.ec2.describeInstanceTypeOfferings({ awsRegion: options.awsRegion, instanceType: "*" }));
+    } catch (error) {
+      deps.out(`warning: could not read the instance types this region offers: ${(error as Error).message}. Leaving ${key} as it is.`);
+      return [];
+    }
+    const { add, notOffered } = planDesktopAllowList(current.map(String), offered);
+    if (notOffered.length > 0) deps.out(`${key} names instance types this region does not offer (kept): ${notOffered.join(", ")}`);
+    if (add.length === 0) continue;
+    deps.out(`${key}: adding ${add.join(", ")}`);
+    entries.push({ key, value: [...current, ...add] });
+  }
+  return entries;
+}
+
 async function planOpenSearchDataNodeInstanceType(
   deps: UpgradeDeps,
   options: Pick<UpgradeCommandOptions, "awsRegion">,
@@ -1000,6 +1029,7 @@ export async function planUpgradePhase3Entries(
       key: `${module.module_id}.images.refresh_requested_release`, value: releaseVersion,
     })),
     ...await planModuleHostInstanceTypes(deps, options, modules, settings),
+    ...await planDesktopInstanceTypes(deps, options, modules, settings),
     ...await planOpenSearchDataNodeInstanceType(deps, options, modules, settings),
     ...planCostIntervalDefault(modules, settings),
     ...planCostLookbackDefault(modules, settings),
@@ -2115,15 +2145,21 @@ export function createLiveUpgradeDeps(deps: Deps): UpgradeDeps {
     },
     async describeInstanceTypeOfferings(input) {
       const { DescribeInstanceTypeOfferingsCommand, EC2Client } = await import("@aws-sdk/client-ec2");
-      const result = await new EC2Client(await awsClientOptions(input.awsRegion)).send(
-        new DescribeInstanceTypeOfferingsCommand({
-          LocationType: "region",
-          Filters: [{ Name: "instance-type", Values: [input.instanceType] }],
-        }),
-      );
-      return (result.InstanceTypeOfferings ?? []).flatMap((offering) =>
-        offering.InstanceType === undefined ? [] : [offering.InstanceType.toString()],
-      );
+      const client = new EC2Client(await awsClientOptions(input.awsRegion));
+      const types: string[] = [];
+      let nextToken: string | undefined;
+      do {
+        const result = await client.send(
+          new DescribeInstanceTypeOfferingsCommand({
+            LocationType: "region",
+            Filters: [{ Name: "instance-type", Values: [input.instanceType] }],
+            NextToken: nextToken,
+          }),
+        );
+        for (const offering of result.InstanceTypeOfferings ?? []) if (offering.InstanceType !== undefined) types.push(offering.InstanceType.toString());
+        nextToken = result.NextToken;
+      } while (nextToken);
+      return types;
     },
     async describeInstanceAttribute(input) {
       const { DescribeInstanceAttributeCommand, EC2Client } = await import("@aws-sdk/client-ec2");
