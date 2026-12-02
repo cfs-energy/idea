@@ -1497,15 +1497,15 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         return 'No Options'
     }
 
-    // a scarce choice with a like-for-like one names it under the field, one click to switch
+    // an unavailable choice with a like-for-like one names it under the field, one click to switch
     buildAvailabilityHint(): React.ReactNode {
         const value = Utils.asString(this.state.value)
         const choice = this.availability[value]
-        if (choice?.availability !== 'scarce' || !choice.suggestion) {
+        if (choice?.availability !== 'unavailable' || !choice.suggestion) {
             return null
         }
         const suggestion = choice.suggestion
-        return <span>{value} is scarce right now and may not start. <Link variant="primary" onFollow={() => this.setValue(suggestion)}>Switch to {suggestion}</Link>, the same CPU and memory or more, available now.</span>
+        return <span>{value} is unavailable right now and will probably not start. <Link variant="primary" onFollow={() => this.setValue(suggestion)}>Switch to {suggestion}</Link>, the same CPU and memory or more, available now.</span>
     }
 
     buildSelect(props: FormFieldProps) {

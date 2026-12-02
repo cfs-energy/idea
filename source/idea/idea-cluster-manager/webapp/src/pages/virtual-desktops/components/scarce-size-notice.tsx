@@ -1,5 +1,5 @@
 /*
- * A stopped GPU desktop whose size is scarce in its own zone: say so before Start, and offer a
+ * A stopped GPU desktop whose size is unavailable in its own zone: say so before Start, and offer a
  * like-for-like size that has capacity there. Changing the size keeps the desktop's disk, files,
  * address and zone, and the size it had is kept for "Switch back".
  */
@@ -20,7 +20,7 @@ interface Props {
 }
 
 interface Reading {
-    scarce: boolean
+    unavailable: boolean
     alternative?: any
     current?: any
 }
@@ -54,7 +54,7 @@ export default function ScarceSizeNotice(props: Props) {
                     return
                 }
                 setReading({
-                    scarce: levelOf(current, zone) === 'scarce',
+                    unavailable: levelOf(current, zone) === 'unavailable',
                     alternative: likeForLike(current, listing, zone),
                     current: current,
                 })
@@ -93,19 +93,19 @@ export default function ScarceSizeNotice(props: Props) {
         </Box>
         : null
 
-    if (!reading?.scarce) {
+    if (!reading?.unavailable) {
         return <>{switchBack}{error && <StatusIndicator type="error">{error}</StatusIndicator>}</>
     }
 
-    const scarceLine = <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
-        <AvailabilityBars level="scarce"/>
-        <Box variant="small" color="text-status-error" fontWeight="bold">{type} is scarce in this desktop's zone</Box>
+    const unavailableLine = <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+        <AvailabilityBars level="unavailable"/>
+        <Box variant="small" color="text-status-error" fontWeight="bold">{type} is unavailable in this desktop's zone right now</Box>
     </span>
 
     if (!reading.alternative) {
         return <SpaceBetween size="xxs">
-            {scarceLine}
-            <Box variant="small" color="text-body-secondary">Starting may fail. If it does, nothing changes: the desktop stays stopped with everything on it.</Box>
+            {unavailableLine}
+            <Box variant="small" color="text-body-secondary">Starting will probably fail. If it does, nothing changes: the desktop stays stopped with everything on it.</Box>
             {switchBack}
         </SpaceBetween>
     }
@@ -113,9 +113,9 @@ export default function ScarceSizeNotice(props: Props) {
     const alt = reading.alternative
     if (!open) {
         return <SpaceBetween size="xxs">
-            {scarceLine}
+            {unavailableLine}
             <Box variant="small" color="text-body-secondary">
-                Starting may fail. <Link variant="primary" fontSize="body-s" onFollow={() => setOpen(true)}>Start on {alt.InstanceType} instead</Link>
+                Starting will probably fail. <Link variant="primary" fontSize="body-s" onFollow={() => setOpen(true)}>Start on {alt.InstanceType} instead</Link>
             </Box>
             {switchBack}
         </SpaceBetween>

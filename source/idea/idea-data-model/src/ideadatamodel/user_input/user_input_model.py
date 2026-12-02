@@ -86,8 +86,8 @@ class SocaUserInputChoice(SocaBaseModel):
     checked: Optional[bool] = Field(default=None)
     options: Optional[List['SocaUserInputChoice']] = Field(default=None)
     description: Optional[str] = Field(default=None)
-    # desktop sizes: available, limited or scarce, and the value of a like-for-like choice to
-    # offer when this one is scarce (shown by the select; ignored elsewhere)
+    # desktop sizes: available, limited or unavailable, and the value of a like-for-like choice to
+    # offer when this one is unavailable (shown by the select; ignored elsewhere)
     availability: Optional[str] = Field(default=None)
     suggestion: Optional[str] = Field(default=None)
 

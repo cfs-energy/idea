@@ -11,16 +11,16 @@ import {
     colorTextStatusWarning
 } from "@cloudscape-design/design-tokens";
 
-export type AvailabilityLevel = 'available' | 'limited' | 'scarce'
+export type AvailabilityLevel = 'available' | 'limited' | 'unavailable'
 
 const LEVELS: Record<AvailabilityLevel, { bars: number, color: string, label: string }> = {
     available: {bars: 3, color: colorTextStatusSuccess, label: 'Available'},
     limited: {bars: 2, color: colorTextStatusWarning, label: 'Limited'},
-    scarce: {bars: 1, color: colorTextStatusError, label: 'Scarce'},
+    unavailable: {bars: 1, color: colorTextStatusError, label: 'Unavailable'},
 }
 
 export function isAvailabilityLevel(value: unknown): value is AvailabilityLevel {
-    return value === 'available' || value === 'limited' || value === 'scarce'
+    return value === 'available' || value === 'limited' || value === 'unavailable'
 }
 
 export function availabilityLabel(level: AvailabilityLevel): string {
@@ -50,16 +50,16 @@ export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel
 
 /**
  * A like-for-like size that reads Available: same architecture and GPU maker, at least the CPUs
- * and memory of the scarce one, the smallest such. Undefined when none qualifies.
+ * and memory of the wanted one, the smallest such. Undefined when none qualifies.
  */
-export function likeForLike(scarce: any, candidates: any[], zone?: string): any | undefined {
+export function likeForLike(wanted: any, candidates: any[], zone?: string): any | undefined {
     const arch = (t: any) => (t?.ProcessorInfo?.SupportedArchitectures ?? []).join(',')
     const gpu = (t: any) => (t?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer).join(',')
     const cpus = (t: any) => t?.VCpuInfo?.DefaultVCpus ?? 0
     const mem = (t: any) => t?.MemoryInfo?.SizeInMiB ?? 0
     return candidates
-        .filter(t => t.InstanceType !== scarce.InstanceType && levelOf(t, zone) === 'available'
-            && arch(t) === arch(scarce) && gpu(t) === gpu(scarce) && gpu(t) !== ''
-            && cpus(t) >= cpus(scarce) && mem(t) >= mem(scarce))
+        .filter(t => t.InstanceType !== wanted.InstanceType && levelOf(t, zone) === 'available'
+            && arch(t) === arch(wanted) && gpu(t) === gpu(wanted) && gpu(t) !== ''
+            && cpus(t) >= cpus(wanted) && mem(t) >= mem(wanted))
         .sort((a, b) => cpus(a) - cpus(b) || mem(a) - mem(b))[0]
 }

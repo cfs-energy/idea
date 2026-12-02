@@ -34,7 +34,7 @@ MAX_TYPES_PER_PASS = 60
 HISTORY_DAYS = 7
 GPU_FAMILY = re.compile(r'^(g|gr|p)\d')
 
-AVAILABLE, LIMITED, SCARCE = 'available', 'limited', 'scarce'
+AVAILABLE, LIMITED, UNAVAILABLE = 'available', 'limited', 'unavailable'
 
 
 def table_name(context) -> str:
@@ -64,7 +64,7 @@ def level(score: Optional[int]) -> Optional[str]:
         return AVAILABLE
     if score >= 4:
         return LIMITED
-    return SCARCE
+    return UNAVAILABLE
 
 
 def is_gpu(instance_type: str) -> bool:
@@ -205,6 +205,26 @@ class InstanceAvailability:
             result = self.ec2().describe_subnets(SubnetIds=list(subnets))
             self._subnet_zones = {s['SubnetId']: s['AvailabilityZone'] for s in result.get('Subnets', [])}
         return self._subnet_zones.get(subnet_id)
+
+    def record_outcome(self, action: str, instance_type: Optional[str], outcome: str,
+                       subnet_id: Optional[str] = None, zone: Optional[str] = None):
+        """
+        one line per GPU launch or start attempt with the reading shown for it at the time, so the
+        levels can be checked against what actually happened (On-Demand, not the Spot they score).
+        never raises: it is bookkeeping on the launch path.
+        """
+        try:
+            if not instance_type or not is_gpu(instance_type):
+                return
+            zone = zone or self.zone_of_subnet(subnet_id)
+            reading = self.cached().get(instance_type) or {}
+            shown = (reading.get('zones') or {}).get(zone) if zone else None
+            self._logger.info(
+                f'capacity_outcome action={action} instance_type={instance_type} zone={zone} '
+                f'outcome={outcome} zone_level={shown} best_level={reading.get("level")}'
+            )
+        except Exception as e:
+            self._logger.debug(f'capacity outcome not recorded: {e}')
 
     def annotate(self, listing: List[Dict], zone: Optional[str] = None) -> List[Dict]:
         """

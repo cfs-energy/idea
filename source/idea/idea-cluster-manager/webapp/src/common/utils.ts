@@ -547,7 +547,7 @@ class Utils {
                 description: description_value,
                 disabled: false,
                 availability: availability,
-                suggestion: availability === 'scarce' ? likeForLike(instanceType, instanceTypes)?.InstanceType : undefined
+                suggestion: availability === 'unavailable' ? likeForLike(instanceType, instanceTypes)?.InstanceType : undefined
             }
 
             if (instanceType.BareMetal) {

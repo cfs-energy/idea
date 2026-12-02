@@ -1283,6 +1283,7 @@ class VirtualDesktopControllerUtils:
                         code=_error_code,
                         instance_family=str(session.server.instance_type).split('.')[0],
                     )
+                    self._record_capacity_outcome('launch', session.server.instance_type, _error_code, _subnet_to_try)
 
                 if (
                     (
@@ -1322,6 +1323,7 @@ class VirtualDesktopControllerUtils:
 
             # the subnet that won, which is not necessarily the one the request started on
             session.server.subnet_id = _subnet_to_try
+            self._record_capacity_outcome('launch', session.server.instance_type, 'started', _subnet_to_try)
             self._logger.info(
                 f'Launched dcv host for {session.name} in subnet {_subnet_to_try} '
                 f'on attempt #{_deployment_loop}'
@@ -1721,6 +1723,11 @@ class VirtualDesktopControllerUtils:
             constants.DIRECTORYSERVICE_AWS_MANAGED_ACTIVE_DIRECTORY,
             constants.DIRECTORYSERVICE_ACTIVE_DIRECTORY,
         }
+
+    def _record_capacity_outcome(self, action, instance_type, outcome, subnet_id=None, zone=None):
+        service = getattr(self.context, 'instance_availability', None)
+        if service is not None:
+            service.record_outcome(action, instance_type, outcome, subnet_id=subnet_id, zone=zone)
 
     def change_instance_type(
         self, instance_id: str, instance_type_name: str

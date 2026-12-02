@@ -11,12 +11,12 @@ const size = (name: string, cpus: number, gib: number, zones: Record<string, str
     MemoryInfo: { SizeInMiB: gib * 1024 },
     ProcessorInfo: { SupportedArchitectures: [arch] },
     GpuInfo: gpu ? { Gpus: [{ Manufacturer: gpu, Name: name.startsWith('g7e') ? 'RTX PRO 6000' : 'L40S', MemoryInfo: { SizeInMiB: 49152 } }] } : undefined,
-    IdeaAvailability: { level: Object.values(zones).includes('available') ? 'available' : 'scarce', zones, desktop_zone: 'us-east-2a' },
+    IdeaAvailability: { level: Object.values(zones).includes('available') ? 'available' : 'unavailable', zones, desktop_zone: 'us-east-2a' },
 });
 
-const G6E = size('g6e.2xlarge', 8, 64, { 'us-east-2a': 'scarce', 'us-east-2c': 'scarce' });
+const G6E = size('g6e.2xlarge', 8, 64, { 'us-east-2a': 'unavailable', 'us-east-2c': 'unavailable' });
 const G7E = size('g7e.2xlarge', 8, 64, { 'us-east-2a': 'available', 'us-east-2c': 'available' });
-const G7E_ONLY_C = size('g7e.2xlarge', 8, 64, { 'us-east-2a': 'scarce', 'us-east-2c': 'available' });
+const G7E_ONLY_C = size('g7e.2xlarge', 8, 64, { 'us-east-2a': 'unavailable', 'us-east-2c': 'available' });
 const G6_SMALLER = size('g6.2xlarge', 8, 32, { 'us-east-2a': 'available' });
 const ARM = size('g5g.2xlarge', 8, 64, { 'us-east-2a': 'available' }, 'NVIDIA', 'arm64');
 const AMD = size('g4ad.2xlarge', 8, 64, { 'us-east-2a': 'available' }, 'AMD');
@@ -62,7 +62,7 @@ describe('ScarceSizeNotice', () => {
     it('stays quiet for a running desktop and offers switch back when stopped after a change', async () => {
         renderNotice([G6E, G7E], { state: 'READY' });
         await new Promise(r => setTimeout(r, 0));
-        expect(screen.queryByText(/scarce/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument();
         const { client } = renderNotice([G7E], { server: { instance_id: 'i-1', instance_type: 'g7e.2xlarge' }, previous_instance_type: 'g6e.2xlarge' });
         await userEvent.click(await screen.findByText('Switch back'));
         expect(client.updateSession).toHaveBeenCalledWith({ session: { idea_session_id: 's-1', server: { instance_id: 'i-1', instance_type: 'g6e.2xlarge' } } });
