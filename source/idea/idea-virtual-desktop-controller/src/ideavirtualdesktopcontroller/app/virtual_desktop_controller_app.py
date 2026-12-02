@@ -371,7 +371,9 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         self._session_counts = None
         self._stack_expiry = None
         self._desktop_launches = None
-        self.context.instance_availability = instance_availability.InstanceAvailability(self.context)
+        self.context.instance_availability = instance_availability.InstanceAvailability(
+            self.context
+        )
         self.context.event_queue_monitor_service = EventsQueueMonitoringService(
             context=self.context
         )

@@ -148,7 +148,11 @@ class VirtualDesktopServerUtils:
                             locations.append(
                                 f'{instance.get("InstanceType", "this instance type")} in {zone}'
                             )
-                            self._record_capacity_outcome(instance.get('InstanceType'), 'InsufficientInstanceCapacity', zone=zone)
+                            self._record_capacity_outcome(
+                                instance.get('InstanceType'),
+                                'InsufficientInstanceCapacity',
+                                zone=zone,
+                            )
                 except Exception as lookup_error:
                     self._logger.warning(
                         f'could not locate instances {instance_ids}: {lookup_error}'
@@ -171,13 +175,19 @@ class VirtualDesktopServerUtils:
                 }
             return {'ERROR': str(e)}
         for server in servers:
-            self._record_capacity_outcome(server.instance_type, 'started', subnet_id=server.subnet_id)
+            self._record_capacity_outcome(
+                server.instance_type, 'started', subnet_id=server.subnet_id
+            )
         return Utils.to_dict(response)
 
-    def _record_capacity_outcome(self, instance_type, outcome, subnet_id=None, zone=None):
+    def _record_capacity_outcome(
+        self, instance_type, outcome, subnet_id=None, zone=None
+    ):
         service = getattr(getattr(self, 'context', None), 'instance_availability', None)
         if service is not None:
-            service.record_outcome('start', instance_type, outcome, subnet_id=subnet_id, zone=zone)
+            service.record_outcome(
+                'start', instance_type, outcome, subnet_id=subnet_id, zone=zone
+            )
 
     def reboot_dcv_hosts(self, servers: List[VirtualDesktopServer]) -> dict:
         if Utils.is_empty(servers):

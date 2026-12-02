@@ -1370,10 +1370,12 @@ class VirtualDesktopAPI(BaseAPI):
                     success = False
                 elif self.controller_utils.get_gpu_manufacturer(
                     new_session.server.instance_type
-                ) != self.controller_utils.get_gpu_manufacturer(old_server.instance_type):
+                ) != self.controller_utils.get_gpu_manufacturer(
+                    old_server.instance_type
+                ):
                     error = (
                         f'{new_session.server.instance_type} has a different GPU than '
-                        f'{old_server.instance_type}, so this desktop\'s graphics driver would not match. '
+                        f"{old_server.instance_type}, so this desktop's graphics driver would not match. "
                         'Choose a size with the same kind of GPU, or launch a new desktop.'
                     )
                     success = False

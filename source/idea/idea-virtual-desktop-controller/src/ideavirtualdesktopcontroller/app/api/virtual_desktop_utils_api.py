@@ -140,7 +140,9 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
         )
         context.success(
             ListAllowedInstanceTypesResponse(
-                listing=self._with_availability(allowed_instance_types, session.server.subnet_id)
+                listing=self._with_availability(
+                    allowed_instance_types, session.server.subnet_id
+                )
             )
         )
 
@@ -170,7 +172,9 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             username=context.get_username(),
         )
         context.success(
-            ListAllowedInstanceTypesResponse(listing=self._with_availability(allowed_instance_types))
+            ListAllowedInstanceTypesResponse(
+                listing=self._with_availability(allowed_instance_types)
+            )
         )
 
     @staticmethod

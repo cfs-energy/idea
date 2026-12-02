@@ -7,27 +7,66 @@ T0 = 1796198400000  # 2026-12-02T00:00Z
 
 
 def test_levels():
-    assert [ia.level(s) for s in (None, 1, 3, 4, 6, 7, 10)] == [None, 'unavailable', 'unavailable', 'limited', 'limited', 'available', 'available']
+    assert [ia.level(s) for s in (None, 1, 3, 4, 6, 7, 10)] == [
+        None,
+        'unavailable',
+        'unavailable',
+        'limited',
+        'limited',
+        'available',
+        'available',
+    ]
 
 
 def test_only_allowed_gpu_sizes_are_checked_and_deny_wins():
-    offered = ['g6e.2xlarge', 'g6e.4xlarge', 'g7e.2xlarge', 'g5.2xlarge', 'c7i.2xlarge', 'p5.48xlarge', 'gr6.4xlarge']
+    offered = [
+        'g6e.2xlarge',
+        'g6e.4xlarge',
+        'g7e.2xlarge',
+        'g5.2xlarge',
+        'c7i.2xlarge',
+        'p5.48xlarge',
+        'gr6.4xlarge',
+    ]
     allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i', 'gr6']
     deny = ['g5', 'g6e.4xlarge']
-    assert ia.types_to_check(offered, allow, deny) == ['g6e.2xlarge', 'g7e.2xlarge', 'gr6.4xlarge']
+    assert ia.types_to_check(offered, allow, deny) == [
+        'g6e.2xlarge',
+        'g7e.2xlarge',
+        'gr6.4xlarge',
+    ]
 
 
 def test_a_reading_keeps_the_best_zones_level_per_day_for_seven_days():
     item = None
     for day in range(9):
-        item = ia.record_check(item, {'us-east-2a': 1, 'us-east-2b': 2, 'us-east-2c': 9 if day % 2 else 3}, T0 + day * DAY_MS)
-    item = ia.record_check(item, {'us-east-2a': 1, 'us-east-2b': None, 'us-east-2c': 2}, T0 + 8 * DAY_MS + 1000)
-    assert sorted(item['days']) == ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+        item = ia.record_check(
+            item,
+            {'us-east-2a': 1, 'us-east-2b': 2, 'us-east-2c': 9 if day % 2 else 3},
+            T0 + day * DAY_MS,
+        )
+    item = ia.record_check(
+        item,
+        {'us-east-2a': 1, 'us-east-2b': None, 'us-east-2c': 2},
+        T0 + 8 * DAY_MS + 1000,
+    )
+    assert sorted(item['days']) == [
+        '2026-12-04',
+        '2026-12-05',
+        '2026-12-06',
+        '2026-12-07',
+        '2026-12-08',
+        '2026-12-09',
+        '2026-12-10',
+    ]
     assert item['days']['2026-12-10'] == {'unavailable': 2}
     assert item['days']['2026-12-09'] == {'available': 1}
     assert item['scores'] == {'us-east-2a': 1, 'us-east-2c': 2}
     summary = ia.summarize(item)
-    assert summary['level'] == 'unavailable' and summary['zones'] == {'us-east-2a': 'unavailable', 'us-east-2c': 'unavailable'}
+    assert summary['level'] == 'unavailable' and summary['zones'] == {
+        'us-east-2a': 'unavailable',
+        'us-east-2c': 'unavailable',
+    }
 
 
 def test_a_zone_with_no_score_does_not_count_as_a_reading():
@@ -41,19 +80,37 @@ class FakeEc2:
         self.scores, self.fail_on, self.asked = scores, fail_on, []
 
     def get_paginator(self, _):
-        return SimpleNamespace(paginate=lambda **_: [{'InstanceTypeOfferings': [{'InstanceType': t} for t in self.scores]}])
+        return SimpleNamespace(
+            paginate=lambda **_: [
+                {'InstanceTypeOfferings': [{'InstanceType': t} for t in self.scores]}
+            ]
+        )
 
     def describe_subnets(self, SubnetIds):
-        return {'Subnets': [{'AvailabilityZoneId': 'use2-az1', 'AvailabilityZone': 'us-east-2a'},
-                            {'AvailabilityZoneId': 'use2-az3', 'AvailabilityZone': 'us-east-2c'}]}
+        return {
+            'Subnets': [
+                {'AvailabilityZoneId': 'use2-az1', 'AvailabilityZone': 'us-east-2a'},
+                {'AvailabilityZoneId': 'use2-az3', 'AvailabilityZone': 'us-east-2c'},
+            ]
+        }
 
-    def get_spot_placement_scores(self, InstanceTypes, TargetCapacity, SingleAvailabilityZone, RegionNames):
+    def get_spot_placement_scores(
+        self, InstanceTypes, TargetCapacity, SingleAvailabilityZone, RegionNames
+    ):
         (t,) = InstanceTypes
-        assert TargetCapacity == 1 and SingleAvailabilityZone and RegionNames == ['us-east-2']
+        assert (
+            TargetCapacity == 1
+            and SingleAvailabilityZone
+            and RegionNames == ['us-east-2']
+        )
         self.asked.append(t)
         if t == self.fail_on:
             raise RuntimeError('RequestLimitExceeded')
-        return {'SpotPlacementScores': [{'AvailabilityZoneId': z, 'Score': s} for z, s in self.scores[t].items()]}
+        return {
+            'SpotPlacementScores': [
+                {'AvailabilityZoneId': z, 'Score': s} for z, s in self.scores[t].items()
+            ]
+        }
 
 
 class FakeTable:
@@ -73,57 +130,99 @@ class FakeTable:
 
 def service(ec2, table):
     config = {
-        'virtual-desktop-controller.dcv_session.instance_types.allow': ['g6e', 'g7e', 'c7i'],
+        'virtual-desktop-controller.dcv_session.instance_types.allow': [
+            'g6e',
+            'g7e',
+            'c7i',
+        ],
         'virtual-desktop-controller.dcv_session.instance_types.deny': [],
         'vdc.dcv_session.network.private_subnets': ['subnet-a', 'subnet-c'],
     }
-    cfg = SimpleNamespace(get_list=lambda k, default=None, required=False: config.get(k, default),
-                          get_bool=lambda k, default=None: default, get_int=lambda k, default=None: default)
+    cfg = SimpleNamespace(
+        get_list=lambda k, default=None, required=False: config.get(k, default),
+        get_bool=lambda k, default=None: default,
+        get_int=lambda k, default=None: default,
+    )
     log = SimpleNamespace(info=lambda *_: None, warning=lambda *_: None)
-    context = SimpleNamespace(config=lambda: cfg, logger=lambda _: log,
-                              aws=lambda: SimpleNamespace(aws_region=lambda: 'us-east-2'))
+    context = SimpleNamespace(
+        config=lambda: cfg,
+        logger=lambda _: log,
+        aws=lambda: SimpleNamespace(aws_region=lambda: 'us-east-2'),
+    )
     return ia.InstanceAvailability(context, ec2_client=ec2, table=table)
 
 
 def test_a_pass_stores_each_desktop_zone_and_the_portal_reads_the_best():
-    ec2 = FakeEc2({'g6e.2xlarge': {'use2-az1': 1, 'use2-az2': 8, 'use2-az3': 1},
-                   'g7e.2xlarge': {'use2-az1': 1, 'use2-az3': 9},
-                   'c7i.2xlarge': {'use2-az1': 9}})
+    ec2 = FakeEc2(
+        {
+            'g6e.2xlarge': {'use2-az1': 1, 'use2-az2': 8, 'use2-az3': 1},
+            'g7e.2xlarge': {'use2-az1': 1, 'use2-az3': 9},
+            'c7i.2xlarge': {'use2-az1': 9},
+        }
+    )
     table = FakeTable()
     assert service(ec2, table).poll(now_ms=T0) == 2
     assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge']
     readings = service(ec2, table).all()
     # az2 is not a desktop zone, so its 8 does not make g6e look available
     assert readings['g6e.2xlarge']['level'] == 'unavailable'
-    assert readings['g7e.2xlarge'] == {'level': 'available', 'zones': {'us-east-2a': 'unavailable', 'us-east-2c': 'available'},
-                                       'checked_on': T0, 'days': {'2026-12-02': {'available': 1}}}
+    assert readings['g7e.2xlarge'] == {
+        'level': 'available',
+        'zones': {'us-east-2a': 'unavailable', 'us-east-2c': 'available'},
+        'checked_on': T0,
+        'days': {'2026-12-02': {'available': 1}},
+    }
 
 
 def test_a_refused_call_ends_the_pass_and_keeps_what_was_stored():
-    ec2 = FakeEc2({'g6e.2xlarge': {'use2-az1': 1}, 'g7e.2xlarge': {'use2-az1': 9}}, fail_on='g7e.2xlarge')
+    ec2 = FakeEc2(
+        {'g6e.2xlarge': {'use2-az1': 1}, 'g7e.2xlarge': {'use2-az1': 9}},
+        fail_on='g7e.2xlarge',
+    )
     table = FakeTable()
-    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2a': 9}, T0 - DAY_MS) | {'instance_type': 'g7e.2xlarge'}
+    table.items['g7e.2xlarge'] = ia.record_check(
+        None, {'us-east-2a': 9}, T0 - DAY_MS
+    ) | {'instance_type': 'g7e.2xlarge'}
     assert service(ec2, table).poll(now_ms=T0) == 1
     assert table.items['g7e.2xlarge']['checked_on'] == T0 - DAY_MS
 
 
 def test_a_desktops_zone_comes_only_from_the_clusters_desktop_subnets():
     ec2 = FakeEc2({})
-    ec2.describe_subnets = lambda SubnetIds: {'Subnets': [
-        {'SubnetId': s, 'AvailabilityZone': {'subnet-a': 'us-east-2a', 'subnet-c': 'us-east-2c'}[s]} for s in SubnetIds]}
+    ec2.describe_subnets = lambda SubnetIds: {
+        'Subnets': [
+            {
+                'SubnetId': s,
+                'AvailabilityZone': {
+                    'subnet-a': 'us-east-2a',
+                    'subnet-c': 'us-east-2c',
+                }[s],
+            }
+            for s in SubnetIds
+        ]
+    }
     svc = service(ec2, FakeTable())
     assert svc.zone_of_subnet('subnet-a') == 'us-east-2a'
-    assert svc.zone_of_subnet('subnet-elsewhere') is None and svc.zone_of_subnet(None) is None
+    assert (
+        svc.zone_of_subnet('subnet-elsewhere') is None
+        and svc.zone_of_subnet(None) is None
+    )
     table = FakeTable()
-    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2a': 1, 'us-east-2c': 9}, T0) | {'instance_type': 'g7e.2xlarge'}
-    out = service(ec2, table).annotate([{'InstanceType': 'g7e.2xlarge'}], zone='us-east-2a')
+    table.items['g7e.2xlarge'] = ia.record_check(
+        None, {'us-east-2a': 1, 'us-east-2c': 9}, T0
+    ) | {'instance_type': 'g7e.2xlarge'}
+    out = service(ec2, table).annotate(
+        [{'InstanceType': 'g7e.2xlarge'}], zone='us-east-2a'
+    )
     assert out[0]['IdeaAvailability']['desktop_zone'] == 'us-east-2a'
     assert out[0]['IdeaAvailability']['zones']['us-east-2a'] == 'unavailable'
 
 
 def test_annotate_copies_entries_and_leaves_unchecked_types_alone():
     table = FakeTable()
-    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2c': 9}, T0) | {'instance_type': 'g7e.2xlarge'}
+    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2c': 9}, T0) | {
+        'instance_type': 'g7e.2xlarge'
+    }
     svc = service(FakeEc2({}), table)
     listing = [{'InstanceType': 'g7e.2xlarge'}, {'InstanceType': 'c7i.2xlarge'}]
     out = svc.annotate(listing)
@@ -134,13 +233,19 @@ def test_annotate_copies_entries_and_leaves_unchecked_types_alone():
 def test_each_gpu_launch_outcome_is_logged_with_the_level_shown_for_its_zone():
     lines = []
     table = FakeTable()
-    table.items['g6e.2xlarge'] = ia.record_check(None, {'us-east-2a': 1, 'us-east-2c': 9}, T0) | {'instance_type': 'g6e.2xlarge'}
+    table.items['g6e.2xlarge'] = ia.record_check(
+        None, {'us-east-2a': 1, 'us-east-2c': 9}, T0
+    ) | {'instance_type': 'g6e.2xlarge'}
     svc = service(FakeEc2({}), table)
     svc._logger = SimpleNamespace(info=lines.append, debug=lines.append)
-    svc.record_outcome('start', 'g6e.2xlarge', 'InsufficientInstanceCapacity', zone='us-east-2a')
+    svc.record_outcome(
+        'start', 'g6e.2xlarge', 'InsufficientInstanceCapacity', zone='us-east-2a'
+    )
     svc.record_outcome('launch', 'c7i.2xlarge', 'started', zone='us-east-2a')
-    assert lines == ['capacity_outcome action=start instance_type=g6e.2xlarge zone=us-east-2a '
-                     'outcome=InsufficientInstanceCapacity zone_level=unavailable best_level=available']
+    assert lines == [
+        'capacity_outcome action=start instance_type=g6e.2xlarge zone=us-east-2a '
+        'outcome=InsufficientInstanceCapacity zone_level=unavailable best_level=available'
+    ]
 
 
 def test_catalog_rows_cover_allow_and_deny_with_daily_levels_and_desktops_on_each():
@@ -150,14 +255,23 @@ def test_catalog_rows_cover_allow_and_deny_with_daily_levels_and_desktops_on_eac
         'g7e.2xlarge': ia.summarize(ia.record_check(None, {'us-east-2c': 9}, T0)),
     }
     rows = ia.catalog_rows(
-        allow=['g6e', 'g7e', 'c7i', 'z1d.2xlarge'], deny=['g5'], readings=readings,
-        offered={'g6e.2xlarge', 'g7e.2xlarge', 'c7i.2xlarge', 'g5.2xlarge'}, previous_generation={'g5'},
+        allow=['g6e', 'g7e', 'c7i', 'z1d.2xlarge'],
+        deny=['g5'],
+        readings=readings,
+        offered={'g6e.2xlarge', 'g7e.2xlarge', 'c7i.2xlarge', 'g5.2xlarge'},
+        previous_generation={'g5'},
         in_use={'g6e.2xlarge': 7, 'g6e.4xlarge': 2, 'c7i.4xlarge': 19},
     )
     by = {r['entry']: r for r in rows}
     assert [r['entry'] for r in rows] == ['g6e', 'g7e', 'c7i', 'z1d.2xlarge', 'g5']
     assert by['g6e']['level'] == 'unavailable' and by['g6e']['in_use'] == 9
     assert by['g6e']['days'] == [{'day': '2026-12-02', 'level': 'unavailable'}]
-    assert by['g7e']['level'] == 'available' and by['c7i']['gpu'] is False and by['c7i']['days'] == []
-    assert by['z1d.2xlarge']['offered'] is False and by['z1d.2xlarge']['scope'] == 'size'
+    assert (
+        by['g7e']['level'] == 'available'
+        and by['c7i']['gpu'] is False
+        and by['c7i']['days'] == []
+    )
+    assert (
+        by['z1d.2xlarge']['offered'] is False and by['z1d.2xlarge']['scope'] == 'size'
+    )
     assert by['g5']['disabled'] and by['g5']['previous_generation']

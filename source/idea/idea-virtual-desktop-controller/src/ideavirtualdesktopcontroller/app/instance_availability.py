@@ -49,7 +49,9 @@ def initialize_table(context):
     context.aws_util().dynamodb_create_table(
         create_table_request={
             'TableName': name,
-            'AttributeDefinitions': [{'AttributeName': 'instance_type', 'AttributeType': 'S'}],
+            'AttributeDefinitions': [
+                {'AttributeName': 'instance_type', 'AttributeType': 'S'}
+            ],
             'KeySchema': [{'AttributeName': 'instance_type', 'KeyType': 'HASH'}],
             'BillingMode': 'PAY_PER_REQUEST',
         },
@@ -80,13 +82,19 @@ def allowed(instance_type: str, allow: Iterable[str], deny: Iterable[str]) -> bo
     return instance_type in allow or family in allow
 
 
-def types_to_check(offered: Iterable[str], allow: Iterable[str], deny: Iterable[str]) -> List[str]:
+def types_to_check(
+    offered: Iterable[str], allow: Iterable[str], deny: Iterable[str]
+) -> List[str]:
     """every allowed GPU size the region offers, in a stable order so each pass repeats one set"""
     allow, deny = list(allow), list(deny)
-    return sorted(t for t in set(offered) if is_gpu(t) and allowed(t, allow, deny))[:MAX_TYPES_PER_PASS]
+    return sorted(t for t in set(offered) if is_gpu(t) and allowed(t, allow, deny))[
+        :MAX_TYPES_PER_PASS
+    ]
 
 
-def record_check(item: Optional[Dict], scores_by_zone: Dict[str, Optional[int]], now_ms: int) -> Dict:
+def record_check(
+    item: Optional[Dict], scores_by_zone: Dict[str, Optional[int]], now_ms: int
+) -> Dict:
     """the stored row after one reading: latest scores, and the day's count of the best zone's level"""
     item = dict(item or {})
     known = [s for s in scores_by_zone.values() if s is not None]
@@ -97,7 +105,9 @@ def record_check(item: Optional[Dict], scores_by_zone: Dict[str, Optional[int]],
         counts = days.setdefault(day, {})
         counts[best] = int(counts.get(best, 0)) + 1
     item['days'] = {k: days[k] for k in sorted(days)[-HISTORY_DAYS:]}
-    item['scores'] = {zone: score for zone, score in scores_by_zone.items() if score is not None}
+    item['scores'] = {
+        zone: score for zone, score in scores_by_zone.items() if score is not None
+    }
     item['checked_on'] = now_ms
     return item
 
@@ -109,7 +119,10 @@ def summarize(item: Dict) -> Dict:
         'level': level(max(scores.values())) if scores else None,
         'zones': {zone: level(score) for zone, score in sorted(scores.items())},
         'checked_on': int(item.get('checked_on') or 0),
-        'days': {d: {k: int(v) for k, v in c.items()} for d, c in (item.get('days') or {}).items()},
+        'days': {
+            d: {k: int(v) for k, v in c.items()}
+            for d, c in (item.get('days') or {}).items()
+        },
     }
 
 
@@ -126,8 +139,11 @@ def catalog_rows(
     previous generation, desktops on it, its readings' current level and 7 days of daily levels.
     a family's day level is the level its sizes read most often that day.
     """
+
     def matches(entry: str, instance_type: str) -> bool:
-        return instance_type == entry or ('.' not in entry and instance_type.split('.')[0] == entry)
+        return instance_type == entry or (
+            '.' not in entry and instance_type.split('.')[0] == entry
+        )
 
     allow, deny = list(dict.fromkeys(allow)), list(dict.fromkeys(deny))
     rows = []
@@ -137,19 +153,26 @@ def catalog_rows(
         for reading in sized:
             for day, counts in (reading.get('days') or {}).items():
                 for lvl, n in counts.items():
-                    days.setdefault(day, {})[lvl] = days.get(day, {}).get(lvl, 0) + int(n)
+                    days.setdefault(day, {})[lvl] = days.get(day, {}).get(lvl, 0) + int(
+                        n
+                    )
         levels = [r['level'] for r in sized if r.get('level')]
-        rows.append({
-            'entry': entry,
-            'scope': 'size' if '.' in entry else 'family',
-            'disabled': entry in deny,
-            'offered': any(matches(entry, t) for t in offered),
-            'previous_generation': entry.split('.')[0] in previous_generation,
-            'in_use': sum(n for t, n in in_use.items() if matches(entry, t)),
-            'gpu': is_gpu(entry),
-            'level': max(levels, key=levels.count) if levels else None,
-            'days': [{'day': d, 'level': max(c, key=c.get)} for d, c in sorted(days.items())[-HISTORY_DAYS:]],
-        })
+        rows.append(
+            {
+                'entry': entry,
+                'scope': 'size' if '.' in entry else 'family',
+                'disabled': entry in deny,
+                'offered': any(matches(entry, t) for t in offered),
+                'previous_generation': entry.split('.')[0] in previous_generation,
+                'in_use': sum(n for t, n in in_use.items() if matches(entry, t)),
+                'gpu': is_gpu(entry),
+                'level': max(levels, key=levels.count) if levels else None,
+                'days': [
+                    {'day': d, 'level': max(c, key=c.get)}
+                    for d, c in sorted(days.items())[-HISTORY_DAYS:]
+                ],
+            }
+        )
     return rows
 
 
@@ -168,7 +191,9 @@ class InstanceAvailability:
 
     def table(self):
         if self._table is None:
-            self._table = self.context.aws().dynamodb_table().Table(table_name(self.context))
+            self._table = (
+                self.context.aws().dynamodb_table().Table(table_name(self.context))
+            )
         return self._table
 
     def enabled(self) -> bool:
@@ -176,29 +201,48 @@ class InstanceAvailability:
 
     def desktop_zones(self) -> Dict[str, str]:
         """zone id -> zone name for the subnets desktops launch in"""
-        subnets = self.context.config().get_list('vdc.dcv_session.network.private_subnets', default=[])
+        subnets = self.context.config().get_list(
+            'vdc.dcv_session.network.private_subnets', default=[]
+        )
         if Utils.is_empty(subnets):
-            subnets = self.context.config().get_list('cluster.network.private_subnets', required=True)
+            subnets = self.context.config().get_list(
+                'cluster.network.private_subnets', required=True
+            )
         result = self.ec2().describe_subnets(SubnetIds=list(subnets))
-        return {s['AvailabilityZoneId']: s['AvailabilityZone'] for s in result.get('Subnets', [])}
+        return {
+            s['AvailabilityZoneId']: s['AvailabilityZone']
+            for s in result.get('Subnets', [])
+        }
 
     def offered(self) -> Set[str]:
         types = set()
-        for page in self.ec2().get_paginator('describe_instance_type_offerings').paginate(LocationType='region'):
-            types.update(o['InstanceType'] for o in page.get('InstanceTypeOfferings', []))
+        for page in (
+            self.ec2()
+            .get_paginator('describe_instance_type_offerings')
+            .paginate(LocationType='region')
+        ):
+            types.update(
+                o['InstanceType'] for o in page.get('InstanceTypeOfferings', [])
+            )
         return types
 
     def maybe_poll(self):
         """called each minute by the leader loop; polls once per interval"""
         if time.monotonic() < self._next_poll or not self.enabled():
             return
-        interval = self.context.config().get_int(f'{CONFIG_PREFIX}.interval_seconds', default=DEFAULT_INTERVAL_SECONDS)
+        interval = self.context.config().get_int(
+            f'{CONFIG_PREFIX}.interval_seconds', default=DEFAULT_INTERVAL_SECONDS
+        )
         self._next_poll = time.monotonic() + max(interval, 600)
         self.poll()
 
     def poll(self, now_ms: Optional[int] = None) -> int:
-        allow = self.context.config().get_list('virtual-desktop-controller.dcv_session.instance_types.allow', default=[])
-        deny = self.context.config().get_list('virtual-desktop-controller.dcv_session.instance_types.deny', default=[])
+        allow = self.context.config().get_list(
+            'virtual-desktop-controller.dcv_session.instance_types.allow', default=[]
+        )
+        deny = self.context.config().get_list(
+            'virtual-desktop-controller.dcv_session.instance_types.deny', default=[]
+        )
         types = types_to_check(self.offered(), allow, deny)
         zones = self.desktop_zones()
         region = self.context.aws().aws_region()
@@ -213,16 +257,25 @@ class InstanceAvailability:
                 )
             except Exception as e:
                 # throttled or refused: keep what is stored and try the rest next pass
-                self._logger.warning(f'availability check stopped at {instance_type}: {" ".join(str(e).splitlines())}')
+                self._logger.warning(
+                    f'availability check stopped at {instance_type}: {" ".join(str(e).splitlines())}'
+                )
                 break
-            by_id = {s.get('AvailabilityZoneId'): s.get('Score') for s in response.get('SpotPlacementScores', [])}
+            by_id = {
+                s.get('AvailabilityZoneId'): s.get('Score')
+                for s in response.get('SpotPlacementScores', [])
+            }
             scores = {name: by_id.get(zone_id) for zone_id, name in zones.items()}
-            stored = self.table().get_item(Key={'instance_type': instance_type}).get('Item')
+            stored = (
+                self.table().get_item(Key={'instance_type': instance_type}).get('Item')
+            )
             item = record_check(stored, scores, now_ms or Utils.current_time_ms())
             item['instance_type'] = instance_type
             self.table().put_item(Item=item)
             checked += 1
-        self._logger.info(f'availability checked for {checked} of {len(types)} GPU desktop sizes')
+        self._logger.info(
+            f'availability checked for {checked} of {len(types)} GPU desktop sizes'
+        )
         return checked
 
     def cached(self) -> Dict[str, Dict]:
@@ -240,14 +293,26 @@ class InstanceAvailability:
         if Utils.is_empty(subnet_id):
             return None
         if getattr(self, '_subnet_zones', None) is None:
-            subnets = self.context.config().get_list('vdc.dcv_session.network.private_subnets', default=[])
-            subnets = subnets or self.context.config().get_list('cluster.network.private_subnets', required=True)
+            subnets = self.context.config().get_list(
+                'vdc.dcv_session.network.private_subnets', default=[]
+            )
+            subnets = subnets or self.context.config().get_list(
+                'cluster.network.private_subnets', required=True
+            )
             result = self.ec2().describe_subnets(SubnetIds=list(subnets))
-            self._subnet_zones = {s['SubnetId']: s['AvailabilityZone'] for s in result.get('Subnets', [])}
+            self._subnet_zones = {
+                s['SubnetId']: s['AvailabilityZone'] for s in result.get('Subnets', [])
+            }
         return self._subnet_zones.get(subnet_id)
 
-    def record_outcome(self, action: str, instance_type: Optional[str], outcome: str,
-                       subnet_id: Optional[str] = None, zone: Optional[str] = None):
+    def record_outcome(
+        self,
+        action: str,
+        instance_type: Optional[str],
+        outcome: str,
+        subnet_id: Optional[str] = None,
+        zone: Optional[str] = None,
+    ):
         """
         one line per GPU launch or start attempt with the reading shown for it at the time, so the
         levels can be checked against what actually happened (On-Demand, not the Spot they score).
@@ -274,7 +339,9 @@ class InstanceAvailability:
         try:
             readings = self.cached()
         except Exception as e:
-            self._logger.warning(f'availability not shown: {" ".join(str(e).splitlines())}')
+            self._logger.warning(
+                f'availability not shown: {" ".join(str(e).splitlines())}'
+            )
             return listing
         result = []
         for entry in listing:
@@ -282,7 +349,14 @@ class InstanceAvailability:
             if reading is None:
                 result.append(entry)
                 continue
-            result.append(dict(entry, IdeaAvailability=dict(reading, desktop_zone=zone) if zone else reading))
+            result.append(
+                dict(
+                    entry,
+                    IdeaAvailability=dict(reading, desktop_zone=zone)
+                    if zone
+                    else reading,
+                )
+            )
         return result
 
     def all(self) -> Dict[str, Dict]:
