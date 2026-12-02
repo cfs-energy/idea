@@ -10,27 +10,28 @@
 #  and limitations under the License.
 
 """
-GPU desktop capacity hints from EC2 Spot placement scores.
+Desktop capacity hints from EC2 Spot placement scores.
 
-The leader asks EC2 every 30 minutes how likely one instance of each allowed GPU size is to be
-placed in each desktop zone (a score of 1 to 10), and keeps the latest scores plus 7 days of
-daily counts per size. Desktops launch On-Demand, so a score is a hint and never blocks a launch.
-EC2 scores a single instance type only for GPU families (G, P), so other types are not checked;
-and it may refuse new request shapes in a 24-hour window, so each pass repeats the same requests.
+The leader asks EC2 every 30 minutes how likely one instance is to be placed in each desktop zone
+(a score of 1 to 10), and keeps the latest scores plus 7 days of daily counts. A GPU size is
+scored alone; EC2 needs three types for other families, so a family is scored from three of its
+sizes and that reading stands for all of them. Desktops launch On-Demand, so a score is a hint and
+never blocks a launch. EC2 may refuse new request shapes in a 24-hour window, so each pass repeats
+the same requests.
 """
 
 import re
 import time
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from ideasdk.utils import Utils
 
 TABLE_SUFFIX = 'instance-availability'
 CONFIG_PREFIX = 'virtual-desktop-controller.dcv_session.instance_availability'
 DEFAULT_INTERVAL_SECONDS = 30 * 60
-# shortcut: one EC2 call per size each pass, capped; split passes if a cluster ever allows more
-MAX_TYPES_PER_PASS = 60
+# shortcut: one EC2 call per GPU size or other family each pass, capped; split passes if a cluster ever allows more
+MAX_REQUESTS_PER_PASS = 80
 HISTORY_DAYS = 7
 GPU_FAMILY = re.compile(r'^(g|gr|p)\d')
 
@@ -82,22 +83,69 @@ def allowed(instance_type: str, allow: Iterable[str], deny: Iterable[str]) -> bo
     return instance_type in allow or family in allow
 
 
-def types_to_check(
+def size_rank(instance_type: str) -> float:
+    """medium < large < xlarge < 2xlarge ...; metal last"""
+    size = instance_type.split('.', 1)[1] if '.' in instance_type else ''
+    if size == 'medium':
+        return 0.5
+    if size == 'large':
+        return 1
+    match = re.fullmatch(r'(\d*)xlarge', size)
+    if match:
+        return 2 * int(match.group(1) or 1)
+    return 10_000
+
+
+def requests_to_make(
     offered: Iterable[str], allow: Iterable[str], deny: Iterable[str]
-) -> List[str]:
-    """every allowed GPU size the region offers, in a stable order so each pass repeats one set"""
+) -> List[Tuple[str, List[str]]]:
+    """
+    (reading key, instance types) per EC2 call, in a stable order so each pass repeats one set.
+    a GPU size is scored alone. EC2 needs three types for any other family, so a family is scored
+    from three of its sizes (the allowed ones first) and that reading stands for all its sizes; a
+    family the region offers in fewer than three sizes is not checked.
+    """
     allow, deny = list(allow), list(deny)
-    return sorted(t for t in set(offered) if is_gpu(t) and allowed(t, allow, deny))[
-        :MAX_TYPES_PER_PASS
-    ]
+    offered = sorted(
+        {t for t in offered if not t.endswith('metal') and '.' in t},
+        key=lambda t: (t.split('.')[0], size_rank(t)),
+    )
+    wanted = [t for t in offered if allowed(t, allow, deny)]
+    requests = [(t, [t]) for t in wanted if is_gpu(t)]
+    for family in sorted({t.split('.')[0] for t in wanted if not is_gpu(t)}):
+        sizes = [t for t in wanted if t.split('.')[0] == family]
+        sizes += [t for t in offered if t.split('.')[0] == family and t not in sizes]
+        if len(sizes) >= 3:
+            requests.append((family, sizes[:3]))
+    return requests[:MAX_REQUESTS_PER_PASS]
+
+
+def reading_for(
+    readings: Dict[str, Dict], instance_type: Optional[str]
+) -> Optional[Dict]:
+    """a size's own reading (GPU), else its family's"""
+    if not instance_type:
+        return None
+    return readings.get(instance_type) or readings.get(instance_type.split('.')[0])
 
 
 def record_check(
-    item: Optional[Dict], scores_by_zone: Dict[str, Optional[int]], now_ms: int
+    item: Optional[Dict],
+    scores_by_zone: Dict[str, Optional[int]],
+    now_ms: int,
+    usable: Optional[Iterable[str]] = None,
 ) -> Dict:
-    """the stored row after one reading: latest scores, and the day's count of the best zone's level"""
+    """
+    the stored row after one reading: every zone's score, and the day's count of the level of the
+    best zone desktops can launch in (usable; every zone when not given)
+    """
     item = dict(item or {})
-    known = [s for s in scores_by_zone.values() if s is not None]
+    usable = set(usable) if usable is not None else None
+    known = [
+        s
+        for z, s in scores_by_zone.items()
+        if s is not None and (usable is None or z in usable)
+    ]
     best = level(max(known)) if known else None
     day = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).strftime('%Y-%m-%d')
     days = {k: dict(v) for k, v in (item.get('days') or {}).items()}
@@ -112,11 +160,16 @@ def record_check(
     return item
 
 
-def summarize(item: Dict) -> Dict:
-    """what the portal shows: the best zone's level, each zone's level, when, and the week"""
+def summarize(item: Dict, usable: Optional[Iterable[str]] = None) -> Dict:
+    """
+    what the portal shows: the level of the best zone desktops can launch in, every zone's level
+    in the region, when, and the week
+    """
     scores = {zone: int(score) for zone, score in (item.get('scores') or {}).items()}
+    usable = set(usable) if usable is not None else set(scores)
+    best = [score for zone, score in scores.items() if zone in usable]
     return {
-        'level': level(max(scores.values())) if scores else None,
+        'level': level(max(best)) if best else None,
         'zones': {zone: level(score) for zone, score in sorted(scores.items())},
         'checked_on': int(item.get('checked_on') or 0),
         'days': {
@@ -148,7 +201,12 @@ def catalog_rows(
     allow, deny = list(dict.fromkeys(allow)), list(dict.fromkeys(deny))
     rows = []
     for entry in allow + [d for d in deny if d not in allow]:
-        sized = [r for t, r in readings.items() if matches(entry, t)]
+        # GPU readings are per size, other families' per family: a one-size entry reads its family's
+        sized = [
+            r
+            for key, r in readings.items()
+            if matches(entry, key) or ('.' in entry and key == entry.split('.')[0])
+        ]
         days: Dict[str, Dict[str, int]] = {}
         for reading in sized:
             for day, counts in (reading.get('days') or {}).items():
@@ -200,7 +258,9 @@ class InstanceAvailability:
         return self.context.config().get_bool(f'{CONFIG_PREFIX}.enabled', default=True)
 
     def desktop_zones(self) -> Dict[str, str]:
-        """zone id -> zone name for the subnets desktops launch in"""
+        """zone id -> zone name for the subnets desktops launch in (kept for the process)"""
+        if getattr(self, '_desktop_zones', None) is not None:
+            return self._desktop_zones
         subnets = self.context.config().get_list(
             'vdc.dcv_session.network.private_subnets', default=[]
         )
@@ -209,9 +269,21 @@ class InstanceAvailability:
                 'cluster.network.private_subnets', required=True
             )
         result = self.ec2().describe_subnets(SubnetIds=list(subnets))
-        return {
+        self._desktop_zones = {
             s['AvailabilityZoneId']: s['AvailabilityZone']
             for s in result.get('Subnets', [])
+        }
+        return self._desktop_zones
+
+    def region_zones(self) -> Dict[str, str]:
+        """zone id -> zone name for every zone in the region: the readings cover them all"""
+        result = self.ec2().describe_availability_zones(
+            Filters=[{'Name': 'zone-type', 'Values': ['availability-zone']}]
+        )
+        return {
+            z['ZoneId']: z['ZoneName']
+            for z in result.get('AvailabilityZones', [])
+            if z.get('State') == 'available'
         }
 
     def offered(self) -> Set[str]:
@@ -243,22 +315,31 @@ class InstanceAvailability:
         deny = self.context.config().get_list(
             'virtual-desktop-controller.dcv_session.instance_types.deny', default=[]
         )
-        types = types_to_check(self.offered(), allow, deny)
-        zones = self.desktop_zones()
+        requests = requests_to_make(self.offered(), allow, deny)
+        zones = self.region_zones()
+        usable = set(self.desktop_zones().values())
         region = self.context.aws().aws_region()
         checked = 0
-        for instance_type in types:
+        for key, instance_types in requests:
             try:
                 response = self.ec2().get_spot_placement_scores(
-                    InstanceTypes=[instance_type],
+                    InstanceTypes=instance_types,
                     TargetCapacity=1,
                     SingleAvailabilityZone=True,
                     RegionNames=[region],
                 )
             except Exception as e:
+                code = getattr(e, 'response', {}).get('Error', {}).get('Code', '')
+                if code == 'InvalidParameterValue':
+                    # EC2 does not score some types at all (g4ad, for one): no reading for
+                    # this one, the rest of the pass goes on
+                    self._logger.info(
+                        f'no availability score for {key}: {" ".join(str(e).splitlines())}'
+                    )
+                    continue
                 # throttled or refused: keep what is stored and try the rest next pass
                 self._logger.warning(
-                    f'availability check stopped at {instance_type}: {" ".join(str(e).splitlines())}'
+                    f'availability check stopped at {key}: {" ".join(str(e).splitlines())}'
                 )
                 break
             by_id = {
@@ -266,15 +347,15 @@ class InstanceAvailability:
                 for s in response.get('SpotPlacementScores', [])
             }
             scores = {name: by_id.get(zone_id) for zone_id, name in zones.items()}
-            stored = (
-                self.table().get_item(Key={'instance_type': instance_type}).get('Item')
+            stored = self.table().get_item(Key={'instance_type': key}).get('Item')
+            item = record_check(
+                stored, scores, now_ms or Utils.current_time_ms(), usable
             )
-            item = record_check(stored, scores, now_ms or Utils.current_time_ms())
-            item['instance_type'] = instance_type
+            item['instance_type'] = key
             self.table().put_item(Item=item)
             checked += 1
         self._logger.info(
-            f'availability checked for {checked} of {len(types)} GPU desktop sizes'
+            f'availability checked for {checked} of {len(requests)} GPU sizes and families'
         )
         return checked
 
@@ -314,15 +395,15 @@ class InstanceAvailability:
         zone: Optional[str] = None,
     ):
         """
-        one line per GPU launch or start attempt with the reading shown for it at the time, so the
+        one line per launch or start attempt with the reading shown for it at the time, so the
         levels can be checked against what actually happened (On-Demand, not the Spot they score).
         never raises: it is bookkeeping on the launch path.
         """
         try:
-            if not instance_type or not is_gpu(instance_type):
+            if not instance_type:
                 return
             zone = zone or self.zone_of_subnet(subnet_id)
-            reading = self.cached().get(instance_type) or {}
+            reading = reading_for(self.cached(), instance_type) or {}
             shown = (reading.get('zones') or {}).get(zone) if zone else None
             self._logger.info(
                 f'capacity_outcome action={action} instance_type={instance_type} zone={zone} '
@@ -345,7 +426,7 @@ class InstanceAvailability:
             return listing
         result = []
         for entry in listing:
-            reading = readings.get(entry.get('InstanceType'))
+            reading = reading_for(readings, entry.get('InstanceType'))
             if reading is None:
                 result.append(entry)
                 continue
@@ -367,4 +448,5 @@ class InstanceAvailability:
             if 'LastEvaluatedKey' not in page:
                 break
             kwargs['ExclusiveStartKey'] = page['LastEvaluatedKey']
-        return {i['instance_type']: summarize(i) for i in items}
+        usable = set(self.desktop_zones().values())
+        return {i['instance_type']: summarize(i, usable) for i in items}

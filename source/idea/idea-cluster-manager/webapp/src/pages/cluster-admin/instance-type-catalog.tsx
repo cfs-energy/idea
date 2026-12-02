@@ -1,5 +1,5 @@
 /*
- * Desktop instance types: every allow and deny entry with how often its GPU sizes read Unavailable
+ * Desktop instance types: every allow and deny entry with how often it read Unavailable
  * this week, so an administrator can turn off the ones that waste users' time. Disabling adds the
  * entry to the deny list, which a release upgrade never undoes; nothing is removed automatically.
  */
@@ -26,7 +26,7 @@ export interface CatalogRow {
 export const MOSTLY_UNAVAILABLE_DAYS = 5
 
 export const unavailableDays = (row: CatalogRow) => row.days.filter(d => d.level === 'unavailable').length
-export const mostlyUnavailable = (row: CatalogRow) => row.gpu && !row.disabled && unavailableDays(row) >= MOSTLY_UNAVAILABLE_DAYS
+export const mostlyUnavailable = (row: CatalogRow) => !row.disabled && unavailableDays(row) >= MOSTLY_UNAVAILABLE_DAYS
 
 type Filter = 'all' | 'offered' | 'mostly-unavailable' | 'disabled'
 const FILTERS: Record<Filter, (row: CatalogRow) => boolean> = {
@@ -37,11 +37,8 @@ const FILTERS: Record<Filter, (row: CatalogRow) => boolean> = {
 }
 
 function Week({row}: { row: CatalogRow }) {
-    if (!row.gpu) {
-        return <Box variant="small" color="text-body-secondary">Not checked: CPU types</Box>
-    }
     if (!row.days.length) {
-        return <Box variant="small" color="text-body-secondary">No readings yet</Box>
+        return <Box variant="small" color="text-body-secondary">No readings yet{row.gpu ? '' : ' (a family offered in fewer than 3 sizes is not checked)'}</Box>
     }
     const n = unavailableDays(row)
     return <span style={{display: 'inline-flex', alignItems: 'center', gap: '10px'}}>
@@ -109,7 +106,7 @@ export default function InstanceTypeCatalog({values, moduleId, onSaved}: {
     const count = (f: Filter) => rows.filter(FILTERS[f]).length
 
     return <Container header={<Header variant="h2"
-        description="Every type users can choose, with how often its GPU sizes read Unavailable over the last 7 days (best zone, checked every 30 minutes). Nothing is removed automatically, and an upgrade never turns a disabled type back on.">
+        description="Every type users can choose, with how often it read Unavailable over the last 7 days (best desktop zone, checked every 30 minutes; GPU sizes one by one, other families from three of their sizes). Nothing is removed automatically, and an upgrade never turns a disabled type back on.">
         Desktop instance types</Header>}>
         <SpaceBetween size="m">
             {error && <Alert type="error">{error}</Alert>}

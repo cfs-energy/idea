@@ -53,13 +53,38 @@ export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel
  * and memory of the wanted one, the smallest such. Undefined when none qualifies.
  */
 export function likeForLike(wanted: any, candidates: any[], zone?: string): any | undefined {
-    const arch = (t: any) => (t?.ProcessorInfo?.SupportedArchitectures ?? []).join(',')
-    const gpu = (t: any) => (t?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer).join(',')
-    const cpus = (t: any) => t?.VCpuInfo?.DefaultVCpus ?? 0
-    const mem = (t: any) => t?.MemoryInfo?.SizeInMiB ?? 0
     return candidates
         .filter(t => t.InstanceType !== wanted.InstanceType && levelOf(t, zone) === 'available'
-            && arch(t) === arch(wanted) && gpu(t) === gpu(wanted) && gpu(t) !== ''
-            && cpus(t) >= cpus(wanted) && mem(t) >= mem(wanted))
+            && fits(wanted, t))
         .sort((a, b) => cpus(a) - cpus(b) || mem(a) - mem(b))[0]
+}
+
+const arch = (t: any) => (t?.ProcessorInfo?.SupportedArchitectures ?? []).join(',')
+const gpu = (t: any) => (t?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer).join(',')
+const cpus = (t: any) => t?.VCpuInfo?.DefaultVCpus ?? 0
+const mem = (t: any) => t?.MemoryInfo?.SizeInMiB ?? 0
+// a size can replace another in place: same processor architecture and GPU maker (or none), and
+// at least its CPUs and memory
+const fits = (wanted: any, t: any) => arch(t) === arch(wanted) && gpu(t) === gpu(wanted)
+    && cpus(t) >= cpus(wanted) && mem(t) >= mem(wanted)
+// the kind of family: m, c, r, g, gr, ... and its generation number
+const kind = (t: any) => /^[a-z]+/.exec(t?.InstanceType ?? '')?.[0] ?? ''
+const generation = (t: any) => Number(/^[a-z]+(\d+)/.exec(t?.InstanceType ?? '')?.[1] ?? 0)
+
+/** The size this desktop's type should move to: previous generation, or no longer offered. */
+export function needsNewerSize(current: any, listing: any[]): 'previous' | 'withdrawn' | undefined {
+    if (!current) return undefined
+    if (!listing.some(t => t.InstanceType === current.InstanceType)) return 'withdrawn'
+    return current.CurrentGeneration === false ? 'previous' : undefined
+}
+
+/**
+ * A current-generation size of the same kind (m for m, c for c, g for g) that fits in place, the
+ * newest generation and then the smallest such, leaving out any that reads Unavailable in the zone.
+ */
+export function newerLikeForLike(wanted: any, candidates: any[], zone?: string): any | undefined {
+    return candidates
+        .filter(t => t.InstanceType !== wanted.InstanceType && t.CurrentGeneration !== false
+            && kind(t) === kind(wanted) && levelOf(t, zone) !== 'unavailable' && fits(wanted, t))
+        .sort((a, b) => generation(b) - generation(a) || cpus(a) - cpus(b) || mem(a) - mem(b))[0]
 }

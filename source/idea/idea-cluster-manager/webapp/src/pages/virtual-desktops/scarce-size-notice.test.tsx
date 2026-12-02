@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ScarceSizeNotice from './components/scarce-size-notice';
-import { levelOf, likeForLike } from '../../components/availability/availability';
+import { levelOf, likeForLike, needsNewerSize, newerLikeForLike } from '../../components/availability/availability';
 import { AppContext } from '../../common';
 import { initTestAppContext } from '../../test-support';
 
@@ -66,5 +66,44 @@ describe('ScarceSizeNotice', () => {
         const { client } = renderNotice([G7E], { server: { instance_id: 'i-1', instance_type: 'g7e.2xlarge' }, previous_instance_type: 'g6e.2xlarge' });
         await userEvent.click(await screen.findByText('Switch back'));
         expect(client.updateSession).toHaveBeenCalledWith({ session: { idea_session_id: 's-1', server: { instance_id: 'i-1', instance_type: 'g6e.2xlarge' } } });
+    });
+});
+
+const cpu = (name: string, cpus: number, gib: number, current = true, zones: Record<string, string> = {}) => ({
+    InstanceType: name, CurrentGeneration: current,
+    VCpuInfo: { DefaultVCpus: cpus }, MemoryInfo: { SizeInMiB: gib * 1024 },
+    ProcessorInfo: { SupportedArchitectures: ['x86_64'] },
+    IdeaAvailability: { level: 'available', zones, desktop_zone: 'us-east-2a' },
+});
+const M5 = cpu('m5.2xlarge', 8, 32, false);
+const M7I = cpu('m7i.2xlarge', 8, 32);
+const M8I = cpu('m8i.2xlarge', 8, 32, true, { 'us-east-2a': 'unavailable' });
+const C7I = cpu('c7i.4xlarge', 16, 32);
+
+describe('newer size', () => {
+    it('is the newest current size of the same kind that fits and is not unavailable in the zone', () => {
+        expect(needsNewerSize(M5, [M5, M7I, M8I, C7I])).toBe('previous');
+        expect(needsNewerSize(M7I, [M5, M7I])).toBeUndefined();
+        expect(needsNewerSize(M7I, [C7I])).toBe('withdrawn');
+        expect(newerLikeForLike(M5, [M5, M7I, M8I, C7I], 'us-east-2a')?.InstanceType).toBe('m7i.2xlarge');
+        expect(newerLikeForLike(M5, [M5, M7I, M8I, C7I])?.InstanceType).toBe('m8i.2xlarge');
+    });
+
+    it('a stopped previous-generation desktop is offered the current size, moved without starting', async () => {
+        initTestAppContext();
+        vi.spyOn(AppContext.get().client().virtualDesktopUtils(), 'listAllowedInstanceTypesForSession')
+            .mockResolvedValue({ listing: [M5, M7I], current: M5 } as any);
+        const client = { updateSession: vi.fn().mockResolvedValue({ session: { idea_session_id: 's-1' } }) };
+        const onStart = vi.fn();
+        render(<ScarceSizeNotice client={client as any} onStart={onStart} session={{
+            idea_session_id: 's-1', state: 'STOPPED', hibernation_enabled: false,
+            server: { instance_id: 'i-1', instance_type: 'm5.2xlarge' },
+        } as any}/>);
+        expect(await screen.findByText('m5.2xlarge is a previous-generation type')).toBeInTheDocument();
+        await userEvent.click(screen.getByText('Move to m7i.2xlarge'));
+        expect(screen.queryByText('GPU')).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Move to m7i.2xlarge' }));
+        expect(client.updateSession).toHaveBeenCalledWith({ session: { idea_session_id: 's-1', server: { instance_id: 'i-1', instance_type: 'm7i.2xlarge' } } });
+        expect(onStart).not.toHaveBeenCalled();
     });
 });

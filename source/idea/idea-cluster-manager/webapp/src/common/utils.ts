@@ -538,7 +538,7 @@ class Utils {
                 gpus = ', GPU: ' + gpus
             }
 
-            let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}`
+            let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}${instanceType.CurrentGeneration === false ? ', previous generation' : ''}`
 
             const availability = levelOf(instanceType)
             let instance_choice: SocaUserInputChoice = {

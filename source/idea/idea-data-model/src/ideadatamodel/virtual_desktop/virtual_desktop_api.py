@@ -534,6 +534,8 @@ class ListAllowedInstanceTypesForSessionRequest(SocaPayload):
 # VirtualDesktopUtils.ListAllowedInstanceTypesForSession - Response
 class ListAllowedInstanceTypesForSessionResponse(SocaListingPayload):
     listing: Optional[List[Any]] = Field(default=None)
+    # the desktop's own type, allowed or not, so the portal can offer a newer one
+    current: Optional[Any] = Field(default=None)
 
 
 # VirtualDesktop.CreateSharedSession

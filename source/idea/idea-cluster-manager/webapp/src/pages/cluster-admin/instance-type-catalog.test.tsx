@@ -23,10 +23,10 @@ function setup() {
     return { update, onSaved };
 }
 
-it('names the offered GPU types that were Unavailable most of the week, not disabled or CPU ones', async () => {
+it('names the offered types that were Unavailable most of the week, not disabled ones', async () => {
     setup();
     expect(await screen.findByText(/1 offered type was Unavailable on most days this week: g6e\./)).toBeInTheDocument();
-    expect(screen.getByText('Not checked: CPU types')).toBeInTheDocument();
+    expect(screen.getByText(/No readings yet/)).toBeInTheDocument();
 });
 
 it('asks before disabling, says what happens to desktops on it, and saves it to the deny list', async () => {

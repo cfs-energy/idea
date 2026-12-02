@@ -1909,6 +1909,7 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   date_range?: SocaDateRange;
   listing?: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
+  current?: unknown;
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;

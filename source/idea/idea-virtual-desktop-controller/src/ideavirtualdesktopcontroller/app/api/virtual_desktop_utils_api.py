@@ -138,11 +138,21 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             self.controller_utils.get_gpu_manufacturer(session.server.instance_type),
             username=context.get_username(),
         )
+        try:
+            current = [
+                self.controller_utils.get_instance_type_info(
+                    session.server.instance_type
+                )
+            ]
+        except KeyError:
+            current = []
+        current = self._with_availability(current, session.server.subnet_id)
         context.success(
-            ListAllowedInstanceTypesResponse(
+            ListAllowedInstanceTypesForSessionResponse(
                 listing=self._with_availability(
                     allowed_instance_types, session.server.subnet_id
-                )
+                ),
+                current=current[0] if current else None,
             )
         )
 

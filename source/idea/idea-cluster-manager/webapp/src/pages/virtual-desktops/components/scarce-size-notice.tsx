@@ -1,17 +1,17 @@
 /*
- * A stopped GPU desktop whose size is unavailable in its own zone: say so before Start, and offer a
- * like-for-like size that has capacity there. Changing the size keeps the desktop's disk, files,
- * address and zone, and the size it had is kept for "Switch back".
+ * What a stopped desktop's size needs before Start, on its card:
+ * - Unavailable in its own zone: say so, and offer a like-for-like size that reads Available there.
+ * - A previous-generation type, or one no longer offered: offer the current size of the same kind.
+ * Changing the size keeps the desktop's disk, files, address and zone, and the size it had is kept
+ * for "Switch back".
  */
 import React, {useEffect, useState} from "react";
 import {Box, Button, Link, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
 import {VirtualDesktopClient} from "../../../client";
 import {VirtualDesktopSession} from "../../../client/data-model";
 import {AppContext} from "../../../common";
-import {AvailabilityBars, levelOf, likeForLike} from "../../../components/availability/availability";
+import {AvailabilityBars, levelOf, likeForLike, needsNewerSize, newerLikeForLike} from "../../../components/availability/availability";
 import {colorBorderDividerDefault} from "@cloudscape-design/design-tokens";
-
-const GPU_SIZE = /^(g|gr|p)\d/
 
 interface Props {
     session: VirtualDesktopSession
@@ -20,9 +20,11 @@ interface Props {
 }
 
 interface Reading {
+    current: any
     unavailable: boolean
     alternative?: any
-    current?: any
+    reason?: 'previous' | 'withdrawn'
+    newer?: any
 }
 
 function gpuText(info: any): string {
@@ -41,22 +43,26 @@ export default function ScarceSizeNotice(props: Props) {
 
     useEffect(() => {
         setReading(undefined)
-        if (!stopped || !GPU_SIZE.test(type)) {
+        setOpen(false)
+        if (!stopped || !type) {
             return
         }
         let cancelled = false
         AppContext.get().client().virtualDesktopUtils().listAllowedInstanceTypesForSession({session})
             .then(result => {
                 const listing: any[] = result.listing ?? []
-                const current = listing.find(t => t.InstanceType === type)
-                const zone = current?.IdeaAvailability?.desktop_zone
-                if (cancelled || !current || !zone) {
+                const current: any = result.current ?? listing.find(t => t.InstanceType === type)
+                if (cancelled || !current) {
                     return
                 }
+                const zone = current.IdeaAvailability?.desktop_zone
+                const reason = needsNewerSize(current, listing)
                 setReading({
-                    unavailable: levelOf(current, zone) === 'unavailable',
-                    alternative: likeForLike(current, listing, zone),
                     current: current,
+                    unavailable: !!zone && levelOf(current, zone) === 'unavailable',
+                    alternative: zone ? likeForLike(current, listing, zone) : undefined,
+                    reason: reason,
+                    newer: reason ? newerLikeForLike(current, listing, zone) : undefined,
                 })
             })
             .catch(() => undefined) // a hint only: no reading, no notice
@@ -92,54 +98,72 @@ export default function ScarceSizeNotice(props: Props) {
             Switched from {previous}. <Link variant="primary" fontSize="body-s" onFollow={() => changeTo(previous, false)}>Switch back</Link>
         </Box>
         : null
+    const errorLine = error && <StatusIndicator type="error">{error}</StatusIndicator>
 
-    if (!reading?.unavailable) {
-        return <>{switchBack}{error && <StatusIndicator type="error">{error}</StatusIndicator>}</>
+    // which offer applies: capacity first, then generation
+    const offer = reading?.unavailable
+        ? (reading.alternative ? {target: reading.alternative, start: true} : undefined)
+        : (reading?.newer ? {target: reading.newer, start: false} : undefined)
+
+    if (!reading || (!reading.unavailable && !offer)) {
+        return <>{switchBack}{errorLine}</>
     }
 
-    const unavailableLine = <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
-        <AvailabilityBars level="unavailable"/>
-        <Box variant="small" color="text-status-error" fontWeight="bold">{type} is unavailable in this desktop's zone right now</Box>
-    </span>
+    const headline = reading.unavailable
+        ? <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+            <AvailabilityBars level="unavailable"/>
+            <Box variant="small" color="text-status-error" fontWeight="bold">{type} is unavailable in this desktop's zone right now</Box>
+        </span>
+        : <Box variant="small" fontWeight="bold">{reading.reason === 'withdrawn'
+            ? `${type} is no longer offered for new desktops`
+            : `${type} is a previous-generation type`}</Box>
 
-    if (!reading.alternative) {
+    if (!offer) {
         return <SpaceBetween size="xxs">
-            {unavailableLine}
+            {headline}
             <Box variant="small" color="text-body-secondary">Starting will probably fail. If it does, nothing changes: the desktop stays stopped with everything on it.</Box>
             {switchBack}
         </SpaceBetween>
     }
 
-    const alt = reading.alternative
+    const target = offer.target
+    const action = offer.start ? `Start on ${target.InstanceType}` : `Move to ${target.InstanceType}`
     if (!open) {
         return <SpaceBetween size="xxs">
-            {unavailableLine}
+            {headline}
             <Box variant="small" color="text-body-secondary">
-                Starting will probably fail. <Link variant="primary" fontSize="body-s" onFollow={() => setOpen(true)}>Start on {alt.InstanceType} instead</Link>
+                {reading.unavailable
+                    ? <>Starting will probably fail. <Link variant="primary" fontSize="body-s" onFollow={() => setOpen(true)}>Start on {target.InstanceType} instead</Link></>
+                    : <>{target.InstanceType} is current, with the same CPU and memory or more. <Link variant="primary" fontSize="body-s" onFollow={() => setOpen(true)}>Move to {target.InstanceType}</Link></>}
             </Box>
             {switchBack}
+            {errorLine}
         </SpaceBetween>
     }
 
+    const current = reading.current
+    const hasGpu = !!(current?.GpuInfo?.Gpus?.length || target?.GpuInfo?.Gpus?.length)
     const cell = (text: React.ReactNode, strong = false) => <Box variant="small" fontWeight={strong ? 'bold' : 'normal'}>{text}</Box>
     const muted = (text: string) => <Box variant="small" color="text-body-secondary">{text}</Box>
     const gib = (t: any) => `${Math.round((t?.MemoryInfo?.SizeInMiB ?? 0) / 1024)} GiB`
     return <div style={{border: `1px solid ${colorBorderDividerDefault}`, borderRadius: '12px', padding: '12px 14px'}}>
         <SpaceBetween size="xs">
-            <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
-                <AvailabilityBars level="available"/>
-                <Box variant="small" fontWeight="bold">{alt.InstanceType} has capacity in this zone</Box>
-            </span>
+            {reading.unavailable
+                ? <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+                    <AvailabilityBars level="available"/>
+                    <Box variant="small" fontWeight="bold">{target.InstanceType} has capacity in this zone</Box>
+                </span>
+                : <Box variant="small" fontWeight="bold">{target.InstanceType} is the current {/^[a-z]+/.exec(target.InstanceType)?.[0]} type</Box>}
             <div role="table" aria-label="Size comparison" style={{display: 'grid', gridTemplateColumns: 'auto repeat(2, minmax(0, 1fr))', gap: '2px 14px', fontVariantNumeric: 'tabular-nums'}}>
-                <span role="row" style={{display: 'contents'}}><span/>{muted('Now')}{muted('Start on')}</span>
-                <span role="row" style={{display: 'contents'}}>{muted('CPU')}{cell(`${reading.current?.VCpuInfo?.DefaultVCpus} vCPU`)}{cell(`${alt.VCpuInfo?.DefaultVCpus} vCPU`)}</span>
-                <span role="row" style={{display: 'contents'}}>{muted('Memory')}{cell(gib(reading.current))}{cell(gib(alt))}</span>
-                <span role="row" style={{display: 'contents'}}>{muted('GPU')}{cell(gpuText(reading.current))}{cell(gpuText(alt), true)}</span>
+                <span role="row" style={{display: 'contents'}}><span/>{muted('Now')}{muted(offer.start ? 'Start on' : 'Move to')}</span>
+                <span role="row" style={{display: 'contents'}}>{muted('CPU')}{cell(`${current?.VCpuInfo?.DefaultVCpus} vCPU`)}{cell(`${target.VCpuInfo?.DefaultVCpus} vCPU`)}</span>
+                <span role="row" style={{display: 'contents'}}>{muted('Memory')}{cell(gib(current))}{cell(gib(target))}</span>
+                {hasGpu && <span role="row" style={{display: 'contents'}}>{muted('GPU')}{cell(gpuText(current))}{cell(gpuText(target), true)}</span>}
             </div>
             <Box variant="small" color="text-body-secondary">Same disk, files, IP address and zone. You can switch back whenever it is stopped.</Box>
-            {error && <StatusIndicator type="error">{error}</StatusIndicator>}
+            {errorLine}
             <SpaceBetween size="xs" direction="horizontal">
-                <Button variant="primary" loading={busy} onClick={() => changeTo(alt.InstanceType, true)}>Start on {alt.InstanceType}</Button>
+                <Button variant="primary" loading={busy} onClick={() => changeTo(target.InstanceType, offer.start)}>{action}</Button>
                 <Button variant="link" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
             </SpaceBetween>
         </SpaceBetween>
