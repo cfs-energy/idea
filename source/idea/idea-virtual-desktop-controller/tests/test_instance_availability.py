@@ -18,7 +18,7 @@ def test_levels():
     ]
 
 
-def test_gpu_sizes_are_scored_alone_and_other_families_from_three_sizes_and_deny_wins():
+def test_gpu_sizes_are_scored_alone_and_other_families_in_bands_of_three_and_deny_wins():
     offered = [
         'g6e.2xlarge',
         'g6e.4xlarge',
@@ -36,23 +36,19 @@ def test_gpu_sizes_are_scored_alone_and_other_families_from_three_sizes_and_deny
         'hpc7a.96xlarge',
         'm7i.2xlarge',
     ]
-    allow = [
-        'g6e',
-        'g7e.2xlarge',
-        'g5',
-        'c7i.2xlarge',
-        'c7i.4xlarge',
-        'z1d.2xlarge',
-        'hpc7a',
-        'm7i',
-    ]
+    allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i.2xlarge', 'z1d.2xlarge', 'hpc7a', 'm7i']
     deny = ['g5', 'g6e.4xlarge']
+    band = ['c7i.large', 'c7i.xlarge', 'c7i.2xlarge']
+    last = ['c7i.xlarge', 'c7i.2xlarge', 'c7i.4xlarge']
+    z1d = ['z1d.2xlarge', 'z1d.3xlarge', 'z1d.6xlarge']
     assert ia.requests_to_make(offered, allow, deny) == [
-        ('g6e.2xlarge', ['g6e.2xlarge']),
-        ('g7e.2xlarge', ['g7e.2xlarge']),
-        # the allowed sizes first, then the smallest others; one size of hpc7a or m7i is too few
-        ('c7i', ['c7i.2xlarge', 'c7i.4xlarge', 'c7i.large']),
-        ('z1d', ['z1d.2xlarge', 'z1d.3xlarge', 'z1d.6xlarge']),
+        (['g6e.2xlarge'], ['g6e.2xlarge']),
+        (['g7e.2xlarge'], ['g7e.2xlarge']),
+        # every size of an allowed family, three adjacent at a time; the last band overlaps.
+        # one size of hpc7a or m7i is too few to ask about
+        (band, band),
+        (last, last),
+        (z1d, z1d),
     ]
 
 
@@ -135,11 +131,7 @@ class FakeEc2:
     def get_spot_placement_scores(
         self, InstanceTypes, TargetCapacity, SingleAvailabilityZone, RegionNames
     ):
-        t = (
-            InstanceTypes[0]
-            if len(InstanceTypes) == 1
-            else InstanceTypes[0].split('.')[0]
-        )
+        t = InstanceTypes[0]
         assert (
             TargetCapacity == 1
             and SingleAvailabilityZone
@@ -199,15 +191,14 @@ def test_a_pass_stores_each_desktop_zone_and_the_portal_reads_the_best():
         {
             'g6e.2xlarge': {'use2-az1': 1, 'use2-az2': 8, 'use2-az3': 1},
             'g7e.2xlarge': {'use2-az1': 1, 'use2-az3': 9},
-            'c7i.2xlarge': {},
+            'c7i.2xlarge': {'use2-az1': 2, 'use2-az2': 9},
             'c7i.4xlarge': {},
             'c7i.8xlarge': {},
-            'c7i': {'use2-az1': 2, 'use2-az2': 9},
         }
     )
     table = FakeTable()
     assert service(ec2, table).poll(now_ms=T0) == 3
-    assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge', 'c7i']
+    assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge', 'c7i.2xlarge']
     readings = service(ec2, table).all()
     # every zone in the region is kept, but az2 has no desktop subnet, so its 8 does not make
     # g6e look available to users
@@ -219,9 +210,9 @@ def test_a_pass_stores_each_desktop_zone_and_the_portal_reads_the_best():
         'checked_on': T0,
         'days': {'2026-12-02': {'available': 1}},
     }
-    assert readings['c7i']['level'] == 'unavailable' and table.items['c7i']['days'] == {
-        '2026-12-02': {'unavailable': 1}
-    }
+    # each size of the band carries the band's reading
+    assert readings['c7i.8xlarge']['level'] == 'unavailable'
+    assert table.items['c7i.4xlarge']['days'] == {'2026-12-02': {'unavailable': 1}}
 
 
 def test_a_refused_call_ends_the_pass_and_keeps_what_was_stored():

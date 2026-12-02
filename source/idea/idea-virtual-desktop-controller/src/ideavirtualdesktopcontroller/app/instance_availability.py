@@ -30,8 +30,8 @@ from ideasdk.utils import Utils
 TABLE_SUFFIX = 'instance-availability'
 CONFIG_PREFIX = 'virtual-desktop-controller.dcv_session.instance_availability'
 DEFAULT_INTERVAL_SECONDS = 30 * 60
-# shortcut: one EC2 call per GPU size or other family each pass, capped; split passes if a cluster ever allows more
-MAX_REQUESTS_PER_PASS = 80
+# shortcut: one EC2 call per GPU size or three-size band each pass, capped; split passes if a cluster ever allows more
+MAX_REQUESTS_PER_PASS = 120
 HISTORY_DAYS = 7
 GPU_FAMILY = re.compile(r'^(g|gr|p)\d')
 
@@ -98,32 +98,36 @@ def size_rank(instance_type: str) -> float:
 
 def requests_to_make(
     offered: Iterable[str], allow: Iterable[str], deny: Iterable[str]
-) -> List[Tuple[str, List[str]]]:
+) -> List[Tuple[List[str], List[str]]]:
     """
-    (reading key, instance types) per EC2 call, in a stable order so each pass repeats one set.
-    a GPU size is scored alone. EC2 needs three types for any other family, so a family is scored
-    from three of its sizes (the allowed ones first) and that reading stands for all its sizes; a
-    family the region offers in fewer than three sizes is not checked.
+    (sizes the reading is stored for, instance types asked about) per EC2 call, in a stable order
+    so each pass repeats one set. a GPU size is scored alone. EC2 needs three types for any other
+    family and scores a set by its easiest member, so a family is scored in bands of three
+    adjacent sizes (small, middle, large ...; the last band overlaps when the count is not a
+    multiple of three) and each size reads its own band. a family the region offers in fewer than
+    three sizes is not checked.
     """
     allow, deny = list(allow), list(deny)
     offered = sorted(
-        {t for t in offered if not t.endswith('metal') and '.' in t},
+        {t for t in offered if 'metal' not in t and '.' in t},
         key=lambda t: (t.split('.')[0], size_rank(t)),
     )
     wanted = [t for t in offered if allowed(t, allow, deny)]
-    requests = [(t, [t]) for t in wanted if is_gpu(t)]
+    requests = [([t], [t]) for t in wanted if is_gpu(t)]
     for family in sorted({t.split('.')[0] for t in wanted if not is_gpu(t)}):
-        sizes = [t for t in wanted if t.split('.')[0] == family]
-        sizes += [t for t in offered if t.split('.')[0] == family and t not in sizes]
-        if len(sizes) >= 3:
-            requests.append((family, sizes[:3]))
+        sizes = [t for t in offered if t.split('.')[0] == family]
+        if len(sizes) < 3:
+            continue
+        for i in range(0, len(sizes), 3):
+            band = sizes[i : i + 3] if i + 3 <= len(sizes) else sizes[-3:]
+            requests.append((band, band))
     return requests[:MAX_REQUESTS_PER_PASS]
 
 
 def reading_for(
     readings: Dict[str, Dict], instance_type: Optional[str]
 ) -> Optional[Dict]:
-    """a size's own reading (GPU), else its family's"""
+    """a size's own reading; a family's when an older row was stored for the whole family"""
     if not instance_type:
         return None
     return readings.get(instance_type) or readings.get(instance_type.split('.')[0])
@@ -320,7 +324,8 @@ class InstanceAvailability:
         usable = set(self.desktop_zones().values())
         region = self.context.aws().aws_region()
         checked = 0
-        for key, instance_types in requests:
+        for sizes, instance_types in requests:
+            key = sizes[0] if len(sizes) == 1 else f'{sizes[0]}..{sizes[-1]}'
             try:
                 response = self.ec2().get_spot_placement_scores(
                     InstanceTypes=instance_types,
@@ -347,15 +352,16 @@ class InstanceAvailability:
                 for s in response.get('SpotPlacementScores', [])
             }
             scores = {name: by_id.get(zone_id) for zone_id, name in zones.items()}
-            stored = self.table().get_item(Key={'instance_type': key}).get('Item')
-            item = record_check(
-                stored, scores, now_ms or Utils.current_time_ms(), usable
-            )
-            item['instance_type'] = key
-            self.table().put_item(Item=item)
+            for size in sizes:
+                stored = self.table().get_item(Key={'instance_type': size}).get('Item')
+                item = record_check(
+                    stored, scores, now_ms or Utils.current_time_ms(), usable
+                )
+                item['instance_type'] = size
+                self.table().put_item(Item=item)
             checked += 1
         self._logger.info(
-            f'availability checked for {checked} of {len(requests)} GPU sizes and families'
+            f'availability checked for {checked} of {len(requests)} GPU sizes and size bands'
         )
         return checked
 
