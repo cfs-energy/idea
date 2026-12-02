@@ -19,6 +19,7 @@ import {
     SocaUserInputChoice, VirtualDesktopGPU, VirtualDesktopSchedule, VirtualDesktopScheduleType, User, VirtualDesktopTenancy
 } from "../client/data-model";
 import {IdeaFormFieldRegistry} from "../components/form-field";
+import {levelOf, likeForLike} from "../components/availability/availability";
 import {v4 as uuid} from "uuid"
 import {DateRangePickerProps} from "@cloudscape-design/components";
 import dot from "dot-object";
@@ -539,11 +540,14 @@ class Utils {
 
             let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}`
 
-            let instance_choice = {
+            const availability = levelOf(instanceType)
+            let instance_choice: SocaUserInputChoice = {
                 title: instanceType.InstanceType,
                 value: instanceType.InstanceType,
                 description: description_value,
-                disabled: false
+                disabled: false,
+                availability: availability,
+                suggestion: availability === 'scarce' ? likeForLike(instanceType, instanceTypes)?.InstanceType : undefined
             }
 
             if (instanceType.BareMetal) {

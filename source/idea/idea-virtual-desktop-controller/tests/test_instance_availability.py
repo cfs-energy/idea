@@ -107,6 +107,20 @@ def test_a_refused_call_ends_the_pass_and_keeps_what_was_stored():
     assert table.items['g7e.2xlarge']['checked_on'] == T0 - DAY_MS
 
 
+def test_a_desktops_zone_comes_only_from_the_clusters_desktop_subnets():
+    ec2 = FakeEc2({})
+    ec2.describe_subnets = lambda SubnetIds: {'Subnets': [
+        {'SubnetId': s, 'AvailabilityZone': {'subnet-a': 'us-east-2a', 'subnet-c': 'us-east-2c'}[s]} for s in SubnetIds]}
+    svc = service(ec2, FakeTable())
+    assert svc.zone_of_subnet('subnet-a') == 'us-east-2a'
+    assert svc.zone_of_subnet('subnet-elsewhere') is None and svc.zone_of_subnet(None) is None
+    table = FakeTable()
+    table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2a': 1, 'us-east-2c': 9}, T0) | {'instance_type': 'g7e.2xlarge'}
+    out = service(ec2, table).annotate([{'InstanceType': 'g7e.2xlarge'}], zone='us-east-2a')
+    assert out[0]['IdeaAvailability']['desktop_zone'] == 'us-east-2a'
+    assert out[0]['IdeaAvailability']['zones']['us-east-2a'] == 'scarce'
+
+
 def test_annotate_copies_entries_and_leaves_unchecked_types_alone():
     table = FakeTable()
     table.items['g7e.2xlarge'] = ia.record_check(None, {'us-east-2c': 9}, T0) | {'instance_type': 'g7e.2xlarge'}

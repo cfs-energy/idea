@@ -192,19 +192,38 @@ class InstanceAvailability:
             self._cache, self._cache_until = self.all(), now + 60
         return self._cache
 
-    def annotate(self, listing: List[Dict]) -> List[Dict]:
-        """copies of the instance type entries with IdeaAvailability added where a reading exists"""
+    def zone_of_subnet(self, subnet_id: Optional[str]) -> Optional[str]:
+        """
+        the zone name a desktop sits in (a stopped desktop keeps its subnet, so its zone). only the
+        cluster's desktop subnets are looked up: the id arrives in a request.
+        """
+        if Utils.is_empty(subnet_id):
+            return None
+        if getattr(self, '_subnet_zones', None) is None:
+            subnets = self.context.config().get_list('vdc.dcv_session.network.private_subnets', default=[])
+            subnets = subnets or self.context.config().get_list('cluster.network.private_subnets', required=True)
+            result = self.ec2().describe_subnets(SubnetIds=list(subnets))
+            self._subnet_zones = {s['SubnetId']: s['AvailabilityZone'] for s in result.get('Subnets', [])}
+        return self._subnet_zones.get(subnet_id)
+
+    def annotate(self, listing: List[Dict], zone: Optional[str] = None) -> List[Dict]:
+        """
+        copies of the instance type entries with IdeaAvailability added where a reading exists;
+        with a zone, desktop_zone names it so the portal reads that zone's level
+        """
         try:
             readings = self.cached()
         except Exception as e:
             self._logger.warning(f'availability not shown: {" ".join(str(e).splitlines())}')
             return listing
-        return [
-            dict(entry, IdeaAvailability=readings[entry.get('InstanceType')])
-            if entry.get('InstanceType') in readings
-            else entry
-            for entry in listing
-        ]
+        result = []
+        for entry in listing:
+            reading = readings.get(entry.get('InstanceType'))
+            if reading is None:
+                result.append(entry)
+                continue
+            result.append(dict(entry, IdeaAvailability=dict(reading, desktop_zone=zone) if zone else reading))
+        return result
 
     def all(self) -> Dict[str, Dict]:
         items, kwargs = [], {}

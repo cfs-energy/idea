@@ -1,0 +1,70 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import ScarceSizeNotice from './components/scarce-size-notice';
+import { levelOf, likeForLike } from '../../components/availability/availability';
+import { AppContext } from '../../common';
+import { initTestAppContext } from '../../test-support';
+
+const size = (name: string, cpus: number, gib: number, zones: Record<string, string>, gpu = 'NVIDIA', arch = 'x86_64') => ({
+    InstanceType: name,
+    VCpuInfo: { DefaultVCpus: cpus },
+    MemoryInfo: { SizeInMiB: gib * 1024 },
+    ProcessorInfo: { SupportedArchitectures: [arch] },
+    GpuInfo: gpu ? { Gpus: [{ Manufacturer: gpu, Name: name.startsWith('g7e') ? 'RTX PRO 6000' : 'L40S', MemoryInfo: { SizeInMiB: 49152 } }] } : undefined,
+    IdeaAvailability: { level: Object.values(zones).includes('available') ? 'available' : 'scarce', zones, desktop_zone: 'us-east-2a' },
+});
+
+const G6E = size('g6e.2xlarge', 8, 64, { 'us-east-2a': 'scarce', 'us-east-2c': 'scarce' });
+const G7E = size('g7e.2xlarge', 8, 64, { 'us-east-2a': 'available', 'us-east-2c': 'available' });
+const G7E_ONLY_C = size('g7e.2xlarge', 8, 64, { 'us-east-2a': 'scarce', 'us-east-2c': 'available' });
+const G6_SMALLER = size('g6.2xlarge', 8, 32, { 'us-east-2a': 'available' });
+const ARM = size('g5g.2xlarge', 8, 64, { 'us-east-2a': 'available' }, 'NVIDIA', 'arm64');
+const AMD = size('g4ad.2xlarge', 8, 64, { 'us-east-2a': 'available' }, 'AMD');
+
+describe('like-for-like', () => {
+    it('picks an available size with at least the CPUs and memory, same architecture and GPU maker', () => {
+        expect(likeForLike(G6E, [G6E, G6_SMALLER, ARM, AMD, G7E], 'us-east-2a')?.InstanceType).toBe('g7e.2xlarge');
+    });
+    it("judges the desktop's own zone, not the cluster's best", () => {
+        expect(levelOf(G7E_ONLY_C)).toBe('available');
+        expect(likeForLike(G6E, [G6E, G7E_ONLY_C], 'us-east-2a')).toBeUndefined();
+    });
+});
+
+function renderNotice(listing: any[], session: any = {}) {
+    initTestAppContext();
+    vi.spyOn(AppContext.get().client().virtualDesktopUtils(), 'listAllowedInstanceTypesForSession').mockResolvedValue({ listing } as any);
+    const client = { updateSession: vi.fn().mockResolvedValue({ session: { idea_session_id: 's-1' } }) };
+    const onStart = vi.fn().mockResolvedValue(true);
+    render(<ScarceSizeNotice client={client as any} onStart={onStart} session={{
+        idea_session_id: 's-1', state: 'STOPPED', hibernation_enabled: false,
+        server: { instance_id: 'i-1', instance_type: 'g6e.2xlarge' }, ...session,
+    } as any}/>);
+    return { client, onStart };
+}
+
+describe('ScarceSizeNotice', () => {
+    it('offers the like-for-like size, compares them, then changes the size and starts', async () => {
+        const { client, onStart } = renderNotice([G6E, G7E]);
+        await userEvent.click(await screen.findByText('Start on g7e.2xlarge instead'));
+        expect(screen.getByText('Same disk, files, IP address and zone. You can switch back whenever it is stopped.')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Start on g7e.2xlarge' }));
+        expect(client.updateSession).toHaveBeenCalledWith({ session: { idea_session_id: 's-1', server: { instance_id: 'i-1', instance_type: 'g7e.2xlarge' } } });
+        await waitFor(() => expect(onStart).toHaveBeenCalled());
+    });
+
+    it('says starting may fail and changes nothing when no similar size has capacity in its zone', async () => {
+        renderNotice([G6E, G7E_ONLY_C]);
+        expect(await screen.findByText(/nothing changes: the desktop stays stopped/)).toBeInTheDocument();
+        expect(screen.queryByText(/instead/)).not.toBeInTheDocument();
+    });
+
+    it('stays quiet for a running desktop and offers switch back when stopped after a change', async () => {
+        renderNotice([G6E, G7E], { state: 'READY' });
+        await new Promise(r => setTimeout(r, 0));
+        expect(screen.queryByText(/scarce/)).not.toBeInTheDocument();
+        const { client } = renderNotice([G7E], { server: { instance_id: 'i-1', instance_type: 'g7e.2xlarge' }, previous_instance_type: 'g6e.2xlarge' });
+        await userEvent.click(await screen.findByText('Switch back'));
+        expect(client.updateSession).toHaveBeenCalledWith({ session: { idea_session_id: 's-1', server: { instance_id: 'i-1', instance_type: 'g6e.2xlarge' } } });
+    });
+});

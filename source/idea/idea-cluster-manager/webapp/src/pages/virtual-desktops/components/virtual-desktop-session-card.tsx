@@ -34,6 +34,7 @@ import {
     faShareFromSquare
 } from "@fortawesome/free-solid-svg-icons";
 import VirtualDesktopSessionStatusIndicator, {desktopStateLabel} from "./virtual-desktop-session-status-indicator";
+import ScarceSizeNotice from "./scarce-size-notice";
 import {ButtonDropdownProps} from "@cloudscape-design/components/button-dropdown";
 import {desktopTerminalReason, shellStore, terminalEnabled} from "../../home/terminal/shell-store";
 import {hasAccess} from "../../../navigation/task-navigation";
@@ -324,6 +325,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
                 {Utils.isNotEmpty(session.project?.title) && <Badge>{session.project?.title}</Badge>}
             </SpaceBetween>
             {this.hasSchedule() && this.buildScheduleLine()}
+            {!this.props.isSharedSession && <ScarceSizeNotice session={session} client={this.props.virtualDesktopClient} onStart={this.props.onStartSession}/>}
             {this.props.projectAiAccessPending &&
                 <StatusIndicator type="warning">This desktop cannot use the project's AI models yet. {this.canStart()
                     ? 'Start it and it will come up with them.'

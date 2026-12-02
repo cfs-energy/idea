@@ -705,6 +705,8 @@ export interface SocaUserInputChoice {
   checked?: boolean;
   options?: SocaUserInputChoice[];
   description?: string;
+  availability?: string;
+  suggestion?: string;
 }
 export interface SocaUserInputParamCondition {
   eq?: unknown;

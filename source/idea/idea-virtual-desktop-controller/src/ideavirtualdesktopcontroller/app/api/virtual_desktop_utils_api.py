@@ -139,12 +139,21 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             username=context.get_username(),
         )
         context.success(
-            ListAllowedInstanceTypesResponse(listing=self._with_availability(allowed_instance_types))
+            ListAllowedInstanceTypesResponse(
+                listing=self._with_availability(allowed_instance_types, session.server.subnet_id)
+            )
         )
 
-    def _with_availability(self, listing):
+    def _with_availability(self, listing, subnet_id=None):
+        """availability per size; for a desktop, also its own zone, which a size change keeps"""
         service = getattr(self.context, 'instance_availability', None)
-        return listing if service is None else service.annotate(listing)
+        if service is None:
+            return listing
+        try:
+            zone = service.zone_of_subnet(subnet_id)
+        except Exception:
+            zone = None
+        return service.annotate(listing, zone)
 
     def list_allowed_instance_types(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(ListAllowedInstanceTypesRequest)
