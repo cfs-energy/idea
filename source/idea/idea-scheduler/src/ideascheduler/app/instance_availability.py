@@ -10,8 +10,10 @@
 #  and limitations under the License.
 
 """
-Capacity hints for the instance types the queues launch: the shared poller
-(ideasdk.aws.instance_availability) over every enabled queue's default and allowed types.
+Capacity hints for the cluster: the shared poller (ideasdk.aws.instance_availability) over every
+enabled queue's default and allowed types and the desktop allow list. EC2 allows about 50
+distinct score requests per account a day, so this is the cluster's only poller; the desktop
+controller reads this table.
 
 The HPC families have no Spot market, so EC2 gives them no placement score; they read the
 scheduler's own launches instead (a node that came up, or an insufficient-capacity rejection),
@@ -77,6 +79,25 @@ class SchedulerInstanceAvailability(_shared.InstanceAvailability):
 
     def allow_deny(self) -> Tuple[List[str], List[str]]:
         served, hpc = queue_types(self.context.queue_profiles.list_queue_profiles())
+        # the desktop sizes too, so the cluster asks EC2 once for both
+        config = self.context.config()
+        desktops = (
+            config.get_list(
+                'virtual-desktop-controller.dcv_session.instance_types.allow',
+                default=[],
+            )
+            or []
+        )
+        desktop_deny = set(
+            config.get_list(
+                'virtual-desktop-controller.dcv_session.instance_types.deny', default=[]
+            )
+            or []
+        )
+        served = sorted(
+            set(served)
+            | {t for t in desktops if t not in desktop_deny and not is_hpc(t)}
+        )
         # the HPC families read launches, not Spot scores
         return served, hpc
 

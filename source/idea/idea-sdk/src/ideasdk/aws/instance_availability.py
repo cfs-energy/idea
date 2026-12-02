@@ -30,8 +30,10 @@ from ideasdk.utils import Utils
 
 TABLE_SUFFIX = 'instance-availability'
 DEFAULT_INTERVAL_SECONDS = 30 * 60
-# shortcut: one EC2 call per GPU size or three-size band each pass, capped; split passes if a cluster ever allows more
-MAX_REQUESTS_PER_PASS = 120
+# EC2 refuses new request shapes past about 50 a day per account (MaxConfigLimitExceeded), and a
+# pass repeats the same shapes, so a pass is capped below that; what is past it is logged.
+# shortcut: a fixed cap for the whole cluster; ask AWS Support for more before raising it
+MAX_REQUESTS_PER_PASS = 40
 HISTORY_DAYS = 7
 GPU_FAMILY = re.compile(r'^(g|gr|p)\d')
 
@@ -101,11 +103,11 @@ def requests_to_make(
 ) -> List[Tuple[List[str], List[str]]]:
     """
     (sizes the reading is stored for, instance types asked about) per EC2 call, in a stable order
-    so each pass repeats one set. a GPU size is scored alone. EC2 needs three types for any other
-    family and scores a set by its easiest member, so a family is scored in bands of three
-    adjacent sizes (small, middle, large ...; the last band overlaps when the count is not a
-    multiple of three) and each size reads its own band. a family the region offers in fewer than
-    three sizes is not checked.
+    so each pass repeats one set. EC2 allows about 50 distinct requests per account a day, so
+    every family is scored in bands of three adjacent sizes (small, middle, large ...; the last
+    band overlaps when the count is not a multiple of three) and each size reads its own band.
+    a GPU family with fewer than three sizes is asked about as it is; any other family needs
+    three, so one with fewer is not checked.
     """
     allow, deny = list(allow), list(deny)
     offered = sorted(
@@ -113,15 +115,20 @@ def requests_to_make(
         key=lambda t: (t.split('.')[0], size_rank(t)),
     )
     wanted = [t for t in offered if allowed(t, allow, deny)]
-    requests = [([t], [t]) for t in wanted if is_gpu(t)]
-    for family in sorted({t.split('.')[0] for t in wanted if not is_gpu(t)}):
+    families = sorted(
+        {t.split('.')[0] for t in wanted}, key=lambda f: (not is_gpu(f), f)
+    )
+    requests = []
+    for family in families:
         sizes = [t for t in offered if t.split('.')[0] == family]
         if len(sizes) < 3:
+            if is_gpu(family):
+                requests.append((sizes, sizes))
             continue
         for i in range(0, len(sizes), 3):
             band = sizes[i : i + 3] if i + 3 <= len(sizes) else sizes[-3:]
             requests.append((band, band))
-    return requests[:MAX_REQUESTS_PER_PASS]
+    return requests
 
 
 def reading_for(
@@ -307,11 +314,12 @@ class InstanceAvailability:
             self._ec2 = self.context.aws().ec2()
         return self._ec2
 
+    def table_name(self) -> str:
+        return table_name(self.context)
+
     def table(self):
         if self._table is None:
-            self._table = (
-                self.context.aws().dynamodb_table().Table(table_name(self.context))
-            )
+            self._table = self.context.aws().dynamodb_table().Table(self.table_name())
         return self._table
 
     def enabled(self) -> bool:
@@ -367,6 +375,19 @@ class InstanceAvailability:
     def poll(self, now_ms: Optional[int] = None) -> int:
         allow, deny = self.allow_deny()
         requests = requests_to_make(self.offered(), allow, deny)
+        if len(requests) > MAX_REQUESTS_PER_PASS:
+            skipped = sorted(
+                {
+                    t.split('.')[0]
+                    for sizes, _ in requests[MAX_REQUESTS_PER_PASS:]
+                    for t in sizes
+                }
+            )
+            self._logger.warning(
+                f'availability not checked for {len(requests) - MAX_REQUESTS_PER_PASS} size bands '
+                f'(EC2 allows about 50 request shapes a day): {", ".join(skipped)}'
+            )
+            requests = requests[:MAX_REQUESTS_PER_PASS]
         zones = self.region_zones()
         usable = set(self.desktop_zones().values())
         region = self.context.aws().aws_region()

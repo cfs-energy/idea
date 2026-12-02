@@ -9,8 +9,11 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-"""Desktop sizes' capacity hints: the shared poller (ideasdk.aws.instance_availability) over the
-desktop allow and deny lists and the desktop subnets."""
+"""
+Desktop sizes' capacity hints, read from the scheduler's table: EC2 allows about 50 distinct
+score requests per account a day, so the scheduler is the cluster's only poller and scores the
+desktop allow list with the queues' types. Levels are judged against the desktop subnets' zones.
+"""
 
 from typing import List, Tuple
 
@@ -23,6 +26,13 @@ CONFIG_PREFIX = 'virtual-desktop-controller.dcv_session.instance_availability'
 
 class InstanceAvailability(_shared.InstanceAvailability):
     config_prefix = CONFIG_PREFIX
+
+    def table_name(self) -> str:
+        scheduler = self.context.config().get_module_id('scheduler')
+        return f'{self.context.cluster_name()}.{scheduler}.{_shared.TABLE_SUFFIX}'
+
+    def maybe_poll(self):
+        """the scheduler polls for the cluster"""
 
     def allow_deny(self) -> Tuple[List[str], List[str]]:
         config = self.context.config()

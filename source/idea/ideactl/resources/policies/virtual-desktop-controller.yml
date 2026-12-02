@@ -38,10 +38,8 @@ Statement:
       - ec2:DescribeInstances
       - ec2:DescribeInstanceStatus
       - ec2:DescribeInstanceTypes
-      # desktop capacity hints (instance_availability.py); none takes a resource
-      - ec2:DescribeAvailabilityZones
+      # the desktop instance catalog lists what the region offers (instance_availability.py)
       - ec2:DescribeInstanceTypeOfferings
-      - ec2:GetSpotPlacementScores
       - ec2:DeregisterImage
       - fsx:DescribeFileSystems
       - ssm:ListDocuments
@@ -238,6 +236,8 @@ Statement:
     Resource:
       - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".queue-profiles") }}'
       - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".image-builds") }}'
+      # instance capacity readings: the scheduler polls for the cluster, desktops read them
+      - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".instance-availability") }}'
     Effect: Allow
 {% endif %}
 

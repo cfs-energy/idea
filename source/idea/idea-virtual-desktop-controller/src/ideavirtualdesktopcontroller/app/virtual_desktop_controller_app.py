@@ -168,13 +168,6 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             self.context.logger('virtual-desktop-controller-app').error(
                 f'the desktop cleanup receipt table could not be initialized: {e}'
             )
-        try:
-            instance_availability.initialize_table(self.context)
-        except Exception as e:
-            # without it desktop sizes show no availability, which launches never depend on
-            self.context.logger('virtual-desktop-controller-app').error(
-                f'the instance availability table could not be initialized: {e}'
-            )
         self._initialize_image_builds()
 
     def _initialize_image_builds(self):
@@ -451,14 +444,6 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             except Exception as e:
                 self.context.logger('virtual-desktop-controller-app').warning(
                     f'Desktop run reconcile failed: {" ".join(str(e).splitlines())}'
-                )
-            # GPU desktop sizes get a capacity hint every 30 minutes, from one replica
-            try:
-                if self.context.is_leader():
-                    self.context.instance_availability.maybe_poll()
-            except Exception as e:
-                self.context.logger('virtual-desktop-controller-app').warning(
-                    f'Instance availability check failed: {" ".join(str(e).splitlines())}'
                 )
             # history rows written before 26.10.6 get their instance id back from
             # CloudTrail, a slice per minute, once per process on the leader

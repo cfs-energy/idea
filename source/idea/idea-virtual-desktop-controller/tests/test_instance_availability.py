@@ -18,13 +18,14 @@ def test_levels():
     ]
 
 
-def test_gpu_sizes_are_scored_alone_and_other_families_in_bands_of_three_and_deny_wins():
+def test_every_family_is_scored_in_bands_of_three_gpu_first_and_deny_wins():
     offered = [
+        'g6e.xlarge',
         'g6e.2xlarge',
         'g6e.4xlarge',
+        'g6e.8xlarge',
         'g7e.2xlarge',
         'g5.2xlarge',
-        'p5.48xlarge',
         'c7i.large',
         'c7i.xlarge',
         'c7i.2xlarge',
@@ -38,17 +39,17 @@ def test_gpu_sizes_are_scored_alone_and_other_families_in_bands_of_three_and_den
     ]
     allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i.2xlarge', 'z1d.2xlarge', 'hpc7a', 'm7i']
     deny = ['g5', 'g6e.4xlarge']
-    band = ['c7i.large', 'c7i.xlarge', 'c7i.2xlarge']
-    last = ['c7i.xlarge', 'c7i.2xlarge', 'c7i.4xlarge']
-    z1d = ['z1d.2xlarge', 'z1d.3xlarge', 'z1d.6xlarge']
-    assert ia.requests_to_make(offered, allow, deny) == [
-        (['g6e.2xlarge'], ['g6e.2xlarge']),
-        (['g7e.2xlarge'], ['g7e.2xlarge']),
-        # every size of an allowed family, three adjacent at a time; the last band overlaps.
-        # one size of hpc7a or m7i is too few to ask about
-        (band, band),
-        (last, last),
-        (z1d, z1d),
+    asked = [types for _, types in ia.requests_to_make(offered, allow, deny)]
+    assert asked == [
+        # EC2 allows about 50 request shapes a day: GPU families in bands too, the last band
+        # overlapping; a GPU family with fewer than three sizes is asked about as it is
+        ['g6e.xlarge', 'g6e.2xlarge', 'g6e.4xlarge'],
+        ['g6e.2xlarge', 'g6e.4xlarge', 'g6e.8xlarge'],
+        ['g7e.2xlarge'],
+        ['c7i.large', 'c7i.xlarge', 'c7i.2xlarge'],
+        ['c7i.xlarge', 'c7i.2xlarge', 'c7i.4xlarge'],
+        # one size of hpc7a or m7i is too few for a non-GPU family
+        ['z1d.2xlarge', 'z1d.3xlarge', 'z1d.6xlarge'],
     ]
 
 

@@ -105,3 +105,34 @@ def test_hpc_launches_are_the_reading_for_their_family_and_age_out():
         )['level']
         == 'available'
     )
+
+
+def test_the_scheduler_scores_the_desktop_list_with_the_queues_once_for_the_cluster():
+    config = {
+        'virtual-desktop-controller.dcv_session.instance_types.allow': [
+            'g7e',
+            'm7i',
+            'g4ad',
+            'hpc6a',
+        ],
+        'virtual-desktop-controller.dcv_session.instance_types.deny': ['g4ad'],
+    }
+    log = SimpleNamespace(
+        info=lambda *_: None, debug=lambda *_: None, warning=lambda *_: None
+    )
+    context = SimpleNamespace(
+        logger=lambda _: log,
+        config=lambda: SimpleNamespace(
+            get_list=lambda k, default=None: config.get(k, default)
+        ),
+        queue_profiles=SimpleNamespace(
+            list_queue_profiles=lambda: [
+                profile('hpc', defaults=['hpc7a.96xlarge'], allowed=['hpc7a'])
+            ]
+        ),
+    )
+    served, hpc = ia.SchedulerInstanceAvailability(
+        context, ec2_client=object(), table=FakeTable()
+    ).allow_deny()
+    assert served == ['g7e', 'hpc7a', 'hpc7a.96xlarge', 'm7i']
+    assert hpc == ['hpc7a']
