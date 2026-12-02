@@ -879,7 +879,8 @@ async function planDesktopInstanceTypes(
       deps.out(`warning: could not read the instance types this region offers: ${(error as Error).message}. Leaving ${key} as it is.`);
       return [];
     }
-    const { add, notOffered } = planDesktopAllowList(current.map(String), offered);
+    const denied = settings.find((row) => row.key === `${module.module_id}.dcv_session.instance_types.deny`)?.value;
+    const { add, notOffered } = planDesktopAllowList(current.map(String), offered, Array.isArray(denied) ? denied.map(String) : []);
     if (notOffered.length > 0) deps.out(`${key} names instance types this region does not offer (kept): ${notOffered.join(", ")}`);
     if (add.length === 0) continue;
     deps.out(`${key}: adding ${add.join(", ")}`);

@@ -33,6 +33,12 @@ test('families the region does not offer are skipped and stale entries are named
   assert.ok(!plan.add.some((entry) => /^(g6e|g7e|z1d)/.test(entry)));
 });
 
+test('a family an administrator disabled through the deny list is never added back', () => {
+  const plan = planDesktopAllowList(['g6e', 'r8g', 'c7i'], east, ['g5', 'g4dn.2xlarge']);
+  assert.ok(!plan.add.some((entry) => /^(g5|g4dn)/.test(entry)));
+  assert.ok(plan.add.includes('g7e'));
+});
+
 test('a second run adds nothing', () => {
   const current = ['g6e', 'r8g', 'c7i'];
   const once = [...current, ...planDesktopAllowList(current, east).add];

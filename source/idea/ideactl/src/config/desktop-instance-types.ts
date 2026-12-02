@@ -26,13 +26,19 @@ function classOf(family: string): string {
 /**
  * The entries to add to `current` and the entries already there that `offered` (every instance type
  * the region offers) does not contain. A catalog family the list already names, whole or by size,
- * is left alone. Otherwise it comes in whole when the list allows a whole family of the same class
+ * is left alone, and so is one with any entry in `denied` (the deny list is how an administrator
+ * disables a type). Otherwise it comes in whole when the list allows a whole family of the same class
  * (gpu, compute, general, memory, hpc); at the sizes the list pins for that class when it pins only
  * sizes there; and whole for a class the list does not use, unless every entry is a pinned size.
  */
-export function planDesktopAllowList(current: readonly string[], offered: ReadonlySet<string>): { add: string[]; notOffered: string[] } {
+export function planDesktopAllowList(
+  current: readonly string[],
+  offered: ReadonlySet<string>,
+  denied: readonly string[] = [],
+): { add: string[]; notOffered: string[] } {
   const offeredFamilies = new Set([...offered].map(familyOf));
-  const named = new Set(current.map(familyOf));
+  // a family an administrator disabled (any deny entry of it) is never added back
+  const named = new Set([...current, ...denied].map(familyOf));
   const allPinned = current.length > 0 && current.every((entry) => entry.includes("."));
   const add: string[] = [];
   for (const family of DESKTOP_INSTANCE_FAMILIES) {

@@ -14,7 +14,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Changed
 
-* **Desktop instance types**: `upgrade-cluster` adds the release's desktop instance families (`g4dn g5 g6 g6e g7e gr6 m7i m7g m8a c6i c7i c8g r8g z1d hpc6a hpc6id hpc7a`) that the region offers to `vdc.dcv_session.instance_types.allow`, and never removes an entry. A list that names exact sizes in a class gets the same sizes of the new families in that class, and a list made only of sizes gets nothing in classes it does not use. Entries the region does not offer are named in the upgrade output and kept. Software stacks with their own allow list are not changed. New clusters start from the same families.
+* **Desktop instance types**: `upgrade-cluster` adds the release's desktop instance families (`g4dn g5 g6 g6e g7e gr6 m7i m7g m8a c6i c7i c8g r8g z1d hpc6a hpc6id hpc7a`) that the region offers to `vdc.dcv_session.instance_types.allow`, and never removes an entry. A family with any entry in `vdc.dcv_session.instance_types.deny` is not added, so a type an administrator disabled stays off. A list that names exact sizes in a class gets the same sizes of the new families in that class, and a list made only of sizes gets nothing in classes it does not use. Entries the region does not offer are named in the upgrade output and kept. Software stacks with their own allow list are not changed. New clusters start from the same families.
 
 ### Fixed
 
