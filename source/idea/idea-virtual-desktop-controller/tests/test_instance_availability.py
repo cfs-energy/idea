@@ -52,7 +52,7 @@ def test_gpu_sizes_are_scored_alone_and_other_families_in_bands_of_three_and_den
     ]
 
 
-def test_a_size_reads_its_own_reading_else_its_familys():
+def test_a_size_reads_its_own_reading_else_the_family_reading():
     readings = {'g6e.2xlarge': {'level': 'unavailable'}, 'c7i': {'level': 'limited'}}
     assert ia.reading_for(readings, 'g6e.2xlarge')['level'] == 'unavailable'
     assert ia.reading_for(readings, 'c7i.8xlarge')['level'] == 'limited'
