@@ -101,6 +101,15 @@ class SchedulerInstanceAvailability(_shared.InstanceAvailability):
         # the HPC families read launches, not Spot scores
         return served, hpc
 
+    def first(self) -> List[str]:
+        """desktop sizes before queue types: a user picks from the launch list"""
+        return list(
+            self.context.config().get_list(
+                'virtual-desktop-controller.dcv_session.instance_types.allow', default=[]
+            )
+            or []
+        )
+
     def record_launch(self, instance_type: str, zone: Optional[str], started: bool):
         """a real launch of an HPC family: the only reading those families get. never raises."""
         try:

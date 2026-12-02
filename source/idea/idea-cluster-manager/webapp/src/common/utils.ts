@@ -561,6 +561,14 @@ class Utils {
             }
         })
 
+        // within each group: Available, Limited, not checked, Unavailable; otherwise as before
+        const rank: {[level: string]: number} = {available: 0, limited: 1, unavailable: 3}
+        const byAvailability = (a: SocaUserInputChoice, b: SocaUserInputChoice) =>
+            (rank[a.availability ?? ''] ?? 2) - (rank[b.availability ?? ''] ?? 2)
+        for (const group of [bareMetalChoice, regularChoice, nvidiaGpuChoice, amdGpuChoice]) {
+            group.sort(byAvailability)
+        }
+
         let instanceTypeChoices: SocaUserInputChoice[] = []
         if (regularChoice.length > 0) {
             instanceTypeChoices.push({

@@ -116,3 +116,16 @@ export function InstanceTypeLevels(props: { types?: string[], readings?: { [key:
         })}
     </span>
 }
+
+/**
+ * The sizes the launch form offers: GPU sizes only when a GPU is required (or the software only
+ * runs on one), CPU sizes otherwise; sizes Unavailable in every zone are left out unless one is
+ * selected or nothing else would be left.
+ */
+export function launchSizes(listing: any[], gpuRequired: boolean, selected?: string): any[] {
+    const hasGpu = (t: any) => (t?.GpuInfo?.Gpus?.length ?? 0) > 0
+    const gpuOnly = gpuRequired || !listing.some(t => !hasGpu(t))
+    const kind = listing.filter(t => hasGpu(t) === gpuOnly)
+    const usable = kind.filter(t => levelOf(t) !== 'unavailable' || t.InstanceType === selected)
+    return usable.length > 0 ? usable : kind
+}

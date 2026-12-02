@@ -99,24 +99,32 @@ def size_rank(instance_type: str) -> float:
 
 
 def requests_to_make(
-    offered: Iterable[str], allow: Iterable[str], deny: Iterable[str]
+    offered: Iterable[str],
+    allow: Iterable[str],
+    deny: Iterable[str],
+    first: Iterable[str] = (),
 ) -> List[Tuple[List[str], List[str]]]:
     """
     (sizes the reading is stored for, instance types asked about) per EC2 call, in a stable order
     so each pass repeats one set. EC2 allows about 50 distinct requests per account a day, so
     every family is scored in bands of three adjacent sizes (small, middle, large ...; the last
-    band overlaps when the count is not a multiple of three) and each size reads its own band.
-    a GPU family with fewer than three sizes is asked about as it is; any other family needs
-    three, so one with fewer is not checked.
+    band overlaps when the count is not a multiple of three) and each size reads its own band;
+    only bands holding a size that can be picked are asked about. a GPU family with fewer than
+    three sizes is asked about as it is; any other family needs three, so one with fewer is not
+    checked. families matching `first` (the desktop allow list) come before the rest, so a pass
+    cut short by the cap leaves out queue-only types, not desktop sizes.
     """
-    allow, deny = list(allow), list(deny)
+    allow, deny, first = list(allow), list(deny), list(first)
     offered = sorted(
         {t for t in offered if 'metal' not in t and '.' in t},
         key=lambda t: (t.split('.')[0], size_rank(t)),
     )
     wanted = [t for t in offered if allowed(t, allow, deny)]
+    wanted_set = set(wanted)
+    first_families = {t.split('.')[0] for t in wanted if allowed(t, first, deny)}
     families = sorted(
-        {t.split('.')[0] for t in wanted}, key=lambda f: (not is_gpu(f), f)
+        {t.split('.')[0] for t in wanted},
+        key=lambda f: (f not in first_families, not is_gpu(f), f),
     )
     requests = []
     for family in families:
@@ -127,7 +135,8 @@ def requests_to_make(
             continue
         for i in range(0, len(sizes), 3):
             band = sizes[i : i + 3] if i + 3 <= len(sizes) else sizes[-3:]
-            requests.append((band, band))
+            if any(t in wanted_set for t in band) and (band, band) not in requests:
+                requests.append((band, band))
     return requests
 
 
@@ -295,6 +304,10 @@ class InstanceAvailability:
     def allow_deny(self) -> Tuple[List[str], List[str]]:
         raise NotImplementedError
 
+    def first(self) -> List[str]:
+        """types and families scored before the rest when the cap cuts a pass short"""
+        return []
+
     def launch_subnets(self) -> List[str]:
         return list(
             self.context.config().get_list(
@@ -374,7 +387,7 @@ class InstanceAvailability:
 
     def poll(self, now_ms: Optional[int] = None) -> int:
         allow, deny = self.allow_deny()
-        requests = requests_to_make(self.offered(), allow, deny)
+        requests = requests_to_make(self.offered(), allow, deny, self.first())
         if len(requests) > MAX_REQUESTS_PER_PASS:
             skipped = sorted(
                 {

@@ -22,6 +22,7 @@ import {Constants} from "../../../common/constants";
 import {listAllUsersInGroups} from "../../../common/paging";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
 import {IdeaFormValidate} from "../../../components/form-field/form-field";
+import {launchSizes} from "../../../components/availability/availability";
 
 export interface VirtualDesktopCreateSessionFormProps {
     projects?: Project[]
@@ -571,6 +572,14 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         const showInstanceType = softwareStackSelected && baseOsSelected;
 
         formParams.push({
+            name: 'gpu_required',
+            title: 'GPU required',
+            description: 'Show only sizes with a GPU.',
+            data_type: 'bool',
+            param_type: 'confirm',
+            default: false,
+        })
+        formParams.push({
             name: 'instance_type',
             title: 'Desktop size',
             description: this.state.allowCustomInstanceType ? 'Enter any valid EC2 instance type' : undefined,
@@ -676,6 +685,20 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     // Filter g4ad instance types based on OS compatibility
+    // the sizes the software allows, before the launch list's own filters
+    sizeListing: any[] = []
+
+    /**
+     * The Desktop size choices: GPU sizes only when GPU required is ticked (or the software only
+     * runs on a GPU), CPU sizes otherwise; sizes that read Unavailable in every zone are left out
+     * unless one is selected or nothing else would be left; sorted by availability.
+     */
+    applySizeChoices() {
+        const shown = launchSizes(this.sizeListing ?? [], !!this.getForm()?.getValue('gpu_required'), this.getForm()?.getValue('instance_type'))
+        this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(shown)
+        this.getForm()?.getFormField('instance_type')?.setOptions({listing: this.defaultInstanceTypeChoices})
+    }
+
     filterG4adInstanceTypes(instanceTypes: any[], baseOs: string): any[] {
         const g4adCompatibleOS = ['windows2019', 'windows2022', 'rocky8', 'rocky9'];
 
@@ -828,12 +851,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
 
                                     // Store instance types info for future reference
                                     this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(g4adFilteredResults)
-
+                                    this.sizeListing = g4adFilteredResults
                                     let instance_type = this.getForm()?.getFormField('instance_type')
-                                    instance_type?.setOptions({
-                                        listing: Utils.generateInstanceTypeListing(g4adFilteredResults)
-                                    })
+                                    this.applySizeChoices()
 
                                     // Make instance_type field required now that we have selected both OS and software stack
                                     instance_type?.validate();
@@ -848,6 +868,8 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                         }
 
                         this.updateSoftwareStackOptions()
+                    } else if (event.param.name === 'gpu_required') {
+                        this.applySizeChoices()
                     } else if (event.param.name === 'software_stack') {
                         // Only fetch and update instance types if software stack and base OS are selected
                         // Enable hibernation option when software stack is selected
@@ -890,12 +912,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
 
                                     // Store instance types info for future reference
                                     this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(g4adFilteredResults)
-
+                                    this.sizeListing = g4adFilteredResults
                                     let instance_type = this.getForm()?.getFormField('instance_type')
-                                    instance_type?.setOptions({
-                                        listing: Utils.generateInstanceTypeListing(g4adFilteredResults)
-                                    })
+                                    this.applySizeChoices()
 
                                     // Make instance_type field required now that we have selected both OS and software stack
                                     instance_type?.validate();
@@ -985,12 +1004,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
 
                                     // Update instance types info
                                     this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(g4adFilteredResults)
-
+                                    this.sizeListing = g4adFilteredResults
                                     let instance_type = this.getForm()?.getFormField('instance_type')
-                                    instance_type?.setOptions({
-                                        listing: Utils.generateInstanceTypeListing(g4adFilteredResults)
-                                    })
+                                    this.applySizeChoices()
 
                                     this.updateRootVolumeSizeIfRequired()
                                 }).catch(this.loadFailed('The desktop sizes'))

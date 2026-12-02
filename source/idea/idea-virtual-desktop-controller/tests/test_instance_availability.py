@@ -367,3 +367,15 @@ def test_the_catalog_and_scheduler_availability_models_are_exported_from_the_pac
         ListInstanceTypeCatalogRequest,
         ListInstanceTypeCatalogResponse,
     )
+
+
+def test_only_bands_holding_a_pickable_size_are_asked_and_desktop_sizes_go_first():
+    offered = [f'g6e.{s}' for s in ('xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge')] + [
+        f'r9g.{s}' for s in ('large', 'xlarge', '2xlarge')
+    ]
+    # g6e.2xlarge alone is allowed: its band is asked about, the large g6e band is not;
+    # the queue-only r9g family comes after the desktop sizes
+    asked = [types for _, types in ia.requests_to_make(offered, ['g6e.2xlarge', 'r9g'], [], first=['g6e.2xlarge'])]
+    assert asked == [['g6e.xlarge', 'g6e.2xlarge', 'g6e.4xlarge'], ['r9g.large', 'r9g.xlarge', 'r9g.2xlarge']]
+    asked = [types for _, types in ia.requests_to_make(offered, ['g6e.2xlarge', 'r9g'], [], first=['r9g'])]
+    assert asked[0] == ['r9g.large', 'r9g.xlarge', 'r9g.2xlarge']
