@@ -128,6 +128,10 @@ def requests_to_make(
     )
     requests = []
     for family in families:
+        if not is_gpu(family):
+            # a Spot score says little about On-Demand CPU capacity (c7i read 1 while On-Demand
+            # c7i launched fine); CPU types read their own launches instead
+            continue
         sizes = [t for t in offered if t.split('.')[0] == family]
         if len(sizes) < 3:
             if is_gpu(family):
@@ -177,11 +181,12 @@ def record_check(
         zone: score for zone, score in scores_by_zone.items() if score is not None
     }
     item['checked_on'] = now_ms
+    item['scored_on'] = now_ms
     return item
 
 
 # a Spot reading older than this is shown as not checked, so a pass that stopped cannot leave a
-# stale Unavailable hiding a size (the 7-day history keeps it)
+# stale badge behind (the 7-day history keeps it)
 STALE_MS = 2 * 60 * 60 * 1000
 # a launch result counts as the reading for this long
 OUTCOME_TTL_MS = 6 * 60 * 60 * 1000
@@ -205,32 +210,34 @@ def record_launch_result(
     counts[lvl] = int(counts.get(lvl, 0)) + 1
     item['days'] = {k: days[k] for k in sorted(days)[-HISTORY_DAYS:]}
     item['checked_on'] = now_ms
+    item['launched_on'] = now_ms
     return item
 
 
-def _outcome_scores(item: Dict, now_ms: int) -> Dict[str, int]:
-    """recent launch results as scores: started reads 10, a capacity failure 1"""
-    scores = {}
-    for zone, outcome in (item.get('outcomes') or {}).items():
-        if now_ms - int(outcome.get('at') or 0) <= OUTCOME_TTL_MS:
-            scores[zone] = 10 if outcome.get('started') else 1
-    return scores
+def _recent_launches(item: Dict, now_ms: int) -> Dict[str, bool]:
+    """zone -> whether the latest launch there in the last 6 hours started"""
+    return {
+        zone: bool(outcome.get('started'))
+        for zone, outcome in (item.get('outcomes') or {}).items()
+        if now_ms - int(outcome.get('at') or 0) <= OUTCOME_TTL_MS
+    }
 
 
 def summarize(
     item: Dict, usable: Optional[Iterable[str]] = None, now_ms: Optional[int] = None
 ) -> Dict:
     """
-    what the portal shows: the level of the best zone desktops can launch in, every zone's level
-    in the region, when, and the week
+    what the portal shows: the level of the best zone instances can launch in, every zone's level
+    in the region, when, and the week. a real On-Demand launch in the last 6 hours outranks the
+    Spot score in its zone; a Spot score older than 2 hours is not shown.
     """
     now_ms = now_ms or Utils.current_time_ms()
+    scored_on = int(item.get('scored_on') or item.get('checked_on') or 0)
     scores = {zone: int(score) for zone, score in (item.get('scores') or {}).items()}
-    if scores and now_ms - int(item.get('checked_on') or 0) > STALE_MS:
+    if now_ms - scored_on > STALE_MS:
         scores = {}
-    # a type with no Spot score reads its recent launches
-    if not scores:
-        scores = _outcome_scores(item, now_ms)
+    for zone, started in _recent_launches(item, now_ms).items():
+        scores[zone] = 10 if started else 1
     usable = set(usable) if usable is not None else set(scores)
     best = [score for zone, score in scores.items() if zone in usable]
     return {
@@ -309,6 +316,26 @@ class InstanceAvailability:
 
     def allow_deny(self) -> Tuple[List[str], List[str]]:
         raise NotImplementedError
+
+    def launch_key(self, instance_type: str) -> str:
+        """the row a launch result is kept in: the size"""
+        return instance_type
+
+    def record_launch(
+        self, instance_type: Optional[str], zone: Optional[str], started: bool
+    ):
+        """a real On-Demand launch or start: came up, or refused for capacity. never raises."""
+        try:
+            if Utils.is_empty(instance_type) or Utils.is_empty(zone):
+                return
+            key = self.launch_key(instance_type)
+            stored = self.table().get_item(Key={'instance_type': key}).get('Item')
+            item = record_launch_result(stored, zone, started, Utils.current_time_ms())
+            item['instance_type'] = key
+            self.table().put_item(Item=item)
+            self._cache_until = 0
+        except Exception as e:
+            self._logger.debug(f'launch result not recorded: {e}')
 
     def first(self) -> List[str]:
         """types and families scored before the rest when the cap cuts a pass short"""
@@ -506,6 +533,8 @@ class InstanceAvailability:
                 f'capacity_outcome action={action} instance_type={instance_type} zone={zone} '
                 f'outcome={outcome} zone_level={shown} best_level={reading.get("level")}'
             )
+            if outcome == 'started' or 'Capacity' in outcome:
+                self.record_launch(instance_type, zone, outcome == 'started')
         except Exception as e:
             self._logger.debug(f'capacity outcome not recorded: {e}')
 

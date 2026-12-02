@@ -236,8 +236,15 @@ Statement:
     Resource:
       - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".queue-profiles") }}'
       - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".image-builds") }}'
-      # instance capacity readings: the scheduler polls for the cluster, desktops read them
-      - '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".instance-availability") }}'
+    Effect: Allow
+
+  # instance capacity readings: the scheduler polls for the cluster, desktops read them and add
+  # their own launch results
+  - Action:
+      - dynamodb:Scan
+      - dynamodb:GetItem
+      - dynamodb:PutItem
+    Resource: '{{ context.arns.get_ddb_table_arn(context.config.get_module_id("scheduler") + ".instance-availability") }}'
     Effect: Allow
 {% endif %}
 

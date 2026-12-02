@@ -63,7 +63,7 @@ def test_queues_serve_their_default_and_allowed_types_and_hpc_families_are_set_a
         'g6e.12xlarge',
     ]
     asked = [types for _, types in ia.requests_to_make(offered, served, hpc)]
-    assert asked == [['g6e.12xlarge'], ['c7i.large', 'c7i.xlarge', 'c7i.2xlarge']]
+    assert asked == [['g6e.12xlarge']]
 
 
 def test_an_insufficient_capacity_message_names_the_type_and_zone():
@@ -101,10 +101,9 @@ def test_hpc_launches_are_the_reading_for_their_family_and_age_out():
     table = FakeTable()
     svc = ia.SchedulerInstanceAvailability(context, ec2_client=object(), table=table)
     svc.record_launch('hpc7a.96xlarge', 'us-east-2b', False)
-    svc.record_launch(
-        'c7i.2xlarge', 'us-east-2b', False
-    )  # scored by Spot, not recorded here
-    assert list(table.items) == ['hpc7a']
+    svc.record_launch('c7i.2xlarge', 'us-east-2b', False)
+    # an HPC family keeps its launches by family, any other type by size
+    assert sorted(table.items) == ['c7i.2xlarge', 'hpc7a']
     item = table.items['hpc7a']
     at = item['outcomes']['us-east-2b']['at']
     assert ia.summarize(item, now_ms=at)['level'] == 'unavailable'

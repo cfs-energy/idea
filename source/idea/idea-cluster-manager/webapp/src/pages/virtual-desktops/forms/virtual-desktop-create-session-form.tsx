@@ -688,13 +688,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     // the sizes the software allows, before the launch list's own filters
     sizeListing: any[] = []
 
-    /**
-     * The Desktop size choices: GPU sizes only when GPU required is ticked (or the software only
-     * runs on a GPU), CPU sizes otherwise; sizes that read Unavailable in every zone are left out
-     * unless one is selected or nothing else would be left; sorted by availability.
-     */
+    /** The Desktop size choices: GPU or CPU sizes by the GPU required box, sorted by availability. */
     applySizeChoices() {
-        const shown = launchSizes(this.sizeListing ?? [], !!this.getForm()?.getValue('gpu_required'), this.getForm()?.getValue('instance_type'))
+        const shown = launchSizes(this.sizeListing ?? [], !!this.getForm()?.getValue('gpu_required'))
         this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(shown)
         this.getForm()?.getFormField('instance_type')?.setOptions({listing: this.defaultInstanceTypeChoices})
     }

@@ -26,7 +26,6 @@ from typing import Iterable, List, Optional, Set, Tuple
 
 from ideasdk.aws import instance_availability as _shared
 from ideasdk.aws.instance_availability import *  # noqa: F401,F403
-from ideasdk.utils import Utils
 
 CONFIG_PREFIX = 'scheduler.instance_availability'
 HPC_FAMILY = re.compile(r'^hpc\d')
@@ -111,24 +110,9 @@ class SchedulerInstanceAvailability(_shared.InstanceAvailability):
             or []
         )
 
-    def record_launch(self, instance_type: str, zone: Optional[str], started: bool):
-        """a real launch of an HPC family: the only reading those families get. never raises."""
-        try:
-            if not is_hpc(instance_type) or Utils.is_empty(zone):
-                return
-            key = family(instance_type)
-            stored = self.table().get_item(Key={'instance_type': key}).get('Item')
-            item = _shared.record_launch_result(
-                stored, zone, started, Utils.current_time_ms()
-            )
-            item['instance_type'] = key
-            self.table().put_item(Item=item)
-            self._logger.info(
-                f'capacity_outcome action=launch instance_type={instance_type} zone={zone} '
-                f'outcome={"started" if started else "InsufficientInstanceCapacity"}'
-            )
-        except Exception as e:
-            self._logger.debug(f'launch result not recorded: {e}')
+    def launch_key(self, instance_type: str) -> str:
+        """HPC families read their launches by family (no Spot score per size); others by size"""
+        return family(instance_type) if is_hpc(instance_type) else instance_type
 
     def start(self):
         def loop():

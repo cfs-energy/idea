@@ -120,19 +120,15 @@ describe('scheduler readings', () => {
 });
 
 describe('launch sizes', () => {
-    it('shows CPU or GPU sizes by the checkbox, leaves out Unavailable ones, never empties the list', async () => {
+    it('shows CPU or GPU sizes by the checkbox and hides nothing for availability', async () => {
         const { launchSizes } = await import('../../components/availability/availability');
         const gpu = (name: string, level?: string) => ({ InstanceType: name, GpuInfo: { Gpus: [{ Manufacturer: 'NVIDIA' }] }, IdeaAvailability: level ? { level } : undefined });
         const cpu = (name: string, level?: string) => ({ InstanceType: name, IdeaAvailability: level ? { level } : undefined });
-        const listing = [cpu('c7i.2xlarge', 'available'), cpu('m7i.2xlarge', 'unavailable'), gpu('g6e.2xlarge', 'unavailable'), gpu('g7.4xlarge', 'available'), gpu('gr6.4xlarge')];
+        const listing = [cpu('c7i.2xlarge', 'available'), cpu('m7i.2xlarge', 'unavailable'), gpu('g6e.2xlarge', 'unavailable'), gpu('g7.4xlarge', 'available')];
         const names = (l: any[]) => l.map(t => t.InstanceType);
-        expect(names(launchSizes(listing, false))).toEqual(['c7i.2xlarge']);
-        expect(names(launchSizes(listing, true))).toEqual(['g7.4xlarge', 'gr6.4xlarge']);
-        // the selected size stays even when Unavailable
-        expect(names(launchSizes(listing, true, 'g6e.2xlarge'))).toEqual(['g6e.2xlarge', 'g7.4xlarge', 'gr6.4xlarge']);
+        expect(names(launchSizes(listing, false))).toEqual(['c7i.2xlarge', 'm7i.2xlarge']);
+        expect(names(launchSizes(listing, true))).toEqual(['g6e.2xlarge', 'g7.4xlarge']);
         // software that only runs on a GPU shows GPU sizes without the box
         expect(names(launchSizes([gpu('g7.4xlarge', 'available')], false))).toEqual(['g7.4xlarge']);
-        // every GPU size Unavailable: they stay, rather than an empty list
-        expect(names(launchSizes([cpu('c7i.2xlarge'), gpu('g6e.2xlarge', 'unavailable')], true))).toEqual(['g6e.2xlarge']);
     });
 });

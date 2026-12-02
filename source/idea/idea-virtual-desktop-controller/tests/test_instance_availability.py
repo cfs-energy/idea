@@ -32,7 +32,7 @@ def test_levels():
     ]
 
 
-def test_every_family_is_scored_in_bands_of_three_gpu_first_and_deny_wins():
+def test_gpu_families_are_scored_in_bands_of_three_and_cpu_families_are_not():
     offered = [
         'g6e.xlarge',
         'g6e.2xlarge',
@@ -44,26 +44,17 @@ def test_every_family_is_scored_in_bands_of_three_gpu_first_and_deny_wins():
         'c7i.xlarge',
         'c7i.2xlarge',
         'c7i.4xlarge',
-        'c7i.metal-24xl',
         'z1d.2xlarge',
-        'z1d.3xlarge',
-        'z1d.6xlarge',
-        'hpc7a.96xlarge',
         'm7i.2xlarge',
     ]
-    allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i.2xlarge', 'z1d.2xlarge', 'hpc7a', 'm7i']
+    allow = ['g6e', 'g7e.2xlarge', 'g5', 'c7i.2xlarge', 'z1d.2xlarge', 'm7i']
     deny = ['g5', 'g6e.4xlarge']
     asked = [types for _, types in ia.requests_to_make(offered, allow, deny)]
+    # a Spot score says little about On-Demand CPU capacity: c7i, z1d and m7i read launches only
     assert asked == [
-        # EC2 allows about 50 request shapes a day: GPU families in bands too, the last band
-        # overlapping; a GPU family with fewer than three sizes is asked about as it is
         ['g6e.xlarge', 'g6e.2xlarge', 'g6e.4xlarge'],
         ['g6e.2xlarge', 'g6e.4xlarge', 'g6e.8xlarge'],
         ['g7e.2xlarge'],
-        ['c7i.large', 'c7i.xlarge', 'c7i.2xlarge'],
-        ['c7i.xlarge', 'c7i.2xlarge', 'c7i.4xlarge'],
-        # one size of hpc7a or m7i is too few for a non-GPU family
-        ['z1d.2xlarge', 'z1d.3xlarge', 'z1d.6xlarge'],
     ]
 
 
@@ -201,33 +192,43 @@ def service(ec2, table):
     return ia.InstanceAvailability(context, ec2_client=ec2, table=table)
 
 
-def test_a_pass_stores_each_desktop_zone_and_the_portal_reads_the_best():
+def test_a_pass_stores_every_zone_and_the_portal_reads_the_best_desktop_zone():
     ec2 = FakeEc2(
         {
             'g6e.2xlarge': {'use2-az1': 1, 'use2-az2': 8, 'use2-az3': 1},
             'g7e.2xlarge': {'use2-az1': 1, 'use2-az3': 9},
-            'c7i.2xlarge': {'use2-az1': 2, 'use2-az2': 9},
-            'c7i.4xlarge': {},
-            'c7i.8xlarge': {},
+            'c7i.2xlarge': {'use2-az1': 9},
         }
     )
     table = FakeTable()
-    assert service(ec2, table).poll(now_ms=T0) == 3
-    assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge', 'c7i.2xlarge']
+    assert service(ec2, table).poll(now_ms=T0) == 2
+    assert ec2.asked == ['g6e.2xlarge', 'g7e.2xlarge']
     readings = service(ec2, table).all()
-    # every zone in the region is kept, but az2 has no desktop subnet, so its 8 does not make
-    # g6e look available to users
+    # az2 has no desktop subnet, so its 8 does not make g6e look available to users
     assert readings['g6e.2xlarge']['level'] == 'unavailable'
     assert readings['g6e.2xlarge']['zones']['us-east-2b'] == 'available'
-    assert readings['g7e.2xlarge'] == {
-        'level': 'available',
-        'zones': {'us-east-2a': 'unavailable', 'us-east-2c': 'available'},
-        'checked_on': T0,
-        'days': {'2026-12-02': {'available': 1}},
+    assert readings['g7e.2xlarge']['level'] == 'available'
+    assert readings['g7e.2xlarge']['zones'] == {
+        'us-east-2a': 'unavailable',
+        'us-east-2c': 'available',
     }
-    # each size of the band carries the band's reading
-    assert readings['c7i.8xlarge']['level'] == 'unavailable'
-    assert table.items['c7i.4xlarge']['days'] == {'2026-12-02': {'unavailable': 1}}
+    assert 'c7i.2xlarge' not in readings
+
+
+def test_a_real_launch_outranks_the_spot_score_in_its_zone_for_six_hours():
+    table = FakeTable()
+    table.items['c7i.2xlarge'] = {'instance_type': 'c7i.2xlarge'}
+    svc = service(FakeEc2({}), table)
+    svc.record_launch('c7i.2xlarge', 'us-east-2a', True)
+    assert svc.all()['c7i.2xlarge']['level'] == 'available'
+    item = ia.record_check(None, {'us-east-2a': 9, 'us-east-2c': 9}, T0) | {
+        'instance_type': 'g6e.2xlarge'
+    }
+    item = ia.record_launch_result(item, 'us-east-2a', False, T0)
+    item = ia.record_launch_result(item, 'us-east-2c', False, T0)
+    assert ia.summarize(item, now_ms=T0 + HOUR_MS)['level'] == 'unavailable'
+    # after 6 hours the launch no longer counts and the stale Spot score is not shown either
+    assert ia.summarize(item, now_ms=T0 + 7 * HOUR_MS)['level'] is None
 
 
 def test_a_refused_call_ends_the_pass_and_keeps_what_was_stored():
@@ -384,29 +385,27 @@ def test_the_catalog_and_scheduler_availability_models_are_exported_from_the_pac
 
 
 def test_only_bands_holding_a_pickable_size_are_asked_and_desktop_sizes_go_first():
-    offered = [
-        f'g6e.{s}'
-        for s in ('xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge')
-    ] + [f'r9g.{s}' for s in ('large', 'xlarge', '2xlarge')]
+    sizes = ('xlarge', '2xlarge', '4xlarge', '8xlarge', '12xlarge', '16xlarge')
+    offered = [f'g6e.{s}' for s in sizes] + [f'g6.{s}' for s in sizes[:3]]
     # g6e.2xlarge alone is allowed: its band is asked about, the large g6e band is not;
-    # the queue-only r9g family comes after the desktop sizes
+    # the queue-only g6 family comes after the desktop sizes
     asked = [
-        types
-        for _, types in ia.requests_to_make(
-            offered, ['g6e.2xlarge', 'r9g'], [], first=['g6e.2xlarge']
+        t
+        for _, t in ia.requests_to_make(
+            offered, ['g6e.2xlarge', 'g6'], [], first=['g6e.2xlarge']
         )
     ]
     assert asked == [
         ['g6e.xlarge', 'g6e.2xlarge', 'g6e.4xlarge'],
-        ['r9g.large', 'r9g.xlarge', 'r9g.2xlarge'],
+        ['g6.xlarge', 'g6.2xlarge', 'g6.4xlarge'],
     ]
     asked = [
-        types
-        for _, types in ia.requests_to_make(
-            offered, ['g6e.2xlarge', 'r9g'], [], first=['r9g']
+        t
+        for _, t in ia.requests_to_make(
+            offered, ['g6e.2xlarge', 'g6'], [], first=['g6']
         )
     ]
-    assert asked[0] == ['r9g.large', 'r9g.xlarge', 'r9g.2xlarge']
+    assert asked[0] == ['g6.xlarge', 'g6.2xlarge', 'g6.4xlarge']
 
 
 def test_a_reading_older_than_two_hours_shows_as_not_checked():
