@@ -514,6 +514,34 @@ class InstanceAvailability:
             }
         return self._subnet_zones.get(subnet_id)
 
+    def zone_of(
+        self, subnet_id: Optional[str] = None, instance_id: Optional[str] = None
+    ) -> Optional[str]:
+        """
+        the zone a desktop sits in. the server record keeps no subnet, so an existing desktop is
+        found by its instance; only one in the cluster's desktop subnets counts (the id arrives in
+        a request). an instance never changes zone, so its zone is kept for the process.
+        """
+        zone = self.zone_of_subnet(subnet_id)
+        if zone or Utils.is_empty(instance_id):
+            return zone
+        known = self.__dict__.setdefault('_instance_zones', {})
+        if instance_id not in known:
+            result = self.ec2().describe_instances(InstanceIds=[instance_id])
+            subnet = next(
+                (
+                    i.get('SubnetId')
+                    for r in result.get('Reservations', [])
+                    for i in r.get('Instances', [])
+                ),
+                None,
+            )
+            zone = self.zone_of_subnet(subnet)
+            if zone is None:
+                return None
+            known[instance_id] = zone
+        return known[instance_id]
+
     def record_outcome(
         self,
         action: str,
@@ -521,6 +549,7 @@ class InstanceAvailability:
         outcome: str,
         subnet_id: Optional[str] = None,
         zone: Optional[str] = None,
+        instance_id: Optional[str] = None,
     ):
         """
         one line per launch or start attempt with the reading shown for it at the time, so the
@@ -530,7 +559,7 @@ class InstanceAvailability:
         try:
             if not instance_type:
                 return
-            zone = zone or self.zone_of_subnet(subnet_id)
+            zone = zone or self.zone_of(subnet_id, instance_id)
             reading = reading_for(self.cached(), instance_type) or {}
             shown = (reading.get('zones') or {}).get(zone) if zone else None
             self._logger.info(

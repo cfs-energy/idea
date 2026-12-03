@@ -146,23 +146,25 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             ]
         except KeyError:
             current = []
-        current = self._with_availability(current, session.server.subnet_id)
+        current = self._with_availability(current, session.server)
         context.success(
             ListAllowedInstanceTypesForSessionResponse(
-                listing=self._with_availability(
-                    allowed_instance_types, session.server.subnet_id
-                ),
+                listing=self._with_availability(allowed_instance_types, session.server),
                 current=current[0] if current else None,
             )
         )
 
-    def _with_availability(self, listing, subnet_id=None):
+    def _with_availability(self, listing, server=None):
         """availability per size; for a desktop, also its own zone, which a size change keeps"""
         service = getattr(self.context, 'instance_availability', None)
         if service is None:
             return listing
         try:
-            zone = service.zone_of_subnet(subnet_id)
+            zone = (
+                service.zone_of(server.subnet_id, server.instance_id)
+                if server
+                else None
+            )
         except Exception:
             zone = None
         return service.annotate(listing, zone)

@@ -267,6 +267,16 @@ def test_a_desktops_zone_comes_only_from_the_clusters_desktop_subnets():
         svc.zone_of_subnet('subnet-elsewhere') is None
         and svc.zone_of_subnet(None) is None
     )
+    # an existing desktop's server record keeps no subnet: its instance says where it is
+    instances = {'i-desk': 'subnet-c', 'i-other': 'subnet-elsewhere'}
+    ec2.describe_instances = lambda InstanceIds: {
+        'Reservations': [
+            {'Instances': [{'SubnetId': instances[i]} for i in InstanceIds]}
+        ]
+    }
+    assert svc.zone_of(None, 'i-desk') == 'us-east-2c'
+    assert svc.zone_of('subnet-a', 'i-desk') == 'us-east-2a'
+    assert svc.zone_of(None, 'i-other') is None and svc.zone_of(None, None) is None
     table = FakeTable()
     table.items['g7e.2xlarge'] = ia.record_check(
         None, {'us-east-2a': 1, 'us-east-2c': 9}, T0

@@ -176,17 +176,25 @@ class VirtualDesktopServerUtils:
             return {'ERROR': str(e)}
         for server in servers:
             self._record_capacity_outcome(
-                server.instance_type, 'started', subnet_id=server.subnet_id
+                server.instance_type,
+                'started',
+                subnet_id=server.subnet_id,
+                instance_id=server.instance_id,
             )
         return Utils.to_dict(response)
 
     def _record_capacity_outcome(
-        self, instance_type, outcome, subnet_id=None, zone=None
+        self, instance_type, outcome, subnet_id=None, zone=None, instance_id=None
     ):
         service = getattr(getattr(self, 'context', None), 'instance_availability', None)
         if service is not None:
             service.record_outcome(
-                'start', instance_type, outcome, subnet_id=subnet_id, zone=zone
+                'start',
+                instance_type,
+                outcome,
+                subnet_id=subnet_id,
+                zone=zone,
+                instance_id=instance_id,
             )
 
     def reboot_dcv_hosts(self, servers: List[VirtualDesktopServer]) -> dict:
