@@ -1,5 +1,5 @@
 import {createRef} from 'react';
-import {render, screen} from '@testing-library/react';
+import {act, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
 import SampleJobParams from '../../pages/hpc/sample-job-params.json';
@@ -57,4 +57,17 @@ it('keeps the fraction of a float field', async () => {
                               {name: 'count', title: 'Count', data_type: 'int', param_type: 'text', default: '2.5'}]}/>);
     await vi.waitFor(() => expect(form.current!.getValues().ratio).toBe(2.5));
     expect(form.current!.getValues().count).toBe(2);
+});
+
+it('shows a value set from code when its choice sits in a group', async () => {
+    initTestAppContext();
+    const form = createRef<IdeaForm>();
+    render(<IdeaForm ref={form} name="marker-form" showActions={false}
+                     params={[{name: 'size', title: 'Size', data_type: 'str', param_type: 'select', choices: [
+                         {title: 'GPU - NVIDIA', options: [{title: 'g6e.2xlarge', value: 'g6e.2xlarge'}, {title: 'g7e.2xlarge', value: 'g7e.2xlarge'}]}]}]}/>);
+    await vi.waitFor(() => expect(form.current!.getFormField('size')?.state.options.length).toBe(1));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 50)));
+    await act(async () => form.current!.getFormField('size')!.setValue('g7e.2xlarge'));
+    // the switch link in an Unavailable hint sets the size this way
+    await vi.waitFor(() => expect(form.current!.getFormField('size')!.state.selectedOption?.value).toBe('g7e.2xlarge'));
 });

@@ -434,3 +434,20 @@ def test_shapes_past_the_daily_cap_are_skipped_and_the_rest_still_refresh():
     ec2.get_spot_placement_scores = scores
     table = FakeTable()
     assert service(ec2, table).poll(now_ms=T0) == 1 and 'g7e.2xlarge' in table.items
+
+
+def test_a_size_under_a_denied_family_reads_disabled_with_its_family():
+    rows = {
+        r['entry']: r
+        for r in ia.catalog_rows(
+            ['g5.2xlarge', 'g6.2xlarge'],
+            ['g5'],
+            {},
+            {'g5.2xlarge', 'g6.2xlarge'},
+            set(),
+            {},
+        )
+    }
+    assert rows['g5.2xlarge']['disabled'] and rows['g5.2xlarge']['disabled_by_family']
+    assert rows['g5']['disabled'] and not rows['g5']['disabled_by_family']
+    assert not rows['g6.2xlarge']['disabled']

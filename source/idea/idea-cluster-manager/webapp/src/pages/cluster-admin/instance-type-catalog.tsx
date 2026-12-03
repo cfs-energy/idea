@@ -14,6 +14,7 @@ export interface CatalogRow {
     entry: string
     scope: 'family' | 'size'
     disabled: boolean
+    disabled_by_family?: boolean
     offered: boolean
     previous_generation: boolean
     in_use: number
@@ -38,7 +39,7 @@ const FILTERS: Record<Filter, (row: CatalogRow) => boolean> = {
 
 function Week({row}: { row: CatalogRow }) {
     if (!row.days.length) {
-        return <Box variant="small" color="text-body-secondary">No readings yet{row.gpu ? '' : ' (a family offered in fewer than 3 sizes is not checked)'}</Box>
+        return <Box variant="small" color="text-body-secondary">No readings yet{row.gpu ? '' : ' (a CPU type reads only its own launches)'}</Box>
     }
     const n = unavailableDays(row)
     return <span style={{display: 'inline-flex', alignItems: 'center', gap: '10px'}}>
@@ -106,7 +107,7 @@ export default function InstanceTypeCatalog({values, moduleId, onSaved}: {
     const count = (f: Filter) => rows.filter(FILTERS[f]).length
 
     return <Container header={<Header variant="h2"
-        description="Every type users can choose, with how often it read Unavailable over the last 7 days (best desktop zone, checked every 30 minutes; GPU sizes one by one, other families from three of their sizes). Nothing is removed automatically, and an upgrade never turns a disabled type back on.">
+        description="Every type users can choose, with how often it read Unavailable over the last 7 days in the best desktop zone. GPU types are checked every 30 minutes, and every type also reads its own launches. Nothing is removed automatically, and an upgrade never turns a disabled type back on.">
         Desktop instance types</Header>}>
         <SpaceBetween size="m">
             {error && <Alert type="error">{error}</Alert>}
@@ -142,8 +143,10 @@ export default function InstanceTypeCatalog({values, moduleId, onSaved}: {
                     {id: 'week', header: 'Last 7 days', cell: row => <Week row={row}/>},
                     {id: 'status', header: 'Status', cell: row => !row.offered
                         ? <StatusIndicator type="warning">Not offered in this region</StatusIndicator>
-                        : row.disabled ? <StatusIndicator type="stopped">Disabled</StatusIndicator> : <StatusIndicator type="success">Offered</StatusIndicator>},
-                    {id: 'action', header: 'Action', cell: row => row.disabled
+                        : row.disabled ? <StatusIndicator type="stopped">{row.disabled_by_family ? `Disabled with ${row.entry.split('.')[0]}` : 'Disabled'}</StatusIndicator> : <StatusIndicator type="success">Offered</StatusIndicator>},
+                    {id: 'action', header: 'Action', cell: row => row.disabled_by_family
+                        ? null
+                        : row.disabled
                         ? <Button disabled={busy} onClick={() => enable(row)}>Enable</Button>
                         : <Button disabled={busy} onClick={() => setConfirming(row)}>Disable</Button>},
                 ]}/>

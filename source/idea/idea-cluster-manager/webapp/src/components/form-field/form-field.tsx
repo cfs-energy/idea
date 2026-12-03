@@ -436,16 +436,18 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         }
 
         const selectedOptions: any[] = []
+        // grouped choices (desktop sizes by GPU maker) keep their options one level down
+        const options = this.state.options.flatMap((option: any) => option.options ?? [option])
         if (this.isMultiple()) {
             const arrayVal = this.state.stringArrayVal()
-            this.state.options.forEach((option) => {
+            options.forEach((option) => {
                 if (arrayVal.find((value) => value === option.value)) {
                     selectedOptions.push(option)
                 }
             })
         } else {
             const stringVal = this.state.stringVal()
-            this.state.options.forEach((option) => {
+            options.forEach((option) => {
                 if (stringVal === option.value) {
                     selectedOptions.push(option)
                 }

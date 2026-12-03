@@ -291,7 +291,11 @@ def catalog_rows(
             {
                 'entry': entry,
                 'scope': 'size' if '.' in entry else 'family',
-                'disabled': entry in deny,
+                # a size under a denied family is off too, and only the family entry turns it back on
+                'disabled': entry in deny or entry.split('.')[0] in deny,
+                'disabled_by_family': entry not in deny
+                and '.' in entry
+                and entry.split('.')[0] in deny,
                 'offered': any(matches(entry, t) for t in offered),
                 'previous_generation': entry.split('.')[0] in previous_generation,
                 'in_use': sum(n for t, n in in_use.items() if matches(entry, t)),
