@@ -958,11 +958,7 @@ class SchedulerAPI(BaseAPI):
         """the queues' instance types' capacity readings; empty when there are none yet"""
         context.get_request_payload_as(ListInstanceAvailabilityRequest)
         service = getattr(self.context, 'instance_availability', None)
-        try:
-            readings = service.cached() if service is not None else {}
-        except Exception as e:
-            self.logger.warning(f'availability not shown: {e}')
-            readings = {}
+        readings = service.cached() if service is not None else {}
         context.success(ListInstanceAvailabilityResult(readings=readings))
 
     def list_queues(self, context: ApiInvocationContext):

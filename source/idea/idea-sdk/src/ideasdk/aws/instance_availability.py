@@ -255,7 +255,7 @@ def catalog_rows(
     allow: Iterable[str],
     deny: Iterable[str],
     readings: Dict[str, Dict],
-    offered: Set[str],
+    offered: Optional[Set[str]],
     previous_generation: Set[str],
     in_use: Dict[str, int],
 ) -> List[Dict]:
@@ -296,7 +296,10 @@ def catalog_rows(
                 'disabled_by_family': entry not in deny
                 and '.' in entry
                 and entry.split('.')[0] in deny,
-                'offered': any(matches(entry, t) for t in offered),
+                # None when the region's offerings could not be read
+                'offered': None
+                if offered is None
+                else any(matches(entry, t) for t in offered),
                 'previous_generation': entry.split('.')[0] in previous_generation,
                 'in_use': sum(n for t, n in in_use.items() if matches(entry, t)),
                 'gpu': is_gpu(entry),
@@ -494,10 +497,21 @@ class InstanceAvailability:
         return checked
 
     def cached(self) -> Dict[str, Dict]:
-        """all(), at most a minute old: the size lists call it on every form open"""
+        """
+        all(), at most a minute old: the size lists call it on every form open. never raises: a
+        table that cannot be read (no scheduler module, or not created yet after an upgrade) is
+        no readings, and a reading is only ever a hint.
+        """
         now = time.monotonic()
         if getattr(self, '_cache_until', 0) < now:
-            self._cache, self._cache_until = self.all(), now + 60
+            try:
+                readings = self.all()
+            except Exception as e:
+                self._logger.warning(
+                    f'availability not shown: {" ".join(str(e).splitlines())}'
+                )
+                readings = {}
+            self._cache, self._cache_until = readings, now + 60
         return self._cache
 
     def zone_of_subnet(self, subnet_id: Optional[str]) -> Optional[str]:
@@ -576,13 +590,7 @@ class InstanceAvailability:
         copies of the instance type entries with IdeaAvailability added where a reading exists;
         with a zone, desktop_zone names it so the portal reads that zone's level
         """
-        try:
-            readings = self.cached()
-        except Exception as e:
-            self._logger.warning(
-                f'availability not shown: {" ".join(str(e).splitlines())}'
-            )
-            return listing
+        readings = self.cached()
         result = []
         for entry in listing:
             reading = reading_for(readings, entry.get('InstanceType'))

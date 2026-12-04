@@ -300,6 +300,28 @@ def test_annotate_copies_entries_and_leaves_unchecked_types_alone():
     assert 'IdeaAvailability' not in out[1] and 'IdeaAvailability' not in listing[0]
 
 
+def test_a_table_that_cannot_be_read_is_no_readings_and_the_catalog_still_lists():
+    class Missing(FakeTable):
+        def scan(self, **_):
+            raise RuntimeError('ResourceNotFoundException: table not found')
+
+    svc = service(FakeEc2({}), Missing())
+    assert svc.cached() == {}
+    listing = [{'InstanceType': 'g7e.2xlarge'}]
+    assert svc.annotate(listing) == listing
+    svc._logger = SimpleNamespace(info=lambda *_: None, debug=lambda *_: None)
+    svc.record_outcome('start', 'g7e.2xlarge', 'started', zone='us-east-2a')
+    rows = ia.catalog_rows(
+        allow=['g7e'],
+        deny=[],
+        readings={},
+        offered=None,
+        previous_generation=set(),
+        in_use={},
+    )
+    assert rows[0]['entry'] == 'g7e' and rows[0]['offered'] is None
+
+
 def test_each_launch_outcome_is_logged_with_the_level_shown_for_its_zone():
     lines = []
     table = FakeTable()

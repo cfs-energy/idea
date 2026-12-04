@@ -1492,9 +1492,14 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
         )
         service = self.context.instance_availability
         readings = service.cached() if service is not None else {}
-        offered = service.offered() if service is not None else set()
+        try:
+            offered = service.offered() if service is not None else set()
+        except Exception as e:
+            # unknown, not "none offered": the rows and Disable/Enable still come back
+            self._logger.warning(f'instance type offerings not read: {e}')
+            offered = None
         previous = set()
-        for instance_type in offered:
+        for instance_type in offered or ():
             try:
                 if (
                     self.controller_utils.get_instance_type_info(instance_type).get(

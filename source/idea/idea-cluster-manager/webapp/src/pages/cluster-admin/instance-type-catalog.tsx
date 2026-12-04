@@ -15,7 +15,8 @@ export interface CatalogRow {
     scope: 'family' | 'size'
     disabled: boolean
     disabled_by_family?: boolean
-    offered: boolean
+    // null when the region's offerings could not be read
+    offered: boolean | null
     previous_generation: boolean
     in_use: number
     gpu: boolean
@@ -141,7 +142,7 @@ export default function InstanceTypeCatalog({values, moduleId, onSaved}: {
                         ? <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}><AvailabilityBars level={row.level}/>{availabilityLabel(row.level)}</span>
                         : <Box color="text-body-secondary">-</Box>},
                     {id: 'week', header: 'Last 7 days', cell: row => <Week row={row}/>},
-                    {id: 'status', header: 'Status', cell: row => !row.offered
+                    {id: 'status', header: 'Status', cell: row => row.offered === false
                         ? <StatusIndicator type="warning">Not offered in this region</StatusIndicator>
                         : row.disabled ? <StatusIndicator type="stopped">{row.disabled_by_family ? `Disabled with ${row.entry.split('.')[0]}` : 'Disabled'}</StatusIndicator> : <StatusIndicator type="success">Offered</StatusIndicator>},
                     {id: 'action', header: 'Action', cell: row => row.disabled_by_family
