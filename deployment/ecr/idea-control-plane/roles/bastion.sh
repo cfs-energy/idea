@@ -83,7 +83,8 @@ echo "PerSourcePenaltyExemptList ${IDEA_PENALTY_EXEMPT}" >> /etc/ssh/sshd_config
 IDEA_PQ_KEX=$(ssh -Q kex 2>/dev/null | grep -E '^(mlkem768x25519-sha256|sntrup761x25519-sha512@openssh\.com)$' | paste -sd, -)
 IDEA_DEFAULT_KEX=$(/usr/sbin/sshd -T 2>/dev/null | awk '/^kexalgorithms /{print $2}')
 if [[ -n "${IDEA_PQ_KEX}" ]]; then
-  IDEA_KEX=$(printf '%s,%s' "${IDEA_PQ_KEX}" "${IDEA_DEFAULT_KEX}" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)
+  # without ecdh-sha2-nistp256, which macOS's ssh prefers over mlkem768x25519 (the client picks)
+  IDEA_KEX=$(printf '%s,%s' "${IDEA_PQ_KEX}" "${IDEA_DEFAULT_KEX}" | tr ',' '\n' | awk 'NF && $0 != "ecdh-sha2-nistp256" && !seen[$0]++' | paste -sd, -)
   echo "KexAlgorithms ${IDEA_KEX}" >> /etc/ssh/sshd_config
 fi
 # Carry the host bootstrap's outbound SSH behavior into user sessions. Host keys are not checked

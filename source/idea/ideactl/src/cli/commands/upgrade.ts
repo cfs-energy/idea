@@ -5,6 +5,7 @@
 
 import { refuseLustreSharedStorage } from "../../config/values.ts";
 import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
+import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
 import { liveContainerHosts } from "../live-operator-adapters.ts";
 
@@ -960,6 +961,21 @@ function planCostSettingDefault(
   });
 }
 
+/**
+ * Every load balancer TLS policy row still holding a retired policy moves to TLS_POLICY, whatever
+ * its source: install stamps these rows `cli`, and a row identical to a retired default is not a
+ * customization. Any other value is the operator's and is left alone and named, so a cluster on a
+ * stricter policy (a FIPS or CNSA 2.0 one) keeps it.
+ */
+export function planTlsPolicyDefault(settings: readonly CurrentConfigRow[], out: (line: string) => void = () => {}): ConfigEntry[] {
+  return settings.filter((row) => row.key.endsWith(".ssl_policy")).flatMap((row) => {
+    if (row.value === TLS_POLICY) return [];
+    if (typeof row.value === "string" && RETIRED_TLS_POLICIES.includes(row.value)) return [{ key: row.key, value: TLS_POLICY }];
+    out(`${row.key} holds ${String(row.value)}, so it is not moved to ${TLS_POLICY} (post-quantum key exchange).`);
+    return [];
+  });
+}
+
 const DCV_CDN = "https://d1uj6qtbmh3dt5.cloudfront.net";
 /**
  * NICE does not sign the Ubuntu 24.04 and 26.04 DCV packages, so 26.11.1 desktops install them from
@@ -1035,6 +1051,7 @@ export async function planUpgradePhase3Entries(
     ...planCostIntervalDefault(modules, settings),
     ...planCostLookbackDefault(modules, settings),
     ...planDcvUbuntuPins(settings, deps.out),
+    ...planTlsPolicyDefault(settings, deps.out),
     ...await verifyReleaseImage(deps, planEcsImageFollowsRelease(settings, releaseVersion), settings, options.skipReleaseImageCheck, onReleaseImageFailure, releaseVersion),
   ];
 }

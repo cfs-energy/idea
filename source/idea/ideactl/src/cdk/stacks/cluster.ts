@@ -44,6 +44,7 @@ import {
   SNSTopic,
 } from '../constructs/common.ts';
 import { PrivateHostedZone } from '../constructs/dns.ts';
+import { TLS_POLICY } from '../tls-policy.ts';
 import { ExistingVpc, lookupClusterS3Bucket } from '../constructs/existing-resources.ts';
 import {
   BastionHostSecurityGroup,
@@ -60,7 +61,7 @@ import {
 
 const LOG_RETENTION_ROLE_NAME = 'log-retention';
 const MODULE_VIRTUAL_DESKTOP_CONTROLLER = 'virtual-desktop-controller';
-const DEFAULT_SSL_POLICY = 'ELBSecurityPolicy-FS-1-2-Res-2020-10';
+const DEFAULT_SSL_POLICY = TLS_POLICY;
 /**
  * Whether the broker client and gateway listeners still need their VPC-wide rule: only while a
  * desktop controller stack is deployed without its own rules for the controller and the gateway.

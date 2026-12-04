@@ -21,6 +21,7 @@ import {
   planCostLookbackDefault,
   planDcvUbuntuPins,
   planEcsImageFollowsRelease,
+  planTlsPolicyDefault,
   prepareUpgradeDriftInput,
   publicRegistryImageExists,
   registerUpgradeCommands,
@@ -429,6 +430,27 @@ const U2404_NEW = [
   { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz` },
   { key: U2404_SUM, value: "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7" },
 ];
+
+test("load balancer TLS policy rows move to the post-quantum policy only from a retired policy", () => {
+  const plan = (rows: { key: string; value: unknown; source?: string }[]) => {
+    const lines: string[] = [];
+    return { entries: planTlsPolicyDefault(rows, (line) => lines.push(line)), lines };
+  };
+  const keys = ["cluster.load_balancers.external_alb.ssl_policy", "cluster.load_balancers.internal_alb.ssl_policy", "vdc.dcv_broker.ssl_policy"];
+  for (const source of ["template", "cli", undefined]) {
+    const result = plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-FS-1-2-Res-2020-10", source })));
+    assert.deepEqual(result.entries, keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" })), String(source));
+    assert.deepEqual(result.lines, []);
+  }
+  // a second upgrade plans nothing
+  assert.deepEqual(plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }))), { entries: [], lines: [] });
+  // an operator's policy stays and is named
+  const custom = plan([{ key: keys[0], value: "ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07", source: "api" }]);
+  assert.deepEqual(custom.entries, []);
+  assert.match(custom.lines[0], /external_alb\.ssl_policy holds .*CNSA2.* so it is not moved/);
+  // other keys are not touched
+  assert.deepEqual(plan([{ key: "cluster.load_balancers.external_alb.public", value: "ELBSecurityPolicy-FS-1-2-Res-2020-10" }]), { entries: [], lines: [] });
+});
 
 test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact old default", () => {
   const plan = (rows: { key: string; value: unknown; source?: string }[]) => {

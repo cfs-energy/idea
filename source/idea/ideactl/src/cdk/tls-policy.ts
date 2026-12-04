@@ -1,0 +1,11 @@
+/**
+ * The TLS policy on every IDEA load balancer listener: TLS 1.3 with hybrid post-quantum key
+ * exchange (X25519MLKEM768), and the same four TLS 1.2 ECDHE-GCM ciphers as the policy before it,
+ * so no client that connected before loses its cipher.
+ *
+ * To move to the next policy (ML-DSA certificates, a CNSA 2.0 policy), append TLS_POLICY to
+ * RETIRED_TLS_POLICIES and set the new name here: the upgrade moves every stored row that still
+ * holds a retired policy, and leaves any other value as the operator's choice.
+ */
+export const TLS_POLICY = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09";
+export const RETIRED_TLS_POLICIES: readonly string[] = ["ELBSecurityPolicy-FS-1-2-Res-2020-10"];

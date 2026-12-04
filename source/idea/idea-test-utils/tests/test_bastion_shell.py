@@ -1826,3 +1826,22 @@ class RealSshd(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_bastion_offers_post_quantum_kex_without_nistp256(tmp_path):
+    # macOS's ssh lists ecdh-sha2-nistp256 ahead of mlkem768x25519 and the client picks, so the
+    # bastion must not offer it while it offers the post-quantum exchange
+    script = (ROOT / 'deployment/ecr/idea-control-plane/roles/bastion.sh').read_text()
+    start = script.index('IDEA_PQ_KEX=$(')
+    block = script[start:script.index('\nfi\n', start) + 4]
+    config = tmp_path / 'sshd_config'
+    stubs = (
+        "ssh() { printf '%s\\n' curve25519-sha256 ecdh-sha2-nistp256 mlkem768x25519-sha256; }\n"
+        "sshd() { echo 'kexalgorithms mlkem768x25519-sha256,curve25519-sha256,ecdh-sha2-nistp256,ecdh-sha2-nistp384'; }\n"
+    )
+    block = block.replace('/usr/sbin/sshd', 'sshd').replace('/etc/ssh/sshd_config', str(config))
+    result = subprocess.run(['bash', '-c', stubs + block], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert config.read_text() == (
+        'KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,ecdh-sha2-nistp384\n'
+    )
