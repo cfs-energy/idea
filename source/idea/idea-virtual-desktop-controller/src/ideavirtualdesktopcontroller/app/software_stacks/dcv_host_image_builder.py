@@ -21,6 +21,7 @@ from ideasdk.bootstrap import (
 )
 from ideasdk.metrics import CloudWatchAgentLogFileOptions
 from ideasdk.aws.image_builds import (
+    BOOTSTRAP_DETAIL_TAG,
     BUILDER_READY_TIMEOUT_SECONDS,
     IMAGE_BUILD_TAG,
     BuildReporter,
@@ -32,9 +33,12 @@ from ideasdk.aws.image_builds import (
     launch_builder,
     root_ebs_mapping,
     SNAPSHOT_STOP_TIMEOUT_SECONDS,
+    SilentBuilderCheck,
     stop_builder,
     unique_build_version,
+    USERDATA_FAILED_PREFIX,
     wait_until_stopped,
+    with_userdata_detail,
 )
 from ideasdk.aws.stock_amis import trusted_owners
 from ideavirtualdesktopcontroller.app.software_stacks.constants import (
@@ -506,6 +510,7 @@ class DcvHostImageBuilder:
         not billed. the caller decides what the tag means (only 'complete' is success).
         """
         deadline = time.time() + BUILDER_READY_TIMEOUT_SECONDS
+        silent = SilentBuilderCheck(self.context.aws().ec2(), instance_id, time.time())
         with self.report.spinner('installing software packages ...'):
             while True:
                 try:
@@ -527,13 +532,20 @@ class DcvHostImageBuilder:
                     if reservations
                     else []
                 )
+                builder = EC2Instance(data=instances[0]) if instances else None
                 ami_builder_status = (
-                    EC2Instance(data=instances[0]).get_tag(AMI_BUILDER_STATUS_TAG)
-                    if instances
-                    else None
+                    builder.get_tag(AMI_BUILDER_STATUS_TAG) if builder else None
                 )
                 if Utils.is_not_empty(ami_builder_status):
-                    return ami_builder_status.strip()
+                    return with_userdata_detail(
+                        ami_builder_status.strip(),
+                        builder.get_tag(BOOTSTRAP_DETAIL_TAG),
+                    )
+                failed = silent.failure(
+                    instances[0] if instances else None, time.time()
+                )
+                if failed:
+                    return failed
                 if time.time() > deadline:
                     raise exceptions.general_exception(
                         f'builder {instance_id} did not report ready within '
@@ -740,10 +752,10 @@ class DcvHostImageBuilder:
         results), then refuse anything but 'complete'. a Windows builder generalizes and
         shuts itself down after reporting, and is snapshotted only once stopped.
         """
-        if status.startswith('failed:userdata-'):
+        if status.startswith(USERDATA_FAILED_PREFIX):
+            # nothing was snapshotted; the reason is last, as the row keeps 256 characters
             raise exceptions.general_exception(
-                f'{status} on builder {instance_id}; '
-                'see /root/bootstrap/logs/userdata.log; nothing was snapshotted'
+                f'builder {instance_id} reported {status}'
             )
         if self.before_snapshot is not None:
             self.before_snapshot(instance_id, status)

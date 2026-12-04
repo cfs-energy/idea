@@ -15,6 +15,7 @@ import React, {Component} from "react";
 import {
     GetParamChoicesRequest, GetParamChoicesResult,
     GetParamDefaultRequest, GetParamDefaultResult, GetParamsRequest, GetParamsResult, SetParamRequest, SetParamResult,
+    SocaUserInputChoice,
     SocaUserInputGroupMetadata,
     SocaUserInputParamMetadata,
     SocaUserInputSectionMetadata,
@@ -38,6 +39,15 @@ import {
 import {faAdd, faRemove} from "@fortawesome/free-solid-svg-icons";
 import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import ReactMarkdown from "react-markdown";
+import {AvailabilityBars, availabilityLabel, isAvailabilityLevel} from "../availability/availability";
+
+// a desktop size's signal bars before its name and the level word at the right
+function availabilityOption(choice: SocaUserInputChoice): Partial<SelectProps.Option> {
+    if (!isAvailabilityLevel(choice.availability)) {
+        return {}
+    }
+    return {iconSvg: <AvailabilityBars level={choice.availability}/>, labelTag: availabilityLabel(choice.availability)}
+}
 
 /** A param's validation, with the words to show when its regex does not match. */
 export interface IdeaFormValidate extends SocaUserInputValidate {
@@ -426,16 +436,18 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         }
 
         const selectedOptions: any[] = []
+        // grouped choices (desktop sizes by GPU maker) keep their options one level down
+        const options = this.state.options.flatMap((option: any) => option.options ?? [option])
         if (this.isMultiple()) {
             const arrayVal = this.state.stringArrayVal()
-            this.state.options.forEach((option) => {
+            options.forEach((option) => {
                 if (arrayVal.find((value) => value === option.value)) {
                     selectedOptions.push(option)
                 }
             })
         } else {
             const stringVal = this.state.stringVal()
-            this.state.options.forEach((option) => {
+            options.forEach((option) => {
                 if (stringVal === option.value) {
                     selectedOptions.push(option)
                 }
@@ -504,9 +516,13 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         })
     }
 
+    // choice by value, for the availability hint under a select
+    availability: { [value: string]: SocaUserInputChoice } = {}
+
     public setOptions(result: GetParamChoicesResult, dynamicOptions: boolean = false) {
         const choices = result?.listing!
         const options = []
+        this.availability = {}
 
         for (let i = 0; i < choices.length; i++) {
             const choice = choices[i]
@@ -525,8 +541,10 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                         value: value,
                         label: choiceLevel2.title,
                         description: choiceLevel2.description,
-                        disabled: choiceLevel2.disabled
+                        disabled: choiceLevel2.disabled,
+                        ...availabilityOption(choiceLevel2)
                     })
+                    this.availability[value] = choiceLevel2
                 }
             } else {
                 const value = Utils.asString(choice.value)
@@ -534,8 +552,10 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                     value: value,
                     label: choice.title,
                     description: choice.description,
-                    disabled: choice.disabled
+                    disabled: choice.disabled,
+                    ...availabilityOption(choice)
                 })
+                this.availability[value] = choice
             }
         }
         const state = {
@@ -1479,8 +1499,23 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         return 'No Options'
     }
 
+    // an unavailable choice with a like-for-like one names it under the field, one click to switch
+    buildAvailabilityHint(): React.ReactNode {
+        const value = Utils.asString(this.state.value)
+        const choice = this.availability[value]
+        if (choice?.availability !== 'unavailable' || !choice.suggestion) {
+            return null
+        }
+        const suggestion = choice.suggestion
+        return <span>{value} is unavailable right now and will probably not start. <Link variant="primary" onFollow={() => this.setValue(suggestion)}>Switch to {suggestion}</Link>, the same CPU and memory or more, available now.</span>
+    }
+
     buildSelect(props: FormFieldProps) {
         let secondaryControl = this.buildFormFieldSecondaryControl()
+        const hint = this.buildAvailabilityHint()
+        if (hint != null) {
+            props = {...props, constraintText: hint}
+        }
         return this.buildFormField(
             <Select selectedOption={this.state.selectedOption}
                     options={this.state.options}

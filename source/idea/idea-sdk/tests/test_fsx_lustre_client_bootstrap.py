@@ -35,8 +35,55 @@ sed() {
 }
 yum() {
   echo "yum $*" >> "$CALLS"
+  if [[ " $* " == *" remove "* ]]; then
+    [[ -z "$FAIL_REMOVE" ]] || return 1
+    rm -f "$CALLS.installed"
+  fi
+  if [[ " $* " == *" install "* && "$*" == *kmod-lustre-client* ]]; then
+    local build=newest arguments="$*"
+    [[ "$*" != *kmod-lustre-client-* ]] || { build=${arguments##*kmod-lustre-client-}; build=${build%% *}; }
+    echo "${build}" > "$CALLS.installed"
+  fi
   [[ "$1" != clean && -n "$FAIL_INSTALL" ]] || return 0
   echo 'Error: GPG check FAILED'
+  return 1
+}
+# BUILDS: the repository's client builds, oldest first, as "<evr>:<kernel it was built for>".
+# Each provides "kernel-modules >= <that kernel>"; libsolv matches it to "kernel-modules = K"
+# when the build kernel sorts at or below K, which sort -V models for these release strings.
+built_for() { [[ "$(printf '%s\n%s\n' "${1#*:}" "$2" | sort -V | head -1)" == "${1#*:}" ]]; }
+dnf() {
+  if [[ "$*" == *" makecache "* ]]; then
+    # FAIL_MAKECACHE: how many repository fetches fail before one succeeds
+    echo "dnf makecache" >> "$CALLS"
+    [[ $(grep -c '^dnf makecache' "$CALLS") -gt ${FAIL_MAKECACHE:-0} ]]
+    return
+  fi
+  [[ "$*" == *"repoquery "* ]] || { echo "dnf $*" >> "$CALLS"; return 0; }
+  [[ "$*" == *" -C "* ]] || { echo "repoquery without the cache" >> "$CALLS"; return 1; }
+  [[ -z "$FAIL_QUERY" ]] || return 1
+  local arguments="$*" kernel build newest=""
+  kernel=${arguments##*kernel-modules = }
+  kernel=${kernel%% *}
+  for build in ${BUILDS}; do
+    [[ "${arguments}" != *"--exclude=kmod-lustre-client-${build%%:*} "* ]] || continue
+    built_for "${build}" "${kernel}" && newest=${build%%:*}
+  done
+  [[ -z "${newest}" ]] || echo "${newest}"
+}
+# weak-modules links a build's module into a kernel at or above the one it was built for, unless
+# the build is in NO_MODULE (its symbols changed under that kernel)
+modinfo() {
+  [[ -n "${BUILDS}" ]] || return 0
+  local installed build
+  installed=$(cat "$CALLS.installed" 2>/dev/null)
+  [[ -n "${installed}" && " ${NO_MODULE} " != *" ${installed} "* ]] || return 1
+  for build in ${BUILDS}; do
+    [[ "${installed}" != newest ]] || installed=${build%%:*}
+  done
+  for build in ${BUILDS}; do
+    [[ "${build%%:*}" != "${installed}" ]] || { built_for "${build}" "$2"; return; }
+  done
   return 1
 }
 grubby() { echo "/boot/vmlinuz-${DEFAULT_KERNEL:-$RUNNING_KERNEL}"; }
@@ -292,4 +339,181 @@ def test_el10_whose_client_cannot_install_stops_with_its_reason(tmp_path):
     assert code == 1 and 'reboot' not in calls
     assert repository(tmp_path) == f'baseurl={FSX}/el/10/$basearch/'
     failed = (tmp_path / 'bake-failed').read_text()
+    assert '(reason code: lustre-client-install-failed)' in failed
+
+
+# el/8.10 as of 2026-11-27: builds name no kernel symbols, so dnf alone took fsx14 on any kernel
+EL8_BUILDS = (
+    '2.12.8-1.fsx9.el8:4.18.0-553.5.1.el8_10 '
+    '2.12.8-1.fsx13.el8:4.18.0-553.50.1.el8_10 '
+    '2.12.8-1.fsx14.el8:4.18.0-553.190.1.el8_10'
+)
+
+
+@pytest.mark.parametrize('machine', ['x86_64', 'aarch64'])
+@pytest.mark.parametrize(
+    'base_os, running, build',
+    [
+        # the dev images of 2026-11-30: fsx14 has no module for them
+        ('rhel8', '4.18.0-553.172.1.el8_10', 'fsx13'),
+        ('rocky8', '4.18.0-553.137.1.el8_10', 'fsx13'),
+        ('rhel8', '4.18.0-553.190.1.el8_10', 'fsx14'),
+        ('rocky8', '4.18.0-553.200.1.el8_10', 'fsx14'),
+    ],
+)
+def test_el8_installs_the_newest_client_built_for_its_kernel(
+    tmp_path, machine, base_os, running, build
+):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        base_os,
+        f'{running}.{machine}',
+        MACHINE=machine,
+        BUILDS=EL8_BUILDS,
+    )
+    assert code == 0, out
+    evr = f'2.12.8-1.{build}.el8'
+    assert f'install -y kmod-lustre-client-{evr} lustre-client-{evr}' in calls
+    assert calls.splitlines()[-1] == 'reboot'
+    assert 'FSx for Lustre client installed' in history
+
+
+def test_el8_picks_the_client_for_the_kernel_it_boots_next(tmp_path):
+    # a kernel update earlier in the pass made 553.190.1 the default: the reboot boots it
+    code, out, calls, _ = run_install(
+        tmp_path,
+        'compute-node/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        DEFAULT_KERNEL='4.18.0-553.190.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+    )
+    assert code == 0, out
+    assert 'kmod-lustre-client-2.12.8-1.fsx14.el8' in calls
+    assert calls.splitlines()[-1] == 'reboot'
+
+
+def test_el8_kernel_older_than_every_client_stops_with_the_reason(tmp_path):
+    kernel = '4.18.0-553.1.1.el8_10.x86_64'
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        kernel,
+        BUILDS=EL8_BUILDS,
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert 'FSx for Lustre client installed' not in history
+    # removed, so a later bootstrap installs again rather than skipping it
+    assert 'remove -y kmod-lustre-client lustre-client' in calls
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert f'Kernel {kernel} has no FSx for Lustre client module' in failed
+    assert 'Client builds tried and removed: no build is for this kernel; ' in failed
+    assert '(reason code: lustre-module-missing)' in failed
+
+
+def test_el8_tries_the_next_older_client_when_the_newest_leaves_no_module(tmp_path):
+    # fsx13 is the newest build for 553.172.1 but weak-modules does not link it: fsx9 does
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        NO_MODULE='2.12.8-1.fsx13.el8',
+    )
+    assert code == 0, out
+    installs = [c for c in calls.splitlines() if ' install -y kmod-lustre-client' in c]
+    assert [i.split('kmod-lustre-client-')[1].split()[0] for i in installs] == [
+        '2.12.8-1.fsx13.el8',
+        '2.12.8-1.fsx9.el8',
+    ]
+    assert 'remove -y kmod-lustre-client lustre-client' in calls
+    assert calls.splitlines()[-1] == 'reboot'
+    assert 'FSx for Lustre client installed' in history
+
+
+def test_el8_stops_after_three_clients_leave_no_module(tmp_path):
+    kernel = '4.18.0-553.172.1.el8_10.x86_64'
+    builds = EL8_BUILDS + ' 2.12.8-1.fsx8.el8:4.18.0-553.1.1.el8_10'
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        kernel,
+        BUILDS=builds,
+        NO_MODULE='2.12.8-1.fsx13.el8 2.12.8-1.fsx9.el8 2.12.8-1.fsx8.el8',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert calls.count(' install -y kmod-lustre-client') == 3
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert f'Kernel {kernel} has no FSx for Lustre client module' in failed
+    for build in ('fsx13', 'fsx9', 'fsx8'):
+        assert f'kmod-lustre-client-2.12.8-1.{build}.el8' in failed
+    assert '(reason code: lustre-module-missing)' in failed
+
+
+def test_el8_a_failed_build_query_stops_instead_of_installing_the_newest(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_QUERY='1',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert ' install -y kmod-lustre-client' not in calls
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to list the FSx for Lustre client builds' in failed
+    assert '(reason code: lustre-client-install-failed)' in failed
+
+
+def test_el8_a_client_that_cannot_be_removed_stops_with_the_reason(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        NO_MODULE='2.12.8-1.fsx13.el8',
+        FAIL_REMOVE='1',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert calls.count(' install -y kmod-lustre-client') == 1
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to remove kmod-lustre-client' in failed
+    assert '(reason code: lustre-client-install-failed)' in failed
+
+
+def test_el8_a_transient_repository_error_is_retried_before_the_build_query(tmp_path):
+    """review: the build query became the repository's first fetch and had no retry"""
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_MAKECACHE='2',
+    )
+    assert calls.count('dnf makecache') == 3
+    assert 'repoquery without the cache' not in calls
+    assert ' install -y kmod-lustre-client-' in calls
+    assert not (tmp_path / 'bake-failed').exists()
+
+
+def test_el8_a_repository_that_stays_unreadable_stops_with_the_reason(tmp_path):
+    code, out, calls, history = run_install(
+        tmp_path,
+        'compute-node-ami-builder/setup.sh.jinja2',
+        'rhel8',
+        '4.18.0-553.172.1.el8_10.x86_64',
+        BUILDS=EL8_BUILDS,
+        FAIL_MAKECACHE='99',
+    )
+    assert code == 1 and 'reboot' not in calls
+    assert ' install -y kmod-lustre-client' not in calls
+    failed = (tmp_path / 'bake-failed').read_text()
+    assert 'Unable to read the FSx for Lustre client repository' in failed
     assert '(reason code: lustre-client-install-failed)' in failed

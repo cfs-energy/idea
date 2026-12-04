@@ -48,7 +48,8 @@ export function isLiveModuleSetRow(key: string, generated: { has(key: string): b
 
 /** Keys whose Phase 3 write moves a row from an old template default to the new one. */
 export function isTemplateDefaultKey(key: string): boolean {
-  return key.endsWith(".metrics.cost.interval_hours") || key.endsWith(".metrics.cost.lookback_days") || key.startsWith("global-settings.package_config.dcv.");
+  return key.endsWith(".metrics.cost.interval_hours") || key.endsWith(".metrics.cost.lookback_days") || key.startsWith("global-settings.package_config.dcv.")
+    || key.endsWith(".ssl_policy");
 }
 
 /** One current table row, including the metadata the preview is allowed to print. */
@@ -97,7 +98,7 @@ export interface UpgradeDriftFinding {
   source?: string;
   version?: number;
   differsFromGenerated: boolean;
-  routineUpdate?: "template default" | "release image";
+  routineUpdate?: "template default" | "release image" | "instance catalog";
   valuesChange?: string;
 }
 
@@ -346,12 +347,14 @@ export function compareUpgradeDrift(input: UpgradeDriftInput): UpgradeDriftRepor
         // Only the release repository planner adds an image write to Phase 3. The cost interval
         // and lookback planners write only a row still holding the old template default that no
         // operator set, and the DCV pin planner only a pair still holding the exact old template
-        // default.
+        // default. The desktop instance planner only appends to the operator's allow list.
         routineUpdate: key === "ecs.image" || key === "ecs.release_image" || key === "ecs.previous_release_image"
           ? "release image"
           : isTemplateDefaultKey(key)
             ? "template default"
-            : undefined,
+            : key.endsWith(".dcv_session.instance_types.allow")
+              ? "instance catalog"
+              : undefined,
       },
     );
   }

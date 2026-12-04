@@ -83,7 +83,8 @@ echo "PerSourcePenaltyExemptList ${IDEA_PENALTY_EXEMPT}" >> /etc/ssh/sshd_config
 IDEA_PQ_KEX=$(ssh -Q kex 2>/dev/null | grep -E '^(mlkem768x25519-sha256|sntrup761x25519-sha512@openssh\.com)$' | paste -sd, -)
 IDEA_DEFAULT_KEX=$(/usr/sbin/sshd -T 2>/dev/null | awk '/^kexalgorithms /{print $2}')
 if [[ -n "${IDEA_PQ_KEX}" ]]; then
-  IDEA_KEX=$(printf '%s,%s' "${IDEA_PQ_KEX}" "${IDEA_DEFAULT_KEX}" | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)
+  # without ecdh-sha2-nistp256, which macOS's ssh prefers over mlkem768x25519 (the client picks)
+  IDEA_KEX=$(printf '%s,%s' "${IDEA_PQ_KEX}" "${IDEA_DEFAULT_KEX}" | tr ',' '\n' | awk 'NF && $0 != "ecdh-sha2-nistp256" && !seen[$0]++' | paste -sd, -)
   echo "KexAlgorithms ${IDEA_KEX}" >> /etc/ssh/sshd_config
 fi
 # Carry the host bootstrap's outbound SSH behavior into user sessions. Host keys are not checked
@@ -256,7 +257,8 @@ sshd_drop_phrases() {
 # gawk and BSD awk handle each line as the pipe delivers it and are given no extra option.
 sshd_health_check_filter() {
   local interactive=()
-  if awk -W version </dev/null 2>&1 | grep -q '^mawk'; then interactive=(-W interactive); fi
+  # no pipe: under pipefail, grep -q leaving at the first line could fail mawk's later write
+  case "$(awk -W version </dev/null 2>&1)" in mawk*) interactive=(-W interactive) ;; esac
   LC_ALL=C awk ${interactive[@]+"${interactive[@]}"} -v networks="${IDEA_VPC_CIDRS:-}" "${SSHD_HEALTH_CHECK_LINES}"
 }
 sshd_log_filter() {

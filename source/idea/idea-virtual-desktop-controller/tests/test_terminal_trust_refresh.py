@@ -284,8 +284,9 @@ def test_a_desktop_from_this_release_is_left_exactly_as_it_is(tmp_path, base_os)
     kex = desktop.root / 'etc/ssh/sshd_config.d/10-idea-kex.conf'
     kex.parent.mkdir()
     kex.write_text(
+        # this release drops ecdh-sha2-nistp256 wherever a post-quantum exchange is offered
         'KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,'
-        'curve25519-sha256,ecdh-sha2-nistp256\n'
+        'curve25519-sha256\n'
     )
     for tool in ('tmux', 'python3'):
         desktop.stub(tool, 'exit 0')

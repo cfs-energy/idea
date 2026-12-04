@@ -15,6 +15,8 @@ import {
     GetInstanceTypeOptionsRequest,
     ListQueuesRequest,
     ListQueuesResult,
+    ListInstanceAvailabilityRequest,
+    ListInstanceAvailabilityResult,
     GetInstanceTypeOptionsResult,
     GetUserApplicationsRequest,
     GetUserApplicationsResult,
@@ -66,6 +68,13 @@ class SchedulerClient extends IdeaBaseClient<SchedulerClientProps> {
     submitJob(req: SubmitJobRequest): Promise<SubmitJobResult> {
         return this.apiInvoker.invoke_alt<SubmitJobRequest, SubmitJobResult>(
             'Scheduler.SubmitJob',
+            req
+        )
+    }
+
+    listInstanceAvailability(req: ListInstanceAvailabilityRequest = {}): Promise<ListInstanceAvailabilityResult> {
+        return this.apiInvoker.invoke_alt<ListInstanceAvailabilityRequest, ListInstanceAvailabilityResult>(
+            'Scheduler.ListInstanceAvailability',
             req
         )
     }

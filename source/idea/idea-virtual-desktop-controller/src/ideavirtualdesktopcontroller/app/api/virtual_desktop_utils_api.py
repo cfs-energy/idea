@@ -138,9 +138,36 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             self.controller_utils.get_gpu_manufacturer(session.server.instance_type),
             username=context.get_username(),
         )
+        try:
+            current = [
+                self.controller_utils.get_instance_type_info(
+                    session.server.instance_type
+                )
+            ]
+        except KeyError:
+            current = []
+        current = self._with_availability(current, session.server)
         context.success(
-            ListAllowedInstanceTypesResponse(listing=allowed_instance_types)
+            ListAllowedInstanceTypesForSessionResponse(
+                listing=self._with_availability(allowed_instance_types, session.server),
+                current=current[0] if current else None,
+            )
         )
+
+    def _with_availability(self, listing, server=None):
+        """availability per size; for a desktop, also its own zone, which a size change keeps"""
+        service = getattr(self.context, 'instance_availability', None)
+        if service is None:
+            return listing
+        try:
+            zone = (
+                service.zone_of(server.subnet_id, server.instance_id)
+                if server
+                else None
+            )
+        except Exception:
+            zone = None
+        return service.annotate(listing, zone)
 
     def list_allowed_instance_types(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(ListAllowedInstanceTypesRequest)
@@ -157,7 +184,9 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             username=context.get_username(),
         )
         context.success(
-            ListAllowedInstanceTypesResponse(listing=allowed_instance_types)
+            ListAllowedInstanceTypesResponse(
+                listing=self._with_availability(allowed_instance_types)
+            )
         )
 
     @staticmethod

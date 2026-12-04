@@ -371,16 +371,21 @@ export function liveDeps(): Deps {
     notice: (line) => console.error(line),
     async prompt(choice: PromptChoice) {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
+      // a closed stdin never answers rl.question: the process then exited 0 having done nothing
+      const closed = new Promise<never>((_, reject) => rl.once('close', () => reject(new GeneralException(
+        `no answer to "${choice.message}": stdin is closed. Run it in a terminal, or pass --force to skip confirmations.`))));
+      closed.catch(() => {});
+      const ask = async (text: string) => (await Promise.race([rl.question(text), closed])).trim();
       try {
         const suffix = choice.choices === undefined ? ' [Y/n] ' : ` [${choice.choices.join('/')}] `;
-        let answer = (await rl.question(`${choice.message}${suffix}`)).trim();
+        let answer = await ask(`${choice.message}${suffix}`);
         if (choice.choices !== undefined) {
           // an answer that matches no choice is asked again, never read as the default
           for (let attempt = 1; ; attempt += 1) {
             const resolved = resolveChoiceAnswer(choice, answer);
             if (resolved !== undefined) return resolved;
             if (attempt >= CHOICE_ATTEMPTS) throw new GeneralException(`no answer matched ${choice.choices.join(', ')}`);
-            answer = (await rl.question(`Answer one of ${choice.choices.join(', ')}${suffix}`)).trim();
+            answer = await ask(`Answer one of ${choice.choices.join(', ')}${suffix}`);
           }
         }
         if (answer === '') return choice.default !== false;

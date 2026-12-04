@@ -29,6 +29,7 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
     initialize_desktop_cleanup_table,
 )
 from ideavirtualdesktopcontroller.app.api import VirtualDesktopApiInvoker
+from ideavirtualdesktopcontroller.app import instance_availability
 from ideavirtualdesktopcontroller.app.virtual_desktop_controller_utils import (
     preferred_subnet_pin_warning,
     switch_dcv_broker_tables_to_on_demand,
@@ -363,6 +364,9 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         self._session_counts = None
         self._stack_expiry = None
         self._desktop_launches = None
+        self.context.instance_availability = instance_availability.InstanceAvailability(
+            self.context
+        )
         self.context.event_queue_monitor_service = EventsQueueMonitoringService(
             context=self.context
         )

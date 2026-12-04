@@ -20,6 +20,9 @@ export interface BootstrapUserDataParams {
 // fingerprint FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C, published in the AWS CLI
 // user guide; the copy expires 2027-07-01, and a signature by the pinned key still counts
 // after that). Written without braces: the CloudFormation variant substitutes ${...}.
+// gpg runs with --no-autostart: a minimal gpg (Amazon Linux 2023) has no agent, and a failed
+// start fails the import. Comments stay out of the shipped script: the largest user data must
+// leave 4 KB of the 16 KB limit free.
 const AWS_CLI_SIGNATURE_CHECK = `
 AWS_CLI_KEY_FINGERPRINT=FB5DB77FD5C118B80511ADA8A6310ACC4672475C
 function verify_aws_cli_signature () {
@@ -69,7 +72,6 @@ E91G7bb0hOb/cA==
 =knv7
 -----END PGP PUBLIC KEY BLOCK-----
 AWS_CLI_KEY
-  # no agent: a minimal gpg (Amazon Linux 2023) has none, and a failed start fails the import
   if ! gpg --batch --quiet --no-autostart --homedir "$gnupg" --import "$gnupg/aws-cli.asc"; then
     echo "The AWS CLI key could not be imported; not installing the AWS CLI" >&2
     rm -rf "$gnupg" awscliv2.zip
@@ -80,9 +82,9 @@ AWS_CLI_KEY
   for attempt in 1 2; do
     if [[ $attempt -eq 2 ]]; then
       echo "The AWS CLI download did not verify; fetching it and its signature again" >&2
-      curl -fSL --retry 3 --connect-timeout 10 --max-time 120 "$url" -o awscliv2.zip || break
+      curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "$url" -o awscliv2.zip || break
     fi
-    if ! curl -fSL --retry 3 --connect-timeout 10 --max-time 60 "$url.sig" -o awscliv2.zip.sig; then
+    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 "$url.sig" -o awscliv2.zip.sig; then
       echo "Could not download the AWS CLI signature $url.sig; not installing an unverified AWS CLI" >&2
       rm -rf "$gnupg" awscliv2.zip
       return 1
@@ -96,6 +98,53 @@ AWS_CLI_KEY
   rm -rf "$gnupg" awscliv2.zip.sig awscliv2.zip
   echo "The AWS CLI download is not signed by the AWS CLI key $AWS_CLI_KEY_FINGERPRINT; not installing it" >&2
   return 1
+}
+`;
+
+// A step that fails before the AWS CLI is installed must still be reported, or the builder or
+// host waits out its full limit with no log. The tags go in an EC2 CreateTags request signed
+// (SigV4) with the instance role's metadata credentials by the host's Python (cloud-init's own
+// interpreter on every supported OS; platform-python on RHEL 8) and sent with curl, so no CLI
+// and no curl --aws-sigv4 (7.75+, not on RHEL 8) is needed. The last lines the failing step
+// printed go first, as idea:BootstrapDetail, so the status the controllers wait on never
+// arrives without its reason. The credentials stay off argv and the trace. Kept terse: the
+// largest user data must leave 4 KB of the 16 KB limit free. Written without braces or
+// backslashes: the CloudFormation variant substitutes ${...}, and ideactl carries the same
+// text in a TypeScript template.
+// retry_bootstrap prefixes a retried attempt's output with [retried] so recovered errors fail
+// neither the in-bake log scan nor this detail; install_aws_cli returns at once on an image baked
+// from this bootstrap, which already has the CLI.
+const FAIL_USERDATA = `
+IDEA_TAG_SIGNER='
+import datetime as D,hashlib as H,hmac,json,sys
+from urllib.parse import quote
+c=json.load(sys.stdin);r,h,i,k,v=sys.argv[1:];n=chr(10);S="sha256"
+b="Action=CreateTags&Version=2016-11-15&ResourceId.1="+i+"&Tag.1.Key="+quote(k)+"&Tag.1.Value="+quote(v.strip())
+t=D.datetime.now(D.timezone.utc).strftime("%Y%m%dT%H%M%SZ");s=t[:8]+"/"+r+"/ec2/aws4_request"
+x=lambda m:H.sha256(m.encode()).hexdigest()
+g="host;x-amz-date;x-amz-security-token";a=["x-amz-date:"+t,"x-amz-security-token:"+c["Token"]]
+y=("AWS4"+c["SecretAccessKey"]).encode()
+for p in t[:8],r,"ec2","aws4_request":y=hmac.new(y,p.encode(),S).digest()
+z=hmac.new(y,n.join(["AWS4-HMAC-SHA256",t,s,x(n.join(["POST","/","","host:"+h]+a+["",g,x(b)]))]).encode(),S).hexdigest()
+a+=["authorization:AWS4-HMAC-SHA256 Credential="+c["AccessKeyId"]+"/"+s+",SignedHeaders="+g+",Signature="+z]
+print("url=https://"+h+"/"+n+"data-raw="+b+"".join(n+"header=%s" % json.dumps(e) for e in a))
+'
+function fail_userdata () {
+  local d s t c k v
+  set +x
+  d=$(grep -v -e '^+' -e '^[[]retried]' -e '^Retrying' -e '^ *$' /root/bootstrap/logs/userdata.log | tail -n 3 | sed 's#//[^/ ]*@#//#g' | LC_ALL=C tr -s ',[:space:]' ' ' | LC_ALL=C tr -cd '[:print:]' | tail -c 150)
+  echo "IDEA userdata failed: $1: $d" | tee /dev/console >&2
+  s=$1-failed
+  [[ $BOOTSTRAP_FAILURE_TAG != idea:AmiBuilderStatus ]] || s=failed:userdata-$1
+  t=$(curl -fsS -m 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+  imds () { curl -fsS -m 5 -H "X-aws-ec2-metadata-token: $t" http://169.254.169.254/latest/meta-data/$1; }
+  c=$(imds iam/security-credentials/$(imds iam/security-credentials/))
+  for k in idea:BootstrapDetail $BOOTSTRAP_FAILURE_TAG; do
+    v=$s
+    [[ $k != idea:BootstrapDetail ]] || v=$d
+    [[ -z $v ]] || echo "$c" | $(command -v python3 || echo /usr/libexec/platform-python) -c "$IDEA_TAG_SIGNER" $AWS_REGION ec2.$AWS_REGION.$(imds services/domain) $(imds instance-id) $k "$v" | curl -fsS -m 15 --retry 3 -o /dev/null -K - || echo "Unable to tag $k=$v" >&2
+  done
+  exit 1
 }
 `;
 
@@ -117,53 +166,35 @@ export PATH="\${!PATH}:/usr/local/bin"
 function retry_bootstrap () {
   local delay status output
   output=$(mktemp) || return $?
-  for delay in 15 30 60 0; do
+  for delay in 15 30 60 120 0; do
     if "$@" > "$output" 2>&1; then status=0; else status=$?; fi
     if [[ $status -eq 0 || $delay -eq 0 ]]; then
       cat "$output"
       rm -f "$output"
       return "$status"
     fi
-    # Recovered errors must not fail the later in-bake log scan.
     sed 's/^/[retried] /' "$output"
     echo "Retrying $* in \${!delay}s (exit $status)"
     sleep "$delay"
   done
 }
 
-function fail_userdata () {
-  echo "userdata failed: $1; see /root/bootstrap/logs/userdata.log" >&2
-  # A failed CLI install may leave no way to publish the failure tag.
-  if command -v aws >/dev/null 2>&1; then
-    local token instance_id status
-    token=$(curl -fsS --connect-timeout 2 --max-time 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
-    instance_id=$(curl -fsS --connect-timeout 2 --max-time 5 -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
-    status="$1-failed"
-    [[ "$BOOTSTRAP_FAILURE_TAG" != idea:AmiBuilderStatus ]] || status="failed:userdata-$1"
-    [[ -z "$instance_id" ]] || aws --region "$AWS_REGION" --cli-connect-timeout 5 --cli-read-timeout 10 ec2 create-tags --resources "$instance_id" --tags "Key=$BOOTSTRAP_FAILURE_TAG,Value=$status" || true
-  fi
-  exit 1
-}
-
-${AWS_CLI_SIGNATURE_CHECK}
+${FAIL_USERDATA}${AWS_CLI_SIGNATURE_CHECK}
 function install_aws_cli () {
-  # an image baked from this bootstrap already has the CLI; reinstalling it cost every boot
   if [[ -x /usr/local/aws-cli/v2/current/bin/aws && -x /bin/aws ]]; then
     return 0
   fi
   cd /root/bootstrap || return $?
   local machine=$(uname -m)
   if [[ \${!machine} == "x86_64" ]]; then
-    curl -fSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_X86_64_URL} -o "awscliv2.zip" || return $?
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_X86_64_URL} -o "awscliv2.zip" || return $?
     elif [[ \${!machine} == "aarch64" ]]; then
-      curl -fSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_AARCH64_URL} -o "awscliv2.zip" || return $?
+      curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \${!AWSCLI_AARCH64_URL} -o "awscliv2.zip" || return $?
   else
     echo "Unsupported AWS CLI architecture: $machine" >&2
     return 1
   fi
   verify_aws_cli_signature || return $?
-  # the image's own CLI goes only once a verified one is ready to replace it: until then it
-  # can still publish the failure tag
   if [[ "\${!BASE_OS}" == "amazonlinux2023" ]]; then
     retry_bootstrap yum remove -y awscli || return $?
   fi
@@ -195,7 +226,6 @@ if [[ \\\${!PACKAGE_DOWNLOAD_URI} == s3://* ]]; then
     [[ -n \\"\\\${!S3_BUCKET_REGION}\\" ]] || S3_BUCKET_REGION=\\"\\\${!INSTANCE_REGION}\\"
     \\$AWS --region \\\${!S3_BUCKET_REGION} s3 cp \\\${!PACKAGE_DOWNLOAD_URI} /root/bootstrap/
   else
-    #S3_BUCKET_REGION=\\$(curl -s --head https://\\\${!S3_BUCKET}.s3.us-east-1.amazonaws.com | grep bucket-region | awk '{print \\$2}' | tr -d '\\r\\n')
     \\$AWS --region \\\${!INSTANCE_REGION} s3 cp \\\${!PACKAGE_DOWNLOAD_URI} /root/bootstrap/
   fi
 else
@@ -321,6 +351,12 @@ const windowsUserData = (uri: string, region: string, installCommands: string[])
      Download-Idea-Package ${uri}
  } catch {
      Write-IdeaUserdataLog "IDEA bootstrap package download failed: $($_.Exception.Message)" 'ERROR'
+     # the reason first, as Linux tags it, so the status never arrives without it
+     $Detail = ("$($_.Exception.Message)" -replace '[,\\s]+', ' ').Trim()
+     if ($Detail.Length -gt 160) { $Detail = $Detail.Substring($Detail.Length - 160) }
+     try {
+         New-EC2Tag -Resource (Get-EC2InstanceMetadata -Category InstanceId) -Tag @{Key='idea:BootstrapDetail'; Value=$Detail} -Region '${region}'
+     } catch { }
      try {
          New-EC2Tag -Resource (Get-EC2InstanceMetadata -Category InstanceId) -Tag @{Key='${tagKey}'; Value='${tagValue}'} -Region '${region}'
      } catch { }

@@ -222,6 +222,12 @@ class NodeMonitor(SocaService, NodeMonitorProtocol):
                 f'({str(created_node)}) node created - waiting to be ready.'
             )
             self._context.metrics.nodes_added(queue_type=instance.soca_queue_type)
+            # an HPC family's only capacity reading is its own launches
+            availability = getattr(self._context, 'instance_availability', None)
+            if availability is not None:
+                availability.record_launch(
+                    instance.instance_type, instance.placement_availability_zone, True
+                )
 
         except Exception as e:
             self._logger.exception(

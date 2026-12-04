@@ -214,6 +214,7 @@ export interface BatchCreateSessionRequest {
 }
 export interface VirtualDesktopSession {
   recovering?: boolean;
+  previous_instance_type?: string;
   recovery_attempts?: number;
   recovery_next_attempt_at?: number;
   recovery_deadline?: number;
@@ -704,6 +705,8 @@ export interface SocaUserInputChoice {
   checked?: boolean;
   options?: SocaUserInputChoice[];
   description?: string;
+  availability?: string;
+  suggestion?: string;
 }
 export interface SocaUserInputParamCondition {
   eq?: unknown;
@@ -1906,6 +1909,7 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   date_range?: SocaDateRange;
   listing?: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
+  current?: unknown;
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;
@@ -2073,6 +2077,20 @@ export interface ImageRowFilter {
 }
 export interface ListImageRowsResponse {
   listing?: ImageBuildRecord[];
+}
+export interface ListInstanceAvailabilityRequest {}
+export interface ListInstanceAvailabilityResult {
+  readings?: {
+    [k: string]: unknown;
+  };
+}
+export interface ListInstanceTypeCatalogRequest {}
+export interface ListInstanceTypeCatalogResponse {
+  paginator?: SocaPaginator;
+  sort_by?: SocaSortBy;
+  date_range?: SocaDateRange;
+  listing?: (SocaBaseModel | unknown)[];
+  filters?: SocaFilter[];
 }
 export interface ListJobsRequest {
   paginator?: SocaPaginator;

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { DESKTOP_INSTANCE_FAMILIES } from "../../src/config/desktop-instance-types.ts";
 
 import {
   BOOTSTRAP_SOURCE,
@@ -30,7 +31,7 @@ test("the shipped desktop allow list uses current instance families", () => {
   assert.ok(match !== null, "desktop instance type allow list is missing");
   assert.deepEqual(
     match[1].trim().split("\n").map((line) => line.replace(/^\s*- /u, "")),
-    ["t3", "g4ad", "g6", "g6e", "g7", "c8i", "m6a", "m6g", "m7i", "m8g", "m8i", "r8g"],
+    [...DESKTOP_INSTANCE_FAMILIES],
   );
 });
 

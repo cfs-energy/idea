@@ -19,6 +19,7 @@ import {
     SocaUserInputChoice, VirtualDesktopGPU, VirtualDesktopSchedule, VirtualDesktopScheduleType, User, VirtualDesktopTenancy
 } from "../client/data-model";
 import {IdeaFormFieldRegistry} from "../components/form-field";
+import {levelOf, likeForLike} from "../components/availability/availability";
 import {v4 as uuid} from "uuid"
 import {DateRangePickerProps} from "@cloudscape-design/components";
 import dot from "dot-object";
@@ -537,13 +538,16 @@ class Utils {
                 gpus = ', GPU: ' + gpus
             }
 
-            let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}`
+            let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}${instanceType.CurrentGeneration === false ? ', previous generation' : ''}`
 
-            let instance_choice = {
+            const availability = levelOf(instanceType)
+            let instance_choice: SocaUserInputChoice = {
                 title: instanceType.InstanceType,
                 value: instanceType.InstanceType,
                 description: description_value,
-                disabled: false
+                disabled: false,
+                availability: availability,
+                suggestion: availability === 'unavailable' ? likeForLike(instanceType, instanceTypes)?.InstanceType : undefined
             }
 
             if (instanceType.BareMetal) {
@@ -556,6 +560,14 @@ class Utils {
                 regularChoice.push(instance_choice)
             }
         })
+
+        // within each group: Available, Limited, not checked, Unavailable; otherwise as before
+        const rank: {[level: string]: number} = {available: 0, limited: 1, unavailable: 3}
+        const byAvailability = (a: SocaUserInputChoice, b: SocaUserInputChoice) =>
+            (rank[a.availability ?? ''] ?? 2) - (rank[b.availability ?? ''] ?? 2)
+        for (const group of [bareMetalChoice, regularChoice, nvidiaGpuChoice, amdGpuChoice]) {
+            group.sort(byAvailability)
+        }
 
         let instanceTypeChoices: SocaUserInputChoice[] = []
         if (regularChoice.length > 0) {

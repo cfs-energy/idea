@@ -148,6 +148,11 @@ class VirtualDesktopServerUtils:
                             locations.append(
                                 f'{instance.get("InstanceType", "this instance type")} in {zone}'
                             )
+                            self._record_capacity_outcome(
+                                instance.get('InstanceType'),
+                                'InsufficientInstanceCapacity',
+                                zone=zone,
+                            )
                 except Exception as lookup_error:
                     self._logger.warning(
                         f'could not locate instances {instance_ids}: {lookup_error}'
@@ -156,21 +161,11 @@ class VirtualDesktopServerUtils:
                     ', '.join(locations)
                     or 'this instance type in its current Availability Zone'
                 )
-                families = sorted(
-                    {
-                        server.instance_type.split('.')[0]
-                        for server in servers
-                        if server.instance_type
-                    }
-                )
-                resize = (
-                    f'allowed size in the {" / ".join(families)} family'
-                    if families
-                    else 'allowed size in the same instance family'
-                )
                 remedy = 'Select Start again in a few minutes'
                 if not hibernation_enabled:
-                    remedy += f', or use Update session to choose another {resize}'
+                    # a size change keeps the GPU maker (VirtualDesktopAPI.update_session); the
+                    # desktop's card suggests one with capacity in this zone when there is one
+                    remedy += ', or change it to another allowed size with the same kind of GPU'
                 return {
                     'ERROR': (
                         f'{CAPACITY_UNAVAILABLE} for {location}. Your desktop remains stopped. '
@@ -179,7 +174,28 @@ class VirtualDesktopServerUtils:
                     )
                 }
             return {'ERROR': str(e)}
+        for server in servers:
+            self._record_capacity_outcome(
+                server.instance_type,
+                'started',
+                subnet_id=server.subnet_id,
+                instance_id=server.instance_id,
+            )
         return Utils.to_dict(response)
+
+    def _record_capacity_outcome(
+        self, instance_type, outcome, subnet_id=None, zone=None, instance_id=None
+    ):
+        service = getattr(getattr(self, 'context', None), 'instance_availability', None)
+        if service is not None:
+            service.record_outcome(
+                'start',
+                instance_type,
+                outcome,
+                subnet_id=subnet_id,
+                zone=zone,
+                instance_id=instance_id,
+            )
 
     def reboot_dcv_hosts(self, servers: List[VirtualDesktopServer]) -> dict:
         if Utils.is_empty(servers):

@@ -31,6 +31,8 @@ from ideadatamodel.scheduler import (
     GetInstanceTypeOptionsResult,
     ListQueuesRequest,
     ListQueuesResult,
+    ListInstanceAvailabilityRequest,
+    ListInstanceAvailabilityResult,
     QueueSummary,
     SocaQueueManagementParams,
     GetJobRequest,
@@ -450,6 +452,10 @@ class SchedulerAPI(BaseAPI):
             'Scheduler.ListQueues': {
                 'scope': self.SCOPE_READ,
                 'method': self.list_queues,
+            },
+            'Scheduler.ListInstanceAvailability': {
+                'scope': self.SCOPE_READ,
+                'method': self.list_instance_availability,
             },
         }
 
@@ -948,6 +954,13 @@ class SchedulerAPI(BaseAPI):
                 # finished on its own thread when the mount answers again
                 self.logger.warning(home_unanswered(data_dir))
 
+    def list_instance_availability(self, context: ApiInvocationContext):
+        """the queues' instance types' capacity readings; empty when there are none yet"""
+        context.get_request_payload_as(ListInstanceAvailabilityRequest)
+        service = getattr(self.context, 'instance_availability', None)
+        readings = service.cached() if service is not None else {}
+        context.success(ListInstanceAvailabilityResult(readings=readings))
+
     def list_queues(self, context: ApiInvocationContext):
         """
         each queue of an enabled queue profile with the processor architecture, operating
@@ -1177,3 +1190,5 @@ class SchedulerAPI(BaseAPI):
             return self.get_instance_type_options(context)
         elif namespace == 'Scheduler.ListQueues':
             return self.list_queues(context)
+        elif namespace == 'Scheduler.ListInstanceAvailability':
+            return self.list_instance_availability(context)

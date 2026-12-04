@@ -1359,8 +1359,25 @@ class VirtualDesktopAPI(BaseAPI):
                 Utils.is_not_empty(old_server)
                 and old_server.instance_type != new_session.server.instance_type
             ):
+                # a size change keeps the instance, its disk, address and zone, so it is only
+                # made where the desktop comes back as it was: stopped, and on the GPU maker
+                # its graphics driver was installed for
                 if old_session.hibernation_enabled:
                     error = f'Not allowed to change Instance type for session: {new_session.idea_session_id} because hibernation is enabled'
+                    success = False
+                elif old_session.state != VirtualDesktopSessionState.STOPPED:
+                    error = 'Stop the desktop before changing its size.'
+                    success = False
+                elif self.controller_utils.get_gpu_manufacturer(
+                    new_session.server.instance_type
+                ) != self.controller_utils.get_gpu_manufacturer(
+                    old_server.instance_type
+                ):
+                    error = (
+                        f'{new_session.server.instance_type} has a different GPU than '
+                        f"{old_server.instance_type}, so this desktop's graphics driver would not match. "
+                        'Choose a size with the same kind of GPU, or launch a new desktop.'
+                    )
                     success = False
                 else:
                     error, success = self.controller_utils.change_instance_type(
@@ -1372,6 +1389,7 @@ class VirtualDesktopAPI(BaseAPI):
                     new_session.failure_reason = error
                     operation_failed = True
                 else:
+                    old_session.previous_instance_type = old_server.instance_type
                     old_session.server.instance_type = new_session.server.instance_type
                     # A new size answers a stored capacity failure; other edits keep it.
                     old_session.failure_reason = None

@@ -14,6 +14,7 @@ import {EMPTY_SETTINGS, SettingsSource} from './settings-sections';
 import {SettingDefinition} from '../../client/data-model';
 import CatalogSettingsSection, {isHidden, moduleTitle, settingAnchor} from './catalog-settings-section';
 import CostEstimationSettings from './cost-estimation-settings';
+import InstanceTypeCatalog from './instance-type-catalog';
 import StorageMeasurementSettings from './storage-measurement-settings';
 import {MetricsHistorySettings} from './metrics-history-settings';
 import './portal-settings.scss';
@@ -34,7 +35,7 @@ export const SETTINGS_GROUPS = [
 ] as const;
 export const SETTINGS_CARDS: Record<string, string[]> = {
     appearance: ['Portal', 'Cost header', 'Dashboard link', 'Regional defaults', 'Maintenance notice', 'GPU policy'],
-    'desktop-lifecycle': ['Desktop placement', 'Desktop policy', 'Desktop schedule', 'Stopped desktop cleanup'],
+    'desktop-lifecycle': ['Desktop placement', 'Desktop instance types', 'Desktop policy', 'Desktop schedule', 'Stopped desktop cleanup'],
     'job-placement': ['Job limits and placement', 'Fair-share scheduling', 'Scratch cleanup', 'Scratch storage'],
     'ai-access': ['Amazon Bedrock'],
     email: ['Email delivery', 'Notifications', 'Email templates'],
@@ -166,6 +167,7 @@ export function SettingsGroups({cluster = EMPTY_SETTINGS, desktop = EMPTY_SETTIN
             onEdit: () => setEditingSection(identity), onEditingEnd: () => setEditingSection(null)};
         if (title === 'History backfill') return <MetricsHistorySettings key={identity} active={selected === 'cost-collection'}/>;
         if (title === 'Email templates') return canCluster && <ExpandableSection key={identity} headerText={title} expanded={editingSection === identity} onChange={event => {if (!edit.editDisabled) setEditingSection(event.detail.expanded ? identity : null);}}>{editingSection === identity && <EmbeddedPageContext.Provider value={true}><EmailTemplates {...pageProps}/></EmbeddedPageContext.Provider>}</ExpandableSection>;
+        if (title === 'Desktop instance types') return canDesktop && values['virtual-desktop-controller'] && <InstanceTypeCatalog key={identity} values={values['virtual-desktop-controller']} moduleId={moduleId('virtual-desktop-controller')!} onSaved={patch => saved('virtual-desktop-controller', patch)}/>;
         if (title === 'Desktop schedule') return canDesktop && values['virtual-desktop-controller'] && <DesktopScheduleTable key={identity} {...edit} values={values['virtual-desktop-controller']} moduleId={moduleId('virtual-desktop-controller')!}
             timezone={values.cluster?.timezone ?? cluster.values.cluster?.timezone} onSaved={patch => saved('virtual-desktop-controller', {'dcv_session.schedule': patch.dcv_session.schedule, 'dcv_session.working_hours': patch.dcv_session.working_hours})}/>;
         if (title === 'Notifications') return <NotificationsTable key={identity} {...edit} values={values} settings={catalog.filter(item => !isHidden(item) && item.module in values && (item.section === title || item.path === 'dcv_session.stopped_session_cleanup.email_template'))} moduleId={module => moduleId(module)!} onSaved={saved}/>;

@@ -599,7 +599,7 @@ def test_dcv_server_installs_the_wayland_packages(base_os):
         assert (
             'apt install -y ./nice-dcv-server_*.deb ./nice-dcv-web-viewer_*.deb' in text
         )
-        assert 'apt install -y ubuntu-desktop-minimal\n' in text
+        assert 'package_transaction apt-get install -y ubuntu-desktop-minimal\n' in text
         assert 'dpkg -l gnome-shell' in text
         assert 'systemctl restart gdm3' in text
     else:

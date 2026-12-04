@@ -44,6 +44,7 @@ import {
   SNSTopic,
 } from '../constructs/common.ts';
 import { PrivateHostedZone } from '../constructs/dns.ts';
+import { TLS_POLICY } from '../tls-policy.ts';
 import { ExistingVpc, lookupClusterS3Bucket } from '../constructs/existing-resources.ts';
 import {
   BastionHostSecurityGroup,
@@ -60,7 +61,7 @@ import {
 
 const LOG_RETENTION_ROLE_NAME = 'log-retention';
 const MODULE_VIRTUAL_DESKTOP_CONTROLLER = 'virtual-desktop-controller';
-const DEFAULT_SSL_POLICY = 'ELBSecurityPolicy-FS-1-2-Res-2020-10';
+const DEFAULT_SSL_POLICY = TLS_POLICY;
 /**
  * Whether the broker client and gateway listeners still need their VPC-wide rule: only while a
  * desktop controller stack is deployed without its own rules for the controller and the gateway.
@@ -102,14 +103,17 @@ interface DescribedListener {
 }
 
 /**
- * The listener ARNs this stack reads back at synth time. Both keys are optional: on a first
- * deploy neither listener exists yet, and nothing ever writes the three DCV broker keys.
+ * The listener ARNs this stack reads back at synth time, all optional: on a first deploy no
+ * listener exists yet. The desktop controller stack points the three DCV broker listeners at its
+ * target groups out of band, so their template must carry that forward: any change to one of
+ * these listeners (26.12.1-rc.12's TLS policy) makes CloudFormation apply its whole default
+ * action, and a fixed response there takes the broker offline.
  */
 const LISTENER_ARN_KEYS = [
   'cluster.load_balancers.external_alb.https_listener_arn',
-  'cluster.external_alb.dcv_broker_client_listener_arn',
-  'cluster.external_alb.dcv_broker_agent_listener_arn',
-  'cluster.external_alb.dcv_broker_gateway_listener_arn',
+  'cluster.load_balancers.internal_alb.dcv_broker_client_listener_arn',
+  'cluster.load_balancers.internal_alb.dcv_broker_agent_listener_arn',
+  'cluster.load_balancers.internal_alb.dcv_broker_gateway_listener_arn',
 ];
 
 /**
@@ -921,9 +925,9 @@ export class ClusterStack extends IdeaBaseStack {
   }
 
   /**
-   * The listener ARN is read from `cluster.external_alb.dcv_broker_<kind>_listener_arn`, which
-   * nothing writes, so the default action is always the fixed response. Reading the key the stack
-   * actually writes would embed the broker target group and change the property on every cluster.
+   * The default action is read back from the live listener (`LISTENER_ARN_KEYS`), so the forward
+   * the desktop controller stack set survives every deploy. Only a first deploy, before the
+   * listener exists, writes the fixed response.
    */
   private buildDcvBrokerListener(
     listenerId: string,
@@ -932,7 +936,7 @@ export class ClusterStack extends IdeaBaseStack {
     ingressDescription: string,
   ): elbv2.CfnListener {
     const defaultActions = this.getAlbListenerDefaultActions(
-      this.config.getString(`cluster.external_alb.dcv_broker_${kind}_listener_arn`),
+      this.config.getString(`cluster.load_balancers.internal_alb.dcv_broker_${kind}_listener_arn`),
     );
     const port = requiredInt(this.config, `virtual-desktop-controller.dcv_broker.${kind}_communication_port`);
     const internalAlb = this.internalAlb as elbv2.ApplicationLoadBalancer;

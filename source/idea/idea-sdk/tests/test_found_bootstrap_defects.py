@@ -24,7 +24,7 @@ def test_sshd_can_check_its_config_before_the_service_has_ever_started(tmp_path)
 ssh() {{ echo sntrup761x25519-sha512@openssh.com; }}
 sshd() {{
   [[ -d {run_dir} ]] || {{ echo 'Missing privilege separation directory' >&2; return 255; }}
-  [[ "$1" == -t ]] || echo 'kexalgorithms curve25519-sha256'
+  [[ "$1" == -t ]] || echo 'kexalgorithms curve25519-sha256,ecdh-sha2-nistp256,ecdh-sha2-nistp384'
 }}
 systemctl() {{ echo "systemctl $*" >> {calls}; }}
 log_warning() {{ echo "warning $*" >> {calls}; }}
@@ -32,7 +32,8 @@ log_warning() {{ echo "warning $*" >> {calls}; }}
     result = subprocess.run([BASH, '-c', stubs + block], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert (dropin / '10-idea-kex.conf').read_text() == (
-        'KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256\n'
+        # nistp256 is not offered: macOS's ssh would pick it ahead of the post-quantum kex
+        'KexAlgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,ecdh-sha2-nistp384\n'
     )
     assert 'warning' not in calls.read_text()
 

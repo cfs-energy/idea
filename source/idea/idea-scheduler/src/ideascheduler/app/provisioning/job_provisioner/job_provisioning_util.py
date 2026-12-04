@@ -38,6 +38,7 @@ from ideasdk.utils.error_redaction import redact_aws_identifiers
 
 from ideascheduler.app.aws import EC2ServiceQuotaHelper, AwsBudgetsHelper
 from ideascheduler.app.job_messages import HELD_JOB_NEXT_STEP
+from ideascheduler.app.instance_availability import capacity_failure
 from ideascheduler.app.bedrock_job_access import (
     BedrockJobAccessResolver,
     BedrockJobAccessState,
@@ -428,6 +429,11 @@ class JobProvisioningUtil:
         lowered = reason.lower()
         if 'capacity' in lowered:
             kind = 'insufficient_capacity'
+            # an HPC family's only capacity reading is its own launches
+            availability = getattr(self.context, 'instance_availability', None)
+            failed = capacity_failure(reason)
+            if availability is not None and failed is not None:
+                availability.record_launch(failed[0], failed[1], False)
         elif 'limit' in lowered or 'quota' in lowered:
             kind = 'quota'
         else:

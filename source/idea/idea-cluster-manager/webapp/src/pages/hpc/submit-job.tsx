@@ -36,6 +36,7 @@ import {
     HpcApplication, JobValidationResultEntry, QueueSummary,
     SocaInstanceTypeOptions,
     SocaJobEstimatedBOMCostLineItem,
+    SocaUserInputChoice,
     SocaUserInputParamMetadata,
     SubmitJobResult
 } from "../../client/data-model";
@@ -52,6 +53,7 @@ import {updateJobScriptSelect} from "./pbs-select";
 import {ncpusExceedsCoresMessage} from "./hpc-utils";
 
 import {renderJobTemplate, replacePlaceholders} from "./job-template"
+import {availabilityLabel, levelFromReadings} from "../../components/availability/availability"
 
 
 export interface SubmitJobProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -91,6 +93,8 @@ export interface SubmitJobState {
 
     jobSizeEstimate?: JobSizeEstimate
     queues: QueueSummary[]
+    // capacity readings for the queues' instance types (Scheduler.ListInstanceAvailability)
+    availability?: { [key: string]: any }
     errorMessage: string
     submitJobLoading: boolean
     dryRunLoading: boolean
@@ -193,6 +197,10 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         this.getSchedulerClient().listQueues()
             .then(result => this.setState({queues: result.listing ?? []}))
             .catch(() => this.setState({queues: []}))
+        // a hint only: no readings, no badges
+        this.getSchedulerClient().listInstanceAvailability()
+            .then(result => this.setState({availability: result.readings ?? {}}))
+            .catch(() => undefined)
         this.initialize()
     }
 
@@ -747,13 +755,28 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             ?? params.find(param => param.name === name)?.default
         const queueName = queueValue('queue_name') || queueValue('queue')
         const queue = this.state.queues.find(queue => queue.name === queueName)
-        if (!queue?.instance_type_rules) {
-            return params
+        const readings = this.state.availability
+        // every instance-type choice carries its level; a free-text field names the queue's defaults'
+        const withLevel = (choice: SocaUserInputChoice): SocaUserInputChoice => {
+            if (choice.options) {
+                return {...choice, options: choice.options.map(withLevel)}
+            }
+            const level = typeof choice.value === 'string' ? levelFromReadings(readings, choice.value) : undefined
+            return level ? {...choice, availability: level} : choice
         }
-        return params.map(param => param.name === 'instance_type' ? {
+        const defaultsNow = (queue?.instance_types ?? [])
+            .map(type => [type, levelFromReadings(readings, type)] as const)
+            .filter(([, level]) => level)
+            .map(([type, level]) => `${type} ${availabilityLabel(level!).toLowerCase()}`)
+        return params.map(param => param.name !== 'instance_type' ? param : {
             ...param,
-            description: [param.description, `Queue ${queue.name}. ${queue.instance_type_rules}`].filter(Boolean).join(' ')
-        } : param)
+            choices: param.choices?.map(withLevel),
+            description: [
+                param.description,
+                queue?.instance_type_rules ? `Queue ${queue.name}. ${queue.instance_type_rules}` : '',
+                !param.choices?.length && defaultsNow.length ? `Capacity right now: ${defaultsNow.join(', ')}.` : '',
+            ].filter(Boolean).join(' ')
+        })
     }
 
     buildSubmitJobForm() {

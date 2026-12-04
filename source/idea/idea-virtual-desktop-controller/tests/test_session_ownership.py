@@ -47,6 +47,8 @@ def api():
             owner=owner,
             name='desktop',
             dcv_session_id=f'dcv-{owner}',
+            # a size change needs a stopped desktop (test_instance_type_switch)
+            state=VirtualDesktopSessionState.STOPPED,
             server=VirtualDesktopServer(
                 instance_id=f'i-{owner}', instance_type=instance_type
             ),

@@ -29,6 +29,8 @@ __all__ = (
     'QueueSummary',
     'ListQueuesRequest',
     'ListQueuesResult',
+    'ListInstanceAvailabilityRequest',
+    'ListInstanceAvailabilityResult',
     'CreateQueueProfileRequest',
     'CreateQueueProfileResult',
     'GetQueueProfileRequest',
@@ -122,7 +124,7 @@ from ideadatamodel.scheduler.scheduler_model import (
     HpcLicenseResource,
 )
 
-from typing import Optional, Set, List
+from typing import Any, Dict, Optional, Set, List
 from pydantic import Field
 
 
@@ -288,6 +290,16 @@ class ListQueuesRequest(SocaPayload):
 
 class ListQueuesResult(SocaPayload):
     listing: Optional[List[QueueSummary]] = Field(default=None)
+
+
+# Scheduler.ListInstanceAvailability: capacity readings for the queues' instance types, keyed
+# by size, or by family for the HPC families (which read their own launches)
+class ListInstanceAvailabilityRequest(SocaPayload):
+    pass
+
+
+class ListInstanceAvailabilityResult(SocaPayload):
+    readings: Optional[Dict[str, Any]] = Field(default=None)
 
 
 # Scheduler.SubmitJob
@@ -572,6 +584,13 @@ OPEN_API_SPEC_ENTRIES_SCHEDULER = [
         namespace='Scheduler.ListQueues',
         request=ListQueuesRequest,
         result=ListQueuesResult,
+        is_listing=False,
+        is_public=False,
+    ),
+    IdeaOpenAPISpecEntry(
+        namespace='Scheduler.ListInstanceAvailability',
+        request=ListInstanceAvailabilityRequest,
+        result=ListInstanceAvailabilityResult,
         is_listing=False,
         is_public=False,
     ),

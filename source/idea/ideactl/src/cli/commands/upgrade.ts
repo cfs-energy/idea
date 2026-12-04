@@ -5,6 +5,7 @@
 
 import { refuseLustreSharedStorage } from "../../config/values.ts";
 import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
+import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
 import { liveContainerHosts } from "../live-operator-adapters.ts";
 
@@ -24,6 +25,7 @@ import {
   type ConfigEntry,
 } from "../../config/generator.ts";
 import { loadRegionAmiConfig, resolveRegionAmi, type RegionsConfig } from "../../config/region-ami.ts";
+import { planDesktopAllowList } from "../../config/desktop-instance-types.ts";
 import {
   compareUpgradeDrift,
   isLiveModuleSetRow,
@@ -859,6 +861,35 @@ async function planModuleHostInstanceTypes(
   return oldKeys.sort().map((key) => ({ key, value: MODULE_HOST_INSTANCE_TYPE }));
 }
 
+/** Add the desktop instance catalog's families the region offers; never removes (desktop-instance-types.ts). */
+async function planDesktopInstanceTypes(
+  deps: UpgradeDeps,
+  options: Pick<UpgradeCommandOptions, "awsRegion">,
+  modules: ModuleInfo[],
+  settings: readonly CurrentConfigRow[],
+): Promise<ConfigEntry[]> {
+  const entries: ConfigEntry[] = [];
+  for (const module of modules.filter((entry) => entry.name === "virtual-desktop-controller")) {
+    const key = `${module.module_id}.dcv_session.instance_types.allow`;
+    const current = settings.find((row) => row.key === key)?.value;
+    if (!Array.isArray(current)) continue;
+    let offered: Set<string>;
+    try {
+      offered = new Set(await deps.ec2.describeInstanceTypeOfferings({ awsRegion: options.awsRegion, instanceType: "*" }));
+    } catch (error) {
+      deps.out(`warning: could not read the instance types this region offers: ${(error as Error).message}. Leaving ${key} as it is.`);
+      return [];
+    }
+    const denied = settings.find((row) => row.key === `${module.module_id}.dcv_session.instance_types.deny`)?.value;
+    const { add, notOffered } = planDesktopAllowList(current.map(String), offered, Array.isArray(denied) ? denied.map(String) : []);
+    if (notOffered.length > 0) deps.out(`${key} names instance types this region does not offer (kept): ${notOffered.join(", ")}`);
+    if (add.length === 0) continue;
+    deps.out(`${key}: adding ${add.join(", ")}`);
+    entries.push({ key, value: [...current, ...add] });
+  }
+  return entries;
+}
+
 async function planOpenSearchDataNodeInstanceType(
   deps: UpgradeDeps,
   options: Pick<UpgradeCommandOptions, "awsRegion">,
@@ -927,6 +958,21 @@ function planCostSettingDefault(
     const installed = row.source === "cli" && row.version === 1;
     if (isOperatorSource(row.source) && !installed) return [];
     return [{ key, value: newDefault }];
+  });
+}
+
+/**
+ * Every load balancer TLS policy row still holding a retired policy moves to TLS_POLICY, whatever
+ * its source: install stamps these rows `cli`, and a row identical to a retired default is not a
+ * customization. Any other value is the operator's and is left alone and named, so a cluster on a
+ * stricter policy (a FIPS or CNSA 2.0 one) keeps it.
+ */
+export function planTlsPolicyDefault(settings: readonly CurrentConfigRow[], out: (line: string) => void = () => {}): ConfigEntry[] {
+  return settings.filter((row) => row.key.endsWith(".ssl_policy")).flatMap((row) => {
+    if (row.value === TLS_POLICY) return [];
+    if (typeof row.value === "string" && RETIRED_TLS_POLICIES.includes(row.value)) return [{ key: row.key, value: TLS_POLICY }];
+    out(`${row.key} holds ${String(row.value)}, so it is not moved to ${TLS_POLICY} (post-quantum key exchange).`);
+    return [];
   });
 }
 
@@ -1000,10 +1046,12 @@ export async function planUpgradePhase3Entries(
       key: `${module.module_id}.images.refresh_requested_release`, value: releaseVersion,
     })),
     ...await planModuleHostInstanceTypes(deps, options, modules, settings),
+    ...await planDesktopInstanceTypes(deps, options, modules, settings),
     ...await planOpenSearchDataNodeInstanceType(deps, options, modules, settings),
     ...planCostIntervalDefault(modules, settings),
     ...planCostLookbackDefault(modules, settings),
     ...planDcvUbuntuPins(settings, deps.out),
+    ...planTlsPolicyDefault(settings, deps.out),
     ...await verifyReleaseImage(deps, planEcsImageFollowsRelease(settings, releaseVersion), settings, options.skipReleaseImageCheck, onReleaseImageFailure, releaseVersion),
   ];
 }
@@ -2115,15 +2163,21 @@ export function createLiveUpgradeDeps(deps: Deps): UpgradeDeps {
     },
     async describeInstanceTypeOfferings(input) {
       const { DescribeInstanceTypeOfferingsCommand, EC2Client } = await import("@aws-sdk/client-ec2");
-      const result = await new EC2Client(await awsClientOptions(input.awsRegion)).send(
-        new DescribeInstanceTypeOfferingsCommand({
-          LocationType: "region",
-          Filters: [{ Name: "instance-type", Values: [input.instanceType] }],
-        }),
-      );
-      return (result.InstanceTypeOfferings ?? []).flatMap((offering) =>
-        offering.InstanceType === undefined ? [] : [offering.InstanceType.toString()],
-      );
+      const client = new EC2Client(await awsClientOptions(input.awsRegion));
+      const types: string[] = [];
+      let nextToken: string | undefined;
+      do {
+        const result = await client.send(
+          new DescribeInstanceTypeOfferingsCommand({
+            LocationType: "region",
+            Filters: [{ Name: "instance-type", Values: [input.instanceType] }],
+            NextToken: nextToken,
+          }),
+        );
+        for (const offering of result.InstanceTypeOfferings ?? []) if (offering.InstanceType !== undefined) types.push(offering.InstanceType.toString());
+        nextToken = result.NextToken;
+      } while (nextToken);
+      return types;
     },
     async describeInstanceAttribute(input) {
       const { DescribeInstanceAttributeCommand, EC2Client } = await import("@aws-sdk/client-ec2");

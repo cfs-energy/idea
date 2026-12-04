@@ -49,6 +49,7 @@ class SchedulerApiInvoker(ApiInvokerProtocol):
                 'Scheduler.ListActiveJobs',
                 'Scheduler.ListCompletedJobs',
                 'Scheduler.ListQueues',
+                'Scheduler.ListInstanceAvailability',
                 'Scheduler.SubmitJob',
                 'SchedulerAdmin.BackfillJobMetrics',
                 'SchedulerAdmin.BackfillScratchCleanup',

@@ -5,6 +5,7 @@ that through keep_for_inspection so the instance is stopped instead of billing f
 
 from unittest.mock import MagicMock
 
+import itertools
 import json
 import pytest
 
@@ -19,7 +20,7 @@ def test_wait_for_software_packages_gives_up_after_the_deadline(monkeypatch):
     builder.context.aws().ec2().describe_instances.return_value = {
         'Reservations': [{'Instances': [{'InstanceId': 'i-stuck', 'Tags': []}]}]
     }
-    clock = iter([0, 100, 5000])
+    clock = itertools.chain([0, 0, 100], itertools.repeat(5000))
     monkeypatch.setattr(module.time, 'time', lambda: next(clock))
     monkeypatch.setattr(module.time, 'sleep', lambda seconds: None)
 
@@ -197,3 +198,144 @@ def test_compute_snapshot_stops_the_builder_and_does_not_reboot(monkeypatch, bas
     monkeypatch.setattr(images.time, 'sleep', lambda seconds: None)
     assert builder.build() == 'ami-new'
     assert order == ['stop', ('create', True)]
+
+
+@pytest.mark.parametrize(
+    'status, expected',
+    [
+        (
+            'failed:userdata-aws-cli',
+            'failed:userdata-aws-cli: E: Failed to fetch InRelease 503',
+        ),
+        # a later failure names its check; a detail tag is not its reason
+        ('failed:kernel_default', 'failed:kernel_default'),
+    ],
+)
+def test_a_user_data_failure_fails_the_build_with_its_reason(status, expected):
+    builder = ComputeNodeAmiBuilder.__new__(ComputeNodeAmiBuilder)
+    builder.context = MagicMock()
+    builder.context.aws().ec2().describe_instances.return_value = {
+        'Reservations': [
+            {
+                'Instances': [
+                    {
+                        'InstanceId': 'i-builder',
+                        'Tags': [
+                            {'Key': 'idea:AmiBuilderStatus', 'Value': status},
+                            {
+                                'Key': 'idea:BootstrapDetail',
+                                'Value': 'E: Failed to fetch InRelease 503',
+                            },
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+    assert builder.wait_for_software_packages('i-builder') == expected
+    if expected == status:
+        return
+    # the in-bake checks the user data never installed are not waited for
+    builder.instance_id = 'i-builder'
+    builder.get_image_by_name = lambda: None
+    builder.get_ami_full_name = lambda: 'idea-compute-node-test'
+    builder.keep_for_inspection = MagicMock()
+    builder.read_bake_checks = MagicMock(side_effect=AssertionError('not installed'))
+    with pytest.raises(exceptions.SocaException) as raised:
+        builder.build(progress=lambda update: None)
+    assert raised.value.message == f'builder i-builder reported {expected}'
+    builder.read_bake_checks.assert_not_called()
+    builder.keep_for_inspection.assert_called_once()
+
+
+def _silent_builder(monkeypatch, console, state='running'):
+    builder = ComputeNodeAmiBuilder.__new__(ComputeNodeAmiBuilder)
+    builder.context = MagicMock()
+    ec2 = builder.context.aws().ec2()
+    ec2.describe_instances.return_value = {
+        'Reservations': [
+            {
+                'Instances': [
+                    {'InstanceId': 'i-quiet', 'Tags': [], 'State': {'Name': state}}
+                ]
+            }
+        ]
+    }
+    ec2.get_console_output.return_value = {'Output': console}
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(module.time, 'time', lambda: now[0])
+    monkeypatch.setattr(module.time, 'sleep', sleep)
+    return builder, ec2, now
+
+
+@pytest.mark.parametrize(
+    'console, expected',
+    [
+        # fail_userdata could not tag (no route to EC2) but wrote its line to the console
+        (
+            'Cloud-init v. 24.4 running modules:final\n'
+            'IDEA userdata failed: aws-cli: E: Failed to fetch InRelease 503\n'
+            'util.py[WARNING]: Failed running /var/lib/cloud/instance/scripts/part-001 [1]\n',
+            'failed:userdata-aws-cli: E: Failed to fetch InRelease 503',
+        ),
+        # the user data died before fail_userdata: cloud-init still says so
+        (
+            'cc_scripts_user.py[WARNING]: Failed to run module scripts_user\n',
+            'failed:userdata-script: cloud-init reports the user data script failed',
+        ),
+    ],
+)
+def test_a_builder_that_could_not_tag_fails_from_its_console(
+    monkeypatch, console, expected
+):
+    builder, ec2, now = _silent_builder(monkeypatch, console)
+    assert builder.wait_for_software_packages('i-quiet') == expected
+    # read once it has had time to boot, minutes not the hour
+    assert 300 <= now[0] < 400
+    assert ec2.get_console_output.call_count == 1
+
+
+def test_a_quiet_console_keeps_waiting_and_is_not_read_every_poll(monkeypatch):
+    builder, ec2, now = _silent_builder(
+        monkeypatch, 'Cloud-init v. 24.4 running modules:final\n'
+    )
+    with pytest.raises(exceptions.SocaException) as exc_info:
+        builder.wait_for_software_packages('i-quiet')
+    assert 'did not report ready within 60 minutes' in exc_info.value.message
+    # 5 minutes in, then every 2 minutes: 28 reads, not 360
+    assert 25 <= ec2.get_console_output.call_count <= 30
+
+
+def test_a_builder_that_is_gone_fails_on_the_next_poll(monkeypatch):
+    builder, ec2, now = _silent_builder(monkeypatch, '', state='terminated')
+    assert (
+        builder.wait_for_software_packages('i-quiet')
+        == 'failed:userdata-builder-terminated'
+    )
+    assert now[0] == 0
+
+
+def test_an_earlier_boots_failure_does_not_fail_this_attempt(monkeypatch):
+    console = (
+        'Linux version 6.8.0 (first boot)\n'
+        'IDEA userdata failed: aws-cli: E: Failed to fetch InRelease 503\n'
+        'Linux version 6.8.0 (this boot)\n'
+        'Cloud-init v. 24.4 running modules:final\n'
+    )
+    builder, ec2, now = _silent_builder(monkeypatch, console)
+    with pytest.raises(exceptions.SocaException) as exc_info:
+        builder.wait_for_software_packages('i-quiet')
+    assert 'did not report ready within 60 minutes' in exc_info.value.message
+
+
+def test_a_console_that_cannot_be_read_keeps_waiting(monkeypatch):
+    builder, ec2, now = _silent_builder(monkeypatch, '')
+    ec2.get_console_output.side_effect = TimeoutError('read timed out')
+    with pytest.raises(exceptions.SocaException) as exc_info:
+        builder.wait_for_software_packages('i-quiet')
+    assert 'did not report ready within 60 minutes' in exc_info.value.message
+    assert ec2.get_console_output.call_count > 1

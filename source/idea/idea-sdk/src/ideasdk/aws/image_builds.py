@@ -32,7 +32,12 @@ from ideadatamodel import (
     constants,
     exceptions,
 )
-from ideasdk.aws.failure_capture import FailedHost, capture_failure
+from ideasdk.aws.failure_capture import (
+    FailedHost,
+    _read_console,
+    capture_failure,
+    redact,
+)
 from ideasdk.utils import Utils
 
 BUILD_STATUS_BUILDING = 'building'
@@ -60,6 +65,70 @@ COMPUTE_IMAGE_PREFIX = 'idea-compute-node-'
 # the bootstrap tags the builder idea:AmiBuilderStatus when it is done; a builder that has
 # not reported by then is stuck and gets stopped instead of billing forever
 BUILDER_READY_TIMEOUT_SECONDS = 3600
+
+# a builder whose user data failed before its bootstrap ran tags the last lines the failing
+# step printed here, then failed:userdata-<step>: the row then says why, not just where
+BOOTSTRAP_DETAIL_TAG = 'idea:BootstrapDetail'
+USERDATA_FAILED_PREFIX = 'failed:userdata-'
+
+
+def with_userdata_detail(status: str, detail: Optional[str]) -> str:
+    """the builder status, with the user data's detail after a user data failure"""
+    if status.startswith(USERDATA_FAILED_PREFIX) and detail and detail.strip():
+        return f'{status}: {detail.strip()}'
+    return status
+
+
+# the backstop for a builder that could not tag (no route to the EC2 API): fail_userdata also
+# writes its line to the console, and cloud-init says there when the script exited non-zero.
+# the console is read every few minutes once a builder has had time to boot, so a silent
+# failure costs minutes, not BUILDER_READY_TIMEOUT_SECONDS
+CONSOLE_CHECK_AFTER_SECONDS = 300
+CONSOLE_CHECK_EVERY_SECONDS = 120
+CONSOLE_USERDATA_FAILED = re.compile(r'IDEA userdata failed: ([\w-]+): ?(.*)')
+CONSOLE_SCRIPT_FAILED = re.compile(
+    r'Failed running /var/lib/cloud/instance/scripts/|Failed to run module scripts[-_]user'
+)
+BUILDER_GONE_STATES = ('shutting-down', 'terminated')
+CONSOLE_BOOT_BANNER = 'Linux version '
+
+
+class SilentBuilderCheck:
+    """
+    what the waiters ask while a builder has not tagged a status: is it gone, or has its
+    console already said the user data failed. returns a failed:userdata-* status or None.
+    """
+
+    def __init__(self, ec2, instance_id: str, started: float):
+        self.ec2 = ec2
+        self.instance_id = instance_id
+        self.next_read = started + CONSOLE_CHECK_AFTER_SECONDS
+
+    def failure(self, instance: Optional[Dict], now: float) -> Optional[str]:
+        state = ((instance or {}).get('State') or {}).get('Name')
+        if state in BUILDER_GONE_STATES:
+            return f'{USERDATA_FAILED_PREFIX}builder-{state}'
+        if now < self.next_read:
+            return None
+        self.next_read = now + CONSOLE_CHECK_EVERY_SECONDS
+        try:
+            text, _ = _read_console(self.ec2, self.instance_id)
+        except Exception:  # noqa - an unreadable console is no answer; the tag poll goes on
+            return None
+        # this boot only: a reused builder's console can still show an earlier boot's failure
+        text = (text or '').rsplit(CONSOLE_BOOT_BANNER, 1)[-1]
+        found = None
+        for line in text.splitlines():
+            step = CONSOLE_USERDATA_FAILED.search(line)
+            if step:
+                found = with_userdata_detail(
+                    f'{USERDATA_FAILED_PREFIX}{step.group(1)}',
+                    redact(step.group(2))[:150],
+                )
+            elif found is None and CONSOLE_SCRIPT_FAILED.search(line):
+                found = f'{USERDATA_FAILED_PREFIX}script: cloud-init reports the user data script failed'
+        return found
+
 
 # a builder that failed is stopped, not terminated, so its logs can be read; after this
 # long nobody is reading them and the sweep terminates it

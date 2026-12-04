@@ -289,6 +289,8 @@ class VirtualDesktopSession(SocaBaseModel):
     # the stored row this object was read from: a write sends only what changed since
     _read_entry: Optional[Dict] = PrivateAttr(default=None)
     recovering: bool = Field(default=False)
+    # the size before the owner last changed it, so the portal can offer to switch back
+    previous_instance_type: Optional[str] = Field(default=None)
     recovery_attempts: int = Field(default=0)
     recovery_next_attempt_at: int = Field(default=0)
     recovery_deadline: int = Field(default=0)

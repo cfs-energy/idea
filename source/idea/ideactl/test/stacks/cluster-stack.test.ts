@@ -236,17 +236,19 @@ describe('cluster stack', () => {
     assert.equal(targetGroupArn, liveListener.Properties.DefaultActions[0].ForwardConfig.TargetGroups[0].TargetGroupArn);
   });
 
-  test('the dcv broker listeners stay on the fixed response', () => {
-    // they read `cluster.external_alb.dcv_broker_*_listener_arn`, which nothing writes; the vdc
-    // stack sets the real default action out of band and CloudFormation never reverts it
+  test('the dcv broker listeners keep the live default action', () => {
+    // The desktop controller stack points them at its target groups out of band. A fixed
+    // response here is applied by CloudFormation whenever anything else on the listener changes
+    // (26.12.1-rc.12's TLS policy did), which takes the DCV broker offline.
     for (const id of [
       'ideademo1internalalbdcvbrokerclientlistenerF5FE5211',
       'ideademo1internalalbdcvbrokeragentlistenerCFDD93B0',
       'ideademo1internalalbdcvbrokergatewaylistener4AACAFC3',
     ]) {
       const action = (synthesized.template.Resources as Json)[id].Properties.DefaultActions[0] as Json;
-      assert.equal(action.Type, 'fixed-response', id);
-      assert.equal(action.FixedResponseConfig.MessageBody, '{"success":true,"message":"OK"}');
+      assert.equal(action.Type, 'forward', id);
+      const liveListener = (live.Resources as Json)[id];
+      assert.deepEqual(action.ForwardConfig.TargetGroups, liveListener.Properties.DefaultActions[0].ForwardConfig.TargetGroups, id);
     }
   });
 

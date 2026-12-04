@@ -41,7 +41,7 @@ dcv_broker:
   gateway_communication_port: 8446 # DO NOT CHANGE
   # SSL/TLS Policy on VDC HTTPS listeners
   # For a list of policies - consult the documentation at https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html#describe-ssl-policies
-  ssl_policy: ELBSecurityPolicy-FS-1-2-Res-2020-10
+  ssl_policy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09
   session_token_validity: 1440 # in minutes
   dynamodb_table:
     # the broker creates its tables with provisioned capacity that stays idle. on demand billing
@@ -108,19 +108,24 @@ dcv_session:
     max_per_pass: 25 # deletions per pass; the rest are picked up on the next pass
     keep_tags: ['idea:keep', 'ideal:keep'] # an instance carrying any of these tag keys is never deleted
   instance_types:
-    allow: # Supports both instance families and types. E.g. specify t3 for family and t3.large for instance type
-      - t3
-      - g4ad
+    allow: # Families (t3) or types (t3.large). upgrade-cluster adds these families where the region offers them and never removes an entry
+      - g4dn
+      - g5
       - g6
       - g6e
-      - g7
-      - c8i
-      - m6a
-      - m6g
+      - g7e
+      - gr6
       - m7i
-      - m8g
-      - m8i
+      - m7g
+      - m8a
+      - c6i
+      - c7i
+      - c8g
       - r8g
+      - z1d
+      - hpc6a
+      - hpc6id
+      - hpc7a
     deny: [] # Supports both instance families and types. E.g. specify t3 for family and t3.large for instance type
   quic_support: {{ dcv_session_quic_support | lower }}
 

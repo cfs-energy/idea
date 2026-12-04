@@ -11,7 +11,10 @@ if command -v sshd > /dev/null 2>&1; then
   install -d -m 0755 /run/sshd
   IDEA_PQ_KEX=$(ssh -Q kex 2>/dev/null | grep -E '^(mlkem768x25519-sha256|sntrup761x25519-sha512@openssh\.com)$' | paste -sd, -)
   # Drop the post-quantum names from the policy list so a re-run (the running-desktop refresh) does not repeat them.
-  IDEA_POLICY_KEX=$(sshd -T 2>/dev/null | awk '/^kexalgorithms /{print $2}' | tr ',' '\n' | grep -v -E '^(mlkem768x25519-sha256|sntrup761x25519-sha512@openssh\.com)$' | paste -sd, -)
+  # Drop ecdh-sha2-nistp256 too: the client picks, and macOS's ssh lists it ahead of mlkem768x25519,
+  # so while it is offered every Mac negotiates classical key exchange. Clients without post-quantum
+  # support still have curve25519, nistp384/521 (FIPS clients) and the DH groups.
+  IDEA_POLICY_KEX=$(sshd -T 2>/dev/null | awk '/^kexalgorithms /{print $2}' | tr ',' '\n' | grep -v -E '^(mlkem768x25519-sha256|sntrup761x25519-sha512@openssh\.com|ecdh-sha2-nistp256)$' | paste -sd, -)
   IDEA_KEX_LINE="KexAlgorithms ${IDEA_PQ_KEX}${IDEA_POLICY_KEX:+,${IDEA_POLICY_KEX}}"
   # An unchanged drop-in is left alone, so a re-run does not restart sshd.
   if [ -n "${IDEA_PQ_KEX}" ] && [ "$(cat /etc/ssh/sshd_config.d/10-idea-kex.conf 2>/dev/null)" != "${IDEA_KEX_LINE}" ]; then

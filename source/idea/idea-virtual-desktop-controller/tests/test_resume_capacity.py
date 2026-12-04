@@ -74,7 +74,7 @@ def test_capacity_failure_is_actionable_persisted_and_can_resume_later():
     assert 'g4dn.xlarge' in session.failure_reason
     assert 'Select Start again' in session.failure_reason
     assert (
-        'Update session to choose another allowed size in the g4dn family'
+        'change it to another allowed size with the same kind of GPU'
         in session.failure_reason
     )
     sessions._session_db.update.assert_called_once_with(session)
@@ -161,7 +161,7 @@ def test_capacity_remedy_matches_stored_sessions_resize_permission(
         assert 'size' not in session.failure_reason
     else:
         assert (
-            'Update session to choose another allowed size in the g4dn family'
+            'change it to another allowed size with the same kind of GPU'
             in session.failure_reason
         )
     sessions._session_db.update.assert_called_once_with(session)

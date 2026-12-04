@@ -78,6 +78,8 @@ __all__ = (
     'ListAllowedInstanceTypesResponse',
     'ListAllowedInstanceTypesForSessionRequest',
     'ListAllowedInstanceTypesForSessionResponse',
+    'ListInstanceTypeCatalogRequest',
+    'ListInstanceTypeCatalogResponse',
     'ReIndexUserSessionsRequest',
     'ReIndexUserSessionsResponse',
     'ReIndexSoftwareStacksRequest',
@@ -516,6 +518,16 @@ class ListAllowedInstanceTypesResponse(SocaListingPayload):
     listing: List[Any]
 
 
+# VirtualDesktopAdmin.ListInstanceTypeCatalog - Request
+class ListInstanceTypeCatalogRequest(SocaPayload):
+    pass
+
+
+# VirtualDesktopAdmin.ListInstanceTypeCatalog - Response: one row per allow or deny entry
+class ListInstanceTypeCatalogResponse(SocaListingPayload):
+    listing: Optional[List[Any]] = Field(default=None)
+
+
 # VirtualDesktopUtils.ListAllowedInstanceTypesForSession - Request
 class ListAllowedInstanceTypesForSessionRequest(SocaPayload):
     session: Optional[VirtualDesktopSession] = Field(default=None)
@@ -524,6 +536,8 @@ class ListAllowedInstanceTypesForSessionRequest(SocaPayload):
 # VirtualDesktopUtils.ListAllowedInstanceTypesForSession - Response
 class ListAllowedInstanceTypesForSessionResponse(SocaListingPayload):
     listing: Optional[List[Any]] = Field(default=None)
+    # the desktop's own type, allowed or not, so the portal can offer a newer one
+    current: Optional[Any] = Field(default=None)
 
 
 # VirtualDesktop.CreateSharedSession

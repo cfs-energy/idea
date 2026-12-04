@@ -39,6 +39,10 @@ from ideascheduler.app.provisioning import (
     HpcQueueProfilesService,
     ProvisioningLifecycleEvents,
 )
+from ideascheduler.app.instance_availability import (
+    SchedulerInstanceAvailability,
+    initialize_table as initialize_availability_table,
+)
 from ideascheduler.app.scheduler import SocaScheduler
 from ideascheduler.app.documents import DocumentStore
 from ideascheduler.app.scheduler_default_settings import SchedulerDefaultSettings
@@ -179,6 +183,9 @@ class SchedulerApp(ideasdk.app.SocaApp):
         self.context.node_monitor = NodeMonitor(context=self.context)
         self.context.job_submission_tracker = JobSubmissionTracker(context=self.context)
         self.context.queue_profiles = HpcQueueProfilesService(context=self.context)
+        self.context.instance_availability = SchedulerInstanceAvailability(
+            context=self.context
+        )
         self.context.applications = HpcApplicationsService(context=self.context)
         self.context.shell = ShellInvoker()
         self.context.license_service = LicenseService(context=self.context)
@@ -199,6 +206,14 @@ class SchedulerApp(ideasdk.app.SocaApp):
         SchedulerDefaultSettings(self.context).initialize()
         self._initialize_image_builds()
         self._start_scratch_cleanup()
+        try:
+            initialize_availability_table(self.context)
+            self.context.instance_availability.start()
+        except Exception as e:
+            # queue instance types then show no availability, which jobs never depend on
+            self.context.logger('scheduler-app').error(
+                f'instance availability did not start: {e}'
+            )
         self._health_collectors = CollectorRunner(
             self.context,
             [
@@ -217,6 +232,8 @@ class SchedulerApp(ideasdk.app.SocaApp):
         self._health_collectors.start()
 
     def app_stop(self):
+        if getattr(self.context, 'instance_availability', None) is not None:
+            self.context.instance_availability.stop()
         if getattr(self, '_health_collectors', None) is not None:
             self._health_collectors.stop()
         if getattr(self.context, 'scratch_cleanup', None) is not None:
