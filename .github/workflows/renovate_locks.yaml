@@ -32,10 +32,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
+          version: 2026.12.2
           install_args: node python uv pypi:pip-tools npm:yarn
       - name: Regenerate the npm and yarn locks
         run: |

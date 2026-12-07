@@ -35,10 +35,10 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/ci-inputs.sh
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
+          version: 2026.12.2
           install_args: node python java actionlint shellcheck
       - name: Setup DynamoDB Local
         uses: ./.github/actions/setup_dynamodb_local
@@ -146,10 +146,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
+          version: 2026.12.2
           install_args: node python java actionlint shellcheck
       - name: Install and build
         run: |
@@ -198,15 +198,15 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash source/idea/ideactl/scripts/unpack-parity-build.sh "$RUNNER_TEMP/parity-build.tar.gz" "$GITHUB_WORKSPACE"
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
+          version: 2026.12.2
           install_args: node python java
       - name: Setup DynamoDB Local
         uses: ./.github/actions/setup_dynamodb_local
       - name: Authenticate for the single private capture object
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           aws-region: us-east-2
           role-to-assume: ${{ vars.IDEACTL_PARITY_ROLE_ARN }}
