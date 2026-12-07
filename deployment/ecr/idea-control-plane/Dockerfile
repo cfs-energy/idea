@@ -116,7 +116,7 @@ COPY --from=pbs /opt/pbs /opt/pbs
 # nano are in the package list above; emacs, ~840 MB with its dependencies, is left to a
 # site hook). uv comes as a pinned wheel for the build architecture; AL2023 packages no
 # hdf5 (h5dump) for either.
-ARG UV_VERSION=0.13.10
+ARG UV_VERSION=0.13.12
 # PyPI's SHA-256 of that version's manylinux wheel for each build architecture; a new
 # UV_VERSION needs both, or the install fails.
 ARG UV_SHA256_AARCH64=ee3bca6523ed93c3ae0d1a90c2733be307f5f7cc5287c746214e93a3bae0da13
