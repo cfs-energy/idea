@@ -501,6 +501,8 @@ sys.exit(0)
             ('build_push.yaml', 'publish_release_candidate'),
             ('build_push.yaml', 'promote_release'),
             ('sync_docs_branch.yaml', 'sync'),
+            # security-events: write, to upload its findings
+            ('codeql.yaml', 'analyze'),
         }
         for path in sorted(WORKFLOWS.glob('*.yaml')):
             workflow = yaml.safe_load(path.read_text())
