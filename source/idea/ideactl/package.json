@@ -45,7 +45,7 @@
     "@aws-sdk/credential-provider-ini": "3.973.35",
     "@aws-sdk/lib-dynamodb": "3.1189.0",
     "aws-cdk": "2.1150.0",
-    "aws-cdk-lib": "2.278.0",
+    "aws-cdk-lib": "2.279.0",
     "cdk-nag": "3.1.0",
     "commander": "15.1.0",
     "constructs": "10.8.1",
@@ -57,7 +57,7 @@
     "@types/js-yaml": "4.0.9",
     "@types/node": "26.6.12",
     "@types/nunjucks": "3.2.7",
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },

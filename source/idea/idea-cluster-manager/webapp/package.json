@@ -13,10 +13,10 @@
     "@lezer/highlight": "^1.2.5",
     "ghostty-web": "0.4.0",
     "nunjucks": "^3.2.4",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
@@ -25,13 +25,13 @@
     "@testing-library/user-event": "14.6.15",
     "@types/node": "26.6.12",
     "@types/nunjucks": "3.2.7",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "jsdom": "31.2.0",
-    "oxc-parser": "0.162.0",
+    "jsdom": "31.3.0",
+    "oxc-parser": "0.163.0",
     "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "vite": "8.4.3",
     "vitest": "5.1.2"
   },
   "engines": {
