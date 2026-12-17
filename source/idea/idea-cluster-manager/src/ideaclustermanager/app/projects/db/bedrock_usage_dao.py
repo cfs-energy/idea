@@ -163,17 +163,6 @@ class BedrockUsageDAO:
         )
         return Utils.get_value_as_dict('Item', result)
 
-    def get_user_rollup(
-        self, project_id: str, period: str, username: str
-    ) -> Optional[Dict]:
-        result = self.table.get_item(
-            Key={
-                'project_id': project_id,
-                'usage_id': build_user_key(period, username),
-            }
-        )
-        return Utils.get_value_as_dict('Item', result)
-
 
 class BedrockInstanceOwnerDAO:
     """

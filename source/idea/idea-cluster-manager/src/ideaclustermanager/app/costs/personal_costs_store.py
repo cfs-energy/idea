@@ -30,10 +30,10 @@ SEED_BUDGET_SECONDS = 120
 OVERDUE_GRACE_SECONDS = 60
 
 
-def window_storage(costs, start_date, end_date):
+def window_amount(costs, facet, start_date, end_date):
     """
-    the stored daily storage amounts in a window, and the bytes behind the current month.
-    a day with no stored amount adds nothing; no amount at all is unknown, not zero.
+    the stored daily amounts of a facet in a window; a day with no stored amount adds
+    nothing, and no amount at all is unknown, not zero.
     """
     # ponytail: only this month and last are stored, so on march 1 the window's
     # first day (january 31) is never counted; read older generations if it matters.
@@ -41,13 +41,19 @@ def window_storage(costs, start_date, end_date):
         day.amount
         for month in (costs.previous, costs.current)
         if month is not None
-        for day in month.shared_storage.daily
+        for day in getattr(month, facet).daily
         if start_date <= day.date <= end_date and day.amount is not None
     ]
-    if not amounts:
+    return round(sum(amounts), 4) if amounts else None
+
+
+def window_storage(costs, start_date, end_date):
+    """the stored daily storage amounts in a window, and the bytes behind the current month."""
+    amount = window_amount(costs, 'shared_storage', start_date, end_date)
+    if amount is None:
         return None, None
     month = costs.current
-    return round(sum(amounts), 4), round(
+    return amount, round(
         sum(item.used_bytes or 0 for item in (month.storage if month else []))
         / (1024**3),
         2,

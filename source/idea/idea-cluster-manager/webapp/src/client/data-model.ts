@@ -189,6 +189,9 @@ export interface AwsProjectBudget {
   actual_spend?: SocaAmount;
   forecasted_spend?: SocaAmount;
   is_missing?: boolean;
+  time_unit?: string;
+  time_period_start?: string;
+  time_period_end?: string;
 }
 export interface SocaAmount {
   amount: number;
@@ -866,7 +869,6 @@ export interface SocaJobParams {
   enable_ht_support?: boolean;
   enable_placement_group?: boolean;
   enable_system_metrics?: boolean;
-  enable_anonymous_metrics?: boolean;
   licenses?: SocaJobLicenseAsk[];
   compute_stack?: string;
   stack_id?: string;
@@ -1321,7 +1323,6 @@ export interface SocaJobProvisioningOptions {
   tags?: {
     [k: string]: string;
   };
-  anonymous_metrics_lambda_arn?: string;
   instance_types?: SocaInstanceTypeOptions[];
 }
 export interface SocaJobEstimatedBudgetUsage {
@@ -1432,6 +1433,7 @@ export interface MyCostsMonth {
   ai: MyCostsAmount;
   disks?: MyCostsDisk[];
   storage?: MyCostsStorageShare[];
+  fallback_estimate?: boolean;
   details?: GetMyCostsSummaryResult;
 }
 export interface MyCostsAmount {
@@ -1495,6 +1497,7 @@ export interface GetMyCostsSummaryResult {
   ai?: MyCostsAi;
   jobs?: MyCostsJobs;
   desktops?: MyCostsDesktops;
+  fallback_estimate?: boolean;
 }
 export interface MyCostsAi {
   invocations?: number;
@@ -1576,7 +1579,11 @@ export interface MyCostsDesktopSession {
   price_unavailable?: boolean;
   usage_unknown?: boolean;
 }
-export interface GetMyCostsSummaryRequest {}
+export interface GetMyCostsSummaryRequest {
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
+}
 export interface GetParamChoicesRequest {
   paginator?: SocaPaginator;
   sort_by?: SocaSortBy;
@@ -1805,6 +1812,9 @@ export interface GetUserApplicationsResult {
 }
 export interface GetUserCostsSummaryRequest {
   username?: string;
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
 }
 export interface GetUserPrivateKeyRequest {
   key_format?: string;
@@ -2172,7 +2182,6 @@ export interface SocaComputeNode {
   enable_efa_support?: boolean;
   force_reserved_instances?: boolean;
   enable_system_metrics?: boolean;
-  enable_anonymous_metrics?: boolean;
   fsx_lustre?: SocaFSxLustreConfig;
   resources_available?: SocaComputeNodeResources;
   resources_assigned?: SocaComputeNodeResources;
@@ -2414,7 +2423,11 @@ export interface ListSupportedOSResponse {
   listing?: string[];
   filters?: SocaFilter[];
 }
-export interface ListUserCostsRequest {}
+export interface ListUserCostsRequest {
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
+}
 export interface ListUserCostsResult {
   window?: string;
   start_date?: string;
@@ -2424,6 +2437,7 @@ export interface ListUserCostsResult {
   ai_unavailable?: boolean;
   jobs_unavailable?: boolean;
   desktops_unavailable?: boolean;
+  fallback_estimate?: boolean;
   storage_unavailable?: boolean;
   storage_disabled?: boolean;
   storage_configuration_status?: ("disabled" | "not_configured" | "unsupported" | "enabled") | null;
@@ -2454,6 +2468,7 @@ export interface UserCosts {
   storage_cost_period?: string;
   total_cost?: number;
   total_cost_excludes_storage?: boolean;
+  fallback_estimate?: boolean;
 }
 export interface ListUsersInGroupRequest {
   paginator?: SocaPaginator;

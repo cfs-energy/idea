@@ -35,8 +35,11 @@ import {
 import {
     Box,
     Button,
+    ButtonDropdown,
+    ButtonDropdownProps,
     Checkbox,
     ColumnLayout,
+    ExpandableSection,
     Container,
     FormField,
     Header,
@@ -53,8 +56,12 @@ import {
     Table,
     Tabs,
     TextFilter,
-    Toggle
-} from "@cloudscape-design/components";
+    Toggle,
+    usePhone
+} from "../../ui";
+import "./hpc.css";
+import {DateCell} from "./hpc-cells";
+import {formatShortDateTime} from "./hpc-utils";
 
 export interface HpcCustomAmisProps extends PathRouteProps, IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -88,24 +95,17 @@ const VARIANT_LABEL: Record<string, string> = {cpu: 'CPU', nvidia: 'GPU (NVIDIA)
 const KIND_LABEL: Record<ImageKind, string> = {desktop: 'Desktop', compute: 'Compute'}
 
 const variantOf = (row: ImageBuildRecord) => row.variant ?? 'cpu'
+// the OS reads as the rest of the portal names it ("Amazon Linux 2023"), never the raw id
+const osTitle = (os?: string) => { const title = Utils.getOsTitle(os); return title === 'Unknown' ? os ?? '' : title }
+const FAMILY_LABEL: {[family: string]: string} = {amazonlinux: 'Amazon Linux', rhel: 'Red Hat Enterprise Linux', rocky: 'Rocky Linux', ubuntu: 'Ubuntu', windows: 'Windows'}
 const familyOf = (row: ImageBuildRecord) => (row.base_os ?? '').replace(/\d.*$/, '')
 const rowKey = (row: ImageBuildRecord) => `${row.kind}/${row.base_os}/${row.architecture}/${variantOf(row)}`
 const keyOf = (row: ImageBuildRecord): ImageRowKey => ({kind: row.kind, base_os: row.base_os, architecture: row.architecture, variant: variantOf(row)})
 const isInFlight = (row: ImageBuildRecord) => IN_FLIGHT.includes(row.status as ImageRowStatus)
 const isPinned = (row: ImageBuildRecord) => !isInFlight(row) && (row.pinned === true || row.status === 'pinned')
 
-const formatDate = (value?: string): string => {
-    if (!value) {
-        return '-'
-    }
-    const date = new Date(value)
-    return isNaN(date.getTime()) ? value : date.toLocaleString()
-}
-
-const formatDay = (value?: string): string => {
-    const date = value ? new Date(value) : undefined
-    return date && !isNaN(date.getTime()) ? date.toLocaleDateString() : '-'
-}
+// one date format on the page, the tables' own ("Dec 8, 00:12"): three formats read as three sources
+const formatDate = (value?: string): string => formatShortDateTime(value)
 
 const formatHour = (hour?: number) => `${String(hour ?? 2).padStart(2, '0')}:00`
 
@@ -125,7 +125,7 @@ export function describeStatus(row: ImageBuildRecord): { type: StatusIndicatorPr
     }
     switch (row.status) {
         case 'current':
-            return {type: 'success', label: `Current – validated ${formatDay(row.validated_on)}${row.release ? ` (release ${row.release})` : ''}`}
+            return {type: 'success', label: `Current – validated ${formatDate(row.validated_on)}${row.release ? ` (release ${row.release})` : ''}`}
         case 'queued':
             return {type: 'pending', label: 'Baking: queued'}
         case 'failed':
@@ -150,7 +150,7 @@ const matches = (row: ImageBuildRecord, filters: Filters, text: string): boolean
         && within(filters.architecture, row.architecture ?? '')
         && within(filters.variant, variantOf(row))
         && within(filters.status, statusGroup(row))
-        && (!needle || [row.base_os, row.architecture, VARIANT_LABEL[variantOf(row)], row.kind, row.current_image_id, row.previous_image_id, describeStatus(row).label]
+        && (!needle || [row.base_os, osTitle(row.base_os), row.architecture, VARIANT_LABEL[variantOf(row)], row.kind, row.current_image_id, row.previous_image_id, describeStatus(row).label]
             .some(value => (value ?? '').toLowerCase().includes(needle)))
 }
 
@@ -362,7 +362,7 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
         AppContext.get().client().clusterSettings().updateModuleSettings({module_id: moduleId, settings: {compute_node_ami: image}}).then(result => {
             this.setState({defaultDialog: undefined, submitting: false})
             if (Utils.asBoolean(result.success, false)) {
-                this.props.flash(`scheduler.compute_node_ami is now ${image} (${row.base_os}). Jobs without an explicit AMI use it from the next launch.`, 'success')
+                this.props.flash(`scheduler.compute_node_ami is now ${image} (${osTitle(row.base_os)}). Jobs without an explicit AMI use it from the next launch.`, 'success')
             } else {
                 this.props.flash('Failed to update the scheduler default image', 'error')
             }
@@ -445,7 +445,7 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
         if (!row.image_id) {
             return '-'
         }
-        const secondary = row.build_date ? `built ${formatDay(row.build_date)}` : (row.image_name ?? '')
+        const secondary = row.build_date ? `built ${formatDate(row.build_date)}` : (row.image_name ?? '')
         const detail = joinDetail([row.base_ami_id ? `base: ${row.base_ami_id}` : undefined, row.build_date ? row.image_name : undefined, row.notes])
         return (
             <SpaceBetween size="xxs">
@@ -477,7 +477,6 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
         return (
             <Table
                 variant="container"
-                resizableColumns={true}
                 wrapLines={true}
                 loading={this.state.loading && rows.length === 0}
                 items={rows}
@@ -491,17 +490,17 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
                 columnDefinitions={[
                     {id: 'base_os', header: 'Base OS', minWidth: 180, cell: row => (
                         <SpaceBetween size="xxs">
-                            <Box>{row.base_os}</Box>
+                            <Box>{osTitle(row.base_os)}</Box>
                             <Box fontSize="body-s" color="text-body-secondary">{row.architecture ?? '-'}</Box>
                         </SpaceBetween>
                     )},
                     {id: 'image', header: 'Image', cell: row => this.renderImage(row), minWidth: 180},
-                    {id: 'state', header: 'State', cell: row => this.renderState(kind, row), minWidth: 150},
+                    {id: 'state', header: 'State', cell: row => this.renderState(kind, row), minWidth: 150, cardSpan: 'full'},
                     {id: 'referenced_by', header: 'Referenced by', minWidth: 150, cell: row => (row.referenced_by ?? []).length === 0 ? '-' : (
                         <SpaceBetween size="xxs">{(row.referenced_by ?? []).map(ref => <Box key={ref} fontSize="body-s">{ref}</Box>)}</SpaceBetween>
                     )},
                     {id: 'last_build', header: 'Last custom build', cell: row => this.renderLastBuild(row), minWidth: 190},
-                    {id: 'actions', header: 'Actions', cell: row => this.renderActions(kind, row), minWidth: 150}
+                    {id: 'actions', header: 'Actions', cell: row => this.renderActions(kind, row), minWidth: 150, cardSpan: 'full'}
                 ]}
             />
         )
@@ -520,7 +519,7 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
             <Modal
                 visible={true}
                 onDismiss={this.closeBuild}
-                header={dialog.row ? `Build custom ${isCompute ? 'compute' : 'desktop'} image: ${dialog.row.base_os} (${dialog.row.architecture})` : 'Add compute image'}
+                header={dialog.row ? `Build custom ${isCompute ? 'compute' : 'desktop'} image: ${osTitle(dialog.row.base_os)} (${dialog.row.architecture})` : 'Add compute image'}
                 footer={
                     <Box float="right">
                         <SpaceBetween direction="horizontal" size="xs">
@@ -535,8 +534,8 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
                         <SpaceBetween size="m">
                             <FormField label="Base OS" description="Operating systems that can still take another compute image.">
                                 <Select
-                                    selectedOption={baseOs ? {label: baseOs, value: baseOs} : null}
-                                    options={Array.from(new Set(this.missingComputeCombinations().map(row => row.base_os))).map(os => ({label: os, value: os}))}
+                                    selectedOption={baseOs ? {label: osTitle(baseOs), value: baseOs} : null}
+                                    options={Array.from(new Set(this.missingComputeCombinations().map(row => row.base_os))).map(os => ({label: osTitle(os), value: os}))}
                                     onChange={event => {
                                         const selected = event.detail.selectedOption.value ?? ''
                                         this.setState({addOs: selected, addArchitecture: this.missingArchitectures(selected)[0] ?? DEFAULT_ARCHITECTURE})
@@ -598,7 +597,7 @@ export class CustomImages extends Component<CustomImagesProps, CustomImagesState
                     </Box>
                 }
             >
-                This sets <strong>scheduler.compute_node_ami</strong> to {defaultCandidate(row)}, a {row.base_os} image like the current default. Jobs that do not name an AMI use it from their next launch. Queue profiles with their own instance_ami are not changed.
+                This sets <strong>scheduler.compute_node_ami</strong> to {defaultCandidate(row)}, a {osTitle(row.base_os)} image like the current default. Jobs that do not name an AMI use it from their next launch. Queue profiles with their own instance_ami are not changed.
             </Modal>
         )
     }
@@ -699,6 +698,17 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
     const visible = useMemo(() => rows.filter(row => matches(row, filters, text)), [rows, filters, text])
     const visibleKeys = new Set(visible.map(rowKey))
     const selectedVisible = selected.filter(row => visibleKeys.has(rowKey(row)))
+    const phone = usePhone()
+    const activeFilters = Object.values(filters).filter(values => values.length > 0).length
+    const filterGrid = () => (
+        <ColumnLayout columns={5}>
+            {filterSelect('kind', 'Kind', options(rows.map(row => row.kind ?? ''), value => KIND_LABEL[value as ImageKind] ?? value))}
+            {filterSelect('family', 'OS family', options(rows.map(familyOf), value => FAMILY_LABEL[value] ?? value))}
+            {filterSelect('architecture', 'Architecture', options(rows.map(row => row.architecture ?? '')))}
+            {filterSelect('variant', 'GPU variant', options(rows.map(variantOf), value => VARIANT_LABEL[value] ?? value))}
+            {filterSelect('status', 'Status', Object.keys(STATUS_GROUPS).map(value => ({value, label: value})))}
+        </ColumnLayout>
+    )
     const filtered = text.trim() !== '' || Object.values(filters).some(values => values.length > 0)
 
     // Refresh and validate
@@ -720,7 +730,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
         setRefresh({title, count: targets.length, force, request: {rows: targets}})
 
     const openForceRebake = (targets: ImageBuildRecord[]) => openRefreshRows(targets, targets.length === 1
-        ? `Force rebake ${targets[0].base_os} ${targets[0].architecture} ${VARIANT_LABEL[variantOf(targets[0])]}`
+        ? `Force rebake ${osTitle(targets[0].base_os)} ${targets[0].architecture} ${VARIANT_LABEL[variantOf(targets[0])]}`
         : `Force rebake ${targets.length} selected images`, true)
 
     const submitRefresh = () => {
@@ -741,11 +751,11 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
             const failures = settled.flatMap((result, i) => result.status === 'rejected' ? [`${calls[i].kind}: ${result.reason?.message}`] : [])
             const count = (outcome: string) => results.filter(result => result.outcome === outcome).length
             const bakedToday = results.filter(result => result.outcome === 'baked_today')
-                .map(result => `${result.row?.base_os} ${result.row?.architecture}`)
+                .map(result => `${osTitle(result.row?.base_os)} ${result.row?.architecture}`)
             const skipped = results.length - count('queued') - count('in_flight') - bakedToday.length
             const problems = [
                 ...results.filter(result => result.outcome === 'error' || result.outcome === 'not_found')
-                    .map(result => `${result.row?.base_os} ${result.row?.architecture}: ${result.message ?? result.outcome}`),
+                    .map(result => `${osTitle(result.row?.base_os)} ${result.row?.architecture}: ${result.message ?? result.outcome}`),
                 ...failures
             ]
             const message = `Queued ${count('queued')}, already in progress ${count('in_flight')}`
@@ -769,7 +779,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
         }
         setSubmitting(true)
         api(rollback.kind!).rollbackImage({row: keyOf(rollback)}).then(() => {
-            flash(`${rollback.base_os} ${rollback.architecture}: new launches use ${rollback.previous_image_id}. Automatic updates are paused for this image until the next manual refresh.`, 'success')
+            flash(`${osTitle(rollback.base_os)} ${rollback.architecture}: new launches use ${rollback.previous_image_id}. Automatic updates are paused for this image until the next manual refresh.`, 'success')
             setRollback(undefined)
             load()
         }).catch(error => {
@@ -781,8 +791,8 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
         const pinned = !isPinned(row)
         api(row.kind!).setImagePinned({row: keyOf(row), pinned}).then(() => {
             flash(pinned
-                ? `${row.base_os} ${row.architecture} is pinned: it is not rebuilt or switched until you unpin it.`
-                : `${row.base_os} ${row.architecture} is unpinned: automatic updates resume.`, 'success')
+                ? `${osTitle(row.base_os)} ${row.architecture} is pinned: it is not rebuilt or switched until you unpin it.`
+                : `${osTitle(row.base_os)} ${row.architecture} is unpinned: automatic updates resume.`, 'success')
             load()
         }).catch(error => flash(`${pinned ? 'Pin' : 'Unpin'} failed: ${error.message}`, 'error'))
     }
@@ -807,28 +817,52 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
 
     const renderStatus = (row: ImageBuildRecord) => {
         const status = describeStatus(row)
+        // a failure is one line in the row; the reason, the image still in use and the log open on demand
+        const failed = row.status === 'failed'
         return (
             <SpaceBetween size="xxs">
-                <StatusIndicator type={status.type}>{status.label}</StatusIndicator>
-                {row.status === 'failed' && row.log_link && <Link href={row.log_link} external={true} fontSize="body-s">View log</Link>}
+                {failed
+                    ? <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                        <StatusIndicator type="error">Failed</StatusIndicator>
+                        <Popover header="Why it failed" position="bottom" content={
+                            <SpaceBetween size="xs">
+                                <Box>{row.error ?? 'No reason recorded.'}</Box>
+                                <Box color="text-body-secondary">New launches still use <span className="mono">{row.current_image_id ?? 'no image'}</span>.</Box>
+                                {row.log_link && <Link href={row.log_link} external={true}>View log</Link>}
+                            </SpaceBetween>
+                        }><span className="hpc-tap">Why</span></Popover>
+                    </SpaceBetween>
+                    : isPinned(row) && row.current_image_id
+                        // the image id in the mono face, like every other id on the page
+                        ? <StatusIndicator type={status.type}>Pinned to <span className="mono">{row.current_image_id}</span></StatusIndicator>
+                        : <StatusIndicator type={status.type}>{status.label}</StatusIndicator>}
+                {(row.finished_on ?? row.started_on) && <Box fontSize="body-s" color="text-body-secondary">checked <DateCell value={row.finished_on ?? row.started_on}/></Box>}
                 {row.rollback_hold && <Box fontSize="body-s" color="text-body-secondary">Rolled back: automatic updates paused</Box>}
             </SpaceBetween>
         )
     }
 
+    // one menu per row: five copper links per row read as five primary actions and clipped at the panel edge
     const renderActions = (row: ImageBuildRecord) => {
         const inFlight = isInFlight(row)
         const pinned = isPinned(row)
+        const blocked = inFlight || pinned || row.status === 'unsupported'
+        const label = `${osTitle(row.base_os)} ${row.architecture} ${VARIANT_LABEL[variantOf(row)]}`
+        const items: ButtonDropdownProps.Item[] = [
+            {id: 'details', text: 'Details'},
+            {id: 'rebuild', text: 'Rebuild', disabled: blocked},
+            ...(canForce ? [{id: 'force', text: 'Force rebake', disabled: blocked}] : []),
+            {id: 'rollback', text: 'Roll back', disabled: inFlight || !row.previous_image_id, disabledReason: !row.previous_image_id ? 'No previous image to go back to' : undefined},
+            {id: 'pin', text: pinned ? 'Unpin' : 'Pin', disabled: inFlight}
+        ]
         return (
-            <SpaceBetween direction="horizontal" size="xs">
-                <Button variant="inline-link" disabled={inFlight || pinned || row.status === 'unsupported'}
-                        onClick={() => openRefreshRows([row], `Rebuild ${row.base_os} ${row.architecture} ${VARIANT_LABEL[variantOf(row)]}`)}>Rebuild</Button>
-                {canForce && <Button variant="inline-link" disabled={inFlight || pinned || row.status === 'unsupported'}
-                                     onClick={() => openForceRebake([row])}>Force rebake</Button>}
-                <Button variant="inline-link" disabled={inFlight || !row.previous_image_id} onClick={() => setRollback(row)}>Roll back</Button>
-                <Button variant="inline-link" disabled={inFlight} onClick={() => togglePin(row)}>{pinned ? 'Unpin' : 'Pin'}</Button>
-                <Button variant="inline-link" onClick={() => setDetail(row)}>Details</Button>
-            </SpaceBetween>
+            <ButtonDropdown ariaLabel={`Actions for ${label}`} items={items} onItemClick={({detail}) => {
+                if (detail.id === 'details') setDetail(row)
+                else if (detail.id === 'rebuild') openRefreshRows([row], `Rebuild ${label}`)
+                else if (detail.id === 'force') openForceRebake([row])
+                else if (detail.id === 'rollback') setRollback(row)
+                else if (detail.id === 'pin') togglePin(row)
+            }}>Actions</ButtonDropdown>
         )
     }
 
@@ -884,7 +918,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
         <Modal
             visible={true}
             onDismiss={() => setRollback(undefined)}
-            header={`Roll back ${rollback.base_os} ${rollback.architecture} ${VARIANT_LABEL[variantOf(rollback)]}`}
+            header={`Roll back ${osTitle(rollback.base_os)} ${rollback.architecture} ${VARIANT_LABEL[variantOf(rollback)]}`}
             footer={
                 <Box float="right">
                     <SpaceBetween direction="horizontal" size="xs">
@@ -903,7 +937,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
 
     const renderDetailModal = () => detail && (
         <Modal visible={true} size="large" onDismiss={() => setDetail(undefined)}
-               header={`${detail.base_os} ${detail.architecture} ${VARIANT_LABEL[variantOf(detail)]}`}>
+               header={`${osTitle(detail.base_os)} ${detail.architecture} ${VARIANT_LABEL[variantOf(detail)]}`}>
             <SpaceBetween size="m">
                 <ColumnLayout columns={3} variant="text-grid">
                     {[
@@ -970,9 +1004,6 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
     return (
         <IdeaAppLayout
             ideaPageId={props.ideaPageId}
-            toolsOpen={props.toolsOpen}
-            tools={props.tools}
-            onToolsChange={props.onToolsChange}
             onPageChange={props.onPageChange}
             sideNavHeader={props.sideNavHeader}
             sideNavItems={props.sideNavItems}
@@ -987,7 +1018,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
             content={
                 <SpaceBetween size="l">
                     <Header
-                        variant="h1"
+                        variant="h2"
                         description="Managed images are rebuilt from the newest vendor image and switch new desktops and jobs over only after they pass every check. Custom images are builds you start yourself; the managed refresh never touches them. Running desktops and jobs are never touched."
                     >
                         Images
@@ -1001,7 +1032,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
                                             <Box data-testid="schedule-line">{scheduleLine()}</Box>
                                             {/* the desktop controller owns the schedule; a compute-only admin reads it */}
                                             {kinds.includes('desktop') && (
-                                                <Button variant="inline-link" disabled={!schedule}
+                                                <Button variant="inline-link" className="hpc-tap" disabled={!schedule}
                                                         onClick={() => setScheduleEdit({enabled: schedule?.schedule?.enabled !== false, hour: schedule?.schedule?.hour ?? 2})}>Edit</Button>
                                             )}
                                         </SpaceBetween>
@@ -1010,7 +1041,6 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
                                 {errors.map(error => <StatusIndicator key={error} type="error">{error}</StatusIndicator>)}
                                 <Table
                                     variant="container"
-                                    resizableColumns={true}
                                     wrapLines={true}
                                     loading={loading && rows.length === 0}
                                     loadingText="Loading images"
@@ -1022,7 +1052,7 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
                                     isItemDisabled={row => isInFlight(row) || isPinned(row) || row.status === 'unsupported'}
                                     ariaLabels={{
                                         selectionGroupLabel: 'Image selection',
-                                        itemSelectionLabel: (_, row) => `${row.base_os} ${row.architecture} ${variantOf(row)}`,
+                                        itemSelectionLabel: (_, row) => `${osTitle(row.base_os)} ${row.architecture} ${variantOf(row)}`,
                                         allItemsSelectionLabel: () => 'Select all shown images'
                                     }}
                                     empty={<Box textAlign="center">No images</Box>}
@@ -1034,11 +1064,12 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
                                             actions={
                                                 <SpaceBetween direction="horizontal" size="xs">
                                                     <Button iconName="refresh" ariaLabel="Reload" onClick={load} loading={loading}/>
-                                                    <Button disabled={selectedVisible.length === 0}
+                                                    {/* on a phone the selection actions appear once something is selected */}
+                                                    {(!phone || selectedVisible.length > 0) && <Button disabled={selectedVisible.length === 0}
                                                             onClick={() => openRefreshRows(selectedVisible, `Refresh and validate ${selectedVisible.length} selected image${selectedVisible.length === 1 ? '' : 's'}`)}>
                                                         Refresh and validate selected
-                                                    </Button>
-                                                    {canForce && <Button disabled={selectedVisible.length === 0} onClick={() => openForceRebake(selectedVisible)}>
+                                                    </Button>}
+                                                    {canForce && (!phone || selectedVisible.length > 0) && <Button disabled={selectedVisible.length === 0} onClick={() => openForceRebake(selectedVisible)}>
                                                         Force rebake selected
                                                     </Button>}
                                                     <Button variant="primary" disabled={visible.length === 0} onClick={openRefreshAll}>
@@ -1055,30 +1086,30 @@ function HpcCustomAmis(props: HpcCustomAmisProps) {
                                             <TextFilter filteringText={text} filteringPlaceholder="Find images" filteringAriaLabel="Find images"
                                                         countText={`${visible.length} match${visible.length === 1 ? '' : 'es'}`}
                                                         onChange={event => setText(event.detail.filteringText)}/>
-                                            <ColumnLayout columns={5}>
-                                                {filterSelect('kind', 'Kind', options(rows.map(row => row.kind ?? ''), value => KIND_LABEL[value as ImageKind] ?? value))}
-                                                {filterSelect('family', 'OS family', options(rows.map(familyOf)))}
-                                                {filterSelect('architecture', 'Architecture', options(rows.map(row => row.architecture ?? '')))}
-                                                {filterSelect('variant', 'GPU variant', options(rows.map(variantOf), value => VARIANT_LABEL[value] ?? value))}
-                                                {filterSelect('status', 'Status', Object.keys(STATUS_GROUPS).map(value => ({value, label: value})))}
-                                            </ColumnLayout>
+                                            {/* five stacked selects would push the first image off a phone screen: fold them there */}
+                                            {phone
+                                                ? <ExpandableSection headerText={`Filters${activeFilters ? ` (${activeFilters})` : ''}`}>{filterGrid()}</ExpandableSection>
+                                                : filterGrid()}
                                         </SpaceBetween>
                                     }
                                     columnDefinitions={[
                                         {
-                                            id: 'image', header: 'Image', minWidth: 180, cell: row => (
+                                            id: 'image', header: 'Image', minWidth: 150, cell: row => (
                                                 <SpaceBetween size="xxs">
-                                                    <Box>{row.base_os}</Box>
-                                                    <Box fontSize="body-s" color="text-body-secondary">{row.architecture} · {VARIANT_LABEL[variantOf(row)]}</Box>
+                                                    <Box>{osTitle(row.base_os)}</Box>
+                                                    <Box fontSize="body-s" color="text-body-secondary">{KIND_LABEL[row.kind!] ?? row.kind} · {row.architecture} · {VARIANT_LABEL[variantOf(row)]}</Box>
                                                 </SpaceBetween>
                                             )
                                         },
-                                        {id: 'kind', header: 'Kind', cell: row => KIND_LABEL[row.kind!] ?? row.kind, width: 110},
-                                        {id: 'status', header: 'Status', cell: renderStatus, minWidth: 240},
-                                        {id: 'current', header: 'Current image', cell: row => row.current_image_id ?? '-', minWidth: 150},
-                                        {id: 'previous', header: 'Previous image', cell: row => row.previous_image_id ?? '-', minWidth: 150},
-                                        {id: 'last_check', header: 'Last check', cell: row => formatDate(row.finished_on ?? row.started_on), minWidth: 150},
-                                        {id: 'actions', header: 'Actions', cell: renderActions, minWidth: 260}
+                                        {id: 'status', header: 'Status', cell: renderStatus, minWidth: 200, cardSpan: 'full'},
+                                        // the image a row runs now, and under it the one a roll back returns to
+                                        {id: 'current', header: 'Image ID', minWidth: 170, cell: row => (
+                                            <SpaceBetween size="xxs">
+                                                <span className="mono hpc-nowrap">{row.current_image_id ?? '\u2013'}</span>
+                                                {row.previous_image_id && <Box fontSize="body-s" color="text-body-secondary"><span className="hpc-nowrap">was <span className="mono">{row.previous_image_id}</span></span></Box>}
+                                            </SpaceBetween>
+                                        )},
+                                        {id: 'actions', header: <span className="ui-sr-only">Actions</span>, cell: renderActions, minWidth: 110, cardSpan: 'full'}
                                     ]}
                                 />
                             </SpaceBetween>

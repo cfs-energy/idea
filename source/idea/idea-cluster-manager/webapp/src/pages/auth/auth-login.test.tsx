@@ -23,7 +23,7 @@ it.each(['FAIL', 'SUCCESS', undefined])('shows login when automatic SSO stops wi
     const initiate = vi.spyOn(context.auth(), 'initiateSso').mockImplementation(() => new Promise(() => {}));
     render(<MemoryRouter><IdeaAuthLogin/></MemoryRouter>);
     await act(async () => {});
-    const button = screen.getByRole('button', {name: 'Login with SSO'});
+    const button = screen.getByRole('button', {name: 'Sign in with SSO'});
     expect(initiate).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(initiate).toHaveBeenCalledTimes(1);
@@ -88,7 +88,7 @@ describe('sign-in messages', () => {
         const fill = async (label: RegExp, value: string) => fireEvent.change((await screen.findByLabelText(label)).querySelector('input') ?? screen.getByLabelText(label), {target: {value}});
         await fill(/username/i, 'someone');
         await fill(/password/i, 'secret');
-        fireEvent.click(screen.getByRole('button', {name: 'Sign In'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
         expect(await screen.findByText(message)).toBeInTheDocument();
         expect(screen.getByLabelText(/password/i)).toHaveValue(password);
     });

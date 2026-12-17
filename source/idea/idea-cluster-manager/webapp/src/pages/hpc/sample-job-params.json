@@ -1,12 +1,12 @@
 [
   {
     "name": "_heading-1",
-    "title": "Recommended Parameters",
+    "title": "Recommended parameters",
     "param_type": "heading2"
   },
   {
     "name": "instance_type",
-    "title": "Instance Type",
+    "title": "Instance type",
     "description": "What type of instance do you want to use?",
     "param_type": "select",
     "data_type": "str",
@@ -16,22 +16,22 @@
     "default": "m5.large",
     "choices": [
       {
-        "title": "Small (1 CPUs, 8GB RAM)",
+        "title": "Small: 1 CPU, 8 GiB",
         "value": "m5.large"
       },
       {
-        "title": "Medium (2 CPUs, 16GB RAM)",
+        "title": "Medium: 2 CPUs, 16 GiB",
         "value": "m5.xlarge"
       },
       {
-        "title": "Large (4 CPUs, 32GB RAM)",
+        "title": "Large: 4 CPUs, 32 GiB",
         "value": "m5.2xlarge"
       }
     ]
   },
   {
     "name": "force_ri",
-    "title": "Force Reserved Instances?",
+    "title": "Reserved instances only",
     "description": "Restrict capacity to reserved instances only",
     "param_type": "confirm",
     "data_type": "bool",
@@ -43,9 +43,10 @@
     "name": "cpus",
     "title": "CPUs",
     "description": "How many CPUs do you want?",
-    "help_text": "The number of instances will be automatically calculated based on Instance Type and CPU count",
+    "help_text": "The number of instances follows from the instance type and the CPU count.",
     "param_type": "text",
     "data_type": "int",
+    "default": 1,
     "validate": {
       "required": true,
       "min": 1,
@@ -54,9 +55,9 @@
   },
   {
     "name": "job_name",
-    "title": "Job Name",
-    "description": "Enter a job name",
-    "help_text": "Job name must be 3-50 characters long and contain only letters, numbers, underscores, and hyphens",
+    "title": "Job name",
+    "description": "The name the job is listed under.",
+    "help_text": "3 to 50 letters, digits, underscores or hyphens.",
     "param_type": "text",
     "data_type": "str",
     "validate": {
@@ -66,7 +67,7 @@
   },
   {
     "name": "input_file",
-    "title": "Input Location (input_file)",
+    "title": "Input file (input_file)",
     "description": "The job submission script.",
     "param_type": "text",
     "data_type": "str",
@@ -76,8 +77,8 @@
   },
   {
     "name": "wall_time",
-    "title": "Job Duration (wall_time)",
-    "description": "Do you want to limit how long the job will be running?",
+    "title": "Run time limit (wall_time)",
+    "description": "How long the job may run.",
     "param_type": "select",
     "data_type": "str",
     "validate": {
@@ -105,8 +106,8 @@
   },
   {
     "name": "scratch_size",
-    "title": "Scratch Storage Size (scratch_size)",
-    "description": "How much storage do you want (SSD under /scratch)",
+    "title": "Scratch size (scratch_size)",
+    "description": "SSD space under /scratch.",
     "param_type": "select",
     "data_type": "str",
     "validate": {
@@ -130,8 +131,8 @@
   },
   {
     "name": "queue_name",
-    "title": "Queue Name",
-    "description": "Which queue do you want to use? (queue_name)",
+    "title": "Queue (queue_name)",
+    "description": "Which queue the job goes to.",
     "param_type": "select",
     "data_type": "str",
     "validate": {
@@ -140,70 +141,50 @@
     "default": "low",
     "choices": [
       {
-        "title": "Queue 1 (Low Priority)",
+        "title": "Low priority",
         "value": "low"
       },
       {
-        "title": "Queue 2 (High Priority)",
+        "title": "High priority",
         "value": "high"
       }
     ]
   },
   {
     "name": "_heading-2",
-    "title": "Application Parameters",
+    "title": "Application parameters",
     "param_type": "heading2"
   },
   {
     "name": "binary_location",
-    "title": "Solver Binary Location",
-    "description": "Which version of the solver do you want to use?",
-    "help_text": "Select the path to the solver executable/binary. It\"s usually located within the bin folder of your installation directory.",
+    "title": "OpenFOAM version",
+    "description": "Which version of OpenFOAM do you want to use?",
+    "help_text": "The path to the solver binary, usually in the bin folder of its installation.",
     "param_type": "select",
     "data_type": "str",
     "validate": {
       "required": true
     },
-    "default": "/apps/software/version2022/bin/solver.exe",
+    "default": "/apps/openfoam/v2406/bin/simpleFoam",
     "choices": [
       {
-        "title": "Version 2022",
-        "value": "/apps/software/version2022/bin/solver.exe"
+        "title": "v2406",
+        "value": "/apps/openfoam/v2406/bin/simpleFoam"
       },
       {
-        "title": "Version 2021",
-        "value": "/apps/software/version2021/bin/solver.exe"
+        "title": "v2312",
+        "value": "/apps/openfoam/v2312/bin/simpleFoam"
       },
       {
-        "title": "Version 2023 (BETA)",
-        "value": "/apps/software/version2023-beta/bin/solver.exe"
+        "title": "v2412 (beta)",
+        "value": "/apps/openfoam/v2412-beta/bin/simpleFoam"
       }
     ]
   },
   {
-    "name": "param1",
-    "title": "--param1",
-    "description": "Application custom parameter 1",
-    "param_type": "text",
-    "data_type": "str",
-    "validate": {
-      "required": true
-    }
-  },
-  {
-    "name": "param2",
-    "title": "--param2",
-    "description": "Application custom parameter 2",
-    "param_type": "text",
-    "data_type": "str",
-    "validate": {
-      "required": true
-    }
-  },
-  {
-    "name": "param3",
-    "title": "--param3",
-    "description": "Application custom parameter 3",
+    "name": "case_dir",
+    "title": "Case folder",
+    "description": "The OpenFOAM case to run, for example /shared/home/you/cases/motorbike.",
     "param_type": "text",
     "data_type": "str",
     "validate": {
@@ -212,26 +193,26 @@
   },
   {
     "name": "user_pre_exec",
-    "title": "Pre-execution Script (user_pre_exec)",
-    "description": "User code to be executed BEFORE the solver command",
+    "title": "Before the solver (user_pre_exec)",
+    "description": "Shell commands to run before the solver.",
     "param_type": "text",
     "data_type": "str",
     "multiline": true,
-    "help_text": "Enter SHELL script code here."
+    "help_text": ""
   },
   {
     "name": "user_post_exec",
-    "title": "Post-execution Script (user_post_exec)",
-    "description": "User code to be executed AFTER the solver command",
+    "title": "After the solver (user_post_exec)",
+    "description": "Shell commands to run after the solver.",
     "param_type": "text",
     "data_type": "str",
     "multiline": true,
-    "help_text": "Enter SHELL script code here."
+    "help_text": ""
   },
   {
     "name": "advanced_mode",
-    "title": "Click to see new section",
-    "description": "",
+    "title": "Stop at a set time",
+    "description": "Stop the run at a simulation time instead of the case default.",
     "help_text": "",
     "param_type": "confirm",
     "data_type": "bool",
@@ -245,9 +226,9 @@
     "choices": []
   },
   {
-    "name": "hello_world",
-    "title": "New section displayed only if previous toggle button is checked",
-    "description": "",
+    "name": "end_time",
+    "title": "End time (simulation seconds)",
+    "description": "The solver stops when the simulation reaches this time.",
     "help_text": "",
     "param_type": "text",
     "data_type": "str",

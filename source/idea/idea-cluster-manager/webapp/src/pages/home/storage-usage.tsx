@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Box, BreadcrumbGroup, Button, Container, Header, Link, ProgressBar, SpaceBetween, Table} from '@cloudscape-design/components';
+import {Alert, Box, Button, Container, Header, Link, ProgressBar, SpaceBetween, Table} from '../../ui';
 import {AppContext} from '../../common';
 import {StorageFolderUsage, StorageStudyProgress, StorageUsageResult} from '../../client/file-browser-client';
 
@@ -158,10 +158,16 @@ export default function StorageUsage({compact = false, refreshSignal = 0}: {comp
             {usage?.state === 'ready' && usage.total && <SpaceBetween size="s">
                 {scanSentence && <Box>{scanSentence}</Box>}
                 {usage.analytics_progress !== undefined && <Box>Faster folder sizes are being set up ({usage.analytics_progress}% done). Until that finishes, these sizes come from a short scan.</Box>}
-                {folder && !outsideHome && <BreadcrumbGroup ariaLabel="Folder path" items={crumbs} onFollow={event => {
-                    event.preventDefault();
-                    setFolder(event.detail.href === home ? undefined : event.detail.href);
-                }}/>}
+                {folder && !outsideHome && <nav aria-label="Folder path" className="idea-crumbs">
+                    <ol>{crumbs.map((crumb, index) => <li key={crumb.href}>
+                        {index === crumbs.length - 1
+                            ? <span aria-current="page">{crumb.text}</span>
+                            : <Link href="#" onFollow={event => {
+                                event.preventDefault();
+                                setFolder(crumb.href === home ? undefined : crumb.href);
+                            }}>{crumb.text}</Link>}
+                    </li>)}</ol>
+                </nav>}
                 {outsideHome && <Button variant="link" onClick={() => setFolder(undefined)}>Back to your home folder</Button>}
                 <Box>{folder ? folder : `Home folder ${usage.home}`}: {usage.partial ? 'at least ' : ''}{storageSize(usage.total.bytes)} in {usage.total.files.toLocaleString()} files. {storageSize(usage.total.unchanged_90_days_bytes)} has not changed in {fromAnalytics ? '3 months or more' : '90 days'}.</Box>
                 <FolderTable items={usage.folders || []} empty="No folders here." canOpen fromAnalytics={fromAnalytics} onOpen={setFolder}/>

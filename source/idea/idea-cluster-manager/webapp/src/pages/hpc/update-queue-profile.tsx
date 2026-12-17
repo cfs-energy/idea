@@ -23,8 +23,9 @@ import {SchedulerAdminClient} from "../../client";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
-import {Box} from "@cloudscape-design/components";
-import {listAllProjects} from "./hpc-utils";
+import {Box, Header, Mono} from "../../ui";
+import {isNotFound, LoadFailed} from "./load-failed";
+import {clusterNodesPerJob, listAllProjects, nodesPerJobLimit, withStoredChoices} from "./hpc-utils";
 
 export interface HpcUpdateQueueProfileProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -38,6 +39,11 @@ export interface HpcUpdateQueueProfileState {
     // the profile as last loaded or saved: deep-copied and frozen, never bound to the form,
     // which edits its values in place
     loaded: any
+    loadError?: string
+    // the link names no profile, or one that does not exist
+    loadMissing?: string
+    // scheduler.job_provisioning.max_nodes_per_job: what a 0 nodes-per-job limit falls back to
+    clusterNodeLimit?: number
 }
 
 export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps, HpcUpdateQueueProfileState> {
@@ -73,9 +79,21 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
     }
 
     componentDidMount() {
+        this.load()
+        AppContext.get().getClusterSettingsService().getSchedulerSettings()
+            .then(settings => this.setState({clusterNodeLimit: clusterNodesPerJob(settings)}))
+            .catch(() => undefined)
+    }
+
+    load = () => {
+        this.setState({loadError: undefined, loadMissing: undefined})
         if (this.isUpdate()) {
             const query = new URLSearchParams(this.props.location.search)
             const queueProfileId = Utils.asString(query.get('id'))
+            if (Utils.isEmpty(queueProfileId)) {
+                this.setState({loadMissing: 'No queue profile was named in this link.'})
+                return
+            }
             this.schedulerAdmin().getQueueProfile({
                 queue_profile_id: queueProfileId
             }).then(result => {
@@ -84,7 +102,9 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                     queueProfileId: queueProfileId,
                     loaded: snapshotQueueProfile(result.queue_profile)
                 })
-            })
+            }).catch(error => isNotFound(error)
+                ? this.setState({loadMissing: `There is no queue profile ${queueProfileId}.`})
+                : this.setState({loadError: error?.message || ''}))
         }
     }
 
@@ -119,9 +139,6 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -134,7 +151,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                         href: '#/'
                     },
                     {
-                        text: 'Scale-Out Computing',
+                        text: 'Manage jobs',
                         href: '#/soca/active-jobs'
                     },
                     {
@@ -142,12 +159,17 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                         href: '#/soca/queues'
                     },
                     {
-                        text: (this.isCreate()) ? 'Create Queue Profile' : 'Update Queue Profile',
+                        text: (this.isCreate()) ? 'Create queue profile' : 'Edit queue profile',
                         href: '#'
                     }
                 ]}
                 contentType={"wizard"}
-                content={this.isReady() &&
+                header={<Header variant="h2">{this.isCreate() ? 'Create queue profile'
+                    : <>Edit queue profile {this.state.queueProfile?.name && <Mono>{this.state.queueProfile.name}</Mono>}</>}</Header>}
+                content={this.state.loadError !== undefined || this.state.loadMissing
+                    ? <LoadFailed what="queue profile" message={this.state.loadError} missing={this.state.loadMissing} onRetry={this.load}
+                                  onBack={() => this.props.navigate('/soca/queues')} backLabel="Back to queues"/>
+                    : this.isReady() &&
                     <IdeaWizard
                         ref={this.wizard}
                         values={this.getValues()}
@@ -159,7 +181,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                         choices.push({
                                             title: project.title,
                                             value: project.project_id,
-                                            description: `Project Code: ${project.name}`
+                                            description: project.name
                                         })
                                     })
                                     return {
@@ -169,25 +191,24 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                             }
                             return Promise.resolve({})
                         }}
-                        module={{
+                        module={withStoredChoices({
                             name: 'queue-profile-wizard',
                             sections: [
                                 {
                                     name: 'basic',
-                                    title: 'Queue Profile Settings',
-                                    description: 'Queue Profile encapsulates settings for multiple queues. These settings will be applicable for all jobs submitted to any queues applicable for this profile.',
+                                    title: 'Queue profile',
+                                    description: 'A queue profile holds the settings for one or more scheduler queues. They apply to every job submitted to those queues.',
                                     required: true,
                                     groups: [
                                         {
-                                            title: 'Basic Info',
+                                            title: 'Basics',
                                             name: 'basic-info',
-                                            description: 'Configure basic information for the queue profile.',
+                                            description: 'What the profile is called and who can use it.',
                                             params: [
                                                 {
                                                     name: 'name',
                                                     title: 'Name',
-                                                    description: 'Enter a name for the queue profile',
-                                                    help_text: 'Name must be all lowercase, and should not contain spaces or special characters except (-). Name cannot be edited after creation.',
+                                                    description: 'Lowercase letters, digits and hyphens. It cannot be changed later.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     validate: {
@@ -199,7 +220,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 {
                                                     name: 'title',
                                                     title: 'Title',
-                                                    description: 'Enter a user-friendly title for the Queue Profile',
+                                                    description: 'The name people see in the portal.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     validate: {
@@ -209,7 +230,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 {
                                                     name: 'project_ids',
                                                     title: 'Projects',
-                                                    description: 'Select applicable projects for the Queue Profile. Only the members of these projects are authorized to interact with the queues configured in this Queue Profile.',
+                                                    description: 'Only members of these projects can submit to the queues in this profile.',
                                                     param_type: 'select',
                                                     multiple: true,
                                                     data_type: 'str',
@@ -221,14 +242,13 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                             ]
                                         },
                                         {
-                                            title: 'Queue Settings',
+                                            title: 'Queues',
                                             name: 'queue-profile-info',
                                             params: [
                                                 {
                                                     name: 'queues',
-                                                    title: 'Scheduler Queues',
-                                                    description: 'Enter scheduler queue names. The queues will be automatically created' +
-                                                        ' if they do not already exist. When multiple queues are provided, jobs in the first queue will have a higher priority for provisioning than the last queue.',
+                                                    title: 'Scheduler queues',
+                                                    description: 'Queues that do not exist yet are created. Jobs in the first queue are provisioned before jobs in later ones.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true,
@@ -238,26 +258,29 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'queue_mode',
-                                                    title: 'Queue Mode',
-                                                    description: 'Select queue mode.',
+                                                    title: 'Queue mode',
+                                                    description: 'The order the queue provisions its waiting jobs in.',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'fifo',
                                                     choices: [
                                                         {
-                                                            title: 'First-In First-Out (FIFO)',
-                                                            description: 'Jobs will be provisioned based on the time the job was queued.',
+                                                            title: 'First in, first out (FIFO)',
+                                                            description: 'Jobs start in the order they were submitted.',
                                                             value: 'fifo'
                                                         },
-                                                        // todo - add support after additional testing of these queue modes
-                                                        // {
-                                                        //     title: 'License Optimized',
-                                                        //     value: 'license-optimized'
-                                                        // },
-                                                        // {
-                                                        //     title: 'Fair Share',
-                                                        //     value: 'fairshare'
-                                                        // }
+                                                        // every SocaQueueMode the scheduler accepts: a profile stored with one the
+                                                        // form did not list had no selected option, and the review step crashed on it
+                                                        {
+                                                            title: 'Fair share',
+                                                            description: 'Owners with fewer running jobs go first, and a waiting job gains priority over time.',
+                                                            value: 'fairshare'
+                                                        },
+                                                        {
+                                                            title: 'License optimized',
+                                                            description: 'In order, but a job short of licenses waits without holding up the jobs behind it.',
+                                                            value: 'license-optimized'
+                                                        }
                                                     ],
                                                     validate: {
                                                         required: true
@@ -265,8 +288,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'keep_forever',
-                                                    title: 'Keep Forever (Always-On Queue)',
-                                                    description: 'Indicates if the termination of AWS resources provisioned for the job will managed manually.',
+                                                    title: 'Keep nodes running (always-on queue)',
+                                                    description: 'Keep nodes running after jobs finish. You terminate them yourself.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false,
@@ -276,21 +299,20 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'scaling_mode',
-                                                    title: 'Scaling Mode',
-                                                    description: 'Select scaling mode for the queue',
+                                                    title: 'Scaling mode',
+                                                    description: 'How the queue adds capacity for new jobs.',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'single-job',
                                                     choices: [
                                                         {
-                                                            title: 'Single Job',
-                                                            description: 'New AWS resources will be provisioned for each job submitted.',
+                                                            title: 'Single job',
+                                                            description: 'Each job gets its own new nodes.',
                                                             value: 'single-job'
                                                         },
                                                         {
                                                             title: 'Batch',
-                                                            description: 'Jobs submitted in close succession will be provisioned in batches. New jobs will reuse existing capacity if available. ' +
-                                                                'Provisioned capacity will be dynamically adjusted based on new batches submitted.',
+                                                            description: 'Jobs submitted close together are provisioned as a batch, and new jobs reuse running nodes when they fit. Capacity follows the batches.',
                                                             value: 'batch'
                                                         }
                                                     ],
@@ -304,9 +326,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'terminate_when_idle',
-                                                    title: 'Terminate When Idle (in minutes)',
-                                                    description: 'Enter the idle duration in minutes, after which the provisioned AWS capacity will be terminated.',
-                                                    help_text: 'Terminate when idle is optional when Keep Forever is true but is required when scaling mode is Batch',
+                                                    title: 'Terminate when idle (minutes)',
+                                                    description: 'Nodes idle this long are terminated. Required for batch scaling; optional for an always-on queue.',
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 0,
@@ -331,13 +352,12 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                         },
                                         {
                                             name: 'queue-limits',
-                                            title: 'Queue Limits',
+                                            title: 'Limits',
                                             params: [
                                                 {
                                                     name: 'queue_management_params.max_running_jobs',
-                                                    title: 'Max Running Jobs',
-                                                    description: 'The maximum no. of jobs that can be running state for all the queues in this Queue Profile',
-                                                    help_text: '0 implies no limits to max running jobs',
+                                                    title: 'Running jobs limit',
+                                                    description: 'Across every queue in this profile. 0 means no limit.',
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 0,
@@ -348,9 +368,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'queue_management_params.max_provisioned_instances',
-                                                    title: 'Max Provisioned Instances',
-                                                    description: 'The maximum no. of EC2 instances that can be in Running state for all the queues in this Queue Profile',
-                                                    help_text: '0 implies no limits to max provisioned instances',
+                                                    title: 'Running instances limit',
+                                                    description: 'EC2 instances across every queue in this profile. 0 means no limit.',
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 0,
@@ -361,9 +380,9 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'queue_management_params.max_nodes_per_job',
-                                                    title: 'Max Nodes Per Job',
-                                                    description: 'The maximum no. of nodes a single job submitted to this Queue Profile can request',
-                                                    help_text: '0 implies the cluster-wide scheduler.job_provisioning.max_nodes_per_job limit applies',
+                                                    title: 'Nodes per job limit',
+                                                    description: `The largest job this profile accepts. 0 uses the cluster-wide limit${this.state.clusterNodeLimit ? ` (${this.state.clusterNodeLimit.toLocaleString()} nodes)` : ''}.`,
+                                                    custom: {zero_label: nodesPerJobLimit(0, this.state.clusterNodeLimit)},
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 0,
@@ -376,29 +395,29 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                         },
                                         {
                                             name: 'queue-acls',
-                                            title: 'Queue ACLs',
-                                            description: 'Configure access control lists for job provisioning parameters.',
+                                            title: 'What jobs may ask for',
+                                            description: 'Limits on the parameters people set when they submit.',
                                             params: [
                                                 {
                                                     name: 'queue_management_params.allowed_instance_types',
-                                                    title: 'Allowed Instance Types',
-                                                    description: 'List of instance type or instance families allowed to be provisioned by your users for their jobs',
+                                                    title: 'Allowed instance types',
+                                                    description: 'Instance types or families jobs may run on.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
                                                 },
                                                 {
                                                     name: 'queue_management_params.excluded_instance_types',
-                                                    title: 'Excluded Instance Types',
-                                                    description: 'List of instance type or instance families your users are not authorized to provision for their jobs',
+                                                    title: 'Excluded instance types',
+                                                    description: 'Instance types or families jobs may not run on.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
                                                 },
                                                 {
                                                     name: 'queue_management_params.restricted_parameters',
-                                                    title: 'Restricted Parameters',
-                                                    description: 'List of jobs parameters your users are not able to customize',
+                                                    title: 'Locked parameters',
+                                                    description: 'Job parameters people cannot change from this profile\'s defaults.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
@@ -413,16 +432,16 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'queue_management_params.allowed_security_groups',
-                                                    title: 'Allowed Security Groups',
-                                                    description: 'List of additional security group(s) users can override via the security_groups parameter',
+                                                    title: 'Allowed security groups',
+                                                    description: 'Extra security groups a job may add with the security_groups parameter.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
                                                 },
                                                 {
                                                     name: 'queue_management_params.allowed_instance_profiles',
-                                                    title: 'Allowed Instance Profiles',
-                                                    description: 'List of additional IAM instance profile(s) users can override via instance_profile parameter',
+                                                    title: 'Allowed instance profiles',
+                                                    description: 'Other IAM instance profiles a job may use with the instance_profile parameter.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
@@ -432,19 +451,18 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                     ]
                                 },
                                 {
-                                    title: 'Default Compute Stack Parameters',
+                                    title: 'Job defaults',
                                     name: 'default-compute-stack',
-                                    description: 'Configure the default compute stack parameters for the jobs submitted to queues in this queue profile. Default parameters can be overridden during job submission.',
+                                    description: 'What a job on these queues gets unless it asks for something else.',
                                     required: true,
                                     groups: [
                                         {
                                             name: 'instance-info',
-                                            title: 'Instance Info',
+                                            title: 'Instances',
                                             params: [
                                                 {
                                                     name: 'default_job_params.base_os',
-                                                    title: 'Compute Node OS',
-                                                    description: 'Select the default operating system for the compute nodes',
+                                                    title: 'Compute node OS',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'amazonlinux2023',
@@ -493,16 +511,14 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 {
                                                     name: 'default_job_params.instance_ami',
                                                     title: 'Instance AMI',
-                                                    description: 'Enter the default instance AMI ID',
-                                                    help_text: 'The operating system of the AMI must match to that of Compute Node OS',
+                                                    description: 'An AMI of the compute node OS above.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                 },
                                                 {
                                                     name: 'default_job_params.instance_types',
-                                                    title: 'Instance Types',
-                                                    description: 'Enter default instance types for the Job. When multiple instance types are provided, instances will be provisioned using weighted capacities. ' +
-                                                        'The order of instance types matters, where instance types must belong to the same instance family with increasing capacity. eg. c5.large -> c5.xlarge -> c5.2xlarge',
+                                                    title: 'Instance types',
+                                                    description: 'Smallest first, for example c8i.large, c8i.xlarge, c8i.2xlarge. Families can be mixed. With more than one type, capacity is weighted by size.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true,
@@ -512,9 +528,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.root_storage_size',
-                                                    title: 'Root Storage Size (in GB)',
-                                                    description: 'Enter the root EBS volume storage size.',
-                                                    help_text: 'The storage size must be >= the instance AMI storage size.',
+                                                    title: 'Root volume size (GB)',
+                                                    description: 'At least the size of the AMI\'s own volume.',
                                                     param_type: 'auto',
                                                     data_type: 'memory',
                                                     default: {
@@ -527,32 +542,32 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.keep_ebs_volumes',
-                                                    title: 'Keep EBS Volumes?',
-                                                    description: 'Indicate if the EBS volumes provisioned must be retained after the job is completed.',
+                                                    title: 'Keep EBS volumes',
+                                                    description: 'Keep a job\'s EBS volumes after it finishes.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
                                                 },
                                                 {
                                                     name: 'default_job_params.enable_efa_support',
-                                                    title: 'Enable EFA Support?',
-                                                    description: 'Indicate if Amazon Elastic Fabric Adapter (EFA) drivers need to be installed on the instance.',
+                                                    title: 'Elastic Fabric Adapter (EFA)',
+                                                    description: 'Install EFA drivers on the nodes.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
                                                 },
                                                 {
                                                     name: 'default_job_params.enable_ht_support',
-                                                    title: 'Enable Hyper-Threading?',
-                                                    description: 'Indicate if hyper-threading should be enabled. When enabled, default vCPUs for a given instance type are used instead of no. of available threads per core.',
+                                                    title: 'Hyper-threading',
+                                                    description: 'Jobs see every vCPU of the instance type instead of one per physical core.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
                                                 },
                                                 {
                                                     name: 'default_job_params.force_reserved_instances',
-                                                    title: 'Force Reserved Instances?',
-                                                    description: 'Indicate of jobs must be provisioned using reserved instances if available. Job will remain queued, until reserved instances for given instance types become available.',
+                                                    title: 'Reserved instances only',
+                                                    description: 'Jobs wait in the queue until reserved instances of their types are free.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
@@ -561,13 +576,13 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                         },
                                         {
                                             name: 'spot-fleet',
-                                            title: 'Spot Fleet',
-                                            description: 'Configure usage of spot fleet for provisioning the compute capacity.',
+                                            title: 'Spot',
+                                            description: 'Run nodes on Spot capacity.',
                                             params: [
                                                 {
                                                     name: 'default_job_params.spot',
-                                                    title: 'Use Spot Fleet?',
-                                                    description: 'Indicate if spot instances can be used for provisioning the compute capacity.',
+                                                    title: 'Use Spot',
+                                                    description: 'Provision nodes as Spot Instances where it can.',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false,
@@ -587,9 +602,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 } as SocaUserInputParamMetadata] : []),
                                                 {
                                                     name: 'default_job_params.spot_price',
-                                                    title: 'Spot Price',
-                                                    description: 'The maximum price per unit hour that you are willing to pay for a Spot Instance. We do not recommend using this parameter because it can lead to increased interruptions. If you do not specify this parameter, you will pay the current Spot price.',
-                                                    help_text: '0 indicates current Spot price. If you specify a maximum price, your instances will be interrupted more frequently than if you do not specify this parameter.',
+                                                    title: 'Spot price',
+                                                    description: 'The most to pay per instance-hour. 0 pays the current Spot price; a maximum means more interruptions.',
                                                     param_type: 'auto',
                                                     data_type: 'amount',
                                                     default: 0.0,
@@ -603,9 +617,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.spot_allocation_count',
-                                                    title: 'Spot Allocation Count',
-                                                    description: 'Mixed instance policy will be used to provision a mix of On-Demand + Spot Instances. Cap the default no. of spot instances to be provisioned.',
-                                                    help_text: 'The total no. of nodes for the job must be greater than the spot allocation count.',
+                                                    title: 'Spot nodes per job',
+                                                    description: 'Mix On-Demand and Spot: at most this many of a job\'s nodes are Spot. Must be less than the job\'s node count.',
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 0,
@@ -619,8 +632,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.spot_allocation_strategy',
-                                                    title: 'Spot Allocation Strategy',
-                                                    description: 'Spot Fleet uses the allocation strategy that you specify to pick the specific pools from all possible spot capacity pools.',
+                                                    title: 'Spot allocation strategy',
+                                                    description: 'How Spot Fleet picks capacity pools.',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'capacity-optimized',
@@ -633,18 +646,18 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                     },
                                                     choices: [
                                                         {
-                                                            title: 'Capacity Optimized',
-                                                            description: 'Request SpotInstances from the pool that has the lowest chance of interruption in the near term.',
+                                                            title: 'Capacity optimized',
+                                                            description: 'The pool least likely to be interrupted soon.',
                                                             value: 'capacity-optimized'
                                                         },
                                                         {
-                                                            title: 'Lowest Price',
-                                                            description: 'The Spot Instances come from the lowest priced pool that has available capacity.',
+                                                            title: 'Lowest price',
+                                                            description: 'The cheapest pool with capacity.',
                                                             value: 'lowest-price'
                                                         },
                                                         {
                                                             title: 'Diversified',
-                                                            description: 'The Spot Instances are distributed across all pools.',
+                                                            description: 'Spread across every pool.',
                                                             value: 'diversified'
                                                         }
                                                     ]
@@ -653,37 +666,33 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                         },
                                         {
                                             name: 'network-and-security',
-                                            title: 'Network and Security',
-                                            description: 'Configure the default network, security group and IAM Role settings for the queue profile.',
+                                            title: 'Network and security',
                                             params: [
                                                 {
                                                     name: 'default_job_params.subnet_ids',
-                                                    title: 'Subnet Ids',
-                                                    description: 'Enter Subnet Ids in which compute nodes can be launched. When multiple subnet ids are configured, one of the subnets is selected randomly.',
-                                                    help_text: 'If no subnets are configured, default private subnets configured in cluster settings will be used.',
+                                                    title: 'Subnet IDs',
+                                                    description: 'Nodes launch in one of these, picked at random. Empty uses the cluster\'s private subnets.',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
                                                 },
                                                 {
                                                     name: 'default_job_params.security_groups',
-                                                    title: 'Security Groups',
-                                                    description: 'Enter security group Ids. ',
+                                                    title: 'Security groups',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     multiple: true
                                                 },
                                                 {
                                                     name: 'default_job_params.instance_profile',
-                                                    title: 'Instance Profile',
-                                                    description: 'Enter instance profile ARN.',
-                                                    help_text: 'A blank value will use the default instance profile for compute nodes',
+                                                    title: 'Instance profile ARN',
+                                                    description: 'Empty uses the default instance profile for compute nodes.',
                                                     param_type: 'text',
                                                     data_type: 'str'
                                                 },
                                                 {
                                                     name: 'default_job_params.enable_placement_group',
-                                                    title: 'Enable Placement Group?',
+                                                    title: 'Placement group',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
@@ -691,12 +700,12 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                             ]
                                         },
                                         {
-                                            title: 'Scratch Storage',
+                                            title: 'Scratch storage',
                                             name: 'scratch-storage',
                                             params: [
                                                 {
                                                     name: 'default_job_params.enable_scratch',
-                                                    title: 'Enable Scratch Storage',
+                                                    title: 'Scratch storage',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
@@ -713,7 +722,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 } as SocaUserInputParamMetadata] : []),
                                                 {
                                                     name: 'default_job_params.scratch_provider',
-                                                    title: 'Scratch Provider',
+                                                    title: 'Scratch provider',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'ebs',
@@ -723,11 +732,11 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                             value: 'ebs'
                                                         },
                                                         {
-                                                            title: 'FSx for Lustre (Existing)',
+                                                            title: 'FSx for Lustre, existing',
                                                             value: 'fsx-lustre-existing'
                                                         },
                                                         {
-                                                            title: 'FSx for Lustre (New)',
+                                                            title: 'FSx for Lustre, new per job',
                                                             value: 'fsx-lustre-new'
                                                         }
                                                     ],
@@ -756,7 +765,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 } as SocaUserInputParamMetadata] : []),
                                                 {
                                                     name: 'default_job_params.scratch_storage_size',
-                                                    title: 'Scratch Storage Size',
+                                                    title: 'Scratch size',
                                                     param_type: 'auto',
                                                     data_type: 'memory',
                                                     default: {
@@ -778,7 +787,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.scratch_storage_iops',
-                                                    title: 'Scratch Storage Provisioned IOPS (GP3)',
+                                                    title: 'Scratch provisioned IOPS (gp3)',
                                                     param_type: 'text',
                                                     data_type: 'int',
                                                     default: 3000,
@@ -816,7 +825,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.fsx_lustre.s3_backend',
-                                                    title: 'S3 Backend',
+                                                    title: 'S3 bucket',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     when: {
@@ -834,7 +843,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.fsx_lustre.import_path',
-                                                    title: 'Import Path',
+                                                    title: 'Import path',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     when: {
@@ -852,7 +861,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.fsx_lustre.export_path',
-                                                    title: 'Export Path',
+                                                    title: 'Export path',
                                                     param_type: 'text',
                                                     data_type: 'str',
                                                     when: {
@@ -870,7 +879,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.fsx_lustre.deployment_type',
-                                                    title: 'Deployment Type',
+                                                    title: 'Deployment type',
                                                     param_type: 'select',
                                                     data_type: 'str',
                                                     default: 'scratch_1',
@@ -907,7 +916,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'fsx_lustre_throughput.persistent_1',
-                                                    title: 'Per Unit Throughput (MB/s/TiB)',
+                                                    title: 'Throughput per TiB (MB/s)',
                                                     param_type: 'select',
                                                     data_type: 'int',
                                                     default: '200',
@@ -944,7 +953,7 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'fsx_lustre_throughput.persistent_2',
-                                                    title: 'Per Unit Throughput (MB/s/TiB)',
+                                                    title: 'Throughput per TiB (MB/s)',
                                                     param_type: 'select',
                                                     data_type: 'int',
                                                     default: '125',
@@ -985,10 +994,10 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                 },
                                                 {
                                                     name: 'default_job_params.fsx_lustre.size',
-                                                    title: 'FSx Lustre Size (GB)',
+                                                    title: 'FSx for Lustre size (GB)',
                                                     param_type: 'auto',
                                                     data_type: 'memory',
-                                                    help_text: 'Allowed values: 1200, 2400, 3600, 7200, 10800',
+                                                    help_text: '1200, 2400, 3600, 7200 or 10800',
                                                     default: {
                                                         value: 1200,
                                                         unit: 'gb'
@@ -1014,24 +1023,17 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                             params: [
                                                 {
                                                     name: 'default_job_params.enable_system_metrics',
-                                                    title: 'Enable System Metrics?',
+                                                    title: 'System metrics',
                                                     param_type: 'confirm',
                                                     data_type: 'bool',
                                                     default: false
-                                                },
-                                                {
-                                                    name: 'default_job_params.enable_anonymous_metrics',
-                                                    title: 'Enable Anonymous Metrics?',
-                                                    param_type: 'confirm',
-                                                    data_type: 'bool',
-                                                    default: true
                                                 }
                                             ]
                                         }
                                     ]
                                 }
                             ]
-                        }}
+                        }, this.getValues())}
                         wizard={{
                             steps: [],
                             i18nStrings: {
@@ -1040,13 +1042,13 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                 cancelButton: 'Cancel',
                                 previousButton: 'Previous',
                                 nextButton: 'Next',
-                                submitButton: (this.isCreate()) ? 'Create Queue Profile' : 'Update Queue Profile',
+                                submitButton: (this.isCreate()) ? 'Create queue profile' : 'Save queue profile',
                                 optional: 'optional'
                             }
                         }}
                         reviewStep={{
-                            title: 'Review Queue Profile',
-                            description: 'Review your queue profile settings'
+                            title: 'Review',
+                            description: 'Check the profile before you save it.'
                         }}
                         onCancel={() => {
                             this.props.navigate('/soca/queues')
@@ -1075,9 +1077,8 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                     message = (
                                         <div>
                                             <div><Box variant="strong">{error.message}</Box></div>
-                                            {error.payload.validation_errors.results.map((entry: any) => {
-                                                return <li>{entry.message}</li>
-                                            })}
+                                            <ul>{error.payload.validation_errors.results.map((entry: any, index: number) =>
+                                                <li key={index}>{entry.message}</li>)}</ul>
                                         </div>
                                     )
                                 } else {

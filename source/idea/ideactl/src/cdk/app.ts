@@ -188,7 +188,7 @@ async function loadConfig(options: CdkAppOptions): Promise<ClusterConfig> {
  * cdk-nag 3 acknowledges one finding at a time: a bare rule id no longer covers a rule's findings,
  * so `AwsSolutions-IAM5` acknowledged on a role would still report `AwsSolutions-IAM5[Resource::*]`.
  * The suppressions this tool carries are the reference's, bare by design, and are written into the
- * template as such for parity. So a bare acknowledgment on the resource or any ancestor covers every
+ * template as such, so deployed templates do not change. So a bare acknowledgment on the resource or any ancestor covers every
  * finding of that rule here, which is what cdk-nag 2 did.
  */
 export class IdeaSolutionsChecks extends AwsSolutionsChecks {
@@ -241,7 +241,7 @@ export async function buildApp(
 
   if (asBool(process.env.IDEA_ADMIN_ENABLE_CDK_NAG_SCAN, true)) {
     // cdk-nag 3 is a CDK policy validation plugin. Suppressions are written by `addNagSuppression`
-    // in the cdk-nag 2 template shape the parity gate compares, so the plugin's own writer stays off.
+    // in the cdk-nag 2 template shape deployed stacks already carry, so the plugin's own writer stays off.
     Validations.of(app).addPlugins(new IdeaSolutionsChecks(app));
     // Plugins have no accessor; the marker lets a test see the scan is on without synthesizing a
     // violation. App-node metadata never reaches a template.

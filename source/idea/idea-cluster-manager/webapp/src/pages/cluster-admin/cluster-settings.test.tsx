@@ -3,7 +3,6 @@ import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import ClusterSettings from './portal-settings';
-import LegacyClusterSettings from './cluster-settings';
 import {initTestAppContext} from '../../test-support';
 
 const CATALOG_WARNING = 'Review model terms and pricing';
@@ -26,9 +25,6 @@ const renderClusterSettings = () => {
         <MemoryRouter>
             <ClusterSettings
                 ideaPageId="cluster-settings"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{text: 'IDEA', href: '#/'}}
                 sideNavItems={[]}
@@ -242,7 +238,7 @@ describe('account reconciliation mount', () => {
         }});
         renderClusterSettings();
         await userEvent.click(await screen.findByRole('link', {name: 'Users and sign-in'}));
-        expect(await screen.findByRole('switch', {name: 'Account synchronization'})).toBeChecked();
+        expect(await screen.findByRole('switch', {name: 'Scheduled runs'})).toBeChecked();
         expect(read).toHaveBeenCalledWith({module_id: 'cluster-manager'});
         expect(screen.queryByRole('button', {name: 'Run now (apply)'})).not.toBeInTheDocument();
         expect(screen.getByRole('link', {name: 'View reconciliation history'})).toHaveAttribute('href', '#/cluster/reconciliation-runs');
@@ -270,6 +266,16 @@ describe('settings read states', () => {
         expect(await screen.findByText('Some settings could not be loaded')).toBeInTheDocument();
         expect(screen.getByText('Could not read shared storage settings.')).toBeInTheDocument();
     });
+
+    it('reads the identity provider for reconciliation and says when it could not', async () => {
+        const context = initTestAppContext();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({});
+        const read = vi.spyOn(context.getClusterSettingsService(), 'getIdentityProviderSettings').mockRejectedValue(new Error('denied'));
+        renderClusterSettings();
+        expect(await screen.findByText('Could not read identity provider settings.')).toBeInTheDocument();
+        expect(read).toHaveBeenCalled();
+    });
 });
 
 it('stages model revocation and cancels without writing', async () => {
@@ -296,8 +302,8 @@ it('keeps the maintenance end time informational and discards a cancelled notice
     const update = vi.spyOn(context.client().clusterSettings(), 'updateModuleSettings').mockResolvedValue({success: true});
     renderClusterSettings();
     await userEvent.click(await screen.findByRole('link', {name: 'General'}));
-    expect(await screen.findByText('Turn this notice off when maintenance is complete. The end time is informational.')).toBeVisible();
-    expect(screen.getByText('This does not automatically reopen submissions.')).toBeVisible();
+    expect(await screen.findByText(/The end time is informational\. Turn the notice off when maintenance is complete; nothing reopens job submissions automatically\./)).toBeVisible();
+    expect(screen.getByLabelText('Maintenance notice off')).toHaveTextContent('Off');
     await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
     await userEvent.clear(screen.getByRole('textbox', {name: 'Message'}));
     await userEvent.type(screen.getByRole('textbox', {name: 'Message'}), 'Draft notice');
@@ -334,31 +340,4 @@ it('keeps the maintenance message full width with an accessible feature toggle',
     expect(screen.getByRole('textbox', {name: 'Message'}).tagName).toBe('TEXTAREA');
     expect(screen.getAllByRole('textbox').map(node => node.getAttribute('placeholder'))).toContain('2026-09-15T18:00:00Z');
     expect(screen.queryByRole('switch', {name: /^Enable(?:d)?$/})).toBeNull();
-});
-
-it('links no OpenSearch Dashboards URL from the analytics settings', async () => {
-    const context = initTestAppContext();
-    vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({opensearch: {domain_name: 'sample-domain', domain_endpoint: 'vpc-sample.example.invalid'}});
-    vi.spyOn(context.getClusterSettingsService(), 'getClusterSettings').mockResolvedValue({load_balancers: {external_alb: {load_balancer_dns_name: 'alb.example.invalid'}}});
-    render(
-        <MemoryRouter>
-            <LegacyClusterSettings
-                ideaPageId="cluster-settings"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
-                onPageChange={() => {}}
-                sideNavHeader={{text: 'IDEA', href: '#/'}}
-                sideNavItems={[]}
-                onSideNavChange={() => {}}
-                onFlashbarChange={() => {}}
-                flashbarItems={[]}
-                renderSections={(source: any) => <div>{source.sections.find((section: any) => section.id === 'analytics')?.content}</div>}
-            />
-        </MemoryRouter>
-    );
-    expect(await screen.findByText('sample-domain')).toBeInTheDocument();
-    expect(screen.queryByText('Dashboard URL')).not.toBeInTheDocument();
-    expect(document.body.innerHTML).not.toContain('_dashboards');
-    vi.restoreAllMocks();
 });

@@ -3,6 +3,8 @@ Fakes for the collector tests: a context whose metrics service records what Base
 publishes, and nothing that reaches AWS.
 """
 
+import json
+
 from typing import Dict, List
 
 
@@ -246,3 +248,26 @@ def synchronous_metrics_service(context, provider):
     service._factory = Mock()
     service._factory.get_provider.return_value = provider
     return service
+
+
+class FakeCostsStore:
+    """the personal costs store's record calls, over a dict of (subject, record) -> value."""
+
+    def __init__(self):
+        self.values = {}
+
+    def put_source(self, subject, record, value):
+        self.values[(subject, record)] = json.loads(json.dumps(value))
+
+    def get(self, subject, record):
+        return self.values.get((subject, record))
+
+    def resolve_source(self, subject, value):
+        return value
+
+    def records(self, subject, prefix, last=None):
+        for (owner, record), value in sorted(self.values.items()):
+            if owner == subject and (
+                record.startswith(prefix) if last is None else prefix <= record <= last
+            ):
+                yield {'subject': owner, 'record': record, 'payload': json.dumps(value)}

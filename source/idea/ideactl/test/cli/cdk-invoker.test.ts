@@ -339,7 +339,7 @@ describe('CdkInvoker.invoke', () => {
   });
 
   it('covers every module name the Python invoke mapping holds, plus only intended additions', () => {
-    // The ten names the reference implementation maps. This list is the parity half and does not
+    // The ten names the reference implementation maps. This list is the reference half and does not
     // grow: a name appearing here that the reference does not map is a divergence.
     const referenceModules = [
       'analytics',

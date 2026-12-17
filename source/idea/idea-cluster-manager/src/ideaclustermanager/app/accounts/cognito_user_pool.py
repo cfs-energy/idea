@@ -275,6 +275,18 @@ class CognitoUserPool:
             UserPoolId=self.user_pool_id, Username=username, GroupName=group_name
         )
 
+    def ensure_group(self, group_name: str, description: str):
+        """create the user pool group when it is missing; an existing one is left as it is"""
+        try:
+            self._context.aws().cognito_idp().create_group(
+                UserPoolId=self.user_pool_id,
+                GroupName=group_name,
+                Description=description,
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] != 'GroupExistsException':
+                raise
+
     def admin_link_idp_for_user(self, username: str, email: str):
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')

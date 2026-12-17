@@ -14,8 +14,6 @@
 import {
     CreateSessionRequest,
     CreateSessionResponse,
-    GetSessionInfoRequest,
-    GetSessionInfoResponse,
     UpdateSessionRequest,
     UpdateSessionResponse,
     DeleteSessionRequest,
@@ -40,7 +38,6 @@ import {
     UpdateSessionPermissionResponse,
     ListPermissionsRequest,
     ListPermissionsResponse,
-    VirtualDesktopSessionConnectionInfo
 } from './data-model'
 import IdeaBaseClient, {IdeaBaseClientProps} from "./base-client";
 
@@ -73,13 +70,6 @@ class VirtualDesktopClient extends IdeaBaseClient<VirtualDesktopClientProps> {
     deleteSessions(req: DeleteSessionRequest): Promise<DeleteSessionResponse> {
         return this.apiInvoker.invoke_alt<DeleteSessionRequest, DeleteSessionResponse>(
             'VirtualDesktop.DeleteSessions',
-            req
-        )
-    }
-
-    getSessionInfo(req: GetSessionInfoRequest): Promise<GetSessionInfoResponse> {
-        return this.apiInvoker.invoke_alt<GetSessionInfoRequest, GetSessionInfoResponse>(
-            'VirtualDesktop.GetSessionInfo',
             req
         )
     }

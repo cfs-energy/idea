@@ -1,0 +1,70 @@
+/* Desktop instance types (settings): families with their sizes, a search and state chips.
+   Colors come only from the kit tokens (src/ui/tokens.css). */
+/* the catalog lays out by its own panel's width, not the viewport: beside a settings nav at 1024 the panel is
+   phone-narrow while the window is not */
+.vd-types-panel { container-type: inline-size; min-width: 0; }
+.vd-types__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.vd-types__search { flex: 0 1 280px; min-width: 200px; }
+.vd-types__chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.vd-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: 16px; background: transparent; color: var(--text-2); font: 500 13px var(--font-sans); cursor: pointer; }
+.vd-chip:hover { color: var(--text); background: var(--hover); }
+.vd-chip:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.vd-chip[aria-pressed="true"] { background: var(--selected); border-color: var(--text-2); color: var(--text); }
+.vd-chip__count { color: var(--text-3); font-size: 12px; }
+
+.vd-types, .vd-types__sizes { list-style: none; margin: 0; padding: 0; }
+.vd-types { border-top: 1px solid var(--line); }
+.vd-types__group { border-bottom: 1px solid var(--line); }
+.vd-types__toggle { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-2) 0 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; text-align: start; }
+.vd-types__toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; border-radius: var(--radius-control); }
+.vd-types__toggle--static { cursor: default; padding-inline-start: 24px; }
+.vd-types__chevron { width: 16px; height: 16px; display: inline-grid; place-items: center; }
+.vd-types__chevron::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(-45deg); transition: transform 150ms ease-out; }
+.vd-types__toggle[aria-expanded="true"] .vd-types__chevron::before { transform: rotate(45deg); }
+.vd-types__family { font-size: 14px; font-weight: 500; }
+
+/* one row: name (with a health line when the week was not clean), desktops, status, action; the name takes the
+   spare width so desktops, status and action line up at the panel's end */
+.vd-types__row { display: grid; grid-template-columns: minmax(14ch, 1fr) 112px minmax(160px, 240px) 80px; align-items: center; gap: var(--space-4); min-height: 44px; padding: var(--space-2) 0 var(--space-2) 24px; font-size: 13px; }
+.vd-types__sizes .vd-types__row { padding-inline-start: 40px; border-top: 1px solid var(--line); }
+.vd-types__row:hover { background: var(--hover); }
+.vd-types__name { display: grid; gap: 2px; min-width: 0; }
+.vd-types__name .mono { overflow-wrap: anywhere; }
+.vd-types__health { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); }
+.vd-types__health:empty { display: none; }
+.vd-types__row--family { padding-inline-start: 0; }
+.vd-types__row--family .vd-types__name { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-content: center; column-gap: var(--space-2); row-gap: 2px; min-height: 40px; }
+.vd-types__row--family .vd-types__chevron { grid-row: 1 / span 2; align-self: start; margin-top: 2px; }
+.vd-types__row--family .vd-types__line, .vd-types__row--family .vd-types__health { grid-column: 2; }
+.vd-types__row--family .vd-types__toggle--static { grid-template-columns: minmax(0, 1fr); padding-inline-start: 24px; }
+.vd-types__row--family .vd-types__toggle--static > * { grid-column: 1; }
+.vd-types__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.vd-types__used { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vd-types__unit { color: var(--text-3); font-family: var(--font-sans); font-size: 12px; }
+.vd-types__status { display: grid; gap: 2px; min-width: 0; justify-items: end; text-align: end; }
+.vd-types__action { display: flex; justify-content: flex-end; }
+/* the Disable link reads at secondary-text contrast; its hit area grows to 44px from padding cancelled by a negative margin */
+.vd-types__action .ui-btn--inline-link { color: var(--text-2); padding: 14px 12px; margin: -14px -12px; min-height: 44px; box-sizing: border-box; }
+.vd-types__quiet { color: var(--text-3); font-size: 12px; }
+.vd-types__bad { color: var(--danger); font-size: 12px; }
+.vd-types__warn { color: var(--warn); font-size: 12px; }
+/* an active action reads as one: --text-2 at rest, never a faded opacity (that is how a disabled one looks) */
+.vd-types__action > * { color: var(--text-2); }
+.vd-types__action > :disabled, .vd-types__action > [aria-disabled="true"] { color: var(--text-3); }
+
+@container (max-width: 600px) {
+    .vd-types__search { flex-basis: 100%; }
+    /* a narrow panel: name and action, then status and desktops; the status dot lines up with the name */
+    .vd-types__row, .vd-types__sizes .vd-types__row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name action" "status used"; row-gap: var(--space-1); padding-inline-start: var(--space-2); }
+    .vd-types__row--family { padding-inline-start: 0; }
+    .vd-types__name { grid-area: name; }
+    .vd-types__used { grid-area: used; }
+    .vd-types__action { grid-area: action; }
+    .vd-types__status { grid-area: status; justify-items: start; text-align: start; }
+    .vd-types__row--family .vd-types__status { padding-inline-start: 24px; }
+}
+@media (max-width: 640px) {
+    .vd-chip { min-height: 44px; }
+    .vd-types__action .ui-btn, .vd-types__more .ui-btn { min-height: 44px; }
+    .vd-types__toggle { min-height: 44px; }
+}

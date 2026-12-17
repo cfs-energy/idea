@@ -150,4 +150,15 @@ describe('a failed call', () => {
         expect(logged).toContain('Marker.Call failed: INVALID_PARAMS');
         expect(logged).not.toMatch(/marker-payload|marker-request/);
     });
+
+    it('treats a refused password or code on any sign-in step as an answer, not an error', async () => {
+        initTestAppData();
+        const authContext: any = {invoke: vi.fn().mockResolvedValue({success: false, error_code: 'AUTH_INVALID_PARAMS', message: 'x'})};
+        const invoker = new IdeaApiInvoker({name: 'test', url: 'https://portal/api', authContext});
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+        await expect(invoker.invoke_alt('Auth.ConfirmForgotPassword', {})).rejects.toBeTruthy();
+        expect(error).not.toHaveBeenCalled();
+        expect(JSON.stringify(info.mock.calls)).toContain('Auth.ConfirmForgotPassword failed: AUTH_INVALID_PARAMS');
+    });
 });

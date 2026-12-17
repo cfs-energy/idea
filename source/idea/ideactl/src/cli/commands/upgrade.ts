@@ -976,6 +976,16 @@ export function planTlsPolicyDefault(settings: readonly CurrentConfigRow[], out:
   });
 }
 
+/**
+ * The portal's default landing page moves from My costs to Home, whatever wrote it: 26.10 made
+ * `my-costs` the template default and coerced a saved `home` to it, so the value says nothing about
+ * a choice. Any other value is left alone, and a second upgrade finds `home` and plans nothing.
+ */
+export function planLandingPageDefault(settings: readonly CurrentConfigRow[]): ConfigEntry[] {
+  return settings.filter((row) => row.key.endsWith(".web_portal.default_landing_page") && row.value === "my-costs")
+    .map((row) => ({ key: row.key, value: "home" }));
+}
+
 const DCV_CDN = "https://d1uj6qtbmh3dt5.cloudfront.net";
 /**
  * NICE does not sign the Ubuntu 24.04 and 26.04 DCV packages, so 26.11.1 desktops install them from
@@ -984,14 +994,22 @@ const DCV_CDN = "https://d1uj6qtbmh3dt5.cloudfront.net";
  * bootstrap now refuses. Each entry: key prefix, old url, new url, new sha256.
  */
 const DCV_UBUNTU_PINS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ["dcv.x86_64.debian.ubuntu2404", "nice-dcv-ubuntu2404-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz", "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7"],
-  ["dcv.x86_64.debian.ubuntu2604", "nice-dcv-ubuntu2604-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz", "92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde"],
-  ["dcv.aarch64.linux.ubuntu2404", "nice-dcv-ubuntu2404-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-aarch64.tgz", "8010ea95cfa6b11c2904e37ad50bd1d7d19040f2631eca9099a023e65aa7c65e"],
-  ["dcv.aarch64.linux.ubuntu2604", "nice-dcv-ubuntu2604-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-aarch64.tgz", "589431ebd3818ec7b14a8c61e6cf18caf1fe4af34fa60993f6f80059d082be17"],
+  ["dcv.x86_64.debian.ubuntu2404", "nice-dcv-ubuntu2404-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz", "13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3"],
+  ["dcv.x86_64.debian.ubuntu2604", "nice-dcv-ubuntu2604-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-x86_64.tgz", "f3060526bd2a27d15929bf963a719ef68633603fe223f472f429f7ad6eb18fa7"],
+  ["dcv.aarch64.linux.ubuntu2404", "nice-dcv-ubuntu2404-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-aarch64.tgz", "2038b380dd1d64d3d0a53a9503300610026b404047ad233e06c8b909b3246ebe"],
+  ["dcv.aarch64.linux.ubuntu2604", "nice-dcv-ubuntu2604-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-aarch64.tgz", "68647c4230fab98ca5e4fdbf65fd86880516985f3b3c98c40d55946428603b29"],
   ["dcv.agent.x86_64.ubuntu.ubuntu2404", "nice-dcv-session-manager-agent_amd64.ubuntu2404.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_amd64.ubuntu2404.deb", "f9aa283bb06c8712ea24ce51a4629f9091e97052e2e1cda83e7451595dafb8b5"],
   ["dcv.agent.x86_64.ubuntu.ubuntu2604", "nice-dcv-session-manager-agent_amd64.ubuntu2604.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_amd64.ubuntu2604.deb", "fb1349024ed196bbfe296f6197322afe2f9d9de9ac989790dee2afa0c4061f96"],
   ["dcv.agent.aarch64.linux.ubuntu2404", "nice-dcv-session-manager-agent_arm64.ubuntu2404.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_arm64.ubuntu2404.deb", "67367504faca6bf133d3fcada7aa1ecdc245eb5db80bd86477b92fd2ffb064ec"],
   ["dcv.agent.aarch64.linux.ubuntu2604", "nice-dcv-session-manager-agent_arm64.ubuntu2604.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_arm64.ubuntu2604.deb", "9eaa17391f29b8bced8c18b02e9581a3f2a9a570b03e6ac772a98f1c4a612965"],
+];
+
+/** Pins an earlier release of ours wrote, key prefix -> [url, sha256]; they move to the current pin. */
+const DCV_UBUNTU_EARLIER_PINS: ReadonlyArray<readonly [string, string, string]> = [
+  ["dcv.x86_64.debian.ubuntu2404", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz", "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7"],
+  ["dcv.x86_64.debian.ubuntu2604", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz", "92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde"],
+  ["dcv.aarch64.linux.ubuntu2404", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-aarch64.tgz", "8010ea95cfa6b11c2904e37ad50bd1d7d19040f2631eca9099a023e65aa7c65e"],
+  ["dcv.aarch64.linux.ubuntu2604", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-aarch64.tgz", "589431ebd3818ec7b14a8c61e6cf18caf1fe4af34fa60993f6f80059d082be17"],
 ];
 
 /** The pinned url/sha256sum pairs this release writes, keyed by setting. */
@@ -1004,7 +1022,7 @@ export function dcvUbuntuPinTargets(): Map<string, string> {
 
 /**
  * Move each Ubuntu 24.04/26.04 DCV url/sha256sum pair to its pinned release when BOTH rows still
- * hold the exact old template default, whatever their source: a `cli` or `api` row whose value is
+ * hold the exact old template default or a pin an earlier release of ours wrote, whatever their source: a `cli` or `api` row whose value is
  * identical to the old default is not a customization (clusters bulk-set the defaults), and the
  * template sync keeps such rows. Any other value is the operator's: it is left alone and named
  * here, because desktops on that OS refuse a URL-shaped sha256sum until it is updated by hand. A
@@ -1018,7 +1036,10 @@ export function planDcvUbuntuPins(settings: readonly CurrentConfigRow[], out: (l
     const [currentUrl, currentSum] = [rows.get(urlKey), rows.get(sumKey)];
     if (currentUrl === undefined || currentSum === undefined) return [];
     if (currentUrl === `${DCV_CDN}/${url}` && currentSum === sha256) return [];
-    if (currentUrl === `${DCV_CDN}/${oldName}` && currentSum === `${DCV_CDN}/${oldName}.sha256sum`) {
+    const ours = currentUrl === `${DCV_CDN}/${oldName}` && currentSum === `${DCV_CDN}/${oldName}.sha256sum`
+      || DCV_UBUNTU_EARLIER_PINS.some(([earlier, earlierUrl, earlierSum]) =>
+        earlier === prefix && currentUrl === `${DCV_CDN}/${earlierUrl}` && currentSum === earlierSum);
+    if (ours) {
       return [{ key: urlKey, value: `${DCV_CDN}/${url}` }, { key: sumKey, value: sha256 }];
     }
     out(`${urlKey} and ${sumKey} hold custom values, so they are not moved to the pinned DCV release. `
@@ -1052,6 +1073,7 @@ export async function planUpgradePhase3Entries(
     ...planCostLookbackDefault(modules, settings),
     ...planDcvUbuntuPins(settings, deps.out),
     ...planTlsPolicyDefault(settings, deps.out),
+    ...planLandingPageDefault(settings),
     ...await verifyReleaseImage(deps, planEcsImageFollowsRelease(settings, releaseVersion), settings, options.skipReleaseImageCheck, onReleaseImageFailure, releaseVersion),
   ];
 }
@@ -1313,6 +1335,8 @@ async function applyPhase3Entries(
       previous.get(entry.key) === OPENSEARCH_DATA_NODE_INSTANCE_TYPE_OLD
     ) {
       out(`analytics data nodes move from ${OPENSEARCH_DATA_NODE_INSTANCE_TYPE_OLD} to ${OPENSEARCH_DATA_NODE_INSTANCE_TYPE}. OpenSearch Service applies this as a blue/green deployment.`);
+    } else if (entry.key.endsWith(".web_portal.default_landing_page")) {
+      out(`${entry.key} moves from my-costs to home; the portal opens Home for users without a landing preference of their own`);
     } else if (entry.key.endsWith(".metrics.cost.interval_hours")) {
       out(`${entry.key} moves from the old default ${COST_INTERVAL_HOURS_OLD} to ${COST_INTERVAL_HOURS}; cost collection runs once a day from the next cycle`);
     } else if (entry.key.endsWith(".metrics.cost.lookback_days")) {

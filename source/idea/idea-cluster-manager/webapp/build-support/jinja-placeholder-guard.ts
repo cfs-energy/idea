@@ -33,7 +33,7 @@ export function checkJinjaPlaceholder(html: string): string | null {
     return null
 }
 
-/** Fails `yarn build` if the emitted index.html stops being renderable by web_portal.py, e.g. a
+/** Fails `npm run build` if the emitted index.html stops being renderable by web_portal.py, e.g. a
  * future Vite version starts minifying or externalizing the inline script. */
 export function jinjaPlaceholderGuard(): Plugin {
     let indexHtml = ''

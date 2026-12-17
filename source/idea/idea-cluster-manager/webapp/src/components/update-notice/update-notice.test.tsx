@@ -1,6 +1,6 @@
 import {render, screen} from '@testing-library/react';
 import {expect, it, vi} from 'vitest';
-import {toast} from 'react-toastify';
+import {toast} from '../../ui';
 import {notifyPortalUpdate} from './index';
 
 it('offers a reload and stays until dismissed', () => {

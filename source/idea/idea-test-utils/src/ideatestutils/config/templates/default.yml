@@ -8,7 +8,6 @@ cluster:
     account_id: "123456789012"
     dns_suffix: "amazonaws.com"
     partition: "aws"
-    pricing_region: us-east-1
     region: "us-east-1"
   network:
     ssh_key_pair: mock-ssh-keypair
@@ -29,10 +28,6 @@ cluster:
         enabled: true
         endpoint_url: http://localhost:9000
 
-  solution:
-    enable_solution_metrics: true
-    solution_metrics_lambda_arn: arn:aws:lambda:us-east-1:123456789012:function:{{ context.cluster_name }}-solution-metrics
-
 
 identity-provider:
   cognito:
@@ -47,7 +42,6 @@ identity-provider:
   provider: cognito-idp
 
 directoryservice:
-  automation_dir: {{ context.cluster_home_dir }}/directoryservice/automation
   base_os: amazonlinux2023
   cloudwatch_logs:
     enabled: true
@@ -581,11 +575,11 @@ global-settings:
             url: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-x86_64.tgz
             sha256sum: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-x86_64.tgz.sha256sum
           ubuntu2404:
-            url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz
-            sha256sum: 4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7
+            url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz
+            sha256sum: 13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3
           ubuntu2604:
-            url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz
-            sha256sum: 92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde
+            url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-x86_64.tgz
+            sha256sum: f3060526bd2a27d15929bf963a719ef68633603fe223f472f429f7ad6eb18fa7
       aarch64:
         linux:
           al2023:

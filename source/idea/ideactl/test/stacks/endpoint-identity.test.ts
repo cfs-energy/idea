@@ -19,22 +19,14 @@ import type { StackBuilder } from "../../src/cdk/app.ts";
 import { buildStack as buildClusterManagerStack } from "../../src/cdk/stacks/cluster-manager.ts";
 import { buildStack as buildSchedulerStack } from "../../src/cdk/stacks/scheduler.ts";
 import { buildStack as buildVdcStack } from "../../src/cdk/stacks/vdc.ts";
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
   ECS_SHARED_CAPACITY,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   resourcesOf,
   synthModuleStack,
   type Json,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 after(cleanupWorkdirs);
 

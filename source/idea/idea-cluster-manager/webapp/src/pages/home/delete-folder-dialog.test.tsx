@@ -39,6 +39,7 @@ describe('delete folder dialog', () => {
 
         expect(await screen.findByText(/Size:/)).toBeInTheDocument();
         expect(getStorageUsage).toHaveBeenCalledWith({ folder: `${HOME}/runs`, refresh: true });
+        expect(screen.getByRole('button', { name: 'Delete folder' })).toHaveClass('ui-btn--danger');
     });
 
     it('waits while the server scans the folder, then shows its size', async () => {

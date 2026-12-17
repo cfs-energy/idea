@@ -10,7 +10,7 @@
 #  and limitations under the License.
 
 from ideasdk.protocols import SocaContextProtocol
-from ideasdk.aws.compute_rate import compute_rate_label, compute_rate_multiplier
+from ideasdk.aws.compute_rate import compute_rate_label, list_rate_multiplier
 from ideadatamodel import (
     EC2InstanceUnitPrice,
     SocaJob,
@@ -182,15 +182,21 @@ class PricingHelper:
         price = self.total_time_hours * reserved_rate
         return round(price * self.job.ondemand_nodes(), 2)
 
+    def rate_multiplier(self) -> float:
+        try:
+            partition = self._context.aws().aws_partition()
+        except Exception:
+            partition = None
+        return list_rate_multiplier(
+            self.config(), partition, self._context.logger('pricing-helper')
+        )
+
     @property
     def ec2_spot_unit_price(self) -> float:
         if self.job.is_mixed_capacity() or self.job.is_spot_capacity():
             if self.job.params.spot_price is None:
                 unit_price = self.get_instance_type_unit_price()
-                multiplier = compute_rate_multiplier(
-                    self.config(), self._context.logger('pricing-helper')
-                )
-                spot_price = unit_price.ondemand * min(1.0, multiplier)
+                spot_price = unit_price.ondemand * min(1.0, self.rate_multiplier())
             else:
                 spot_price = self.job.params.spot_price.amount
             return spot_price
@@ -210,11 +216,9 @@ class PricingHelper:
 
         if self.job.ondemand_nodes() > 0:
             ondemand_usage_hours = self.total_time_hours * self.job.ondemand_nodes()
-            # the effective rate is applied here, once, and stored with the job; reports
-            # read the stored line and never re-price it.
-            multiplier = compute_rate_multiplier(
-                self.config(), self._context.logger('pricing-helper')
-            )
+            # applied here, once, and stored with the job. where the cluster keeps the
+            # Cost Explorer bill the rate is 1.0 and reports scale jobs to the bill
+            multiplier = self.rate_multiplier()
             adjusted = '' if multiplier == 1.0 else f' {compute_rate_label(multiplier)}'
             estimated_bom_cost.add_line_item(
                 title=f'Compute On-Demand{adjusted}: '

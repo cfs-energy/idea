@@ -1395,7 +1395,6 @@ class CiInterpreter(unittest.TestCase):
         ).group(1)
         workflow = (ROOT / '.github/workflows/ideactl_checks.yaml').read_text()
         job = workflow[workflow.index('\n  bastion-sshd:') :]
-        job = job[: job.index('\n  private-parity:')]
         self.assertRegex(job, rf'dnf install -y .*\b{re.escape(python)}\b')
         runs = re.findall(r'(\S+) test_bastion_shell\.py', job)
         self.assertEqual(runs, [python, python])

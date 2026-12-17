@@ -14,11 +14,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import {HashRouter} from "react-router-dom";
-import '@cloudscape-design/global-styles/index.css'
-import './index.scss';
+import './ui';
 import IdeaWebPortal from "./App";
-import {ToastContainer} from "react-toastify";
-import 'react-toastify/dist/ReactToastify.css';
 import {AppContext} from "./common";
 import Utils, {decodeFileContent} from "./common/utils";
 import * as serviceWorkerRegistration from './service-worker-registration'
@@ -26,7 +23,7 @@ import AppLogger from "./common/app-logger";
 import {notifyPortalUpdate} from "./components/update-notice";
 import {installClientErrorReporting} from "./common/client-error-reporter";
 import IdeaErrorBoundary from "./components/error-boundary";
-
+import {applyTheme} from "./common/theme";
 declare global {
     interface Window {
         idea: any
@@ -37,7 +34,7 @@ const IDEA_RELEASE_VERSION = process.env.REACT_APP_IDEA_RELEASE_VERSION!
 
 /**
  * load app initialization data from index.html
- * below code block ensures that app init data is available even during development when web-portal is running via `yarn serve`.
+ * below code block ensures that app init data is available even during development when web-portal is running via `npm run serve`.
  * since index.html is not rendered via cluster-manager app server, app init data is empty and the jinja2 code block is not replaced.
  */
 if (window.idea.app_init_data.startsWith('{{') && window.idea.app_init_data.endsWith('}}')) {
@@ -45,7 +42,7 @@ if (window.idea.app_init_data.startsWith('{{') && window.idea.app_init_data.ends
 
     // to test ServiceWorker in development mode:
     //  1. ensure your cluster ALB external endpoint is serving a trusted TLS context. (self-signed certs will not work)
-    //  2. yarn build
+    //  2. npm run build
     //  3. serve -s build (you might need to install serve npm package globally)
 
     // service workers for local dev can be disabled by setting session_management = 'local-storage'
@@ -137,6 +134,9 @@ const initializeApp = (props: InitializeAppProps) => {
         LOGGER.debug('AppContext already initialized');
     }
 
+    // before the first paint, so the sign-in pages follow the stored theme too
+    applyTheme(window.idea.context.isDarkMode(), window.idea.context.isCompactMode());
+
     installClientErrorReporting(
         (report) => window.idea.context.client().clientErrors().report(report),
         Utils.asString(window.idea.app.version, IDEA_RELEASE_VERSION)
@@ -150,7 +150,6 @@ const initializeApp = (props: InitializeAppProps) => {
     LOGGER.debug('Rendering the application');
     root.render(
         <HashRouter>
-            <ToastContainer />
             <IdeaErrorBoundary>
                 <IdeaWebPortal />
             </IdeaErrorBoundary>

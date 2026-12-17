@@ -21,6 +21,7 @@ import {
   planCostLookbackDefault,
   planDcvUbuntuPins,
   planEcsImageFollowsRelease,
+  planLandingPageDefault,
   planTlsPolicyDefault,
   prepareUpgradeDriftInput,
   publicRegistryImageExists,
@@ -427,8 +428,8 @@ const U2404_OLD = [
   { key: U2404_SUM, value: `${DCV}/nice-dcv-ubuntu2404-x86_64.tgz.sha256sum` },
 ];
 const U2404_NEW = [
-  { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz` },
-  { key: U2404_SUM, value: "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7" },
+  { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz` },
+  { key: U2404_SUM, value: "13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3" },
 ];
 
 test("load balancer TLS policy rows move to the post-quantum policy only from a retired policy", () => {
@@ -450,6 +451,19 @@ test("load balancer TLS policy rows move to the post-quantum policy only from a 
   assert.match(custom.lines[0], /external_alb\.ssl_policy holds .*CNSA2.* so it is not moved/);
   // other keys are not touched
   assert.deepEqual(plan([{ key: "cluster.load_balancers.external_alb.public", value: "ELBSecurityPolicy-FS-1-2-Res-2020-10" }]), { entries: [], lines: [] });
+});
+
+test("the default landing page moves from my-costs to home and nowhere else", () => {
+  const key = "cluster-manager.web_portal.default_landing_page";
+  for (const source of ["template", "cli", "api", undefined]) {
+    assert.deepEqual(planLandingPageDefault([{ key, value: "my-costs", source }]), [{ key, value: "home" }], String(source));
+  }
+  // any other value is the operator's, and a second upgrade finds home and plans nothing
+  for (const value of ["home", "my-jobs", "files", "reports", "", "My-Costs", undefined]) {
+    assert.deepEqual(planLandingPageDefault([{ key, value, source: "api" }]), [], String(value));
+  }
+  // a per-user landing_page lives in the users table, never here; other keys holding my-costs stay
+  assert.deepEqual(planLandingPageDefault([{ key: "cluster-manager.web_portal.title", value: "my-costs" }]), []);
 });
 
 test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact old default", () => {
@@ -479,6 +493,19 @@ test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact
   assert.deepEqual(plan([U2404_OLD[0]]), { entries: [], lines: [] });
   // a second upgrade finds the pinned pair and plans nothing
   assert.deepEqual(plan(U2404_NEW.map((row) => ({ ...row, source: "template" }))), { entries: [], lines: [] });
+  // the 26.11 pin (DCV 25174) is ours, so it moves to the current pin rather than being held as custom
+  const earlier = plan([
+    { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz`, source: "template" },
+    { key: U2404_SUM, value: "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7", source: "template" },
+  ]);
+  assert.deepEqual(earlier, { entries: U2404_NEW, lines: [] });
+  // the earlier url with any other checksum is not ours
+  const tampered = plan([
+    { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz`, source: "cli" },
+    { key: U2404_SUM, value: "0".repeat(64), source: "cli" },
+  ]);
+  assert.deepEqual(tampered.entries, []);
+  assert.equal(tampered.lines.length, 1);
 
   // every old default this release knows moves, and nothing else
   const targets = dcvUbuntuPinTargets();
@@ -489,7 +516,7 @@ test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact
   });
   const urls = old.filter((row) => row.key.endsWith(".url"));
   const legacyName = (name: string) => name
-    .replace(/^nice-dcv-2026\.0-25174-/, "nice-dcv-")
+    .replace(/^nice-dcv-2026\.0-26285-/, "nice-dcv-")
     .replace(/_2026\.0\.920-1_/, "_");
   const rows = urls.flatMap((row) => [
     { key: row.key, value: `${DCV}/${legacyName(row.value)}`, source: "cli" },
@@ -1687,7 +1714,7 @@ test("the image row follows the release only when it names the release repositor
   for (const image of [
     `${repository}:26.09.4`,
     `${repository}:26.10.0`,
-    `${repository}:build-6e82332-demo1`,
+    `${repository}:build-6e82332-sample`,
     `${repository}@sha256:${"0".repeat(64)}`,
     "private.example/idea-control-plane:26.09.3",
   ]) {

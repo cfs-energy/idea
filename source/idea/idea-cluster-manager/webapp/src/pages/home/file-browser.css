@@ -1,0 +1,159 @@
+/* Files page: file system tiles, selection bar, preview, upload. Tokens only. */
+
+.idea-fs-tiles {
+    /* one row of equal tiles, so a fourth never sits alone on a second row */
+    /* shortcut: one row fits about five tiles at 1024px, wrap to an even grid if clusters mount more */
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+    /* narrower: an even two-column grid (an odd last tile takes the full row), never a strip with a tile cut off at the edge */
+    @media (max-width: 1100px) {
+        grid-auto-flow: row;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-columns: auto;
+        .idea-fs-tile:last-child:nth-child(odd) {grid-column: 1 / -1;}
+    }
+    @media (max-width: 640px) {
+        gap: var(--space-2);
+        .idea-fs-tile {padding: var(--space-2) var(--space-3); gap: 2px;}
+        .idea-fs-tile__when {display: none;}
+    }
+}
+
+.idea-fs-tile {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line); border-radius: var(--radius-panel);
+    background: var(--surface); color: var(--text);
+    font: inherit; text-align: start; cursor: pointer;
+    &:hover {border-color: var(--line-hover); background: var(--hover);}
+    &:focus-visible {outline: 2px solid var(--accent-text); outline-offset: 2px;}
+    &[aria-current='true'] {border-color: var(--line-strong); background: var(--selected);}
+    .idea-fs-tile__name {font-weight: 500;}
+    .idea-fs-tile__path, .idea-fs-tile__usage {font-size: 12px; color: var(--text-2); overflow-wrap: anywhere;}
+    .idea-fs-tile__cost {font-size: 12px; color: var(--text-2);}
+    .idea-fs-tile__money {font-size: 13px; color: var(--accent-text);}
+    .idea-fs-tile__bar {
+        align-self: stretch; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--line); overflow: hidden;
+        > span {display: block; height: 100%; background: var(--text-2);}
+        > span[data-high='true'] {background: var(--warn);}
+        > span[data-high='full'] {background: var(--danger-line);}
+    }
+    .idea-fs-tile__near {color: var(--warn);}
+    .idea-fs-tile__full {color: var(--danger);}
+}
+
+.idea-files__split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    &.idea-files__split--preview {grid-template-columns: minmax(0, 1fr) minmax(280px, 36%);}
+    @media (max-width: 1000px) {
+        &.idea-files__split--preview {grid-template-columns: minmax(0, 1fr);}
+    }
+}
+
+/* the panel header's controls; the selection bar takes the toolbar's place while there is a selection */
+.idea-files-toolbar, .idea-selection-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2);
+}
+/* a phone's selection bar is icons only: count, actions and the close button fit one row */
+@media (max-width: 640px) { .idea-selection-bar {flex-wrap: nowrap;} }
+.idea-selection-bar .idea-selection-bar__count {
+    font-family: var(--font-mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums;
+    margin-inline-end: var(--space-1); white-space: nowrap;
+}
+
+/* a phone card's title: one tap opens a folder or selects a file */
+.soca-file-browser .soca-file-browser-card-open {
+    align-items: center; min-height: 28px; max-width: 100%; padding: 0;
+    border: 0; background: none; color: var(--text); font: inherit; font-weight: 500; text-align: start; cursor: pointer;
+    .soca-file-browser-name-text {min-width: 0; overflow-wrap: anywhere;}
+    .ui-icon {flex: none; color: var(--text-2);}
+    &:focus-visible {outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 2px;}
+}
+
+/* the files delete confirm: a sheet as tall as its words on a phone */
+.idea-delete-confirm {
+    p {margin: 0;}
+    ul {margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); max-height: 40vh; overflow: auto;}
+    li {font-size: 13px; overflow-wrap: anywhere;}
+}
+@media (max-width: 640px) {
+    .ui-modal:has(.idea-delete-confirm) {
+        .ui-modal__header, .ui-modal__body, .ui-modal__footer {padding-inline: var(--space-4);}
+        .ui-modal__body {padding-block: var(--space-4); flex: none;}
+    }
+}
+
+.idea-preview {
+    display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    max-height: 70vh;
+    border: 1px solid var(--line); border-radius: var(--radius-panel);
+    background: var(--surface);
+    .idea-preview__head {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+        padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line);
+    }
+    .idea-preview__name {font-size: 13px; overflow-wrap: anywhere;}
+    .idea-preview__note {padding: var(--space-4); color: var(--text-2); display: flex; flex-direction: column; gap: var(--space-2); p {margin: 0;}}
+    .idea-preview__text {
+        flex: 1; min-height: 0; overflow: auto; margin: 0;
+        padding: var(--space-3) var(--space-4);
+        background: var(--bg-sunken); color: var(--text);
+        font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
+        /* long lines wrap instead of scrolling sideways */
+        white-space: pre-wrap; overflow-wrap: anywhere;
+        &:focus-visible {outline: 2px solid var(--accent-text); outline-offset: -2px;}
+    }
+}
+
+.idea-drop {
+    display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+    padding: var(--space-6) var(--space-4);
+    border: 1px dashed var(--line-strong); border-radius: var(--radius-panel);
+    background: var(--surface-2); color: var(--text-2); text-align: center;
+    &.idea-drop--over {border-color: var(--accent-text); background: var(--selected);}
+}
+
+.idea-upload-list {
+    list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto;
+    border: 1px solid var(--line); border-radius: var(--radius-control);
+    li {display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-2) 2px var(--space-3); border-top: 1px solid var(--line);}
+    li:first-child {border-top: 0;}
+    .idea-upload-list__name {flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere;}
+    .idea-upload-list__size {font-size: 12px; color: var(--text-2);}
+}
+
+.idea-upload-strip {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+    margin-bottom: var(--space-3); padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface);
+    > :first-child {flex: 1 1 18rem;}
+}
+
+.idea-editor-footer {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+}
+
+/* File transfer guide: settings in a two-column grid of wells, step text kept to a readable line, key buttons full width on a phone */
+.file-transfer__settings {display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); max-width: 800px;}
+.file-transfer__text {max-inline-size: 72ch;}
+.file-transfer__plain {display: block; padding-block: var(--space-1);}
+@media (max-width: 640px) {
+    .file-transfer__keys {flex-direction: column;}
+    .file-transfer__keys .ui-btn {width: 100%; justify-content: center;}
+}
+
+/* Rename: each item is its current name over a full-width field; side by side only where there is room */
+.idea-rename__row {display: grid; gap: var(--space-2); align-items: start; padding-block: var(--space-2); border-bottom: 1px solid var(--line);}
+.idea-rename__row:last-child {border-bottom: 0;}
+.idea-rename__current {display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; font-weight: 500;}
+.idea-rename__name {overflow-wrap: anywhere;}
+@media (min-width: 641px) {
+    .idea-rename__row {grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4);}
+}
+
+.idea-files-empty-actions {display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2);}

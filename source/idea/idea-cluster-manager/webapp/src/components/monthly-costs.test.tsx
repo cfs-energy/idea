@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react';
+import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {CostsBillboard, costBadge} from './monthly-costs';
 import {buildBudgetUsage} from './job-budget-usage';
@@ -63,13 +63,21 @@ describe('job budget panel', () => {
     it('does not show the whole limit as left when there is spending and no forecast', () => {
         render(buildBudgetUsage(usage(100000, 90000, 0)));
         expect(screen.getByText('No forecast yet')).toBeInTheDocument();
-        expect(screen.getByText('$10,000.00')).toBeInTheDocument();
+        expect(screen.getAllByText('$10,000').length).toBeGreaterThan(0);
         expect(screen.queryByText('Remaining Budget')).toBeNull();
     });
     it('says how far over budget a forecast is', () => {
         render(buildBudgetUsage(usage(100, 50, 130), '2026-11-02T12:00:00Z'));
         expect(screen.getByText('Over budget by')).toBeInTheDocument();
-        expect(screen.getByText('$30.00')).toBeInTheDocument();
+        expect(screen.getAllByText('$30.00').length).toBeGreaterThan(0);
         expect(screen.getByText(/Project budget when this job finished/)).toBeInTheDocument();
+    });
+    it("splits the limit in a pie with each segment's amount and share", () => {
+        render(buildBudgetUsage(usage(100, 20, 50)));
+        expect(screen.getByRole('heading', {name: 'Budget overview'})).toBeInTheDocument();
+        for (const label of ['Budget name', 'Budget limit', 'Forecasted spend']) expect(screen.getByText(label)).toBeInTheDocument();
+        // each legend row says its title once, then the amount and share
+        const legend = within(screen.getByRole('list', {name: 'Legend'}));
+        expect(legend.getAllByRole('listitem').map(li => li.textContent)).toEqual(['Actual spend$20.0020%', 'Forecast to add$30.0030%', 'Left after forecast$50.0050%']);
     });
 });

@@ -11,17 +11,22 @@
  * and limitations under the License.
  */
 
-import {Component} from "react";
+import React, {Component, RefObject} from "react";
+import IdeaConfirm from "../../components/modals";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import {Alert, Button, ColumnLayout, Container, Grid, Header, SpaceBetween, StatusIndicator, Tabs} from "@cloudscape-design/components";
+import {Alert, Button, ButtonDropdown, ColumnLayout, Container, Header, Link, Mono, SpaceBetween, StatusIndicator, Table, Tabs, formatMoney} from "../../ui";
+import {clusterDateTime} from "./cluster-time";
+import {DesktopCost, readDesktopCosts, windowLabel} from "./desktop-costs";
+import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
+import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import {VirtualDesktopSession, VirtualDesktopSessionPermission} from "../../client/data-model";
-import VirtualDesktopSessionStatusIndicator from "./components/virtual-desktop-session-status-indicator";
+import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import {withRouter} from "../../navigation/navigation-utils";
 import {DetailLoadState, DetailLoadStatus} from "./components/detail-load-state";
 import {listAllSessionPermissions} from "../../common/paging";
@@ -42,17 +47,30 @@ interface VirtualDesktopSessionDetailState {
     showDecodedServerId: boolean
     loadStatus: DetailLoadStatus
     permissionsFailed: boolean
+    // profile id -> title, for the Permissions tab; empty until read (or when it can't be), and ids show instead
+    profileTitles: Record<string, string>
+    cost?: DesktopCost & {rate?: number, currency: string, window?: string}
+    connectError?: string
+    lifecycle?: Lifecycle
+    actionResult?: {type: 'success' | 'error', text: string}
 }
 
 const DEFAULT_ACTIVE_TAB_ID = 'details'
+// Server, Software stack and Project were short tabs of their own; their facts now sit under Details, and old links land there
+const MERGED_TABS = ['server', 'software-stack', 'project']
+type Lifecycle = 'start' | 'stop' | 'reboot' | 'terminate'
+const VERB: Record<Lifecycle, string> = {start: 'Starting', stop: 'Stopping', reboot: 'Rebooting', terminate: 'Terminating'}
 
 class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailProps, VirtualDesktopSessionDetailState> {
+    lifecycleConfirm: RefObject<IdeaConfirm | null>
 
     constructor(props: VirtualDesktopSessionDetailProps) {
         super(props);
+        this.lifecycleConfirm = React.createRef()
         this.state = {
             session: {},
             sessionPermissions: [],
+            profileTitles: {},
             activeTabId: DEFAULT_ACTIVE_TAB_ID,
             workingHours: {
                 start: '',
@@ -86,7 +104,8 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                     start: dot.pick('dcv_session.working_hours.start_up_time', settings),
                     end: dot.pick('dcv_session.working_hours.shut_down_time', settings),
                 },
-                activeTabId: Utils.asString(queryParams.get('tab'), DEFAULT_ACTIVE_TAB_ID)
+                activeTabId: MERGED_TABS.includes(queryParams.get('tab') ?? '') ? DEFAULT_ACTIVE_TAB_ID
+                    : queryParams.get('tab') === 'session-health' ? 'health' : Utils.asString(queryParams.get('tab'), DEFAULT_ACTIVE_TAB_ID)
             })
         })
 
@@ -105,6 +124,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                 session: result.session!,
                 loadStatus: 'ready'
             })
+            this.loadCost(result.session!)
 
             // If the session is in READY state, fetch the session health information
             if (result.session?.state === 'READY' && result.session?.dcv_session_id) {
@@ -124,6 +144,140 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
         }).catch(() => {
             this.setState({permissionsFailed: true})
         })
+        AppContext.get().client().virtualDesktopUtils().listPermissionProfiles({paginator: {page_size: 1000}}).then(result => {
+            this.setState({profileTitles: Object.fromEntries((result.listing ?? []).filter(profile => profile.profile_id && profile.title).map(profile => [profile.profile_id!, profile.title!]))})
+        }).catch(() => undefined)
+    }
+
+    // what this desktop cost its owner, from the same per-session figures My costs shows
+    loadCost = (session: VirtualDesktopSession) => {
+        if (!session.owner) return
+        AppContext.get().client().myCosts().getUserSummary({username: session.owner}).then(summary => {
+            const costs = readDesktopCosts(summary)
+            const own = costs.bySession.get(session.idea_session_id ?? '')
+            const rate = costs.rates.get(session.server?.instance_type ?? '')
+            if (own || rate !== undefined) {
+                this.setState({cost: {cost: own?.cost ?? 0, hours: own?.hours ?? 0, partial: own?.partial ?? false, rate, currency: costs.currency, window: costs.window}})
+            }
+        }).catch(() => undefined)
+    }
+
+    onConnect = () => {
+        const session = this.state.session
+        this.setState({connectError: undefined})
+        getConnectionInfo(AppContext.get().client().virtualDesktopAdmin(), {
+            idea_session_id: session.idea_session_id,
+            idea_session_owner: session.owner,
+            username: session.software_stack?.base_os?.includes('windows') ? 'administrator' : undefined
+        }).then(info => {
+            if (!openInNewTab(info)) this.setState({connectError: POPUP_BLOCKED_MESSAGE})
+        }).catch(error => this.setState({connectError: `Could not connect to ${session.name}: ${error?.message ?? 'Try again.'}`}))
+    }
+
+    // start, stop and terminate, as the list does them, for this one desktop
+    runLifecycle = () => {
+        const session = this.state.session
+        const action = this.state.lifecycle
+        const admin = AppContext.get().client().virtualDesktopAdmin()
+        const target = {idea_session_id: session.idea_session_id, dcv_session_id: session.dcv_session_id, owner: session.owner}
+        const request = action === 'start' ? admin.resumeSessions({sessions: [target]})
+            : action === 'stop' ? admin.stopSessions({sessions: [target]})
+            : action === 'reboot' ? admin.rebootSessions({sessions: [target]})
+            : admin.deleteSessions({sessions: [target]})
+        const verb = VERB[action!]
+        request.then(result => {
+            const failed = result.failed?.[0]
+            this.setState({actionResult: failed
+                ? {type: 'error', text: `Could not ${action} ${session.name}: ${failed.failure_reason ?? 'the request was refused.'}`}
+                : {type: 'success', text: `${verb} ${session.name}.`}})
+            this.loadSession()
+        }).catch(error => this.setState({actionResult: {type: 'error', text: `Could not ${action} ${session.name}: ${error?.message ?? 'Try again.'}`}}))
+    }
+
+    confirmLifecycle = (lifecycle: Lifecycle) => {
+        this.setState({lifecycle}, () => this.lifecycleConfirm.current?.show())
+    }
+
+    buildHeaderActions() {
+        const state = this.state.session.state
+        const items = [
+            ...(state === 'STOPPED' ? [{id: 'start', text: 'Start'}] : []),
+            ...(state === 'READY' ? [{id: 'stop', text: this.state.session.hibernation_enabled ? 'Hibernate' : 'Stop'}] : []),
+            ...(state === 'READY' || state === 'ERROR' ? [{id: 'reboot', text: 'Reboot'}] : []),
+            {id: 'terminate', text: 'Terminate'}
+        ]
+        return <span className="vd-detail__actions">
+            <ButtonDropdown items={items} onItemClick={event => this.confirmLifecycle(event.detail.id as Lifecycle)}>Actions</ButtonDropdown>
+            {state === 'READY' && <Button variant="primary" iconName="external" onClick={this.onConnect}>Connect</Button>}
+        </span>
+    }
+
+    buildLifecycleConfirm() {
+        const action = this.state.lifecycle
+        const name = this.state.session.name
+        const stopWord = this.state.session.hibernation_enabled ? 'Hibernate' : 'Stop'
+        const word = action === 'start' ? 'Start' : action === 'stop' ? stopWord : action === 'reboot' ? 'Reboot' : 'Terminate'
+        return <IdeaConfirm ref={this.lifecycleConfirm}
+            title={`${word} ${name}`}
+            confirmLabel={word}
+            dangerConfirm={action === 'terminate'}
+            onConfirm={this.runLifecycle}>
+            {action === 'terminate'
+                ? <p>{name} and its root volume are deleted for good. {this.state.session.owner} loses anything not saved to shared storage.</p>
+                : action === 'stop'
+                    ? <p>{this.state.session.owner} is disconnected. The desktop keeps its disk and can be started again.</p>
+                    : action === 'reboot'
+                        ? <p>The instance restarts on the same disk. {this.state.session.owner} is disconnected and loses anything not saved.</p>
+                        : <p>The desktop starts on its last size; it bills by the hour while running.</p>}
+        </IdeaConfirm>
+    }
+
+    // the id links to EC2 on its own; the Session Manager link is a separate sans link after it, not a mono parenthetical
+    buildInstanceId() {
+        const id = this.state.session.server?.instance_id
+        if (!id) return <KeyValue title="Instance ID" value={id}/>
+        const region = AppContext.get().auth().getAwsRegion()
+        return <KeyValue title="Instance ID" value={id} type="react-node">
+            <SpaceBetween direction="horizontal" size="s">
+                <Link external href={Utils.getEc2InstanceUrl(region, id)}><span className="mono">{id}</span></Link>
+                <Link external href={Utils.getSessionManagerConnectionUrl(region, id)}>Connect with SSM</Link>
+            </SpaceBetween>
+        </KeyValue>
+    }
+
+    buildSummary() {
+        const session = this.state.session
+        const cost = this.state.cost
+        const running = RUNNING_STATES.includes(session.state ?? '')
+        return <div className="vd-detail__summary">
+            <VirtualDesktopSessionStatusIndicator state={session.state!} hibernation_enabled={session.hibernation_enabled!} recovering={session.recovering}/>
+            <span>{session.owner}</span>
+            {session.server?.instance_type && <Mono>{session.server.instance_type}</Mono>}
+            {session.project?.title && <span>{session.project.title}</span>}
+            {cost?.rate !== undefined && <span className="vd-detail__money"><Mono className="vd-detail__rate">{formatMoney(cost.rate, cost.currency)}/h</Mono>{running ? '' : <span className="vd-quiet"> when running</span>}</span>}
+        </div>
+    }
+
+    /** What an operator checks first: how long it has been in this state, what it costs, and whether anyone is on it. */
+    buildStrip() {
+        const session = this.state.session
+        const cost = this.state.cost
+        const running = RUNNING_STATES.includes(session.state ?? '')
+        const health = this.state.sessionHealth
+        const connections = session.state !== 'READY' ? <span className="vd-quiet">Not running</span>
+            : health ? <Mono>{Utils.asNumber(health.num_of_connections, 0)}</Mono>
+            : this.state.sessionHealthStatus === 'loading' ? <span className="vd-quiet">Checking</span>
+            : <span className="vd-quiet">No reading from the broker</span>
+        return <dl className="vd-strip" aria-label="Summary">
+            <div><dt>{desktopStateLabel(session.state)} since</dt><dd><Mono>{clusterDateTime(session.updated_on)}</Mono></dd></div>
+            <div><dt>Rate</dt><dd>{cost?.rate !== undefined
+                ? <><Mono className="vd-detail__rate">{formatMoney(cost.rate, cost.currency)}/h</Mono>{running ? '' : <span className="vd-quiet"> when running</span>}</>
+                : <span className="vd-quiet">No recorded rate for this size</span>}</dd></div>
+            <div><dt>Cost {cost ? windowLabel(cost.window) : 'this month'}</dt><dd>{cost && cost.hours > 0
+                ? <><Mono className="vd-detail__rate">{formatMoney(cost.cost, cost.currency)}{cost.partial ? '+' : ''}</Mono> <span className="vd-quiet">over <Mono>{Math.round(cost.hours)}</Mono> h</span></>
+                : <span className="vd-quiet">None recorded</span>}</dd></div>
+            <div><dt>Connections</dt><dd>{connections}</dd></div>
+        </dl>
     }
 
     fetchSessionHealth = (session: VirtualDesktopSession) => {
@@ -170,16 +324,20 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
         }
         if (Utils.isEmpty(this.state.sessionPermissions)) {
             return (
-                <p> None </p>
+                <p className="vd-quiet">Not shared with anyone.</p>
             )
         } else {
-            return this.state.sessionPermissions.map((permission, index) => {
-                return <Grid key={index} gridDefinition={[{colspan: 4}, {colspan: 4}, {colspan: 4}]}>
-                    <KeyValue title={'Actor'} value={permission.actor_name}/>
-                    <KeyValue title={'Permission Profile'} value={permission.permission_profile?.profile_id}/>
-                    <KeyValue title={'Expiry'} value={permission.expiry_date} type={'date'}/>
-                </Grid>
-            })
+            const profile = (permission: VirtualDesktopSessionPermission) => {
+                const id = permission.permission_profile?.profile_id ?? ''
+                return this.state.profileTitles[id] ?? id
+            }
+            return <Table variant="embedded" items={this.state.sessionPermissions} trackBy={permission => `${permission.actor_type}:${permission.actor_name}:${permission.permission_profile?.profile_id}:${permission.expiry_date}`}
+                cardColumns={['actor', 'profile', 'expiry']}
+                columnDefinitions={[
+                    {id: 'actor', header: 'Shared with', isRowHeader: true, cell: permission => permission.actor_name ?? '—'},
+                    {id: 'profile', header: 'Permission profile', cell: profile},
+                    {id: 'expiry', header: 'Access ends', cell: permission => <span className="mono">{clusterDateTime(permission.expiry_date)}</span>}
+                ]}/>
         }
     }
 
@@ -197,9 +355,6 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -213,7 +368,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                         href: '#/'
                     },
                     {
-                        text: 'Virtual Desktop',
+                        text: 'Virtual desktop',
                         href: '#/virtual-desktop/sessions'
                     },
                     {
@@ -225,19 +380,24 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                         href: ''
                     }
                 ]}
-                header={<Header variant={"h1"}>{this.state.session.name ? `Session: ${this.state.session.name}` : 'Session'}</Header>}
+                header={<Header variant={"h1"} description={this.state.loadStatus === 'ready' ? this.buildSummary() : undefined}
+                    actions={this.state.loadStatus === 'ready' ? this.buildHeaderActions() : undefined}>
+                    {this.state.session.name ?? 'Desktop'}</Header>}
                 contentType={"default"}
                 content={this.state.loadStatus !== 'ready'
                     ? <DetailLoadState status={this.state.loadStatus} loadingText="Loading this session" errorText="This session could not be loaded." onRetry={this.loadSession}/>
-                    : <SpaceBetween size={"l"}>
-                        <Container header={<Header variant={"h2"}>General Information</Header>}>
-                            <ColumnLayout variant={"text-grid"} columns={3}>
-                                <KeyValue title="Session Name" value={this.state.session.name}/>
-                                <KeyValue title="Owner" value={this.state.session.owner}/>
-                                <KeyValue title="State" value={<VirtualDesktopSessionStatusIndicator state={this.state.session.state!} hibernation_enabled={this.state.session.hibernation_enabled!} recovering={this.state.session.recovering}/>} type="react-node"/>
-                                {Utils.isNotEmpty(this.state.session.failure_reason) && <KeyValue title="Failure reason" value={this.state.session.failure_reason}/>}
-                            </ColumnLayout>
-                        </Container>
+                    : <div className="vd-detail-body"><SpaceBetween size={"l"}>
+                        {this.buildLifecycleConfirm()}
+                        {this.state.actionResult && <Alert type={this.state.actionResult.type} dismissible onDismiss={() => this.setState({actionResult: undefined})}>{this.state.actionResult.text}</Alert>}
+                        {this.state.connectError && <Alert type="error">{this.state.connectError}</Alert>}
+                        {Utils.isNotEmpty(this.state.session.failure_reason) && <Alert type="error" header="This desktop failed"
+                            action={this.state.session.state === 'ERROR' ? <SpaceBetween direction="horizontal" size="xs">
+                                <Button onClick={() => this.confirmLifecycle('terminate')}>Terminate</Button>
+                                <Button variant="primary" onClick={() => this.confirmLifecycle('reboot')}>Reboot</Button>
+                            </SpaceBetween> : undefined}>
+                            {this.state.session.failure_reason}{' '}
+                            {this.state.session.state === 'ERROR' && <Link href="#/virtual-desktop/debug">See it in Diagnostics</Link>}
+                        </Alert>}
                         <Tabs
                             activeTabId={this.state.activeTabId}
                             onChange={(event) => {
@@ -253,71 +413,49 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                     label: 'Details',
                                     id: 'details',
                                     content: (
-                                        <Container header={<Header variant={"h2"}>Session Details</Header>}>
-                                            <ColumnLayout columns={3} variant={"text-grid"}>
-                                                <KeyValue title="IDEA Session Id" value={this.state.session.idea_session_id} clipboard={true}/>
-                                                <KeyValue title="DCV Session Id" value={this.state.session.dcv_session_id} clipboard={true}/>
-                                                <KeyValue title="Description" value={this.state.session.description}/>
-                                                <KeyValue title="Session Type" value={this.state.session.type}/>
-                                                <KeyValue title="Hibernation Enabled" value={this.state.session.hibernation_enabled} type="boolean"/>
-                                                <KeyValue title="Cleanup Exempt" value={this.state.session.cleanup_exempt} type="boolean"/>
-                                                <KeyValue title="Cleanup Exempt Reason" value={this.state.session.cleanup_exempt_reason}/>
-                                                {this.state.session.cleanup_warning_sent_on && <KeyValue title="Deletion Notice Sent On" value={this.state.session.cleanup_warning_sent_on} type="date"/>}
-                                                <KeyValue title="Created On" value={this.state.session.created_on} type="date"/>
-                                                <KeyValue title="Updated On" value={this.state.session.updated_on} type="date"/>
-                                            </ColumnLayout>
-                                        </Container>
-                                    )
-                                },
-                                {
-                                    label: 'Server',
-                                    id: 'server',
-                                    content: (
-                                        <Container header={<Header variant={"h2"}>Server</Header>}>
-                                            <ColumnLayout columns={3} variant={"text-grid"}>
-                                                <KeyValue title="Instance Id" value={this.state.session.server?.instance_id} type={"ec2:instance-id"}/>
-                                                <KeyValue title="Private IP" value={this.state.session.server?.private_ip} clipboard={true}/>
-                                                <KeyValue title="Instance Type" value={this.state.session.server?.instance_type}/>
-                                            </ColumnLayout>
-                                        </Container>
-                                    )
-                                },
-                                {
-                                    label: 'Software Stack',
-                                    id: 'software-stack',
-                                    content: (
-                                        <Container header={<Header variant={"h2"}>Software Stack</Header>}>
-                                            <ColumnLayout columns={3} variant={"text-grid"}>
-                                                <KeyValue title="Name" value={this.state.session.software_stack?.name}/>
-                                                <KeyValue title="Software Stack Id" value={this.state.session.software_stack?.stack_id} clipboard={true}/>
-                                                <KeyValue title="Base OS" value={Utils.getOsTitle(this.state.session.software_stack?.base_os)}/>
-                                                <KeyValue title="AMI ID" value={this.state.session.software_stack?.ami_id} clipboard={true}/>
-                                                <KeyValue title="Minimum Storage Size" value={this.state.session.software_stack?.min_storage} type="memory"/>
-                                                <KeyValue title="Minimum RAM Size" value={this.state.session.software_stack?.min_ram} type="memory"/>
-                                                <KeyValue title="Architecture" value={this.state.session.software_stack?.architecture}/>
-                                                <KeyValue title="GPU" value={this.state.session.software_stack?.gpu?.replaceAll('_', ' ')}/>
-                                            </ColumnLayout>
-                                        </Container>
-                                    )
-                                },
-                                {
-                                    label: 'Project',
-                                    id: 'project',
-                                    content: (
-                                        <Container header={<Header variant={"h2"}>Project</Header>}>
-                                            <ColumnLayout columns={3} variant={"text-grid"}>
-                                                <KeyValue title="ID" value={this.state.session.project?.project_id}/>
-                                                <KeyValue title="Code" value={this.state.session.project?.name}/>
-                                                <KeyValue title="Title" value={this.state.session.project?.title}/>
-                                            </ColumnLayout>
-                                        </Container>
+                                        <SpaceBetween size="l">
+                                            <Container>{this.buildStrip()}</Container>
+                                            <Container header={<Header variant="h2">Desktop</Header>}>
+                                                <ColumnLayout columns={3} variant={"text-grid"}>
+                                                    <KeyValue title="Instance type" value={this.state.session.server?.instance_type ? <Mono>{this.state.session.server.instance_type}</Mono> : undefined} type="react-node"/>
+                                                    <KeyValue title="Software stack" value={this.state.session.software_stack?.name}/>
+                                                    <KeyValue title="Operating system" value={Utils.getOsTitle(this.state.session.software_stack?.base_os)}/>
+                                                    <KeyValue title="Project" value={this.state.session.project?.title}/>
+                                                    <KeyValue title="Session type" value={this.state.session.type === 'CONSOLE' ? 'Console' : this.state.session.type === 'VIRTUAL' ? 'Virtual' : this.state.session.type}/>
+                                                    <KeyValue title="Hibernation" value={this.state.session.hibernation_enabled} type="boolean"/>
+                                                    <KeyValue title="Architecture" value={this.state.session.software_stack?.architecture}/>
+                                                    <KeyValue title="GPU" value={!this.state.session.software_stack?.gpu || this.state.session.software_stack.gpu === 'NO_GPU' ? 'None' : this.state.session.software_stack.gpu}/>
+                                                    <KeyValue title="Minimum storage" value={this.state.session.software_stack?.min_storage} type="memory"/>
+                                                    <KeyValue title="Minimum memory" value={this.state.session.software_stack?.min_ram} type="memory"/>
+                                                    <KeyValue title="Exempt from cleanup" value={this.state.session.cleanup_exempt} type="boolean"/>
+                                                    {this.state.session.cleanup_exempt && <KeyValue title="Exemption reason" value={this.state.session.cleanup_exempt_reason}/>}
+                                                    {this.state.session.cleanup_warning_sent_on && <KeyValue title="Deletion notice sent" value={clusterDateTime(this.state.session.cleanup_warning_sent_on)} mono/>}
+                                                    <KeyValue title="Created" value={clusterDateTime(this.state.session.created_on)} mono/>
+                                                    <KeyValue title="Updated" value={clusterDateTime(this.state.session.updated_on)} mono/>
+                                                    {Utils.isNotEmpty(this.state.session.description) && <KeyValue title="Description" value={this.state.session.description}/>}
+                                                </ColumnLayout>
+                                            </Container>
+                                            <Container header={<Header variant="h2">Identifiers</Header>}>
+                                                {/* two columns with a 300px floor, so a UUID fits on one line from tablet width up */}
+                                                <ColumnLayout columns={2} minColumnWidth={300} variant={"text-grid"}>
+                                                    <KeyValue title="Session ID" value={this.state.session.idea_session_id} clipboard={true}/>
+                                                    <KeyValue title="DCV session ID" value={this.state.session.dcv_session_id} clipboard={true}/>
+                                                    {this.buildInstanceId()}
+                                                    <KeyValue title="Private IP" value={this.state.session.server?.private_ip} clipboard={true}/>
+                                                    <KeyValue title="Stack ID" value={this.state.session.software_stack?.stack_id} clipboard={true}/>
+                                                    <KeyValue title="AMI ID" value={this.state.session.software_stack?.ami_id} clipboard={true}/>
+                                                    <KeyValue title="Project ID" value={this.state.session.project?.project_id} clipboard={true}/>
+                                                    <KeyValue title="Project code" value={this.state.session.project?.name}/>
+                                                </ColumnLayout>
+                                            </Container>
+                                        </SpaceBetween>
                                     )
                                 },
                                 {
                                     label: 'Permissions',
                                     id: 'permissions',
                                     content: (
-                                        <Container header={<Header variant={"h2"}>Permissions</Header>}>
+                                        <Container>
                                             <SpaceBetween size={'xl'}>
                                                 {
                                                     this.buildPermissionTab()
@@ -330,7 +468,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                     label: 'Schedule',
                                     id: 'schedule',
                                     content: (
-                                        <Container header={<Header variant={"h2"}>Schedule</Header>}>
+                                        <Container>
                                             <ColumnLayout columns={3} variant={"text-grid"}>
                                                 <KeyValue title="Monday" value={Utils.getScheduleDisplay(this.state.session.schedule?.monday, this.state.workingHours.start, this.state.workingHours.end)}/>
                                                 <KeyValue title="Tuesday" value={Utils.getScheduleDisplay(this.state.session.schedule?.tuesday, this.state.workingHours.start, this.state.workingHours.end)}/>
@@ -344,31 +482,31 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                     )
                                 },
                                 {
-                                    label: 'Session Health',
-                                    id: 'session-health',
+                                    label: 'Health',
+                                    id: 'health',
                                     disabled: this.state.session.state !== 'READY',
                                     content: (
-                                        <Container header={<Header variant={"h2"}>DCV Session Health</Header>}>
+                                        <Container>
                                             {this.state.sessionHealth ? (
                                                 <SpaceBetween size="l">
-                                                    <Container header={<Header variant="h3">Session Information</Header>}>
+                                                    <Container header={<Header variant="h3">Session</Header>}>
                                                         <ColumnLayout columns={3} variant={"text-grid"}>
                                                             <KeyValue title="Session ID" value={this.state.sessionHealth.id} clipboard={true}/>
                                                             <KeyValue title="Name" value={this.state.sessionHealth.name}/>
                                                             <KeyValue title="Owner" value={this.state.sessionHealth.owner}/>
                                                             <KeyValue title="Type" value={this.state.sessionHealth.type}/>
                                                             <KeyValue title="State" value={this.state.sessionHealth.state}/>
-                                                            <KeyValue title="Creation Time" value={this.state.sessionHealth.creation_time} type="date"/>
-                                                            <KeyValue title="Num. of Connections" value={this.state.sessionHealth.num_of_connections}/>
-                                                            <KeyValue title="Storage Root" value={this.state.sessionHealth.storage_root} clipboard={true}/>
+                                                            <KeyValue title="Created" value={clusterDateTime(this.state.sessionHealth.creation_time)} mono/>
+                                                            <KeyValue title="Connections" value={this.state.sessionHealth.num_of_connections}/>
+                                                            <KeyValue title="Storage root" value={this.state.sessionHealth.storage_root} clipboard={true}/>
                                                             {this.state.sessionHealth.last_disconnection_time && (
-                                                                <KeyValue title="Last Disconnection" value={this.state.sessionHealth.last_disconnection_time} type="date"/>
+                                                                <KeyValue title="Last disconnected" value={clusterDateTime(this.state.sessionHealth.last_disconnection_time)} mono/>
                                                             )}
                                                         </ColumnLayout>
                                                     </Container>
 
                                                     {this.state.sessionHealth.server && (
-                                                        <Container header={<Header variant="h3">Server Information</Header>}>
+                                                        <Container header={<Header variant="h3">Server</Header>}>
                                                             <ColumnLayout columns={3} variant={"text-grid"}>
                                                                 <div>
                                                                     <KeyValue
@@ -379,20 +517,8 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                                                                     this.decodeServerID(this.state.sessionHealth.server.id) :
                                                                                     this.state.sessionHealth.server.id
                                                                                 }
-                                                                                <button
-                                                                                    onClick={this.toggleServerIdDisplay}
-                                                                                    style={{
-                                                                                        marginLeft: '8px',
-                                                                                        fontSize: '0.8em',
-                                                                                        background: 'none',
-                                                                                        border: 'none',
-                                                                                        padding: 0,
-                                                                                        color: '#0073bb',
-                                                                                        textDecoration: 'underline',
-                                                                                        cursor: 'pointer'
-                                                                                    }}
-                                                                                >
-                                                                                    {this.state.showDecodedServerId ? 'Show Encoded' : 'Decode'}
+                                                                                <button type="button" className="vd-detail__toggle" onClick={this.toggleServerIdDisplay}>
+                                                                                    {this.state.showDecodedServerId ? 'Show encoded' : 'Decode'}
                                                                                 </button>
                                                                             </div>
                                                                         }
@@ -400,20 +526,20 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                                                         type="react-node"
                                                                     />
                                                                 </div>
-                                                                <KeyValue title="IP Address" value={this.state.sessionHealth.server.ip} clipboard={true}/>
+                                                                <KeyValue title="IP address" value={this.state.sessionHealth.server.ip} clipboard={true}/>
                                                                 <KeyValue title="Hostname" value={this.state.sessionHealth.server.hostname} clipboard={true}/>
-                                                                <KeyValue title="DCV Version" value={this.state.sessionHealth.server.version}/>
-                                                                <KeyValue title="Session Manager Version" value={this.state.sessionHealth.server.session_manager_agent_version}/>
-                                                                <KeyValue title="Server Availability" value={this.state.sessionHealth.server.availability}/>
-                                                                <KeyValue title="Console Sessions" value={this.state.sessionHealth.server.console_session_count}/>
-                                                                <KeyValue title="Virtual Sessions" value={this.state.sessionHealth.server.virtual_session_count}/>
-                                                                <KeyValue title="Web URL Path" value={this.state.sessionHealth.server.web_url_path}/>
+                                                                <KeyValue title="DCV version" value={this.state.sessionHealth.server.version}/>
+                                                                <KeyValue title="Agent version" value={this.state.sessionHealth.server.session_manager_agent_version}/>
+                                                                <KeyValue title="Availability" value={this.state.sessionHealth.server.availability}/>
+                                                                <KeyValue title="Console sessions" value={this.state.sessionHealth.server.console_session_count}/>
+                                                                <KeyValue title="Virtual sessions" value={this.state.sessionHealth.server.virtual_session_count}/>
+                                                                <KeyValue title="Web URL path" value={this.state.sessionHealth.server.web_url_path}/>
                                                             </ColumnLayout>
                                                         </Container>
                                                     )}
 
                                                     {this.state.sessionHealth.server?.endpoints && this.state.sessionHealth.server.endpoints.length > 0 && (
-                                                        <Container header={<Header variant="h3">Server Endpoints</Header>}>
+                                                        <Container header={<Header variant="h3">Endpoints</Header>}>
                                                             <ColumnLayout columns={3} variant={"text-grid"}>
                                                                 {(() => {
                                                                     // Deduplicate endpoints
@@ -440,7 +566,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                                     )}
 
                                                     {this.state.sessionHealth.server?.tags && this.state.sessionHealth.server.tags.length > 0 && (
-                                                        <Container header={<Header variant="h3">Server Tags</Header>}>
+                                                        <Container header={<Header variant="h3">Tags</Header>}>
                                                             <ColumnLayout columns={2} variant={"text-grid"}>
                                                                 {this.state.sessionHealth.server.tags.map((tag: any, index: number) => (
                                                                     <KeyValue key={index} title={tag.key} value={tag.value} clipboard={true}/>
@@ -454,7 +580,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                                     )
                                 }
                             ]}/>
-                    </SpaceBetween>
+                    </SpaceBetween></div>
                 }
             />
         )

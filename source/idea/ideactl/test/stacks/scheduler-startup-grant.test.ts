@@ -19,12 +19,10 @@ import { fileURLToPath } from "node:url";
 
 import { renderPolicy } from "../../src/cdk/policy.ts";
 import { ClusterConfig } from "../../src/config/cluster-config.ts";
-import { optionalFixtures, optionalService } from "../support/fixtures.ts";
+import { CLUSTER, CONFIG_FILE } from "../support/construct-harness.ts";
+import { optionalService } from "../support/fixtures.ts";
 
 const HERE = fileURLToPath(new URL("./", import.meta.url));
-const RAW = fileURLToPath(new URL("../../tools/parity/fixtures/idea-demo1/raw/", import.meta.url));
-const SCAN = `${RAW}cluster-settings.scan.json`;
-const MODULES = `${RAW}modules.scan.json`;
 // The bare local tag is a convenience that a registry push can take away, because tagging the pushed
 // image moves the name. When it is gone this must skip, not fail: a missing build artifact is not a
 // defect in the thing under test. Set the environment variable to point at any equivalent image,
@@ -32,11 +30,6 @@ const MODULES = `${RAW}modules.scan.json`;
 const IMAGE = process.env.IDEA_IMAGE ?? "idea-control-plane:local";
 const CONTEXT = process.env.DOCKER_CONTEXT ?? "default";
 const SID = "ClusterUserSync";
-
-const haveFixtures = optionalFixtures(
-  [SCAN, MODULES],
-  "node tools/parity/capture.ts --from-raw tools/parity/fixtures/idea-demo1/raw --out tools/parity/fixtures/idea-demo1",
-);
 
 function haveImage(): boolean {
   try {
@@ -57,12 +50,12 @@ interface Document {
   Statement: Statement[];
 }
 
-/** Render the ECS scheduler policy from captured settings. */
+/** Render the ECS scheduler policy from the sample cluster's settings. */
 function scheduler(): Document {
-  const scan = JSON.parse(readFileSync(SCAN, "utf-8")) as { Items: { key: { S: string }; value: unknown }[] };
+  const scan = JSON.parse(readFileSync(CONFIG_FILE, "utf-8")) as { Items: { key: { S: string }; value: unknown }[] };
   scan.Items = scan.Items.filter((item) => item.key.S !== "ecs.enabled");
   scan.Items.push({ key: { S: "ecs.enabled" }, value: { BOOL: true } });
-  const config = ClusterConfig.fromFile(JSON.stringify(scan), readFileSync(MODULES, "utf-8"));
+  const config = ClusterConfig.fromFile(JSON.stringify(scan));
   return renderPolicy("scheduler.yml", {
     config,
     moduleId: config.moduleId("scheduler"),
@@ -78,7 +71,6 @@ const asList = (value: string | string[] | undefined): string[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
 
 describe("the account-table grant the container user sync needs", () => {
-  if (!haveFixtures) return;
   const withGrant = scheduler();
   const withoutGrant = { ...withGrant, Statement: withGrant.Statement.filter((entry) => entry.Sid !== SID) };
 
@@ -88,7 +80,7 @@ describe("the account-table grant the container user sync needs", () => {
     assert.deepEqual(asList(statement.Action), ["dynamodb:Scan"]);
     assert.deepEqual(
       asList(statement.Resource).map((arn) => arn.split(":table/")[1]),
-      ["idea-demo1.accounts.users", "idea-demo1.accounts.groups", "idea-demo1.accounts.group-members"],
+      [`${CLUSTER}.accounts.users`, `${CLUSTER}.accounts.groups`, `${CLUSTER}.accounts.group-members`],
     );
   });
 
@@ -113,7 +105,7 @@ describe("the account-table grant the container user sync needs", () => {
             AWS_ACCOUNT_ID: account,
             AWS_REGION_NAME: "us-east-2",
             DOCKER_CONTEXT: CONTEXT,
-            IDEA_CLUSTER_NAME: "idea-demo1",
+            IDEA_CLUSTER_NAME: CLUSTER,
             IDEA_IMAGE: IMAGE,
           },
           timeout: 20 * 60 * 1_000,

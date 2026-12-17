@@ -22,12 +22,10 @@ from ideadatamodel import (
     SocaComputeNodeResources,
     SocaQueue,
     SocaQueueStats,
-    SocaJob,
     SocaScalingMode,
 )
 from ideasdk.utils import Utils
 from ideascheduler.app.scheduler.openpbs.openpbs_model import (
-    OpenPBSJob,
     epoch_millis_time,
 )
 
@@ -294,9 +292,6 @@ class OpenPBSConverter:
         enable_system_metrics = Utils.get_value_as_bool(
             'system_metrics', pbs_resources_available
         )
-        enable_anonymous_metrics = Utils.get_value_as_bool(
-            'anonymous_metrics', pbs_resources_available
-        )
 
         spot = False
         spot_price = Utils.get_value_as_string('spot_price', pbs_resources_available)
@@ -380,7 +375,6 @@ class OpenPBSConverter:
             enable_efa_support=enable_efa_support,
             force_reserved_instances=force_reserved_instances,
             enable_system_metrics=enable_system_metrics,
-            enable_anonymous_metrics=enable_anonymous_metrics,
             jobs=jobs,
         )
 
@@ -439,13 +433,3 @@ class OpenPBSConverter:
                 begun=begun,
             ),
         )
-
-    def to_soca_job(
-        self, job_id: Optional[str], params: Optional[Dict]
-    ) -> Optional[SocaJob]:
-        if params is None:
-            return None
-
-        pbs_job = OpenPBSJob(id=job_id, **params)
-
-        return pbs_job.as_soca_job(context=self._context)

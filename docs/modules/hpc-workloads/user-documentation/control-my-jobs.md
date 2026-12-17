@@ -24,7 +24,7 @@ To get detailed information about a job, select the job id and refer to the Deta
 
 ## Completed Jobs
 
-Access "My jobs" > "Completed" to get a historical of all the jobs.
+Access "My jobs" > "Completed" to get a historical of all the jobs. A completed job appears after about 5 minutes. The list opens on the last month; widen the date range to see older jobs.
 
 {% hint style="info" %}
 As a regular user, you can only see your jobs. As an admin, you can view everyone's else jobs (click "**Completed Jobs**" under the Admin section)

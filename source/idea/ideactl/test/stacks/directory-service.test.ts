@@ -1,6 +1,6 @@
 /**
- * `constructs/directory-service.ts` and the DNS chain it builds, against the live captured
- * `directoryservice` template (AWS Managed AD branch).
+ * `constructs/directory-service.ts` and the DNS chain it builds, on the sample cluster (AWS
+ * Managed AD branch).
  */
 
 import assert from 'node:assert/strict';
@@ -13,19 +13,17 @@ import {
   UserPool,
 } from '../../src/cdk/constructs/directory-service.ts';
 import { ExistingSocaCluster } from '../../src/cdk/constructs/existing-resources.ts';
-import { CLUSTER, cleanup, configWith, harness, liveResources, requireLiveFixture } from '../support/construct-harness.ts';
+import { CLUSTER, cleanup, configWith, harness } from '../support/construct-harness.ts';
 import type { Json } from '../support/construct-harness.ts';
 
 after(cleanup);
-requireLiveFixture('directoryservice');
-requireLiveFixture('identity-provider');
 
 const AD_LOGICAL_IDS = [
   'awsmanagedactivedirectoryadminusername',
   'awsmanagedactivedirectoryadminpassword',
   'activedirectory',
-  'ideademo1activedirectory',
-  'ideademo1dnsresolverendpoint',
+  'sampleoneactivedirectory',
+  'sampleonednsresolverendpoint',
   'activedirectorydnsresolverrule',
   'activedirectorydnsresolverruleassociation',
 ];
@@ -37,15 +35,62 @@ function buildActiveDirectory(configFile?: string): Json {
   return h.template().Resources as Json;
 }
 
-describe('ActiveDirectory + DNS resolver', () => {
-  const live = liveResources('directoryservice');
+const VPC_ID = 'vpc-0123456789abcdef0';
+const PRIVATE_SUBNETS = ['subnet-0b000000000000000', 'subnet-0b000000000000001'];
 
-  test('every AD, secret and resolver resource matches the deployed template', () => {
+describe('ActiveDirectory + DNS resolver', () => {
+  test('every AD, secret and resolver resource is built with its logical id and shape', () => {
     const resources = buildActiveDirectory();
     for (const logicalId of AD_LOGICAL_IDS) {
       assert.ok(resources[logicalId] !== undefined, `missing logical id: ${logicalId}`);
-      assert.deepEqual(resources[logicalId], live[logicalId], `mismatch on ${logicalId}`);
     }
+
+    const username = resources.awsmanagedactivedirectoryadminusername.Properties;
+    assert.equal(username.Name, `${CLUSTER}-aws_managed_activedirectory-admin-username`);
+    assert.equal(username.SecretString, 'Admin');
+    const password = resources.awsmanagedactivedirectoryadminpassword.Properties;
+    assert.equal(password.Name, `${CLUSTER}-aws_managed_activedirectory-admin-password`);
+    assert.deepEqual(password.GenerateSecretString, { ExcludeCharacters: '$@;"\\\'', PasswordLength: 16 });
+
+    const directory = resources.activedirectory.Properties;
+    assert.equal(directory.Edition, 'Standard');
+    assert.equal(directory.EnableSso, false);
+    assert.equal(directory.Name, 'idea.local');
+    assert.equal(directory.ShortName, 'IDEA');
+    assert.deepEqual(directory.VpcSettings, { SubnetIds: PRIVATE_SUBNETS, VpcId: VPC_ID });
+    assert.deepEqual(directory.Password, {
+      'Fn::Join': [
+        '',
+        ['{{resolve:secretsmanager:', { Ref: 'awsmanagedactivedirectoryadminpassword' }, ':SecretString:::}}'],
+      ],
+    });
+
+    const securityGroup = resources.sampleoneactivedirectory;
+    assert.equal(securityGroup.Type, 'Custom::ADSecurityGroupId');
+    assert.deepEqual(securityGroup.Properties.DirectoryId, { Ref: 'activedirectory' });
+
+    // the endpoint is named after the cluster, so its Name tag carries the cluster prefix twice
+    const endpoint = resources.sampleonednsresolverendpoint.Properties;
+    assert.equal(endpoint.Name, CLUSTER);
+    assert.deepEqual(endpoint.SecurityGroupIds, [{ 'Fn::GetAtt': ['sampleoneactivedirectory', 'SecurityGroupId'] }]);
+    assert.deepEqual(endpoint.Tags, [
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-${CLUSTER}` },
+    ]);
+
+    const rule = resources.activedirectorydnsresolverrule.Properties;
+    assert.equal(rule.DomainName, 'idea.local');
+    assert.equal(rule.Name, 'active-directory-dns-resolver-rule');
+    assert.deepEqual(rule.ResolverEndpointId, { 'Fn::GetAtt': ['sampleonednsresolverendpoint', 'ResolverEndpointId'] });
+    assert.deepEqual(rule.Tags, [
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-active-directory` },
+    ]);
+
+    assert.deepEqual(resources.activedirectorydnsresolverruleassociation.Properties, {
+      ResolverRuleId: { 'Fn::GetAtt': ['activedirectorydnsresolverrule', 'ResolverRuleId'] },
+      VPCId: VPC_ID,
+    });
   });
 
   test('the AD launches into the first two private subnets only', () => {
@@ -53,7 +98,7 @@ describe('ActiveDirectory + DNS resolver', () => {
     const subnets = resources.activedirectory.Properties.VpcSettings.SubnetIds as string[];
     assert.equal(subnets.length, 2);
     assert.deepEqual(
-      (resources.ideademo1dnsresolverendpoint.Properties.IpAddresses as Json[]).map((entry) => entry.SubnetId),
+      (resources.sampleonednsresolverendpoint.Properties.IpAddresses as Json[]).map((entry) => entry.SubnetId),
       subnets,
     );
   });
@@ -151,26 +196,55 @@ describe('OAuthClientIdAndSecret', () => {
 });
 
 describe('UserPool', () => {
-  const live = liveResources('identity-provider');
-
   function buildUserPool(configFile?: string): Json {
     const h = harness({ moduleId: 'identity-provider', moduleName: 'identity-provider', configFile });
     new UserPool(h.ctx, `${CLUSTER}-user-pool`, h.base.stack, { removalPolicy: undefined });
     return h.template().Resources as Json;
   }
 
-  test('the pool and both cluster groups match the deployed template', () => {
+  test('the pool and both cluster groups are built with their documented settings', () => {
     const resources = buildUserPool();
-    // the deployed pool carries the pre-token-generation trigger the identity-provider stack adds,
-    // and the invitation the stack reads back from the existing pool. This construct owns the
-    // rest, plus the invitation default used when the stack does not pass one.
-    const expected = structuredClone(live.ideademo1userpoolDEB06C35) as Json;
-    delete expected.Properties.LambdaConfig;
-    delete expected.Properties.AdminCreateUserConfig.InviteMessageTemplate;
-    const actual = structuredClone(resources.ideademo1userpoolDEB06C35) as Json;
-    const invite = actual.Properties.AdminCreateUserConfig.InviteMessageTemplate as Json;
-    delete actual.Properties.AdminCreateUserConfig.InviteMessageTemplate;
-    assert.deepEqual(actual, expected);
+    // the identity-provider stack adds the pre-token-generation trigger and may pass its own
+    // invitation; this construct owns the rest, plus the invitation default
+    const pool = resources.sampleoneuserpoolDA1677D2;
+    assert.equal(pool.DeletionPolicy, 'Delete');
+    assert.equal(pool.Properties.LambdaConfig, undefined);
+    const properties = structuredClone(pool.Properties) as Json;
+    const invite = properties.AdminCreateUserConfig.InviteMessageTemplate as Json;
+    delete properties.AdminCreateUserConfig.InviteMessageTemplate;
+    delete properties.Schema;
+    const verification = 'The verification code to your new account is {####}';
+    assert.deepEqual(properties, {
+      AccountRecoverySetting: { RecoveryMechanisms: [{ Name: 'verified_email', Priority: 1 }] },
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+      AliasAttributes: ['email'],
+      AutoVerifiedAttributes: ['email'],
+      DeletionProtection: 'ACTIVE',
+      EmailVerificationMessage: verification,
+      EmailVerificationSubject: 'Verify your new account',
+      EnabledMfas: ['SOFTWARE_TOKEN_MFA'],
+      MfaConfiguration: 'OPTIONAL',
+      Policies: {
+        PasswordPolicy: {
+          MinimumLength: 8,
+          RequireLowercase: true,
+          RequireNumbers: true,
+          RequireSymbols: true,
+          RequireUppercase: true,
+          TemporaryPasswordValidityDays: 7,
+        },
+      },
+      SmsVerificationMessage: verification,
+      UserPoolName: `${CLUSTER}-user-pool`,
+      UserPoolTags: { 'idea:ClusterName': CLUSTER, Name: `${CLUSTER}-${CLUSTER}-user-pool` },
+      UsernameConfiguration: { CaseSensitive: false },
+      VerificationMessageTemplate: {
+        DefaultEmailOption: 'CONFIRM_WITH_CODE',
+        EmailMessage: verification,
+        EmailSubject: 'Verify your new account',
+        SmsMessage: verification,
+      },
+    });
     assert.equal(invite.EmailSubject, `(${CLUSTER}) Your IDEA Account`);
     assert.equal(
       invite.EmailMessage,
@@ -181,12 +255,23 @@ describe('UserPool', () => {
         '                Your temporary password is <b>{####}</b>\n' +
         '                ',
     );
-    assert.deepEqual(resources.ideademo1userpooladministratorsgroup, live.ideademo1userpooladministratorsgroup);
-    assert.deepEqual(resources.ideademo1userpoolmanagersgroup, live.ideademo1userpoolmanagersgroup);
+    const poolRef = { Ref: 'sampleoneuserpoolDA1677D2' };
+    assert.deepEqual(resources.sampleoneuserpooladministratorsgroup.Properties, {
+      Description: 'Administrators group (Sudo Users)',
+      GroupName: 'administrators-cluster-group',
+      Precedence: 1,
+      UserPoolId: poolRef,
+    });
+    assert.deepEqual(resources.sampleoneuserpoolmanagersgroup.Properties, {
+      Description: 'Managers group with limited administration access.',
+      GroupName: 'managers-cluster-group',
+      Precedence: 2,
+      UserPoolId: poolRef,
+    });
   });
 
   test('the custom attributes keep their declaration order and advanced security stays off', () => {
-    const pool = buildUserPool().ideademo1userpoolDEB06C35;
+    const pool = buildUserPool().sampleoneuserpoolDA1677D2;
     assert.deepEqual(
       (pool.Properties.Schema as Json[]).map((entry) => entry.Name),
       ['email', 'cluster_name', 'aws_region', 'password_last_set', 'password_max_age'],
@@ -196,14 +281,19 @@ describe('UserPool', () => {
   });
 
   test('the domain prefix comes from domain_url when it is set', () => {
-    const resources = buildUserPool();
-    assert.deepEqual(resources.ideademo1userpooldomainCBD16087, live.ideademo1userpooldomainCBD16087);
+    const configFile = configWith({
+      'identity-provider.cognito.domain_url': 'https://sample-prefix.auth.us-east-2.amazoncognito.com',
+    });
+    assert.deepEqual(buildUserPool(configFile).sampleoneuserpooldomainD94684BA.Properties, {
+      Domain: 'sample-prefix',
+      UserPoolId: { Ref: 'sampleoneuserpoolDA1677D2' },
+    });
   });
 
   test('an empty domain_url regenerates the prefix on every synth', () => {
     const configFile = configWith({ 'identity-provider.cognito.domain_url': null });
-    const first = buildUserPool(configFile).ideademo1userpooldomainCBD16087.Properties.Domain as string;
-    const second = buildUserPool(configFile).ideademo1userpooldomainCBD16087.Properties.Domain as string;
+    const first = buildUserPool(configFile).sampleoneuserpooldomainD94684BA.Properties.Domain as string;
+    const second = buildUserPool(configFile).sampleoneuserpooldomainD94684BA.Properties.Domain as string;
     assert.match(first, new RegExp(`^${CLUSTER}-[0-9a-f-]{36}$`));
     assert.notEqual(first, second);
   });

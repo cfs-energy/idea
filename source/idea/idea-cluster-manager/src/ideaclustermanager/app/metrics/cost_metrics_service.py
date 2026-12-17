@@ -13,20 +13,36 @@ family add up to the bill and totals across families never should:
                    cost allocation tags survives.
   cost.by_account  module x linked account, when the account can see other accounts' spend.
 
+The run also keeps the amortized storage and compute bill per day in the personal costs table
+(costs/cost_explorer_bill.py), the source of every portal cost total, and publishes
+storage.cost: each day's storage bill allocated to users by quota share, by category, from
+the same records and allocation the portal reads, so a sum over any window matches it.
+
 Both bases are published: unblended is what the invoice shows, amortized spreads savings
 plans and reservations, which arrive as untagged negatives. Every point is one day's absolute
 total stamped at that day, so a day Cost Explorer has since revised is replaced on the next
 run, and a run repeated is a run with no effect.
 """
 
+from ideaclustermanager.app.costs.cost_explorer_bill import (
+    COMPUTE_BILL,
+    STORAGE_BILL,
+    UNKNOWN,
+    ontap_filesystems,
+    storage_allocation,
+    tag_value,
+)
+from ideaclustermanager.app.costs.personal_costs_store import SYSTEM
 from ideaclustermanager.app.metrics.collector_outbox import CollectorOutbox
 from ideasdk.context import SocaContext
 from ideasdk.metrics import BaseMetrics
 from ideasdk.service import SocaService
 from ideasdk.utils import Utils
 
+from collections import defaultdict
 from typing import Dict, Iterable, List, Optional, Tuple
 import arrow
+import json
 import threading
 
 AWS_PARTITION_COMMERCIAL = 'aws'
@@ -37,13 +53,9 @@ FAMILY_BY_SERVICE = 'cost.by_service'
 FAMILY_STORAGE = 'cost.storage'
 FAMILY_BY_ACCOUNT = 'cost.by_account'
 STORAGE_SERVICES = ['Amazon FSx', 'Amazon Elastic File System']
-UNKNOWN = 'unknown'
-
-
-def tag_value(value) -> str:
-    """lower case, spaces folded; empty is 'unknown' so the family stays a partition."""
-    text = str(value).strip().lower() if value is not None else ''
-    return text.replace(' ', '_') if text else UNKNOWN
+METRIC_STORAGE_COST = 'storage.cost'
+# the storage bill is kept from the 1st of the month this many months back, once
+STORAGE_HISTORY_MONTHS = 12
 
 
 def strip_tag_key(key: str) -> str:
@@ -98,6 +110,17 @@ class CostMetrics(BaseMetrics):
             self.count(
                 MetricName=f'{family}.unblended', Value=unblended, Timestamp=day_epoch
             )
+        finally:
+            self.pop_dimensions()
+
+    def publish_value(
+        self, name: str, day_epoch: int, dimensions: Dict[str, str], value: float
+    ):
+        self.push_dimensions()
+        try:
+            for key in sorted(dimensions):
+                self.with_dimension(key, dimensions[key])
+            self.count(MetricName=name, Value=value, Timestamp=day_epoch)
         finally:
             self.pop_dimensions()
 
@@ -197,13 +220,10 @@ class CostExplorerReader:
             if Utils.is_empty(token):
                 return rows
 
-    def fetch_all(
-        self, start: arrow.Arrow, end: arrow.Arrow, by_account: bool
-    ) -> List[CostRow]:
+    def fetch_cost(self, start: arrow.Arrow, end: arrow.Arrow) -> List[CostRow]:
+        """the cost family: module x project x owner"""
         tag = lambda key: {'Type': 'TAG', 'Key': key}  # noqa: E731
-        dimension = lambda key: {'Type': 'DIMENSION', 'Key': key}  # noqa: E731
         project_owner = [tag(self.project_tag), tag(self.owner_tag)]
-
         rows: List[CostRow] = []
         for module in self.modules(start, end):
             rows.extend(
@@ -230,6 +250,26 @@ class CostExplorerReader:
                 {'module': UNKNOWN},
             )
         )
+        return rows
+
+    def fetch_storage(self, start: arrow.Arrow, end: arrow.Arrow) -> List[CostRow]:
+        """the storage family: the storage services by usage type"""
+        dimension = lambda key: {'Type': 'DIMENSION', 'Key': key}  # noqa: E731
+        return self.query(
+            FAMILY_STORAGE,
+            start,
+            end,
+            [dimension('SERVICE'), dimension('USAGE_TYPE')],
+            ['service', 'usage_type'],
+            {'Dimensions': {'Key': 'SERVICE', 'Values': STORAGE_SERVICES}},
+        )
+
+    def fetch_all(
+        self, start: arrow.Arrow, end: arrow.Arrow, by_account: bool
+    ) -> List[CostRow]:
+        tag = lambda key: {'Type': 'TAG', 'Key': key}  # noqa: E731
+        dimension = lambda key: {'Type': 'DIMENSION', 'Key': key}  # noqa: E731
+        rows = self.fetch_cost(start, end)
         rows.extend(
             self.query(
                 FAMILY_BY_SERVICE,
@@ -239,16 +279,7 @@ class CostExplorerReader:
                 ['module', 'service'],
             )
         )
-        rows.extend(
-            self.query(
-                FAMILY_STORAGE,
-                start,
-                end,
-                [dimension('SERVICE'), dimension('USAGE_TYPE')],
-                ['service', 'usage_type'],
-                {'Dimensions': {'Key': 'SERVICE', 'Values': STORAGE_SERVICES}},
-            )
-        )
+        rows.extend(self.fetch_storage(start, end))
         if by_account:
             rows.extend(
                 self.query(
@@ -387,6 +418,13 @@ class CostMetricsService(SocaService):
                 metrics.publish(
                     row.family, day_epoch, row.dimensions, row.amortized, row.unblended
                 )
+            store = getattr(self.context, 'personal_costs_store', None)
+            if store is not None:
+                # the portal's bill. A failure here must not hold back the metrics read.
+                try:
+                    self.keep_bills(store, rows, start, metrics)
+                except Exception as e:
+                    self.logger.exception(f'cost explorer bill not stored: {e}')
             outbox.save()
             if db is not None:
                 db.set_config_entry(checkpoint_key, arrow.utcnow().timestamp())
@@ -396,3 +434,63 @@ class CostMetricsService(SocaService):
             )
         finally:
             self.context.distributed_lock().release(key=lock_key)
+
+    def keep_bills(self, store, rows: List[CostRow], start: arrow.Arrow, metrics):
+        """
+        one storage-bill and one compute-bill record per billed day, replacing a revised day,
+        and the day's storage.cost points. The first run reads the history the portal shows:
+        the storage bill from the 1st of the month a year back, the compute bill from the
+        1st of last month, the oldest month a personal projection holds.
+        """
+
+        def storage_days(rows):
+            days = defaultdict(dict)
+            for row in rows:
+                usage_type = row.dimensions.get('usage_type', UNKNOWN)
+                days[row.day][usage_type] = (
+                    days[row.day].get(usage_type, 0.0) + row.amortized
+                )
+            return days
+
+        def compute_days(rows):
+            days = defaultdict(list)
+            for row in rows:
+                days[row.day].append(
+                    [
+                        row.dimensions.get(key, UNKNOWN)
+                        for key in ('module', 'project', 'owner')
+                    ]
+                    + [row.amortized]
+                )
+            return days
+
+        # a day read by the window replaces the same day read by the history
+        bills, spend = {}, {}
+        if next(iter(store.records(SYSTEM, STORAGE_BILL)), None) is None:
+            first = start.floor('month').shift(months=-STORAGE_HISTORY_MONTHS)
+            bills.update(storage_days(self.reader().fetch_storage(first, start)))
+        if next(iter(store.records(SYSTEM, COMPUTE_BILL)), None) is None:
+            first = start.floor('month').shift(months=-1)
+            spend.update(compute_days(self.reader().fetch_cost(first, start)))
+        bills.update(storage_days(r for r in rows if r.family == FAMILY_STORAGE))
+        spend.update(compute_days(r for r in rows if r.family == FAMILY))
+        for day, bill in bills.items():
+            store.put_source(SYSTEM, f'{STORAGE_BILL}{day}', bill)
+        for day, values in spend.items():
+            store.put_source(SYSTEM, f'{COMPUTE_BILL}{day}', {'rows': values})
+        ontap = ontap_filesystems(self.context)
+        for day, bill in sorted(bills.items()):
+            shares = [
+                store.resolve_source(SYSTEM, json.loads(row['payload']))
+                for row in store.records(SYSTEM, f'share:{day}:')
+            ]
+            allocated = storage_allocation(bill, [s for s in shares if s], ontap)
+            day_epoch = int(arrow.get(day).timestamp())
+            for user, categories in sorted((allocated or {}).items()):
+                for category, value in sorted(categories.items()):
+                    metrics.publish_value(
+                        METRIC_STORAGE_COST,
+                        day_epoch,
+                        {'user': user, 'category': category},
+                        value,
+                    )

@@ -35,18 +35,6 @@ class EnvironmentUtils:
         )
 
     @staticmethod
-    def idea_cluster_home(required=False, default=None):
-        return EnvironmentUtils.get_environment_variable(
-            key='IDEA_CLUSTER_HOME', required=required, default=default
-        )
-
-    @staticmethod
-    def idea_module_name(required=False, default=None):
-        return EnvironmentUtils.get_environment_variable(
-            key='IDEA_MODULE_NAME', required=required, default=default
-        )
-
-    @staticmethod
     def idea_module_id(required=False, default=None):
         return EnvironmentUtils.get_environment_variable(
             key='IDEA_MODULE_ID', required=required, default=default

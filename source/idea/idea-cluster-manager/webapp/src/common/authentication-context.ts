@@ -13,7 +13,7 @@
 
 import {JwtTokenClaims, JwtTokenClaimsProvider, JwtTokenUtils} from "./token-utils";
 import {AUTH_TOKEN_EXPIRED, NETWORK_ERROR, REQUEST_TIMEOUT, SERVER_ERROR, SERVER_ERROR_MESSAGE, NETWORK_ERROR_MESSAGE, REQUEST_TIMEOUT_MESSAGE} from "./error-codes";
-import {LocalStorageService} from "../service";
+import LocalStorageService from "../service/local-storage-service";
 import IdeaException from "./exceptions";
 import Utils from "./utils";
 import AppLogger from "./app-logger";
@@ -536,15 +536,5 @@ export class IdeaAuthenticationContext {
             // the main thread.
             return result
         })
-    }
-
-    fetch(url: string, options: any, isPublic: boolean = false): Promise<Response> {
-        if (!isPublic) {
-            if (typeof options.headers === 'undefined') {
-                options.headers = {}
-            }
-            options.headers['Authorization'] = `Bearer ${this.accessToken}`
-        }
-        return fetch(url, options)
     }
 }

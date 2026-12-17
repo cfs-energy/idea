@@ -20,7 +20,6 @@ from ideaclustermanagertests.fake_secrets_manager import client_error
 
 import botocore.exceptions
 import ldap
-import os
 import pytest
 import re
 import time
@@ -1145,7 +1144,6 @@ def test_a_user_whose_delete_stopped_after_its_accounts_went_cannot_be_enabled(
 @pytest.fixture
 def secrets(context: AppContext, monkeypatch, tmp_path):
     # no file is ever written for a password set by this release
-    monkeypatch.setattr(context.accounts, 'ds_automation_dir', str(tmp_path))
     monkeypatch.setattr(context.accounts, '_next_password_secret_sweep', 0.0)
     fake = context.aws().secretsmanager()
     monkeypatch.setattr(fake, 'secrets', {})
@@ -1191,7 +1189,6 @@ def test_a_password_waits_for_its_task_in_a_secret_and_never_in_a_file(
     assert queued['task_name'] == 'accounts.sync-password'
     assert queued['payload'] == {'username': 'user', 'password_secret': arn}
     assert 'secret-value' not in str(send.call_args_list)
-    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize('failing', ['directory', 'queue'])
@@ -1668,7 +1665,6 @@ def test_a_sign_in_page_password_for_no_enabled_account_makes_nothing(
         users.delete_item(Key={'username': 'user'})
     else:
         users.put_item(Item={'username': 'user', **record})
-    old_file = stranded(tmp_path / 'tmpold', 15)
     with pytest.raises(exceptions.SocaException) as refused:
         change()
     # what the sign-in page answers a code or session the user pool did not give
@@ -1677,7 +1673,6 @@ def test_a_sign_in_page_password_for_no_enabled_account_makes_nothing(
         context.accounts.SESSION_REFUSED,
     )
     assert (secrets.created, secrets.list_calls) == ([], [])
-    assert old_file.exists()
     in_user_pool.assert_not_called()
     send.assert_not_called()
 
@@ -1780,14 +1775,12 @@ def test_only_a_signed_in_password_change_sweeps(request, tmp_path, password_cha
     old_secret = secrets.add(
         'idea-mock-password-sync-old', tags=PASSWORD_TAGS, age_days=9.1
     )
-    old_file = stranded(tmp_path / 'tmpold', 15)
     # the sign-in page's paths need no session: a wrong code is the common request
     in_user_pool.side_effect = RuntimeError('wrong code')
     with pytest.raises(RuntimeError):
         change()
     swept = request.node.callspec.params['password_change'] == 'change'
     assert (old_secret in secrets.deleted) is swept
-    assert old_file.exists() is not swept
     # the password's own secret is gone either way
     assert len(secrets.created) == 1
     assert list(secrets.secrets) == ([] if swept else [old_secret])
@@ -1848,50 +1841,6 @@ def test_a_sweep_that_cannot_list_secrets_does_not_stop_a_password_change(
     context: AppContext, secrets
 ):
     secrets.failing['ListSecrets'] = client_error('AccessDeniedException', 'List')
-    context.accounts.change_ldap_password('user', 'secret-value')
-    assert len(secrets.secrets) == 1
-
-
-def stranded(folder, age_days, names=('password.txt',)):
-    folder.mkdir()
-    for name in names:
-        (folder / name).write_text('secret-value')
-    then = time.time() - age_days * 24 * 3600
-    for path in (*folder.iterdir(), folder):
-        os.utime(path, (then, then))
-    return folder
-
-
-def test_a_password_file_no_task_is_left_to_read_is_removed(
-    context: AppContext, tmp_path, secrets
-):
-    # a release that gave up on a task without cleaning up after it left the file
-    old = stranded(tmp_path / 'tmpold', 15)
-    # the queue can still hold the task of anything younger than its longest retention
-    waiting = stranded(tmp_path / 'tmpwaiting', 13)
-    # only what a password change makes is removed
-    other = stranded(tmp_path / 'tmpother', 15, names=('password.txt', 'notes'))
-    not_a_password = stranded(tmp_path / 'tmpnotes', 15, names=('notes',))
-    (tmp_path / 'elsewhere').mkdir()
-    target = stranded(tmp_path / 'elsewhere' / 'kept', 15)
-    (tmp_path / 'tmplink').symlink_to(target, target_is_directory=True)
-    linked = tmp_path / 'tmplinked'
-    linked.mkdir()
-    (linked / 'password.txt').symlink_to(target / 'password.txt')
-
-    context.accounts.change_ldap_password('user', 'secret-value')
-
-    assert not old.exists()
-    for kept in (waiting, other, not_a_password, target, linked):
-        assert kept.exists(), kept
-    assert (target / 'password.txt').read_text() == 'secret-value'
-    assert len(list(tmp_path.glob('*/password.txt'))) == 4
-
-
-def test_a_sweep_that_cannot_read_the_folder_does_not_stop_a_password_change(
-    context: AppContext, monkeypatch, secrets
-):
-    monkeypatch.setattr(os, 'scandir', Mock(side_effect=OSError('stale file handle')))
     context.accounts.change_ldap_password('user', 'secret-value')
     assert len(secrets.secrets) == 1
 
@@ -2470,4 +2419,69 @@ def test_without_an_address_only_the_per_username_bound_applies(sign_in_page):
     # shared by every request with no address
     assert user_pool.confirm_forgot_password.call_count == (
         accounts.PASSWORD_REFUSALS_ALLOWED + 2
+    )
+
+
+def test_operations_group_is_created_in_the_user_pool_on_every_boot(reporting_accounts):
+    """new clusters, GovCloud and upgrades: the identity provider stack never makes it"""
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    assert [
+        call.args[0] for call in accounts.user_pool.ensure_group.call_args_list
+    ] == [
+        name,
+        name,
+    ]
+    assert accounts.operations_leads_configuration_status['status'] == 'ready'
+    accounts.user_pool.ensure_group.side_effect = RuntimeError('throttled')
+    accounts.create_defaults()
+    status = accounts.operations_leads_configuration_status
+    assert status['status'] == 'configuration_required' and name in status['reason']
+
+
+def test_ensure_group_leaves_an_existing_pool_group_alone():
+    from ideaclustermanager.app.accounts.cognito_user_pool import CognitoUserPool
+
+    pool = object.__new__(CognitoUserPool)
+    cognito = Mock()
+    pool._context = Mock()
+    pool._context.aws().cognito_idp.return_value = cognito
+    pool.options = Mock(user_pool_id='pool-1')
+    pool.ensure_group('readers', 'Readers')
+    cognito.create_group.assert_called_once_with(
+        UserPoolId='pool-1', GroupName='readers', Description='Readers'
+    )
+    cognito.create_group.side_effect = client_error(
+        'GroupExistsException', 'CreateGroup'
+    )
+    pool.ensure_group('readers', 'Readers')
+    cognito.create_group.side_effect = client_error(
+        'AccessDeniedException', 'CreateGroup'
+    )
+    with pytest.raises(botocore.exceptions.ClientError):
+        pool.ensure_group('readers', 'Readers')
+
+
+def test_add_to_group_writes_nothing_when_the_user_pool_refuses(reporting_accounts):
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    user = {'username': 'reporting-user', 'enabled': True, 'additional_groups': []}
+    accounts.user_dao.get_user.return_value = user
+    accounts.user_pool.admin_add_user_to_group.side_effect = client_error(
+        'ResourceNotFoundException', 'AdminAddUserToGroup'
+    )
+    with pytest.raises(botocore.exceptions.ClientError):
+        accounts.add_users_to_group([user['username']], name)
+    accounts.user_dao.update_user.assert_not_called()
+    accounts.group_members_dao.create_membership.assert_not_called()
+    # a failed local write takes the user back out of the pool group
+    accounts.user_pool.admin_add_user_to_group.side_effect = None
+    accounts.group_members_dao.create_membership.side_effect = RuntimeError('ddb')
+    with pytest.raises(RuntimeError):
+        accounts.add_users_to_group([user['username']], name)
+    accounts.user_pool.admin_remove_user_from_group.assert_called_once_with(
+        username='reporting-user', group_name=name
     )

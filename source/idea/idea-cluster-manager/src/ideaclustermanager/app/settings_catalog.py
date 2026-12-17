@@ -876,7 +876,6 @@ _ROWS = [
     ),
     ('cluster.administrator_email', 'string', 'runtime', 'appearance', False, False),
     ('cluster.aws.fsx_lustre_version', 'string', 'runtime', 'network', False, False),
-    ('cluster.aws.pricing_region', 'string', 'restart', 'network', False, True),
     (
         'cluster.backups.backup_plan.rules.default.completion_window_minutes',
         'integer',
@@ -3313,32 +3312,6 @@ _ROWS = [
         True,
         False,
     ),
-    ('scheduler.fair_share.c1', 'integer', 'restart', 'job-placement', False, True),
-    ('scheduler.fair_share.c2', 'integer', 'restart', 'job-placement', False, True),
-    (
-        'scheduler.fair_share.running_job_penalty',
-        'integer',
-        'restart',
-        'job-placement',
-        False,
-        True,
-    ),
-    (
-        'scheduler.fair_share.score_type',
-        'string',
-        'restart',
-        'job-placement',
-        False,
-        True,
-    ),
-    (
-        'scheduler.fair_share.start_score',
-        'integer',
-        'restart',
-        'job-placement',
-        False,
-        True,
-    ),
     (
         'scheduler.job_cache.backup_interval_seconds',
         'integer',
@@ -5332,6 +5305,7 @@ DESTINATION_SECTIONS = (
     'File systems',
     'GPU policy',
     'History backfill',
+    'Image expiry',
     'Installed deployment',
     'Job limits and placement',
     'Load balancers and certificates',
@@ -5372,6 +5346,7 @@ _DESTINATION_GROUPS = {
     'Encryption and access': 'network',
     'Fair-share scheduling': 'jobs',
     'File systems': 'storage',
+    'Image expiry': 'deployment',
     'Installed deployment': 'deployment',
     'Job limits and placement': 'jobs',
     'Load balancers and certificates': 'network',
@@ -5427,7 +5402,6 @@ _SECTIONS = {
     'cluster.encoding': 'Regional defaults',
     'cluster.locale': 'Regional defaults',
     'cluster.timezone': 'Regional defaults',
-    'cluster.aws.pricing_region': 'Cost estimation',
     'cluster.costs': 'Compute rate',
     'cluster.backups': 'Backup policy',
     'cluster.cloudwatch_logs': 'Logs',
@@ -5464,7 +5438,6 @@ _SECTIONS = {
     'scheduler.bedrock': 'Amazon Bedrock',
     'scheduler.cloudwatch_logs': 'Logs',
     'scheduler.cost_estimation': 'Cost estimation',
-    'scheduler.fair_share': 'Fair-share scheduling',
     'scheduler.job_provisioning.queue_mode.fair_share': 'Fair-share scheduling',
     'scheduler.logging': 'Logs',
     'scheduler.notifications': 'Notifications',
@@ -5491,12 +5464,14 @@ _SECTIONS = {
     'virtual-desktop-controller.logging': 'Logs',
     'virtual-desktop-controller.notifications': 'Notifications',
     'virtual-desktop-controller.vdi_host_backup': 'Backup policy',
+    'virtual-desktop-controller.software_stacks.expiry': 'Image expiry',
     'virtual-desktop-controller': 'Installed deployment',
 }
 _ACRONYMS = {
     'ad': 'AD',
     'alb': 'ALB',
     'ami': 'AMI',
+    'ia': 'IA',
     'api': 'API',
     'arn': 'ARN',
     'arns': 'ARNs',
@@ -5560,15 +5535,25 @@ _UNITS = {
 _LABELS = {
     'scheduler.log_archive.s3_retention_days': 'Log archive retention (days)',
     'cluster-manager.web_terminal.enabled': 'Browser terminal',
-    'cluster.failure_capture.enabled': 'Keep what failed hosts said',
+    'cluster.failure_capture.enabled': 'Keep logs from failed hosts',
     'virtual-desktop-controller.software_stacks.expiry.default_days': 'Default expiry (days)',
     'virtual-desktop-controller.software_stacks.expiry.digest_enabled': 'Weekly email to owners',
-    'virtual-desktop-controller.software_stacks.expiry.enforce_from': 'Hide expired stacks from (YYYY-MM-DD)',
+    'virtual-desktop-controller.software_stacks.expiry.enforce_from': 'Hide stacks expired before',
     'virtual-desktop-controller.software_stacks.expiry.exempt_amis': 'Images that never expire',
-    'virtual-desktop-controller.software_stacks.expiry.warn_days': 'Warn this many days before',
+    'virtual-desktop-controller.software_stacks.expiry.warn_days': 'Warn before expiry (days)',
     'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.x86_64': 'Image builder type (x86_64)',
     'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.arm64': 'Image builder type (arm64)',
     'metrics.health.drift_checks.enabled': 'Daily configuration checks',
+    'cluster.logging.default_log_level': 'Default log level, all modules',
+    'cluster-manager.logging.default_log_level': 'Cluster manager log level',
+    'metrics.dogstatsd.url': 'DogStatsD URL',
+    'metrics.prometheus.remote_read.url': 'Prometheus remote read URL',
+    'metrics.prometheus.remote_write.url': 'Prometheus remote write URL',
+    'metrics.prometheus.remote_write.queue_config.capacity': 'Remote write queue capacity',
+    'metrics.prometheus.remote_write.queue_config.max_shards': 'Remote write max shards',
+    'metrics.prometheus.remote_write.queue_config.max_samples_per_send': 'Remote write max samples per send',
+    'cluster.backups.backup_plan.selection.tags': 'Cluster backup tags',
+    'virtual-desktop-controller.vdi_host_backup.backup_plan.selection.tags': 'Desktop backup tags',
     'metrics.health.stack_expiry.enabled': 'Stack expiry and orphan desktop counts',
     'cluster-manager.web_terminal.idle_timeout_seconds': 'Terminal input-idle timeout (seconds)',
     'cluster-manager.web_terminal.max_duration_seconds': 'Terminal maximum duration (seconds)',
@@ -5592,14 +5577,14 @@ _LABELS = {
     'metrics.health.storage_mounts.enabled': 'File system levels',
     'scheduler.scratch_cleanup.enabled': 'Automatic cleanup',
     'scheduler.scratch_cleanup.dry_run': 'Dry run only',
-    'scheduler.scratch_cleanup.kill_switch': 'Stop all removals',
+    'scheduler.scratch_cleanup.kill_switch': 'Removals paused',
     'scheduler.scratch_cleanup.success_retention_days': 'Successful jobs: remove after (days)',
     'scheduler.scratch_cleanup.failed_retention_days': 'Failed jobs: remove after (days)',
     'scheduler.scratch_cleanup.digest_weekday': 'Weekly digest day',
     'scheduler.scratch_cleanup.file_systems': 'File systems to clean',
-    'scheduler.scratch_cleanup.max_folders_per_run': 'Most folders per run',
-    'scheduler.scratch_cleanup.max_run_bytes_percent': 'Most capacity per run (%)',
-    'scheduler.scratch_cleanup.max_run_share_percent': 'Most job folders per run (%)',
+    'scheduler.scratch_cleanup.max_folders_per_run': 'Max folders per run',
+    'scheduler.scratch_cleanup.max_run_bytes_percent': 'Max capacity per run (%)',
+    'scheduler.scratch_cleanup.max_run_share_percent': 'Max share of job folders per run (%)',
     'scheduler.scratch_storage.ebs.mount_point': 'EBS scratch mount path',
     'scheduler.scratch_storage.fsx_lustre.mount_point': 'Lustre scratch mount path',
     'scheduler.scratch_storage.instance_store.mount_point': 'Instance store scratch mount path',
@@ -5673,7 +5658,8 @@ _LABELS = {
     'cluster-manager.accounts.reconcile.reenable': 'Restore synchronized accounts',
     'cluster-manager.accounts.reconcile.check_cognito': 'Check Cognito accounts',
     'cluster-manager.accounts.reconcile.dry_run': 'Preview account changes',
-    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.dry_run': 'Preview desktop cleanup',
+    # read beside 'Stopped desktop cleanup': it only means something while cleanup is on
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.dry_run': 'Dry run (applies when cleanup is on)',
     'analytics.opensearch.use_existing': 'Use an existing OpenSearch domain',
     'directoryservice.use_existing': 'Use an existing directory',
     'directoryservice.public': 'Public directory access',
@@ -5728,13 +5714,43 @@ _LABELS = {
     'scheduler.opensearch.jobs_index.suffix': 'Job index suffix',
     'virtual-desktop-controller.controller.enforce_project_budgets': 'Block desktops for projects over budget',
     'virtual-desktop-controller.dcv_session.cpu_utilization_threshold': 'Idle CPU threshold (%)',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'Idle time before stop (minutes)',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'Longest idle time a user can set (minutes)',
+    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'Largest root volume (GB)',
+    'virtual-desktop-controller.dcv_session.default_profiles.admin': 'Administrator permission profile',
+    'virtual-desktop-controller.dcv_session.default_profiles.owner': 'Owner permission profile',
+    'virtual-desktop-controller.dcv_session.allowed_sessions_per_user': 'Desktops per user',
+    'virtual-desktop-controller.dcv_session.quic_support': 'QUIC transport',
+    'virtual-desktop-controller.dcv_session.instance_types.allow': 'Allowed instance types',
+    'virtual-desktop-controller.dcv_session.instance_types.deny': 'Denied instance types',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.stopped_after_days': 'Delete after stopped (days)',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.warn_days_before': 'Warn the owner before (days)',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.max_per_pass': 'Max deletions per pass',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.keep_tags': 'Never delete desktops tagged',
+    'cluster.network.vpc_interface_endpoints.monitoring.endpoint_url': 'CloudWatch monitoring endpoint URL',
+    'cluster.network.vpc_interface_endpoints.logs.endpoint_url': 'CloudWatch Logs endpoint URL',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.email_template': 'Cleanup notice email template',
+    'virtual-desktop-controller.dcv_session.working_hours.start_up_time': 'Working hours start',
+    'virtual-desktop-controller.dcv_session.working_hours.shut_down_time': 'Working hours stop',
+    'cluster-manager.web_portal.cost_ticker.period': 'Period shown',
+    'cluster-manager.maintenance.ends_at': 'Expected end',
+    'cluster.ses.max_sending_rate': 'Max emails per second',
+    'cluster-manager.accounts.reconcile.max_disable_fraction': 'Max accounts disabled per run (fraction)',
+    'cluster-manager.accounts.reconcile.okta.org_url': 'Okta org URL',
+    'cluster-manager.accounts.reconcile.okta.api_token_secret_arn': 'Okta API token secret ARN',
+    'cluster.load_balancers.external_alb.certificates.acm_certificate_arn': 'ACM certificate ARN',
+    'cluster.network.client_ip': 'Client IP ranges',
+    'cluster.network.max_azs': 'Max Availability Zones',
+    'scheduler.efa.max_interfaces': 'EFA interfaces per node',
+    'cluster-manager.bedrock.budgets.action': 'When a project is over budget',
+    'cluster-manager.bedrock.budgets.warning_percent': 'Warn at (% of budget)',
 }
 _CLOUDWATCH_LOG_LABELS = {
-    'cluster.cloudwatch_logs.enabled': 'Cluster CloudWatch Logs',
-    'cluster-manager.cloudwatch_logs.enabled': 'Cluster manager CloudWatch Logs',
-    'directoryservice.cloudwatch_logs.enabled': 'Directory CloudWatch Logs',
-    'scheduler.cloudwatch_logs.enabled': 'Scheduler CloudWatch Logs',
-    'virtual-desktop-controller.cloudwatch_logs.enabled': 'Desktop CloudWatch Logs',
+    'cluster.cloudwatch_logs.enabled': 'Cluster CloudWatch logs',
+    'cluster-manager.cloudwatch_logs.enabled': 'Cluster manager CloudWatch logs',
+    'directoryservice.cloudwatch_logs.enabled': 'Directory CloudWatch logs',
+    'scheduler.cloudwatch_logs.enabled': 'Scheduler CloudWatch logs',
+    'virtual-desktop-controller.cloudwatch_logs.enabled': 'Desktop CloudWatch logs',
 }
 SCHEDULE_LABELS = {
     'NO_SCHEDULE': 'No schedule',
@@ -5818,6 +5834,7 @@ _KEY_CHOICES = {
     ],
     'cluster-manager.web_portal.cost_ticker.period': ['wtd', 'mtd', 'qtd', 'ytd'],
     'cluster-manager.web_portal.default_landing_page': [
+        'home',
         'my-jobs',
         'my-desktops',
         'files',
@@ -5855,7 +5872,7 @@ _DESCRIPTIONS = {
     'scheduler.log_archive.s3_retention_days': 'How long the cluster bucket keeps the scheduler log archive, PBS accounting records included. 0 keeps it forever; otherwise at least 30. Applied by ideactl bootstrap, not by an upgrade or deploy.',
     'virtual-desktop-controller.software_stacks.expiry.default_days': 'For a software stack the monthly rebuild does not feed and with no date of its own, how long after it was created it expires.',
     'virtual-desktop-controller.software_stacks.expiry.digest_enabled': 'Once a week at most, emails each owner the stacks past or near their date. Stacks with no owner go to the cluster administrator.',
-    'virtual-desktop-controller.software_stacks.expiry.enforce_from': 'From this day, expired stacks are not offered for new desktops. Empty means warnings only and nothing is hidden. Existing desktops keep working either way.',
+    'virtual-desktop-controller.software_stacks.expiry.enforce_from': 'A date as YYYY-MM-DD. From this day, expired stacks are not offered for new desktops. Empty means warnings only and nothing is hidden. Existing desktops keep working either way.',
     'virtual-desktop-controller.software_stacks.expiry.exempt_amis': 'AMI IDs whose stacks never expire or warn.',
     'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.x86_64': 'Instance type that bakes x86_64 desktop and compute images (GPU images keep their GPU builder). Empty uses c7i.2xlarge for Linux images (c7i.large or m7i.large where the region does not offer it or a launch is refused) and m7i.large for Windows. Larger builders bake faster and draw on the same On-Demand quota as jobs; see max_concurrent_bakes.',
     'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.arm64': 'Instance type that bakes arm64 desktop and compute images. Empty uses c8g.2xlarge (m8g.large where the region does not offer it or a launch is refused). Larger builders bake faster and draw on the same On-Demand quota as jobs; see max_concurrent_bakes.',
@@ -5902,8 +5919,7 @@ _DESCRIPTIONS = {
     'virtual-desktop-controller.logging.default_log_level': 'Application log level, read at process startup. Inherits cluster.logging.default_log_level when unset.',
     'ecs.datadog.logs_enabled': 'Ship labeled IDEA container logs to Datadog when ecs.datadog.enabled is true. Defaults to true; deploy ECS and the service stacks after changing it. CloudWatch logging remains enabled.',
     'cluster.administrator_email': 'Email used when creating the initial administrator account.',
-    'cluster.aws.pricing_region': "unused; job estimates price the cluster's own region",
-    'cluster.costs.compute_rate_multiplier': 'Multiplies the on-demand instance rate for job and desktop compute, e.g. 0.72 when savings plans cut compute about 28%. 1.0 shows list price. Must be above 0 and at most 1.5, otherwise it is ignored. Storage and spot are not scaled. Jobs keep the rate in force when they finished; desktop costs pick up a change on the next 15-minute collection.',
+    'cluster.costs.compute_rate_multiplier': 'Used only where cost pages cannot read the Cost Explorer bill (cost collection off or not supported, as in GovCloud, or a period the bill has no data for); those figures are labelled as estimates. Multiplies the on-demand instance rate for job and desktop compute, e.g. 0.72 when savings plans cut compute about 28%. 1.0 shows list price. Must be above 0 and at most 1.5, otherwise it is ignored. Storage and spot are not scaled. Without the bill, jobs keep the rate in force when they finished; desktop costs pick up a change on the next 15-minute collection.',
     'cluster-manager.metrics.cost.enabled': 'Collect Cost Explorer daily totals in the commercial AWS partition with the dogstatsd metrics provider. Other partitions and providers do not support this collection.',
     'cluster-manager.metrics.cost.by_account': "Split cost metrics by linked AWS account; only a payer account that can see other accounts' spend needs this.",
     'cluster-manager.metrics.cost.lookback_days': "Trailing full days of Cost Explorer data re-read on each run. Re-reading replaces each day's totals; it does not add them again or limit displayed history. Cost Explorer can post a month's first-day tax several days late, so a shorter window can leave a day short.",
@@ -5932,6 +5948,14 @@ _DESCRIPTIONS = {
     'directoryservice.ldap_base': 'Base distinguished name used for directory searches.',
     'directoryservice.name': 'DNS domain name of the directory.',
     'identity-provider.cognito.operations_leads_group_name': 'Cluster group granted read-only reporting access.',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'A desktop with no connection and CPU under the idle threshold for this long is stopped.',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'The longest idle stop a user may set on their own desktop. 0 turns off per-desktop overrides.',
+    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'The largest root volume a new desktop may request.',
+    'virtual-desktop-controller.dcv_session.allowed_sessions_per_user': 'How many desktops one person may have at once.',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.dry_run': 'While cleanup is on, it reports what it would delete and deletes nothing. With cleanup off, nothing runs.',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.stopped_after_days': 'A desktop stopped longer than this, by its EC2 stop time, is deleted.',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.warn_days_before': 'Email the owner this many days before deletion and wait that long before deleting. 0 sends no notice.',
+    'virtual-desktop-controller.dcv_session.stopped_session_cleanup.max_per_pass': 'Deletions per 30-minute pass; the rest wait for the next pass.',
 }
 _DEFAULTS = {
     'identity-provider.cognito.administrators_group_name': 'administrators-cluster-group',
@@ -5975,13 +5999,11 @@ _HIDDEN_PREFIXES = (
     'virtual-desktop-controller.server',
     'analytics.opensearch.endpoints',
     'virtual-desktop-controller.dcv_broker.dynamodb_table.autoscaling',
-    'scheduler.fair_share',
 )
 _HIDDEN_KEYS = {
     # the stacks read cluster.iam.*; these two rows have no reader
     'scheduler.compute_node_iam_policy_arns',
     'scheduler.scheduler_iam_policy_arns',
-    'cluster.aws.pricing_region',
     'cluster.aws.fsx_lustre_version',
     'analytics.opensearch.domain_vpc_endpoint_url',
     'scheduler.retain_dns_record',
@@ -6197,6 +6219,9 @@ def _label(key, leaf):
     if key.startswith('shared-storage.'):
         parts = key.split('.')
         provider = _words(parts[2]) if len(parts) > 3 else ''
+        if provider and not (label[:1].isupper() and label[1:2].isupper()):
+            # the provider name leads, so the rest reads in sentence case: "FSx Lustre storage type"
+            label = label[:1].lower() + label[1:]
         return f'{parts[1]} {provider} {label}'.replace('  ', ' ')
     rule = re.search(r'\.rules\.([^.]+)\.', key)
     if rule:
@@ -6229,8 +6254,6 @@ def _is_hidden(key, leaf):
 
 
 def _is_read_only(key, leaf, hidden):
-    if key == 'cluster.aws.pricing_region':
-        return True
     if hidden or key in _EDITABLE_READ_ONLY_EXCEPTIONS:
         return False
     return (
@@ -6265,7 +6288,7 @@ def _definition(row):
         'cluster-manager.metrics.storage.verify_tls',
     ):
         advanced = True
-    if key == 'cluster.aws.pricing_region' or read_only:
+    if read_only:
         advanced = True
     validation = {'required': False}
     choices = _KEY_CHOICES.get(key, _CHOICES.get(leaf))
@@ -6562,8 +6585,6 @@ def coerce_value(setting, value):
             and parse_compute_rate_multiplier(value) is None
         ):
             invalid('must be greater than 0 and at most 1.5')
-    if key == 'cluster-manager.web_portal.default_landing_page' and value == 'home':
-        value = 'my-costs'
     if key.startswith(f'{_BUILDER_TYPE_PREFIX}.') and value:
         # a type of the other architecture is named as such, not as off the list
         try:

@@ -1385,9 +1385,6 @@ class VirtualDesktopControllerUtils:
                     f'Completed EC2 instance data cache for {len(instance_info_data)} instance types in {_end_ec2_data - _start_ec2_data}ms'
                 )
 
-    def is_gpu_instance(self, instance_type: str) -> bool:
-        return self.get_gpu_manufacturer(instance_type) != VirtualDesktopGPU.NO_GPU
-
     def get_instance_type_info(self, instance_type: str) -> Dict:
         instance_types_data = (
             self.context.cache().long_term().get(self.INSTANCE_INFO_CACHE_KEY)

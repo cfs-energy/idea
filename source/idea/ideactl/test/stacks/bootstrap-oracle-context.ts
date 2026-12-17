@@ -1,6 +1,5 @@
 /**
- * Supplies the template context for behavior tests and the generated oracle.
- * Keep `oracle_build.py` aligned with these values.
+ * Supplies the template context for the bootstrap behavior tests.
  */
 
 import { join } from "node:path";
@@ -98,41 +97,4 @@ export function templateContext(): object {
       },
     },
   };
-}
-
-export interface OracleCase {
-  /** Also the generated oracle directory name. */
-  basename: string;
-  components: string[];
-  /** Merged over `templateContext().vars`. */
-  vars: Record<string, string>;
-}
-
-/** One case per host role that builds a bootstrap package. */
-export const ORACLE_CASES: OracleCase[] = [
-  { basename: "bootstrap-vdc-dcv-connection-gateway-deployment", components: ["dcv-connection-gateway"], vars: {} },
-  { basename: "bootstrap-directoryservice-deployment", components: ["openldap-server"], vars: {} },
-  {
-    basename: "bootstrap-cluster-manager-deployment",
-    components: ["cluster-manager"],
-    vars: { app_package_uri: "s3://sample-bucket/release.tar.gz" },
-  },
-  {
-    basename: "bootstrap-scheduler-deployment",
-    components: ["scheduler"],
-    vars: { app_package_uri: "s3://sample-bucket/release.tar.gz" },
-  },
-  { basename: "bootstrap-bastion-host-deployment", components: ["bastion-host"], vars: {} },
-  {
-    basename: "bootstrap-virtual-desktop-controller-deployment",
-    components: ["virtual-desktop-controller"],
-    vars: { controller_package_uri: "s3://sample-bucket/release.tar.gz" },
-  },
-  { basename: "bootstrap-dcv-broker-deployment", components: ["dcv-broker"], vars: {} },
-];
-
-export function caseContext(oracleCase: OracleCase): object {
-  const context = templateContext() as Record<string, unknown>;
-  context.vars = { ...(context.vars as Record<string, string>), ...oracleCase.vars };
-  return context;
 }

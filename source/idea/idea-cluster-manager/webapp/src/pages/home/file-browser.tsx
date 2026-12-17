@@ -18,31 +18,20 @@ import {AppContext} from "../../common";
 import {ListFilesResult} from '../../client/data-model'
 import {LocalStorageService} from '../../service'
 import Utils, {decodeFileContent, encodeFileContent} from "../../common/utils";
-import {registerAceWorkerUrls} from "../../common/ace-worker-urls";
-import {Alert, Box, Button, ButtonDropdown, CodeEditor, ColumnLayout, Container, Header, Link, Modal, SpaceBetween, StatusIndicator, Tabs, TextContent, Tiles, Table, Input, FormField} from "@cloudscape-design/components";
-import {ButtonDropdownProps} from "@cloudscape-design/components/button-dropdown";
-import {toast} from "react-toastify";
+import {Alert, Box, Button, ButtonDropdown, CodeEditor, ColumnLayout, Container, Header, Icon, Link, Modal, SpaceBetween, StatusIndicator, Tabs, TextContent, Tiles, Input, FormField, toast, useMedia, usePhone} from "../../ui";
+import type {ButtonDropdownProps, CodeEditorProps, IconName} from "../../ui";
 import FileBrowserTable, {entryIcon, entryKey, formatFileSize, FileBrowserEntry, FileBrowserMenuItem} from "./file-browser-table";
 import DeleteFolderDialog from "./delete-folder-dialog";
 import FileBrowserPath, {describeListingFailure} from "./file-browser-path";
 import {bastionHost, describeKeyFailure} from "./bastion-host";
-
-import 'ace-builds/css/ace.css';
-import 'ace-builds/css/theme/dawn.css';
-import 'ace-builds/css/theme/github_light_default.css';
-import 'ace-builds/css/theme/github_dark.css';
-
-import {CodeEditorProps} from "@cloudscape-design/components/code-editor";
-import {faDownload} from "@fortawesome/free-solid-svg-icons";
-import Uppy from "@uppy/core";
-import XHRUpload from "@uppy/xhr-upload";
-import Dashboard from "@uppy/dashboard";
-import '@uppy/core/css/style.css'
-import '@uppy/dashboard/css/style.css'
+import UploadDialog from "./upload-dialog";
+import FilePreview from "./file-preview";
+import FilesystemTiles from "./filesystem-tiles";
+import FileTransferGuide from "./file-transfer-guide";
+import "./file-browser.css";
 import IdeaForm from "../../components/form";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import {KeyValue} from "../../components/key-value";
 import {Constants} from "../../common/constants";
 import IdeaConfirm from "../../components/modals";
@@ -64,7 +53,6 @@ export interface IdeaFileBrowserState {
     showDeleteConfirmModal: boolean
     folderToDelete: {path: string, name: string} | null
     editorOpen: boolean
-    fileUploadResult: any
     activeTabId: string
     downloadPemLoading: boolean
     downloadPpkLoading: boolean
@@ -82,6 +70,7 @@ export interface IdeaFileBrowserState {
     truncated: boolean
     listingLoaded?: boolean
     cannotOpen: {file: FileBrowserEntry, reason: 'large' | 'binary'} | null
+    uploadOpen: boolean
 }
 
 /** One operation on the current selection, offered by the toolbar and the row menu. */
@@ -102,12 +91,23 @@ export interface IdeaFileEditorProps {
 }
 
 export interface IdeaFileEditorState {
-    ace: any
-    preferences: any
+    editorPreferences: CodeEditorProps.Preferences
     language: CodeEditorProps.Language
     filepath: string,
     content: string,
     onSaveMessage: React.ReactNode | null
+}
+
+const LANGUAGES: {[extension: string]: CodeEditorProps.Language} = {
+    sh: 'sh', bash: 'sh', zsh: 'sh', csh: 'sh', tcsh: 'sh', ksh: 'sh', pbs: 'sh', slurm: 'sh', job: 'sh',
+    json: 'json', py: 'python', yaml: 'yaml', yml: 'yaml', j2: 'jinja2', jinja: 'jinja2', jinja2: 'jinja2'
+}
+
+/** Highlighting for a file by its name; job scripts often have no extension, and read best as shell. */
+export function editorLanguage(name: string): CodeEditorProps.Language {
+    const dot = name.lastIndexOf('.')
+    if (dot <= 0) return 'sh'
+    return LANGUAGES[name.substring(dot + 1).toLowerCase()] ?? 'text'
 }
 
 class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorState> {
@@ -117,8 +117,7 @@ class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorS
     constructor(props: IdeaFileEditorProps) {
         super(props);
         this.state = {
-            ace: undefined,
-            preferences: undefined,
+            editorPreferences: {wrapLines: true},
             filepath: (this.props.filepath) ? this.props.filepath : '',
             content: (this.props.content) ? this.props.content : '',
             language: (this.props.language) ? this.props.language : 'text',
@@ -126,31 +125,8 @@ class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorS
         }
     }
 
-    componentDidMount() {
-        import('ace-builds').then(ace => {
-            import('ace-builds/esm-resolver').then(() => {
-                // esm-resolver does not register worker URLs; see ace-worker-urls.ts
-                registerAceWorkerUrls(ace)
-                ace.config.set('useStrictCSP', true)
-                ace.config.set('loadWorkerFromBlob', false)
-
-                // Detect current mode and set appropriate theme
-                const isDarkMode = AppContext.get().isDarkMode();
-                const editorTheme = isDarkMode ? 'github_dark' : 'github_light_default';
-
-                this.setState({
-                    ace: ace,
-                    preferences: {
-                        wrapLines: true,
-                        theme: editorTheme,
-                        showGutter: true,
-                        showLineNumbers: true,
-                        showInvisibles: false,
-                        showPrintMargin: false
-                    }
-                })
-            })
-        })
+    componentWillUnmount() {
+        clearTimeout(this.onSaveTimeout)
     }
 
     setContent(filepath: string, content: string) {
@@ -174,8 +150,8 @@ class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorS
             }
             this.setState({
                 onSaveMessage: (success) ?
-                    <StatusIndicator type="success">File saved successfully</StatusIndicator> :
-                    <StatusIndicator type="error">Failed to save file: {errorMessage}</StatusIndicator>
+                    <StatusIndicator type="success">Saved</StatusIndicator> :
+                    <StatusIndicator type="error">Not saved: {errorMessage}</StatusIndicator>
             }, () => {
                 this.onSaveTimeout = setTimeout(() => {
                     this.setState({
@@ -189,76 +165,39 @@ class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorS
             visible={this.props.show}
             onDismiss={this.props.onClose}
             size="max"
-            header={
-                <Box variant="small">{this.state.filepath}</Box>
-            }
+            header={<span className="mono">{this.state.filepath}</span>}
             footer={
-                <div>
-                    <Box>
-                        {this.state.onSaveMessage && this.state.onSaveMessage}
-                    </Box>
-                    <Box float="right">
-                        <SpaceBetween size="xs" direction="horizontal">
-                            <Button variant="normal" onClick={this.props.onClose}>Cancel</Button>
-                            <Button variant="primary" onClick={() => {
-                                this.props.onSave(this.state.filepath, this.state.content).then(status => {
-                                    showStatus(true)
-                                }).catch(error => {
-                                    if (error.errorCode === 'UNAUTHORIZED_ACCESS') {
-                                        showStatus(false, 'Permission denied')
-                                    } else {
-                                        showStatus(false, error.message)
-                                    }
-                                })
-                            }}>Save</Button>
-                        </SpaceBetween>
-                    </Box>
+                <div className="idea-editor-footer">
+                    <div aria-live="polite">{this.state.onSaveMessage}</div>
+                    <SpaceBetween size="xs" direction="horizontal">
+                        <Button variant="normal" onClick={this.props.onClose}>Cancel</Button>
+                        <Button variant="primary" onClick={() => {
+                            this.props.onSave(this.state.filepath, this.state.content).then(() => {
+                                showStatus(true)
+                            }).catch(error => {
+                                if (error.errorCode === 'UNAUTHORIZED_ACCESS') {
+                                    showStatus(false, 'Permission denied')
+                                } else {
+                                    showStatus(false, error.message)
+                                }
+                            })
+                        }}>Save</Button>
+                    </SpaceBetween>
                 </div>
             }
         >
             <CodeEditor
-                ace={this.state.ace}
                 language={this.state.language}
                 value={this.state.content}
-                preferences={this.state.preferences}
-                onPreferencesChange={e => this.setState({
-                    preferences: e.detail
-                })}
+                ariaLabel={`Contents of ${this.state.filepath}`}
+                preferences={this.state.editorPreferences}
+                onPreferencesChange={e => this.setState({editorPreferences: e.detail})}
                 onChange={(e) => {
                     this.setState({
                         content: e.detail.value
                     })
                 }}
-                loading={false}
-                themes={{
-                    light: [
-                        'github_light_default'
-                    ],
-                    dark: [
-                        'github_dark'
-                    ]
-                }}
-                i18nStrings={{
-                    loadingState: "Loading code editor",
-                    errorState:
-                        "There was an error loading the code editor.",
-                    errorStateRecovery: "Retry",
-                    editorGroupAriaLabel: "Code editor",
-                    statusBarGroupAriaLabel: "Status bar",
-                    cursorPosition: (row, column) =>
-                        `Ln ${row}, Col ${column}`,
-                    errorsTab: "Errors",
-                    warningsTab: "Warnings",
-                    preferencesButtonAriaLabel: "Preferences",
-                    paneCloseButtonAriaLabel: "Close",
-                    preferencesModalHeader: "Preferences",
-                    preferencesModalCancel: "Cancel",
-                    preferencesModalConfirm: "Confirm",
-                    preferencesModalWrapLines: "Wrap lines",
-                    preferencesModalTheme: "Theme",
-                    preferencesModalLightThemes: "Light themes",
-                    preferencesModalDarkThemes: "Dark themes"
-                }}
+                editorContentHeight={Math.max(240, window.innerHeight - 260)}
             />
         </Modal>
     }
@@ -268,70 +207,12 @@ class IdeaFileEditorModal extends Component<IdeaFileEditorProps, IdeaFileEditorS
 const FILE_BROWSER_API_PATH = '/cluster-manager/api/v1'
 const MAX_NAMES_TO_DELETE_SHOWN = 20
 
-/** Anything about a finished upload that differs from what the person chose. */
-export function describeUploadOutcome(payload?: {
-    files_renamed?: {original_name: string, final_name: string}[]
-    files_skipped?: string[]
-}): string | null {
-    const renamed = payload?.files_renamed ?? []
-    const skipped = payload?.files_skipped ?? []
-    const parts: string[] = []
-    if (renamed.length > 0) {
-        const shown = renamed.slice(0, 3).map((file) => `${file.original_name} as ${file.final_name}`).join(', ')
-        const more = renamed.length - 3
-        parts.push(`Saved ${shown}${more > 0 ? `, and ${more} more under new names` : ''}.`)
-    }
-    if (skipped.length > 0) {
-        const shown = skipped.slice(0, 10).join(', ')
-        // the server skips a name with no usable characters, and a folder path it will not create
-        parts.push(`Not saved: ${shown}${skipped.length > 10 ? `, and ${skipped.length - 10} more` : ''}. The name or folder path could not be used: rename it and upload it again.`)
-    }
-    return parts.length > 0 ? parts.join(' ') : null
-}
-
-/**
- * The name a file is sent under. A file chosen inside a folder (picked or dropped) goes as its path from that folder
- * down, e.g. photos/2024/a.jpg, so the server recreates the tree under the destination; a plain file keeps its name.
- */
-export function uploadName(name: string, relativePath?: unknown): string {
-    if (typeof relativePath !== 'string') return name
-    const path = relativePath.replace(/^\/+/, '')
-    return path.includes('/') ? path : name
-}
-
-/** The uploader the upload dialog drives: one bundled PUT, each file named by uploadName. */
-export function createUploader(endpoint: string, accessToken: string): Uppy {
-    return new Uppy({
-        onBeforeFileAdded: (file) => ({...file, name: uploadName(file.name ?? '', file.meta?.relativePath)})
-    }).use(XHRUpload, {
-        endpoint: endpoint,
-        headers: {
-            'Authorization': `Bearer ${accessToken}`
-        },
-        formData: true,
-        fieldName: 'files[]',
-        method: 'PUT',
-        bundle: true
-    })
-}
+// moved with the uploader; still importable from here
+export {describeUploadFailure, describeUploadOutcome, uploadName} from "./upload-dialog";
 
 /** A path for a query string: names can hold & # + and the like, slashes read better as they are. */
 export function encodePath(path: string): string {
     return path.split('/').map(encodeURIComponent).join('/')
-}
-
-/** Why an upload failed, from the server's answer, without error codes. */
-export function describeUploadFailure(responseText?: string): string {
-    let answer: {error_code?: string, message?: string} = {}
-    try {
-        answer = JSON.parse(responseText ?? '{}')
-    } catch {
-        // an answer from something in front of the server, not worth showing
-    }
-    if (answer.error_code === 'UNAUTHORIZED_ACCESS') {
-        return "You don't have permission to add files to this folder."
-    }
-    return answer.message ?? 'The upload failed. Try again.'
 }
 
 /** Why a download did not start, without error codes. */
@@ -342,7 +223,93 @@ export function describeDownloadFailure(what: string, error: {errorCode?: string
     if (error?.errorCode === 'UNAUTHORIZED_ACCESS') {
         return `You do not have access to ${what}. If you need it, ask its owner.`
     }
-    return `Could not download ${what}: ${error?.message ?? 'unknown error'}`
+    if (error?.errorCode === 'FILE_NOT_FOUND') {
+        return `Couldn't download ${what}. It may have moved; refresh the folder and try again.`
+    }
+    if (error?.errorCode === 'HTTP_ERROR') {
+        return `Couldn't download ${what}. Try again in a moment.`
+    }
+    return `Couldn't download ${what}: ${error?.message ?? 'unknown error'}`
+}
+
+const JOB_SCRIPT_EXTENSIONS = new Set(['sh', 'bash', 'pbs', 'slurm', 'job'])
+
+/** A file the preview offers to run as a job. Any file can still go to the submit form as an input file, from Actions. */
+export function isJobScript(name: string): boolean {
+    const dot = name.lastIndexOf('.')
+    return dot > 0 && JOB_SCRIPT_EXTENSIONS.has(name.substring(dot + 1).toLowerCase())
+}
+
+interface FilesToolbarProps {
+    actions: FileBrowserAction[]
+    viewOptions: ButtonDropdownProps.ItemOrGroup[]
+    menu: React.ReactNode
+    onToggleHidden: () => void
+    onRefresh: () => void
+    onCreateFolder: () => void
+    onUpload: () => void
+}
+
+/** Upload stays a button on a phone; the rest folds into one menu so the row fits. */
+function FilesToolbar({actions, viewOptions, menu, onToggleHidden, onRefresh, onCreateFolder, onUpload}: FilesToolbarProps) {
+    const phone = usePhone()
+    const upload = <Button variant="primary" iconName="upload" onClick={onUpload}>Upload files</Button>
+    if (phone) {
+        const items: ButtonDropdownProps.ItemOrGroup[] = [
+            {id: 'refresh', text: 'Refresh', iconName: 'refresh'},
+            {id: 'create-folder', text: 'Create folder', iconName: 'folder'},
+            {text: 'Actions', items: actions.map((action) => ({id: action.id, text: action.text, disabled: !action.enabled}))},
+            ...viewOptions
+        ]
+        // Upload first, the menu at the right edge
+        return <div className="idea-files-toolbar">
+            {upload}
+            <ButtonDropdown variant="icon" ariaLabel="More actions" items={items} onItemClick={(event) => {
+                const id = event.detail.id
+                if (id === 'refresh') onRefresh()
+                else if (id === 'create-folder') onCreateFolder()
+                else if (id === 'toggle-hidden') onToggleHidden()
+                else actions.find((action) => action.id === id)?.run()
+            }}/>
+        </div>
+    }
+    return <div className="idea-files-toolbar">
+        <Button variant="icon" iconName="refresh" ariaLabel="Refresh" onClick={onRefresh}/>
+        {menu}
+        <Button onClick={onCreateFolder}>Create folder</Button>
+        {upload}
+    </div>
+}
+
+interface SelectionBarProps {
+    count: number
+    actions: FileBrowserAction[]
+    /** the full Actions menu, for everything not on the bar */
+    menu: React.ReactNode
+    onClear: () => void
+}
+
+/** Takes the toolbar's place while something is selected. A phone keeps the labels for screen readers only. */
+function SelectionBar({count, actions, menu, onClear}: SelectionBarProps) {
+    const phone = usePhone()
+    const roomy = useMedia('(min-width: 1180px)')
+    const button = (action: FileBrowserAction | undefined, label: string, iconName: IconName) => action &&
+        (phone
+            ? <Button variant="icon" iconName={iconName} ariaLabel={label} disabled={!action.enabled} onClick={action.run}/>
+            : <Button iconName={iconName} disabled={!action.enabled} onClick={action.run}>{label}</Button>)
+    const find = (id: string) => actions.find((candidate) => candidate.id === id)
+    // files go in one confirm; a folder has its own dialog that shows what is inside first
+    const remove = [find('delete'), find('delete-folder')].find((candidate) => candidate?.enabled)
+        ?? {id: 'delete', text: 'Delete', enabled: false, run: () => undefined}
+    return <div className="idea-selection-bar" role="toolbar" aria-label="Selection actions">
+        <span className="idea-selection-bar__count" aria-live="polite">{count.toLocaleString()} selected</span>
+        {button(find('download'), 'Download', 'download')}
+        {/* below 1180px Copy path lives in Actions, so the bar keeps one row */}
+        {roomy && button(find('copy'), 'Copy path', 'copy')}
+        {button(remove, 'Delete', 'trash')}
+        {menu}
+        <Button variant="icon" iconName="close" ariaLabel="Clear selection" onClick={onClear}/>
+    </div>
 }
 
 class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserState> {
@@ -375,7 +342,6 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
             selectedFavorites: [],
             showHiddenFiles: false,
             editorOpen: false,
-            fileUploadResult: null,
             activeTabId: 'files',
             downloadPemLoading: false,
             downloadPpkLoading: false,
@@ -393,7 +359,8 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
             homeDir: '',
             listError: null,
             truncated: false,
-            cannotOpen: null
+            cannotOpen: null,
+            uploadOpen: false
         }
         this._fileBrowserClient = AppContext.get().client().fileBrowser()
         this.createFolderForm = React.createRef()
@@ -463,9 +430,9 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
         return true;
     }
 
-    showToast(id: string, message: string, type: 'warning' | 'info' = 'warning') {
-        if (type === 'warning') {
-            toast.warn(message, {
+    showToast(id: string, message: string, type: 'error' | 'info' = 'error') {
+        if (type === 'error') {
+            toast.error(message, {
                 // a failure stays until it is dismissed: nobody reads a reason in two seconds
                 autoClose: false,
                 toastId: id
@@ -598,7 +565,8 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
             })
         }).then(response => {
             if (!response.ok) {
-                throw {message: `the server answered ${response.status}`}
+                // a status code means nothing to the person: say what to do instead
+                throw {errorCode: response.status === 404 ? 'FILE_NOT_FOUND' : 'HTTP_ERROR', message: `the server answered ${response.status}`}
             }
             return response.json()
         }).then(result => {
@@ -770,7 +738,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
             file: path
         }).then(result => {
             this.fileEditor.current?.setContent(path, decodeFileContent(result.content!))
-            this.fileEditor.current?.setLanguage('sh')
+            this.fileEditor.current?.setLanguage(editorLanguage(file.name))
             this.setState({
                 editorOpen: true
             })
@@ -808,36 +776,10 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
     }
 
     showUploadModal() {
-        AppContext.get().auth().getAccessToken().then(accessToken => {
-            const httpEndpoint = AppContext.get().getHttpEndpoint()
-            const uppy = createUploader(`${httpEndpoint}${FILE_BROWSER_API_PATH}/upload?cwd=${encodePath(this.getCwd())}`, accessToken)
-                .use(Dashboard, {
-                    animateOpenClose: false,
-                    closeModalOnClickOutside: false,
-                    browserBackButtonClose: true,
-                    proudlyDisplayPoweredByUppy: false,
-                    fileManagerSelectionType: 'both',
-                    theme: (AppContext.get().isDarkMode() ? 'dark' : 'light')
-                })
-            const dashboard = uppy.getPlugin('Dashboard')!
-            dashboard.openModal()
-            uppy.on('upload-error', (_file, _error, response) => {
-                uppy.info(describeUploadFailure((response as any)?.responseText), 'error', 15000)
-            })
-            let outcome: any = null
-            uppy.on('upload-success', (_file, response) => {
-                // a bundled upload answers once for all its files
-                outcome = (response?.body as any)?.payload ?? outcome
-            })
-            uppy.on('complete', () => {
-                const changed = describeUploadOutcome(outcome)
-                if (changed != null) {
-                    uppy.info(changed, 'warning', 15000)
-                }
-                this.listFiles(this.getCwd()).finally()
-            })
-        })
+        this.setState({uploadOpen: true})
     }
+
+    uploadEndpoint = (cwd: string) => `${AppContext.get().getHttpEndpoint()}${FILE_BROWSER_API_PATH}/upload?cwd=${encodePath(cwd)}`
 
     buildCreateFolderForm() {
         return (
@@ -846,6 +788,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                       modal={true}
                       modalSize="medium"
                       title="Create folder"
+                      primaryCtaTitle="Create folder"
                       onSubmit={() => {
                           if (!this.getCreateFolderForm().validate()) {
                               return
@@ -998,11 +941,11 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
             if (successCount > 0 || skippedCount > 0) {
                 let message = ''
                 if (successCount > 0) {
-                    message += `Successfully renamed ${successCount} item(s)`
+                    message += `Renamed ${successCount.toLocaleString()} ${successCount === 1 ? 'item' : 'items'}`
                 }
                 if (skippedCount > 0) {
                     if (message) message += '. '
-                    message += `${skippedCount} protected or inaccessible item(s) were skipped`
+                    message += `Skipped ${skippedCount.toLocaleString()} protected or inaccessible ${skippedCount === 1 ? 'item' : 'items'}`
                 }
                 this.showToast('rename-success', message, 'info')
                 this.listFiles(this.getCwd()).finally()
@@ -1077,7 +1020,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                 visible={this.state.showRenameModal}
                 onDismiss={closeRenameModal}
                 size="large"
-                header={`Rename ${filesToRename.length === 1 ? 'item' : `${filesToRename.length} items`}`}
+                header={filesToRename.length === 1 ? `Rename ${filesToRename[0].name}` : `Rename ${filesToRename.length} items`}
                 footer={
                     <Box float="right">
                         <SpaceBetween size="xs" direction="horizontal">
@@ -1092,7 +1035,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                                 {hasValidationErrors
                                     ? 'Fix invalid names'
                                     : changedItemsCount === 0
-                                        ? 'No changes'
+                                        ? 'Rename'
                                         : `Rename ${changedItemsCount} item${changedItemsCount === 1 ? '' : 's'}`
                                 }
                             </Button>
@@ -1101,71 +1044,33 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                 }
             >
                 <SpaceBetween size="m">
-                    <Box>
-                        <p>Enter new names for the selected {filesToRename.length === 1 ? 'item' : 'items'}:</p>
-                    </Box>
-
-                    <Table
-                        columnDefinitions={[
-                            {
-                                id: 'current',
-                                header: 'Current name',
-                                cell: (item: FileBrowserEntry) => {
-                                    const filePath = this.getFilePath(item)
-                                    const permissionInfo = filePermissions.get(filePath)
-                                    const isProtected = permissionInfo?.is_protected
-                                    const hasPermission = permissionInfo?.has_permission
-                                    return (
-                                        <Box fontWeight="bold">
-                                            <SpaceBetween size="xs" direction="horizontal">
-                                                <FontAwesomeIcon icon={entryIcon(item)} fixedWidth={true}/>
-                                                <Box>
-                                                    {item.name}
-                                                </Box>
-                                            </SpaceBetween>
-                                            {isProtected && (
-                                                <StatusIndicator type="warning">Protected, cannot be renamed</StatusIndicator>
-                                            )}
-                                            {!isProtected && !hasPermission && (
-                                                <StatusIndicator type="error">Permission denied</StatusIndicator>
-                                            )}
-                                        </Box>
-                                    )
-                                },
-                                width: '50%'
-                            },
-                            {
-                                id: 'new',
-                                header: 'New name',
-                                cell: (item: FileBrowserEntry) => {
-                                    const filePath = this.getFilePath(item)
-                                    const permissionInfo = filePermissions.get(filePath)
-                                    const isProtected = permissionInfo?.is_protected
-                                    const hasPermission = permissionInfo?.has_permission
-                                    const isDisabled = isProtected || !hasPermission
-                                    const validationError = validationErrors[item.id]
-                                    const hasError = !isDisabled && !!validationError
-                                    return (
-                                        <FormField
-                                            errorText={hasError ? validationError : undefined}
-                                        >
-                                            <Input
-                                                value={renameValues[item.id] || item.name}
-                                                onChange={(e) => updateRenameValue(item.id, e.detail.value)}
-                                                placeholder={isDisabled ? "Cannot rename" : "New name"}
-                                                disabled={isDisabled}
-                                                invalid={hasError}
-                                            />
-                                        </FormField>
-                                    )
-                                },
-                                width: '50%'
-                            }
-                        ]}
-                        items={filesToRename}
-                        variant="borderless"
-                        wrapLines={false}
-                    />
+                    {filesToRename.map((item: FileBrowserEntry) => {
+                        const filePath = this.getFilePath(item)
+                        const permissionInfo = filePermissions.get(filePath)
+                        const isProtected = permissionInfo?.is_protected
+                        const hasPermission = permissionInfo?.has_permission
+                        const isDisabled = isProtected || !hasPermission
+                        const validationError = validationErrors[item.id]
+                        const hasError = !isDisabled && !!validationError
+                        return <div key={item.id} className="idea-rename__row">
+                            <div className="idea-rename__current">
+                                <Icon name={entryIcon(item)}/>
+                                <span className="idea-rename__name">{item.name}</span>
+                                {isProtected && <StatusIndicator type="warning">Protected, cannot be renamed</StatusIndicator>}
+                                {!isProtected && !hasPermission && <StatusIndicator type="error">Permission denied</StatusIndicator>}
+                            </div>
+                            <FormField label={filesToRename.length === 1 ? 'New name' : undefined} errorText={hasError ? validationError : undefined}>
+                                <Input
+                                    value={renameValues[item.id] || item.name}
+                                    onChange={(e) => updateRenameValue(item.id, e.detail.value)}
+                                    ariaLabel={`New name for ${item.name}`}
+                                    placeholder={isDisabled ? "Cannot rename" : "New name"}
+                                    disabled={isDisabled}
+                                    invalid={hasError}
+                                />
+                            </FormField>
+                        </div>
+                    })}
                 </SpaceBetween>
             </Modal>
         )
@@ -1258,15 +1163,28 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                         this.listFiles(this.getCwd()).finally()
                     })
                 }}>
-                <p>Delete these files? This cannot be undone.</p>
-                {this.state.filesToDelete.slice(0, MAX_NAMES_TO_DELETE_SHOWN).map((file, index) => {
-                    return <li key={index}>{file.name}</li>
-                })}
-                {this.state.filesToDelete.length > MAX_NAMES_TO_DELETE_SHOWN && (
-                    <li>and {(this.state.filesToDelete.length - MAX_NAMES_TO_DELETE_SHOWN).toLocaleString()} more</li>
-                )}
+                {this.buildDeleteFileConfirmBody()}
             </IdeaConfirm>
         )
+    }
+
+    /** One file is named in the question; several are counted, then listed. */
+    buildDeleteFileConfirmBody() {
+        const files = this.state.filesToDelete
+        if (files.length === 1) {
+            return <div className="idea-delete-confirm">
+                <p>Delete <span className="mono">{files[0].name}</span>? This can't be undone.</p>
+            </div>
+        }
+        return <div className="idea-delete-confirm">
+            <p>Delete these {files.length.toLocaleString()} files? This can't be undone.</p>
+            <ul>
+                {files.slice(0, MAX_NAMES_TO_DELETE_SHOWN).map((file, index) => <li key={index} className="mono">{file.name}</li>)}
+                {files.length > MAX_NAMES_TO_DELETE_SHOWN && (
+                    <li>and {(files.length - MAX_NAMES_TO_DELETE_SHOWN).toLocaleString()} more</li>
+                )}
+            </ul>
+        </div>
     }
 
     deleteFiles(files: FileBrowserEntry[]) {
@@ -1337,7 +1255,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                             {cannotOpen.reason === 'large' && <Button onClick={() => {
                                 close()
                                 this.tailFile(file)
-                            }}>Watch the end of the file</Button>}
+                            }}>Watch end of file</Button>}
                             <Button variant="primary" onClick={() => {
                                 close()
                                 this.downloadFiles([file])
@@ -1458,33 +1376,43 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
         )
     }
 
-    buildFilesToolbar(actions: FileBrowserAction[]) {
-        const viewOptions: ButtonDropdownProps.ItemOrGroup[] = [{
+    /** The panel header's controls: the toolbar, or what can be done to the selection while there is one. */
+    buildFilesHeaderActions(actions: FileBrowserAction[]) {
+        const toggleHidden = () => this.setState({showHiddenFiles: !this.state.showHiddenFiles})
+        if (this.state.selectedFiles.length > 0) {
+            return <SelectionBar
+                count={this.state.selectedFiles.length}
+                actions={actions}
+                menu={this.buildDropdown(actions, this.viewOptions(), toggleHidden)}
+                onClear={() => this.setState({selectedFiles: []})}/>
+        }
+        return <FilesToolbar
+            actions={actions}
+            viewOptions={this.viewOptions()}
+            onToggleHidden={toggleHidden}
+            onRefresh={() => this.listFiles(this.getCwd()).finally()}
+            onCreateFolder={() => this.getCreateFolderForm().showModal()}
+            onUpload={() => this.showUploadModal()}
+            menu={this.buildDropdown(actions, this.viewOptions(), toggleHidden)}/>
+    }
+
+    viewOptions(): ButtonDropdownProps.ItemOrGroup[] {
+        return [{
             text: 'View',
             items: [{id: 'toggle-hidden', itemType: 'checkbox', checked: this.state.showHiddenFiles, text: 'Show hidden files'}]
         }]
-        return (
-            <SpaceBetween size="xs" direction="horizontal">
-                <Button variant="icon" iconName="refresh" ariaLabel="Refresh" onClick={() => this.listFiles(this.getCwd()).finally()}/>
-                {this.buildDropdown(actions, viewOptions, () => this.setState({showHiddenFiles: !this.state.showHiddenFiles}))}
-                <Button onClick={() => this.getCreateFolderForm().showModal()}>Create folder</Button>
-                <Button variant="primary" onClick={() => this.showUploadModal()}>Upload files</Button>
-            </SpaceBetween>
-        )
     }
 
     render() {
 
         const filesActions = this.filesActions()
         const favoritesActions = this.favoritesActions()
+        const previewEntry = this.state.selectedFiles.length === 1 && !this.state.selectedFiles[0].isDir ? this.state.selectedFiles[0] : undefined
 
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
                 header={<Header variant={"h1"}>Files</Header>}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -1522,7 +1450,16 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                         {this.buildRenameFileModal()}
                         {this.buildFileEditor()}
                         {this.buildCannotOpenModal()}
-                        {/*<Container>*/}
+                        <UploadDialog
+                            visible={this.state.uploadOpen}
+                            cwd={this.getCwd()}
+                            endpoint={this.uploadEndpoint}
+                            onClose={() => this.setState({uploadOpen: false})}
+                            onUploaded={() => this.listFiles(this.getCwd()).finally()}/>
+                        <FilesystemTiles
+                            homeDir={this.state.homeDir}
+                            cwd={this.getCwd()}
+                            onOpen={(path) => this.listFiles(path).then((listed) => listed && this.setState({activeTabId: 'files'}))}/>
                         {this.state.listError && (
                             <Alert type="error" dismissible={true} onDismiss={() => this.setState({listError: null})}>
                                 {this.state.listError}
@@ -1547,28 +1484,44 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                                     id: 'files',
                                     label: 'My files',
                                     content: (
-                                        <FileBrowserTable
-                                            title="My files"
-                                            entries={this.state.files}
-                                            selectedEntries={this.state.selectedFiles}
-                                            onSelectionChange={(entries) => this.setState({selectedFiles: entries})}
-                                            onOpen={(entry) => this.onOpenSelection(entry)}
-                                            onContextMenu={(entry) => this.selectForContextMenu(entry, 'files')}
-                                            menuItems={this.buildMenuItems(filesActions, [
-                                                {
-                                                    id: 'toggle-hidden',
-                                                    text: 'Show hidden files',
-                                                    onClick: () => this.setState({showHiddenFiles: !this.state.showHiddenFiles})
-                                                }
-                                            ])}
-                                            actions={this.buildFilesToolbar(filesActions)}
-                                            path={this.buildPathNav()}
-                                            loading={this.state.listing}
-                                            emptyText={this.state.listError && !this.state.listingLoaded ? 'This folder could not be opened.' : undefined}
-                                            filterScope={this.getCwd()}
-                                            onShowHiddenFiles={() => this.setState({showHiddenFiles: true})}
-                                            showHiddenFiles={this.state.showHiddenFiles}
-                                        />
+                                        <div className={`idea-files__split${previewEntry ? ' idea-files__split--preview' : ''}`}>
+                                            <FileBrowserTable
+                                                title="My files"
+                                                entries={this.state.files}
+                                                selectedEntries={this.state.selectedFiles}
+                                                onSelectionChange={(entries) => this.setState({selectedFiles: entries})}
+                                                onOpen={(entry) => this.onOpenSelection(entry)}
+                                                onContextMenu={(entry) => this.selectForContextMenu(entry, 'files')}
+                                                menuItems={this.buildMenuItems(filesActions, [
+                                                    {
+                                                        id: 'toggle-hidden',
+                                                        text: 'Show hidden files',
+                                                        onClick: () => this.setState({showHiddenFiles: !this.state.showHiddenFiles})
+                                                    }
+                                                ])}
+                                                actions={this.buildFilesHeaderActions(filesActions)}
+                                                path={this.buildPathNav()}
+                                                loading={this.state.listing}
+                                                emptyText={this.state.listError && !this.state.listingLoaded ? 'This folder could not be opened.' : undefined}
+                                                emptyAction={this.state.listError && !this.state.listingLoaded ? undefined : <>
+                                                    <Button iconName="upload" onClick={() => this.showUploadModal()}>Upload files</Button>
+                                                    <Button iconName="folder" onClick={() => this.getCreateFolderForm().showModal()}>Create folder</Button>
+                                                </>}
+                                                filterScope={this.getCwd()}
+                                                onShowHiddenFiles={() => this.setState({showHiddenFiles: true})}
+                                                showHiddenFiles={this.state.showHiddenFiles}
+                                            />
+                                            {previewEntry && <FilePreview
+                                                key={this.getFilePath(previewEntry)}
+                                                entry={previewEntry}
+                                                path={this.getFilePath(previewEntry)}
+                                                onEdit={() => this.openFile(previewEntry)}
+                                                onTail={() => this.tailFile(previewEntry)}
+                                                onDownload={() => this.downloadFiles([previewEntry])}
+                                                onSubmitJob={this.isSchedulerDeployed() && isJobScript(previewEntry.name)
+                                                    ? () => this.props.navigate(`/soca/jobs/submit-job?input_file=${encodePath(this.getFilePath(previewEntry))}`)
+                                                    : undefined}/>}
+                                        </div>
                                     )
                                 },
                                 {
@@ -1577,7 +1530,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                                     content: (
                                         <FileBrowserTable
                                             title="Favorites"
-                                            emptyLabel="No favorites yet."
+                                            emptyLabel="Star a folder in My files to pin it here."
                                             filterLabel="Filter favorites by name"
                                             entries={this.state.favorites}
                                             selectedEntries={this.state.selectedFavorites}
@@ -1623,101 +1576,11 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
                                                        }}
                                                 />
                                             </Container>
-                                            {this.state.fileTransferMethod === 'file-zilla' && <Container header={<Header variant={"h3"}>FileZilla</Header>}>
-                                                <TextContent>
-                                                <SpaceBetween size={"s"}>
-                                                    <Box>
-                                                        <h4>Step 1: Download FileZilla</h4>
-                                                        <ul>
-                                                            <li>
-                                                                <Link external={true} href={"https://filezilla-project.org/download.php?platform=osx"}>Download FileZilla (macOS)</Link>
-                                                            </li>
-                                                            <li>
-                                                                <Link external={true} href={"https://filezilla-project.org/download.php?platform=win64"}>Download FileZilla (Windows)</Link>
-                                                            </li>
-                                                            <li>
-                                                                <Link external={true} href={"https://filezilla-project.org/download.php?platform=linux"}>Download FileZilla (Linux)</Link>
-                                                            </li>
-                                                        </ul>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 2: Download key file</h4>
-                                                        <SpaceBetween size={"l"} direction={"horizontal"}>
-                                                            <Button variant={"normal"} onClick={() => this.onDownloadPrivateKey('pem')} loading={this.state.downloadPemLoading}><FontAwesomeIcon icon={faDownload}/> Download key file (.pem, macOS and Linux)</Button>
-                                                            <Button variant={"normal"} onClick={() => this.onDownloadPrivateKey('ppk')} loading={this.state.downloadPpkLoading}><FontAwesomeIcon icon={faDownload}/> Download key file (.ppk, Windows)</Button>
-                                                        </SpaceBetween>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 3: Configure FileZilla</h4>
-                                                        <p>Open FileZilla and select <b>File &gt; Site Manager</b> to create a new Site using below options:</p>
-                                                        <Container>
-                                                            <ColumnLayout columns={2}>
-                                                                <KeyValue title="Host" value={this.state.sshHostIp}/>
-                                                                <KeyValue title="Port" value={"22"}/>
-                                                                <KeyValue title="Protocol" value={"SFTP"}/>
-                                                                <KeyValue title="Logon Type" value={"Key File"}/>
-                                                                <KeyValue title="User" value={AppContext.get().auth().getUsername()}/>
-                                                                <KeyValue title="Key File" value={"/path/to/key-file (downloaded in Step 2)"}/>
-                                                            </ColumnLayout>
-                                                        </Container>
-                                                        <p><b>Save</b> the settings and click <b>Connect</b></p>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 4: Connect and transfer files</h4>
-                                                        <p>During your first connection, you will be asked whether or not you want to trust {this.state.sshHostIp}. Check "Always Trust this Host" and Click "Ok".</p>
-                                                        <p>Once connected, simply drag & drop to upload/download files.</p>
-                                                    </Box>
-                                                </SpaceBetween>
-                                                </TextContent>
-                                            </Container>}
-                                            {this.state.fileTransferMethod === 'winscp' && <Container header={<Header variant={"h3"}>WinSCP (Windows)</Header>}>
-                                                <TextContent>
-                                                <SpaceBetween size={"s"}>
-                                                    <Box>
-                                                        <Alert onDismiss={() => false}
-                                                               dismissAriaLabel="Close alert"
-                                                               header="Info">
-                                                            WinSCP is only available on Windows. Use FileZilla if you are on Linux or a Mac.
-                                                        </Alert>
-                                                        <h4>Step 1: Download WinSCP</h4>
-                                                        <ul>
-                                                            <li>
-                                                                <Link external={true} href={"https://winscp.net/eng/download.php"}>Download WinSCP (Windows)</Link>
-                                                            </li>
-                                                        </ul>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 2: Download key file</h4>
-                                                        <SpaceBetween size={"l"} direction={"horizontal"}>
-                                                            <Button variant={"normal"} onClick={() => this.onDownloadPrivateKey('pem')} loading={this.state.downloadPemLoading}><FontAwesomeIcon icon={faDownload}/> Download key file (.pem, macOS and Linux)</Button>
-                                                            <Button variant={"normal"} onClick={() => this.onDownloadPrivateKey('ppk')} loading={this.state.downloadPpkLoading}><FontAwesomeIcon icon={faDownload}/> Download key file (.ppk, Windows)</Button>
-                                                        </SpaceBetween>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 3: Configure WinSCP</h4>
-                                                        <p>Open WinSCP and select <b>File &gt; Site Manager</b> to create a new Site using below options:</p>
-                                                        <Container>
-                                                            <ColumnLayout columns={2}>
-                                                                <KeyValue title="Host Name" value={this.state.sshHostIp}/>
-                                                                <KeyValue title="Port Number" value={"22"}/>
-                                                                <KeyValue title="File Protocol" value={"SFTP"}/>
-                                                                <KeyValue title="Logon Type" value={"Key File"}/>
-                                                                <KeyValue title="User Name" value={AppContext.get().auth().getUsername()}/>
-                                                                <KeyValue title="Password" value={"Leave Blank and click Advanced. Click SSH > Authentication Page and load your key under Private Key File."}/>
-
-                                                                <KeyValue title="Key File" value={"/path/to/key-file (downloaded in Step 2)"}/>
-                                                            </ColumnLayout>
-                                                        </Container>
-                                                        <p><b>Save</b> the settings and click <b>Connect</b></p>
-                                                    </Box>
-                                                    <Box>
-                                                        <h4>Step 4: Connect and transfer files</h4>
-                                                        <p>During your first connection, you will be asked whether or not you want to trust {this.state.sshHostIp}. Check "Always Trust this Host" and Click "Ok".</p>
-                                                        <p>Once connected, simply drag & drop to upload/download files.</p>
-                                                    </Box>
-                                                </SpaceBetween>
-                                                </TextContent>
-                                            </Container>}
+                                            {this.state.fileTransferMethod !== 'aws-transfer' && <FileTransferGuide
+                                                app={this.state.fileTransferMethod === 'winscp' ? 'winscp' : 'filezilla'}
+                                                host={this.state.sshHostIp} username={AppContext.get().auth().getUsername()}
+                                                onDownloadKey={format => this.onDownloadPrivateKey(format)}
+                                                pemLoading={this.state.downloadPemLoading} ppkLoading={this.state.downloadPpkLoading}/>}
                                             {this.state.fileTransferMethod === 'aws-transfer' && <Container header={<Header variant={"h3"}>AWS Transfer</Header>}>
                                                 <TextContent>
                                                 <SpaceBetween size={"s"}>
@@ -1754,7 +1617,7 @@ class IdeaFileBrowser extends Component<IdeaFileBrowserProps, IdeaFileBrowserSta
 
                                                         <h4>Step 4: Download your private key file</h4>
                                                         <SpaceBetween size={"l"} direction={"horizontal"}>
-                                                            <Button variant={"normal"} onClick={() => this.onDownloadPrivateKey('pem')} loading={this.state.downloadPemLoading}><FontAwesomeIcon icon={faDownload}/> Download key file (.pem, macOS and Linux)</Button>
+                                                            <Button variant={"normal"} iconName="download" onClick={() => this.onDownloadPrivateKey('pem')} loading={this.state.downloadPemLoading}>Download key file (.pem, macOS and Linux)</Button>
                                                         </SpaceBetween>
 
                                                         <h4>Step 5: Register your AWS Transfer user</h4>

@@ -216,8 +216,8 @@ describe('evaluateChangeSet', () => {
 
 describe('the built-in allow list', () => {
   it('covers the analytics dashboard target group, whose Name changes on every synth', () => {
-    const allowed = builtInAllowedReplacements('idea-demo1');
-    assert.equal(allowed.get('ideademo1dashboardtargetgroup'), 'AWS::ElasticLoadBalancingV2::TargetGroup');
+    const allowed = builtInAllowedReplacements('sample-one');
+    assert.equal(allowed.get('sampleonedashboardtargetgroup'), 'AWS::ElasticLoadBalancingV2::TargetGroup');
   });
 
   it('is scoped to that resource type, so a different resource with the same id is still refused', () => {

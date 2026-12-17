@@ -24,8 +24,6 @@ from ideadatamodel import (
     BatchCreateSessionResponse,
     GetSessionConnectionInfoRequest,
     GetSessionConnectionInfoResponse,
-    GetSessionScreenshotRequest,
-    GetSessionScreenshotResponse,
     UpdateSessionRequest,
     UpdateSessionResponse,
     SetSessionCleanupExemptionRequest,
@@ -181,7 +179,6 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
             'VirtualDesktopAdmin.StopSessions': self.stop_sessions,
             'VirtualDesktopAdmin.RebootSessions': self.reboot_sessions,
             'VirtualDesktopAdmin.ResumeSessions': self.resume_sessions,
-            'VirtualDesktopAdmin.GetSessionScreenshot': self.get_session_screenshots,
             'VirtualDesktopAdmin.GetSessionConnectionInfo': self.get_session_connection_info,
             'VirtualDesktopAdmin.CreateSoftwareStack': self.create_software_stack,
             'VirtualDesktopAdmin.UpdateSoftwareStack': self.update_software_stack,
@@ -465,34 +462,6 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
 
         context.success(
             BatchCreateSessionResponse(success=valid_sessions, failed=failed_sessions)
-        )
-
-    def get_session_screenshots(self, context: ApiInvocationContext):
-        screenshots = context.get_request_payload_as(
-            GetSessionScreenshotRequest
-        ).screenshots
-        valid_screenshots = []
-        fail_list = []
-
-        for screenshot in screenshots:
-            screenshot, is_valid = self.validate_get_session_screenshot_request(
-                screenshot
-            )
-            if is_valid:
-                valid_screenshots.append(screenshot)
-            else:
-                fail_list.append(screenshot)
-
-        valid_screenshots = self.complete_get_session_screenshots_request(
-            valid_screenshots, context
-        )
-        success_list, fail_list_response = self._get_session_screenshots(
-            valid_screenshots
-        )
-        fail_list.extend(fail_list_response)
-
-        context.success(
-            GetSessionScreenshotResponse(success=success_list, failed=fail_list)
         )
 
     def get_software_stack_info(self, context: ApiInvocationContext):

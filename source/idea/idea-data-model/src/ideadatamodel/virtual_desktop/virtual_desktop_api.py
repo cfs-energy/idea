@@ -169,13 +169,11 @@ class GetSessionConnectionInfoResponse(SocaPayload):
     connection_info: Optional[VirtualDesktopSessionConnectionInfo] = Field(default=None)
 
 
-# VirtualDesktopAdmin.GetSessionScreenshot - Request
 # VirtualDesktop.GetSessionScreenshot - Request
 class GetSessionScreenshotRequest(SocaPayload):
     screenshots: Optional[List[VirtualDesktopSessionScreenshot]] = Field(default=None)
 
 
-# VirtualDesktopAdmin.GetSessionScreenshot - Response
 # VirtualDesktop.GetSessionScreenshot - Response
 class GetSessionScreenshotResponse(VirtualDesktopSessionBatchResponsePayload):
     success: Optional[List[VirtualDesktopSessionScreenshot]] = Field(default=None)
@@ -850,13 +848,6 @@ OPEN_API_SPEC_ENTRIES_VIRTUAL_DESKTOP = [
         namespace='VirtualDesktopAdmin.ResumeSessions',
         request=ResumeSessionsRequest,
         result=ResumeSessionsResponse,
-        is_listing=False,
-        is_public=False,
-    ),
-    IdeaOpenAPISpecEntry(
-        namespace='VirtualDesktopAdmin.GetSessionScreenshot',
-        request=GetSessionScreenshotRequest,
-        result=GetSessionScreenshotResponse,
         is_listing=False,
         is_public=False,
     ),

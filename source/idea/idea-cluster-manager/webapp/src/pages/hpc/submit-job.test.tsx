@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import SubmitJob, {NoApplications} from './submit-job';
+import SubmitJob, {appInitials, costBasisText, NoApplications, queueRulesText} from './submit-job';
 import { HpcApplication } from '../../client/data-model';
 import IdeaException from '../../common/exceptions';
 import { initTestAppContext } from '../../test-support';
@@ -38,9 +38,6 @@ function renderSubmitJob(props: any = {}, state = btoa(JSON.stringify({ applicat
         <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(state)}`]}>
             <SubmitJob
                 ideaPageId="submit-job"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -72,14 +69,14 @@ describe('submit job page', () => {
         const Probe = () => {search = useLocation().search; return null;};
         render(
             <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id})))}`]}>
-                <SubmitJob ideaPageId="submit-job" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
+                <SubmitJob ideaPageId="submit-job" onPageChange={() => {}}
                            sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}} onFlashbarChange={() => {}} flashbarItems={[]}/>
                 <Probe/>
             </MemoryRouter>
         );
         await screen.findByText('License Key');
         const user = userEvent.setup();
-        const button = (await screen.findAllByRole('button', {name: /^Submit Job$/}))[0];
+        const button = (await screen.findAllByRole('button', {name: /^Submit job$/}))[0];
         await waitFor(() => expect(button).not.toBeDisabled());
         await user.click(button);
         await waitFor(() => expect(submit).toHaveBeenCalled());
@@ -87,6 +84,29 @@ describe('submit job page', () => {
         await waitFor(() => expect(saved().params?.job_name).toBe('test-job'));
         expect(saved().params).not.toHaveProperty('license_key');
         expect(search).not.toContain(btoa('marker-secret').slice(0, 8));
+    });
+
+    it('takes the saved state out of the address on Reset Form', async () => {
+        const context = initTestAppContext();
+        vi.spyOn(context.client().scheduler(), 'getUserApplications').mockResolvedValue({applications: [APPLICATION]} as any);
+        let search = '';
+        const Probe = () => {search = useLocation().search; return null;};
+        render(
+            <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id})))}`]}>
+                <SubmitJob ideaPageId="submit-job" onPageChange={() => {}}
+                           sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}} onFlashbarChange={() => {}} flashbarItems={[]}/>
+                <Probe/>
+            </MemoryRouter>
+        );
+        await userEvent.click(await screen.findByRole('button', {name: 'More job actions'}));
+        const reset = await screen.findByRole('menuitem', {name: 'Reset form'});
+        await waitFor(() => expect(reset).not.toHaveAttribute('aria-disabled', 'true'));
+        expect(search).toContain('state=');
+        await userEvent.click(reset);
+        await waitFor(() => expect(search).not.toContain('state='));
+        // back to the list of forms: nothing chosen, nothing to change
+        expect(screen.queryByRole('button', {name: 'Change'})).toBeNull();
+        expect(await screen.findByRole('button', {name: /Ansys Fluent/})).toBeInTheDocument();
     });
 
     it('saves a template with the inputs typed, before any preview', async () => {
@@ -102,13 +122,13 @@ describe('submit job page', () => {
         renderSubmitJob();
         await screen.findByText('License Key');
         const user = userEvent.setup();
-        await user.click(screen.getByRole('button', {name: /Job Templates/}));
-        await user.click(await screen.findByText('Save Job Template'));
-        const dialog = within(await screen.findByRole('dialog', {name: /Save Job Template/}));
+        await user.click(screen.getByRole('button', {name: 'More job actions'}));
+        await user.click(await screen.findByText('Save job template'));
+        const dialog = within(await screen.findByRole('dialog', {name: /Save job template/}));
         const [title, description] = dialog.getAllByRole('textbox');
         await user.type(title, 'marker template');
         await user.type(description, 'marker');
-        const buttons = dialog.getAllByRole('button').filter(button => /^(Save|Submit|Save Job Template)$/.test(button.textContent ?? ''));
+        const buttons = dialog.getAllByRole('button').filter(button => /^(Save|Submit|Save job template)$/.test(button.textContent ?? ''));
         await user.click(buttons[buttons.length - 1]);
         await waitFor(() => expect(create).toHaveBeenCalled());
         const saved = JSON.parse(atob(create.mock.calls[0][0].template_data));
@@ -134,7 +154,7 @@ describe('submit job page', () => {
             expect(await screen.findByText('Project 2')).toBeInTheDocument();
             expect(screen.queryByText('Project 1')).not.toBeInTheDocument();
             const user = userEvent.setup();
-            const button = (await screen.findAllByRole('button', {name: /^Submit Job$/}))[0];
+            const button = (await screen.findAllByRole('button', {name: /^Submit job$/}))[0];
             await waitFor(() => expect(button).not.toBeDisabled());
             await user.click(button);
             await waitFor(() => expect(submit).toHaveBeenCalled());
@@ -149,14 +169,12 @@ describe('submit job page', () => {
     });
 
     it('renders the submit job form', async () => {
-        initTestAppContext();
+        const context = initTestAppContext();
+        vi.spyOn(context.client().scheduler(), 'getUserApplications').mockResolvedValue({applications: [APPLICATION]} as any);
         render(
             <MemoryRouter>
                 <SubmitJob
                     ideaPageId="submit-job"
-                    toolsOpen={false}
-                    tools={null}
-                    onToolsChange={() => {}}
                     onPageChange={() => {}}
                     sideNavHeader={{ text: 'IDEA', href: '#/' }}
                     sideNavItems={[]}
@@ -166,9 +184,11 @@ describe('submit job page', () => {
                 />
             </MemoryRouter>
         );
-        const headers = await screen.findAllByText('Submit Job');
+        const headers = await screen.findAllByText('Submit job');
         expect(headers.length).toBeGreaterThan(0);
-        expect(await screen.findByText('Submit Job Form')).toBeInTheDocument();
+        // the page opens on the submission forms themselves, one click from a form
+        await userEvent.click(await screen.findByRole('button', {name: /Ansys Fluent/}));
+        expect(await screen.findByRole('button', {name: 'Change'})).toBeInTheDocument();
     });
 
     // a failed Scheduler.SubmitJob rejects the client promise: the reason has to reach the form,
@@ -189,11 +209,11 @@ describe('submit job page', () => {
         renderSubmitJob();
 
         await screen.findByText('Job Name');
-        const submitButton = (await screen.findAllByRole('button', { name: /^Submit Job$/ }))[0];
+        const submitButton = (await screen.findAllByRole('button', { name: /^Submit job$/ }))[0];
         await waitFor(() => expect(submitButton).not.toBeDisabled());
         await user.click(submitButton);
 
-        expect(await screen.findByText('Job Submission Failed')).toBeInTheDocument();
+        expect(await screen.findByText('Job not submitted')).toBeInTheDocument();
         expect(await screen.findByText(/qsub: Queue is not enabled/)).toBeInTheDocument();
     });
 
@@ -212,7 +232,7 @@ describe('submit job page', () => {
         renderSubmitJob({}, btoa('{"applicationId": "app-1", "params": {"job_name": "Bob\\u2019s caf\\u00e9 run"}}'));
 
         await screen.findByText('Job Name');
-        const submitButton = (await screen.findAllByRole('button', { name: /^Submit Job$/ }))[0];
+        const submitButton = (await screen.findAllByRole('button', { name: /^Submit job$/ }))[0];
         await waitFor(() => expect(submitButton).not.toBeDisabled());
         await user.click(submitButton);
 
@@ -257,17 +277,17 @@ describe('submit job page', () => {
         renderSubmitJob();
 
         await screen.findByText('Job Name');
-        const submitButton = (await screen.findAllByRole('button', { name: /^Submit Job$/ }))[0];
+        const submitButton = (await screen.findAllByRole('button', { name: /^Submit job$/ }))[0];
         await waitFor(() => expect(submitButton).not.toBeDisabled());
         await user.click(submitButton);
 
-        let dialog = await screen.findByRole('dialog', { name: 'Confirm Job Size' });
+        let dialog = await screen.findByRole('dialog', { name: 'Confirm job size' });
         await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
         expect(submitJob).not.toHaveBeenCalled();
 
         await user.click(submitButton);
-        dialog = await screen.findByRole('dialog', { name: 'Confirm Job Size' });
-        await user.click(within(dialog).getByRole('button', { name: 'Submit Job' }));
+        dialog = await screen.findByRole('dialog', { name: 'Confirm job size' });
+        await user.click(within(dialog).getByRole('button', { name: 'Submit job' }));
         await waitFor(() => expect(submitJob).toHaveBeenCalledTimes(1));
     });
 
@@ -299,7 +319,7 @@ describe('submit job page', () => {
         renderSubmitJob();
 
         await screen.findByText('Job Name');
-        const dryRun = await screen.findByRole('button', { name: /Dry Run/i });
+        const dryRun = await screen.findByRole('button', { name: /Dry run/i });
         await waitFor(() => expect(dryRun).not.toBeDisabled());
         await user.click(dryRun);
 
@@ -321,11 +341,11 @@ describe('submit job page', () => {
         const user = userEvent.setup();
         renderSubmitJob();
         await screen.findByText('Job Name');
-        const submit = (await screen.findAllByRole('button', {name: /^Submit Job$/}))[0];
+        const submit = (await screen.findAllByRole('button', {name: /^Submit job$/}))[0];
         await waitFor(() => expect(submit).not.toBeDisabled());
         await user.click(submit);
         expect(await screen.findByText('Requested instances run arm64, but the image is x86_64.')).toBeInTheDocument();
-        expect(screen.queryByText('Job Submitted Successfully')).toBeNull();
+        expect(screen.queryByText('Job submitted')).toBeNull();
     });
 
     async function submitWithResult(result: any) {
@@ -337,7 +357,7 @@ describe('submit job page', () => {
         const user = userEvent.setup();
         renderSubmitJob();
         await screen.findByText('Job Name');
-        const dryRun = await screen.findByRole('button', { name: /Dry Run/i });
+        const dryRun = await screen.findByRole('button', { name: /Dry run/i });
         await waitFor(() => expect(dryRun).not.toBeDisabled());
         await user.click(dryRun);
         return user;
@@ -347,20 +367,47 @@ describe('submit job page', () => {
     const UNPRICED = {price_unavailable: true, line_items: [{title: 'c5.large', quantity: 1, unit: 'per hour', unit_price: {amount: 0, unit: 'USD'}, total_price: {amount: 0, unit: 'USD'}}], line_items_total: {amount: 0, unit: 'USD'}};
     const BUDGET = {budget_name: 'fusion', budget_limit: {amount: 1000, unit: 'USD'}, actual_spend: {amount: 200, unit: 'USD'}, forecasted_spend: {amount: 300, unit: 'USD'}, job_usage_dollars: {amount: 0, unit: 'USD'}, job_usage_percent: 0, job_usage_percent_with_savings: 0};
 
+    it('lists what a queue allows as a sentence', () => {
+        expect(queueRulesText({name: 'normal', instance_types: ['c8i.4xlarge', 'c8i.8xlarge', 'm8i.4xlarge']})).toBe('Queue normal allows c8i.4xlarge, c8i.8xlarge and m8i.4xlarge.');
+        expect(queueRulesText({name: 'gpu', instance_types: ['g6.xlarge']})).toBe('Queue gpu allows g6.xlarge.');
+        expect(queueRulesText({name: 'x', instance_type_rules: 'Allowed instance types: c8i (all sizes).'})).toBe('Queue x. Allowed instance types: c8i (all sizes).');
+    });
+
+    it('states the walltime the estimate covers, or that none was set', () => {
+        expect(costBasisText('12:00:00')).toBe('for 12 hr requested');
+        expect(costBasisText('00:30:00')).toBe('for 30 min requested');
+        expect(costBasisText('01:30:00')).toBe('for 1 hr 30 min requested');
+        expect(costBasisText(undefined)).toBe('for 1 hour (no run time limit set)');
+    });
+
     it('labels the estimate as the whole job, not an hourly rate', async () => {
         const user = await submitWithResult({accepted: true, job: {job_id: '101'}, estimated_bom_cost: PRICED});
-        await user.click(await screen.findByRole('tab', {name: /Cost/}));
-        expect(await screen.findByText('Estimated total for the requested walltime (1 hour if none set)')).toBeInTheDocument();
+        await user.click(await screen.findByRole('button', {name: 'Details'}));
+        expect(await screen.findByRole('heading', {name: 'Estimated total'})).toBeInTheDocument();
+        expect(screen.getByText('For 1 hour (no run time limit set)')).toBeInTheDocument();
         expect(screen.queryByText(/Per Hour/)).toBeNull();
     });
 
     it('shows an unknown price as not available, never as $0', async () => {
         const user = await submitWithResult({accepted: true, job: {job_id: '101'}, estimated_bom_cost: UNPRICED, budget_usage: BUDGET});
-        await user.click(await screen.findByRole('tab', {name: /Cost/}));
+        await user.click(await screen.findByRole('button', {name: 'Details'}));
         expect(await screen.findByText('Price not available')).toBeInTheDocument();
         expect(screen.queryByText(/\$0/)).toBeNull();
-        await user.click(await screen.findByRole('tab', {name: /Budget/}));
         expect(await screen.findByText("Budget impact can't be calculated without a price.")).toBeInTheDocument();
+    });
+
+    it('sums a dry run up as its cost, quotas and budget, with the same cost as the cost view', async () => {
+        const user = await submitWithResult({dry_run: true, accepted: true, job: {job_id: '101'}, estimated_bom_cost: PRICED, budget_usage: BUDGET,
+            service_quotas: [{quota_name: 'Running On-Demand Standard instances', available: 2048, consumed: 612, desired: 2}]});
+        const rows = await screen.findByText('Estimated cost');
+        const summary = rows.closest('dl')!;
+        expect(within(summary).getByText('$0.10')).toBeInTheDocument();
+        expect(within(summary).getByText('Enough for this job')).toBeInTheDocument();
+        // 1000 limit less the larger of 200 spent and 300 forecast
+        expect(within(summary).getByText(/^\$700(\.00)?$/)).toBeInTheDocument();
+        expect(screen.queryByRole('link', {name: 'Service quotas'})).toBeNull();
+        await user.click(screen.getByRole('button', {name: 'Details'}));
+        expect(await screen.findAllByText('$0.10')).not.toHaveLength(0);
     });
 
     it('lists a refusal in words, without error codes', async () => {
@@ -382,16 +429,16 @@ describe('submit job page', () => {
     it('opens the script the scheduler kept in the script workbench', async () => {
         const path = '/shared/home/alice/jobs/r_d_run_uid1.que';
         const user = await submitWithResult({dry_run: 'true', accepted: false, job: {name: 'r&d run', job_uid: 'uid1', owner: 'alice'}, job_script_path: path});
-        await user.click(await screen.findByRole('tab', {name: 'Job Script'}));
-        expect(await screen.findByRole('link', {name: 'Open in Script Workbench'}))
+        await user.click(await screen.findByRole('button', {name: 'Script'}));
+        expect(await screen.findByRole('link', {name: 'Open in Write script'}))
             .toHaveAttribute('href', `#/home/script-workbench?file=${encodeURIComponent(path)}`);
     });
 
     it('offers no script to open when the scheduler kept none', async () => {
         const user = await submitWithResult({dry_run: 'true', accepted: false, job: {name: 'test-job', job_uid: 'uid1', owner: 'alice'}});
-        await user.click(await screen.findByRole('tab', {name: 'Job Script'}));
-        expect(await screen.findByText('PBS Job Script')).toBeInTheDocument();
-        expect(screen.queryByText('Open in Script Workbench')).toBeNull();
+        await user.click(await screen.findByRole('button', {name: 'Script'}));
+        expect(await screen.findByText('PBS job script')).toBeInTheDocument();
+        expect(screen.queryByText('Open in Write script')).toBeNull();
         expect(screen.queryByText(/opening it in the Script Workbench/)).toBeNull();
     });
 
@@ -419,7 +466,8 @@ describe('submit job page', () => {
         renderSubmitJob({ onFlashbarChange: onFlashbarChange });
 
         await waitFor(() => expect(onFlashbarChange).toHaveBeenCalled());
-        const item = onFlashbarChange.mock.calls[0][0].items[0];
+        await waitFor(() => expect(onFlashbarChange.mock.calls.map(call => call[0].items[0].header)).toContain('Failed to load the application'));
+        const item = onFlashbarChange.mock.calls.map(call => call[0].items[0]).find(entry => entry.header === 'Failed to load the application');
         expect(item.type).toBe('error');
         expect(item.header).toBe('Failed to load the application');
         expect(item.content).toContain('Read timed out');
@@ -451,4 +499,46 @@ it('shows the selected queue rules beside the instance type and updates when the
     expect(await screen.findByText('Queue arm. Allowed instance types: c8g (all sizes). Excluded: c8g (large).')).toBeInTheDocument();
     expect(screen.queryByText('Queue normal. Allowed instance types: c5 (large, xlarge).')).toBeNull();
     vi.restoreAllMocks();
+});
+
+describe('job size', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    // 64 CPUs on a type with 16 cores and one thread per core need 4 nodes: a form's own Nodes field
+    // (2 here) follows, so the form, the alert and the script's select line all say 4
+    it('sets the form\'s Nodes to the count its CPUs need and says why', async () => {
+        const context = initTestAppContext();
+        const scheduler = context.client().scheduler();
+        const withNodes = {...APPLICATION, job_script_type: 'jinja2', job_script_template: '#!/bin/bash\n#PBS -N {{ job_name }}\n#PBS -l nodes={{ nodes }}\n', form_template: {sections: [{name: 'job-params', params: [
+            {name: 'job_name', title: 'Job Name', param_type: 'text', data_type: 'str', default: 'wing'},
+            {name: 'nodes', title: 'Nodes', param_type: 'text', data_type: 'int', default: 2},
+            {name: 'cpus', title: 'CPUs', param_type: 'text', data_type: 'int', default: 64},
+            {name: 'instance_type', title: 'Instance Type', param_type: 'text', data_type: 'str', default: 'c8i.8xlarge'},
+        ]}]}};
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [withNodes]} as any);
+        vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue({instance_types: [{name: 'c8i.8xlarge', default_core_count: 16, threads_per_core: 1}]} as any);
+        const submit = vi.spyOn(scheduler, 'submitJob').mockResolvedValue({dry_run: true, accepted: true, job: {job_id: '1'}} as any);
+        const user = userEvent.setup();
+        renderSubmitJob({}, btoa(JSON.stringify({applicationId: withNodes.application_id})));
+        await screen.findByText('Job Name');
+        const dryRun = await screen.findByRole('button', {name: /Dry run/i});
+        await waitFor(() => expect(dryRun).not.toBeDisabled());
+        await user.click(dryRun);
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        const alert = await screen.findByText(/CPUs need/);
+        expect(alert.closest('[role=alert],[role=status],.ui-alert')?.textContent).toMatch(/64 CPUs need 4 \u00d7 c8i\.8xlarge nodes \(16 cores each, one thread per core\).*Nodes changed from 2 to 4/);
+        expect((document.querySelector('input[name=nodes]') as HTMLInputElement).value).toBe('4');
+        const script = new TextDecoder().decode(Uint8Array.from(atob((submit.mock.calls[0][0] as any).job_script), c => c.charCodeAt(0)));
+        expect(script).toContain('#PBS -l nodes=4');
+        // PBS Pro rejects nodes= beside select=: the nodes line carries the count
+        expect(script).not.toMatch(/select=/);
+    });
+});
+
+describe('application initials', () => {
+    it('reads two letters, never one that looks like a digit', () => {
+        expect(appInitials('OpenFOAM')).toBe('OF');
+        expect(appInitials('Star CCM')).toBe('SC');
+        expect(appInitials('abaqus')).toBe('AB');
+    });
 });

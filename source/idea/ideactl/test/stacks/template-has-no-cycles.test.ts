@@ -19,20 +19,12 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   synthContainerStacks,
   synthEcs,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 after(cleanupWorkdirs);
 

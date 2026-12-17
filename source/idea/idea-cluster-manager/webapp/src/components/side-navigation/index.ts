@@ -15,5 +15,6 @@ import IdeaSideNavigation from "./side-navigation";
 
 export default IdeaSideNavigation
 export type {
-    IdeaSideNavigationProps
+    IdeaSideNavigationProps,
+    SideNavigationProps
 } from './side-navigation'

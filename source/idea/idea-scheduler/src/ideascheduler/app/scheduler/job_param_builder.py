@@ -268,12 +268,6 @@ JOB_PARAM_INFO = {
         description='Indicates if System Metrics should be collected from Compute Notes and published for Analytics.',
         provider_names={constants.SCHEDULER_OPENPBS: 'system_metrics'},
     ),
-    constants.JOB_PARAM_ENABLE_ANONYMOUS_METRICS: JobParameterInfo(
-        name=constants.JOB_PARAM_ENABLE_ANONYMOUS_METRICS,
-        title='Enable Anonymous Metrics',
-        description='Indicates if anonymous metrics can be posted to AWS.',
-        provider_names={constants.SCHEDULER_OPENPBS: 'anonymous_metrics'},
-    ),
     constants.JOB_PARAM_LICENSES: JobParameterInfo(
         name=constants.JOB_PARAM_LICENSES,
         title='License Requirements',
@@ -316,10 +310,6 @@ JOB_PARAM_INFO = {
 
 
 class ParamBuilderProtocol(ABC):
-    @property
-    @abstractmethod
-    def builder_id(self) -> str: ...
-
     @abstractmethod
     def validate(self) -> bool:
         """
@@ -448,10 +438,6 @@ class BaseParamBuilder(ParamBuilderProtocol, ABC):
         self.validation_results: List[JobValidationResultEntry] = []
 
     @property
-    def builder_id(self) -> str:
-        return type(self).__name__
-
-    @property
     def params(self):
         return self.context.params
 
@@ -481,16 +467,6 @@ class BaseParamBuilder(ParamBuilderProtocol, ABC):
 
     def add_validation_entry(self, param: str, message: str):
         self.context.add_validation_entry(param, message)
-
-    def eval_required(self, param: str, value: Any):
-        if not Utils.is_empty(value=value):
-            return True
-
-        self.add_validation_entry(
-            param=param,
-            message=f'This job needs {param}. Set it with #PBS -l {param}=<value>.',
-        )
-        return False
 
     def eval_positive_nonzero_int(
         self, param: str, value: Union[int, float, SocaMemory] = None
@@ -562,12 +538,6 @@ class BaseParamBuilder(ParamBuilderProtocol, ABC):
         if capacity_type is None:
             return False
         return capacity_type == SocaCapacityType.SPOT
-
-    def is_ondemand_capacity(self) -> bool:
-        capacity_type = self.get_capacity_type()
-        if capacity_type is None:
-            return False
-        return capacity_type == SocaCapacityType.ONDEMAND
 
     def is_mixed_capacity(self) -> bool:
         capacity_type = self.get_capacity_type()
@@ -3633,49 +3603,6 @@ class EnableSystemMetricsParamBuilder(BaseParamBuilder):
         return constants.DEFAULT_ENABLE_SYSTEM_METRICS
 
 
-class EnableAnonymousMetricsParamBuilder(BaseParamBuilder):
-    def __init__(self, context: JobParamsBuilderContextProtocol, job_param: str):
-        super().__init__(context, job_param)
-
-    def validate(self) -> bool:
-        enable_anonymous_metrics = self.get()
-
-        if enable_anonymous_metrics is None:
-            return True
-
-        if self.is_restricted_parameter():
-            return False
-
-        return True
-
-    def get(self) -> Optional[bool]:
-        # backward compatibility
-        enable_anonymous_metrics = Utils.get_value_as_bool(
-            'anonymous_metrics', self.params
-        )
-        if enable_anonymous_metrics is None:
-            enable_anonymous_metrics = Utils.get_value_as_bool(
-                'enable_anonymous_metrics', self.params
-            )
-        return enable_anonymous_metrics
-
-    def apply(self):
-        enable_anonymous_metrics = self.get()
-        if enable_anonymous_metrics is None:
-            enable_anonymous_metrics = self.default()
-        self.result.enable_anonymous_metrics = enable_anonymous_metrics
-
-    def default(self) -> bool:
-        if (
-            self.default_job_params
-            and self.default_job_params.enable_anonymous_metrics is not None
-        ):
-            return self.default_job_params.enable_anonymous_metrics
-        # job stacks no longer carry the anonymous metrics resource, so the parameter records an
-        # operator's choice and nothing reads it back
-        return False
-
-
 class LicensesParamBuilder(BaseParamBuilder):
     def __init__(self, context: JobParamsBuilderContextProtocol, job_param: str):
         super().__init__(context, job_param)
@@ -4307,11 +4234,6 @@ class JobParamsBuilderContext(JobParamsBuilderContextProtocol):
         self.add_builder(
             EnableSystemMetricsParamBuilder(
                 job_param=constants.JOB_PARAM_ENABLE_SYSTEM_METRICS, context=self
-            )
-        )
-        self.add_builder(
-            EnableAnonymousMetricsParamBuilder(
-                job_param=constants.JOB_PARAM_ENABLE_ANONYMOUS_METRICS, context=self
             )
         )
         self.add_builder(

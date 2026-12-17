@@ -15,7 +15,7 @@ from ideaclustermanager.app.metrics.cost_metrics_service import (
     strip_tag_key,
     tag_value,
 )
-from ideaclustermanagertests.metrics_fakes import FakeContext
+from ideaclustermanagertests.metrics_fakes import FakeContext, FakeCostsStore
 
 import arrow
 
@@ -431,3 +431,61 @@ def test_disabled_run_once_does_not_lock_replay_or_query():
     context.distributed_lock().acquire.assert_not_called()
     service.reader.assert_not_called()
     assert context.published() == []
+
+
+def test_bills_are_stored_per_day_with_history_once_and_storage_cost_is_allocated():
+    stub = StubCostExplorer(['scheduler', 'vdc'], responses())
+    context = FakeContext(
+        values(
+            **{
+                'shared-storage': {
+                    'home': {
+                        'provider': 'fsx_netapp_ontap',
+                        'fsx_netapp_ontap': {'file_system_id': 'fs-1'},
+                    }
+                }
+            }
+        ),
+        cost_explorer=stub,
+    )
+    store = FakeCostsStore()
+    store.put_source(
+        '!collector',
+        'share:2026-09-13:fs-1',
+        dict(filesystem_id='fs-1', complete=True, users={'alice': 1}, total_bytes=4),
+    )
+    context.personal_costs_store = store
+    service = CostMetricsService(context)
+    service.run_once()
+
+    bill = store.get('!collector', 'storage-bill:2026-09-13')
+    assert bill and all(value > 0 for value in bill.values())
+    spend = store.get('!collector', 'compute-bill:2026-09-13')['rows']
+    assert ['scheduler', 'r-and-d', 'alice', 10.0] in spend
+    assert ['vdc', 'design_team', 'bob', 3.0] in spend
+    periods = [
+        r[1]['TimePeriod']['Start'] for r in stub.requests if r[0] == 'GetCostAndUsage'
+    ]
+    start = service.window()[0]
+    # the storage history from a year back, the compute history from last month
+    assert start.floor('month').shift(months=-12).format('YYYY-MM-DD') in periods
+    assert start.floor('month').shift(months=-1).format('YYYY-MM-DD') in periods
+    points = context.published('storage.cost')
+    assert {context.dimensions(p)['user'] for p in points} == {'alice'}
+    assert sum(p['Value'] for p in points) == sum(bill.values()) / 4
+    assert {p['Timestamp'] for p in points} == {
+        int(arrow.get('2026-09-13').timestamp())
+    }
+
+    # a second collection reads only the window
+    stub.requests.clear()
+    context.config().db.values.clear()
+    service.run_once()
+    assert len([r for r in stub.requests if r[0] == 'GetCostAndUsage']) == len(
+        [
+            r
+            for r in stub.requests
+            if r[0] == 'GetCostAndUsage'
+            and r[1]['TimePeriod']['Start'] == start.format('YYYY-MM-DD')
+        ]
+    )

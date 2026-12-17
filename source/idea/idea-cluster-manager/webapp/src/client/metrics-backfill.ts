@@ -7,6 +7,9 @@ export interface MetricsBackfillStatus {
     errors: number;
     started_at: string | null;
     finished_at: string | null;
+    /** the first and last day covered, inclusive (YYYY-MM-DD); absent on runs recorded before it was kept */
+    range_start?: string | null;
+    range_end?: string | null;
     dry_run: boolean;
     last_error: string | null;
 }

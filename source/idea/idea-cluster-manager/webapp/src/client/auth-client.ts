@@ -38,12 +38,9 @@ import {
     AddUserToGroupResult,
     RemoveUserFromGroupRequest,
     RemoveUserFromGroupResult,
-    GetModuleInfoRequest,
-    GetModuleInfoResult,
     ListUsersInGroupRequest,
     ListUsersInGroupResult
 } from './data-model'
-
 
 import {JwtTokenClaims} from "../common/token-utils";
 import IdeaBaseClient, {IdeaBaseClientProps} from "./base-client";
@@ -69,14 +66,6 @@ class AuthClient extends IdeaBaseClient<AuthClientProps>{
 
     deleteApiToken(req: DeleteApiTokenRequest): Promise<DeleteApiTokenResult> {
         return this.apiInvoker.invoke_alt('Auth.DeleteApiToken', req)
-    }
-
-    getModuleInfo(): Promise<GetModuleInfoRequest> {
-        return this.apiInvoker.invoke_alt<GetModuleInfoRequest, GetModuleInfoResult>(
-            'App.GetModuleInfo',
-            {},
-            true
-        )
     }
 
     initiateAuth(req: InitiateAuthRequest): Promise<InitiateAuthResult> {

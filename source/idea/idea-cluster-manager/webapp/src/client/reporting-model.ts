@@ -39,7 +39,7 @@ export interface ReportingSummaryRequest {
     end_date?: string;
 }
 export type ReportingPeriodRequest = ReportingSummaryRequest;
-export type ReportingInsightsRequest = ReportingPeriodRequest & {username?: string};
+export type ReportingInsightsRequest = ReportingPeriodRequest & {username?: string; project?: string};
 export interface Ranked {
     name: string;
     cost: string;
@@ -79,7 +79,10 @@ export interface DesktopRow {
     idle_cost: string | null;
 }
 export interface ReportingBudget {
+    /** the project's display name */
     project: string;
+    /** the project's id: the key of its project row and of the project filter */
+    project_id?: string | null;
     budget_name: string;
     limit: string;
     spent: string;
@@ -87,7 +90,23 @@ export interface ReportingBudget {
     pct_at_forecast: number | null;
     headroom: string | null;
     status: 'ok' | 'watch' | 'over';
+    /** the AWS Budgets time unit; limit, spent and forecast cover one period of it */
+    time_unit?: 'DAILY' | 'MONTHLY' | 'QUARTERLY' | 'ANNUALLY' | 'CUSTOM' | null;
+    period_start?: string | null;
+    period_end?: string | null;
+    /** limit and forecast as a monthly equivalent, null when the unit doesn't convert */
+    monthly_limit?: string | null;
+    monthly_forecast?: string | null;
 }
+export interface OrphanedItem {
+    kind: 'desktop_disk' | 'user_storage';
+    name: string;
+    owner?: string | null;
+    bytes?: number | null;
+    cost?: string | null;
+    estimate: boolean;
+}
+export type StorageCategory = 'ssd' | 'capacity_pool' | 'throughput' | 'backups' | 'scratch' | 'transfer' | 'other';
 export interface ReportingInsights {
     period: {start: string; end: string; label: string};
     currency: string;
@@ -105,6 +124,8 @@ export interface ReportingInsights {
         efficiency_cost?: string | null;
         jobs_with_efficiency: number;
         unpriced?: number;
+        /** a person's report: their billed job spend (cost) less their rows, which are at the cluster's ratio */
+        billed_adjustment?: string | null;
         by_user?: Ranked[];
         by_project: Ranked[];
         by_queue: Ranked[];
@@ -117,12 +138,16 @@ export interface ReportingInsights {
         cost: string | null;
         hours: number | null;
         count: number;
+        /** a person's report: their billed desktop spend less by_project at the cluster's ratio */
+        billed_adjustment?: string | null;
         by_user?: Ranked[];
         by_project: Ranked[];
         daily_top_users: {date: string; user: string; cost: string}[];
         available_from?: string | null;
         missing_days?: number;
         desktops_with_activity: number;
+        /** desktops with any idle time, counted before least_efficient is cut to 25 */
+        idle_desktops?: number;
         checked_hours: number | null;
         idle_hours: number | null;
         idle_cost: string | null;
@@ -135,10 +160,19 @@ export interface ReportingInsights {
         used_bytes: number | null;
         by_user?: {name: string; bytes: number; cost: string | null}[];
         tier_daily: {date: string; tier: 'ssd' | 'capacity_pool'; bytes: number}[];
+        by_category?: {category: StorageCategory; cost: string}[];
+        daily_by_category?: {date: string; category: StorageCategory; cost: string}[];
+        /** storage still paid for with nobody to use it; null when it couldn't be measured */
+        orphaned?: {cost: string | null; bytes: number; items: OrphanedItem[]} | null;
     };
+    /** desktop disk and AI spend by day; both are estimates */
+    daily_by_facet?: {date: string; facet: 'desktop_disks' | 'ai'; cost: string}[];
     budgets: ReportingBudget[];
     notes: string[];
     unavailable?: string[];
+    billed_through?: string | null;
+    /** Cost Explorer had no bill for the period: figures are list-price estimates */
+    fallback_estimate?: boolean;
 }
 export interface ReportingSummary {
     users: string[];
@@ -154,6 +188,8 @@ export interface ReportingSummary {
 }
 export interface ReportingRowsRequest {
     username?: string;
+    /** one project's row; needs the project table */
+    project?: string;
     snapshot_id: string;
     table: ReportingTable;
     sort_by: ReportingColumn;
@@ -167,7 +203,7 @@ export interface ReportingRows {
     coverage: MetricCoverage;
     warnings: string[];
 }
-export type ReportingExportRequest = Omit<ReportingRowsRequest, 'paginator'> & {columns: ReportingColumn[]; username?: string};
+export type ReportingExportRequest = Omit<ReportingRowsRequest, 'paginator'> & {columns: ReportingColumn[]; username?: string; project?: string};
 export interface ReportingCsv {
     filename: string;
     content_type: 'text/csv;charset=utf-8';

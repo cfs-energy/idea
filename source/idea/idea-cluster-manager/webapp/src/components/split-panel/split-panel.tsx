@@ -11,9 +11,9 @@
  * and limitations under the License.
  */
 
-import React, {Component} from "react";
-import {Button, ButtonDropdown, Header, SpaceBetween, SplitPanel} from "@cloudscape-design/components";
-import {ButtonDropdownProps} from "@cloudscape-design/components/button-dropdown";
+import React, {useContext, useId, useRef} from "react";
+import {Button, ButtonDropdown, cx, SpaceBetween, usePhone} from "../../ui"
+import {SplitPanelContext} from "../app-layout/shell-context";
 
 export interface IdeaSplitPanelAction {
     id: string
@@ -28,68 +28,70 @@ export interface IdeaSplitPanelProps {
     children: React.ReactNode
     primaryAction?: IdeaSplitPanelAction
     secondaryActions?: IdeaSplitPanelAction[]
+    /** kept for callers; the panel has one position (docked under the page), so there is nothing to prefer */
     hidePreferencesButton?: boolean
 }
 
-export interface IdeaSplitPanelState {
+const MIN_SIZE = 160
+const KEY_STEP = 32
 
-}
+/**
+ * Detail panel docked under the page content. The layout owns whether it is open and how tall it
+ * is (IdeaAppLayout splitPanelOpen / onSplitPanelToggle); outside a layout it is simply open.
+ */
+function IdeaSplitPanel(props: IdeaSplitPanelProps) {
+    const frame = useContext(SplitPanelContext)
+    const open = frame?.open ?? true
+    const size = frame?.size
+    const body = useRef<HTMLDivElement>(null)
+    // a panel nobody has resized yet fits its content: drags and keys start from the height it has now
+    const current = () => size ?? body.current?.offsetHeight ?? 0
+    const bodyId = useId()
+    const titleId = useId()
+    const drag = useRef<{y: number; size: number} | null>(null)
+    const resize = (next: number) => frame?.onResize(Math.round(Math.max(MIN_SIZE, Math.min(window.innerHeight * 0.8, next))))
 
-class IdeaSplitPanel extends Component<IdeaSplitPanelProps, IdeaSplitPanelState> {
-
-    private buildActions() {
-        const secondaryActions: ButtonDropdownProps.ItemOrGroup[] = []
-        if (this.props.secondaryActions) {
-            this.props.secondaryActions.forEach((action) => {
-                secondaryActions.push({
-                    id: action.id,
-                    text: action.text,
-                    disabled: action.disabled
-                })
-            })
-        }
-
-        return (
-            <SpaceBetween direction="horizontal"
-                          size="xs">
-                {secondaryActions.length > 0 && <ButtonDropdown items={secondaryActions}>Actions</ButtonDropdown>}
-                {this.props.primaryAction &&
-                    <Button variant="normal"
-                            disabled={this.props.primaryAction.disabled}
-                            onClick={() => {
-                                if (this.props.primaryAction?.onClick) {
-                                    this.props.primaryAction.onClick()
-                                }
-                            }}>{this.props.primaryAction?.text}</Button>}
-            </SpaceBetween>
-        )
-    }
-
-    render() {
-        return (
-            <SplitPanel
-                header={this.props.title}
-                hidePreferencesButton={(this.props.hidePreferencesButton) ? this.props.hidePreferencesButton : true}
-                i18nStrings={{
-                    preferencesTitle: "Split panel preferences",
-                    preferencesPositionLabel: "Split panel position",
-                    preferencesPositionDescription:
-                        "Choose the default split panel position for the service.",
-                    preferencesPositionSide: "Side",
-                    preferencesPositionBottom: "Bottom",
-                    preferencesConfirm: "Confirm",
-                    preferencesCancel: "Cancel",
-                    closeButtonAriaLabel: "Close panel",
-                    openButtonAriaLabel: "Open panel",
-                    resizeHandleAriaLabel: "Resize split panel"
-                }}>
-                <Header variant="h3"
-                        description={this.props.description}
-                        actions={this.buildActions()}/>
-                {this.props.children}
-            </SplitPanel>
-        )
-    }
+    const secondary = props.secondaryActions ?? []
+    const phone = usePhone()
+    return (
+        <section className="idea-split" aria-labelledby={titleId}>
+            {open && frame && <div className="idea-split__resize" role="separator" tabIndex={0} aria-orientation="horizontal" aria-label="Resize panel"
+                                   aria-valuenow={Math.round(current())} aria-valuemin={MIN_SIZE} aria-controls={bodyId}
+                                   onPointerDown={event => {
+                                       drag.current = {y: event.clientY, size: current()}
+                                       event.currentTarget.setPointerCapture?.(event.pointerId)
+                                   }}
+                                   onPointerMove={event => drag.current && resize(drag.current.size + drag.current.y - event.clientY)}
+                                   onPointerUp={() => { drag.current = null }}
+                                   onPointerCancel={() => { drag.current = null }}
+                                   onKeyDown={event => {
+                                       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                                       event.preventDefault()
+                                       resize(current() + (event.key === 'ArrowUp' ? KEY_STEP : -KEY_STEP))
+                                   }}/>}
+            <div className="idea-split__header">
+                <div className="idea-split__heading">
+                    <h2 id={titleId} className="idea-split__title">{props.title}</h2>
+                    {open && props.description && <p className="idea-split__description">{props.description}</p>}
+                </div>
+                <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+                    {open && secondary.length > 0 && <ButtonDropdown
+                        items={secondary.map(action => ({id: action.id, text: action.text, disabled: action.disabled}))}
+                        onItemClick={event => secondary.find(action => action.id === event.detail.id)?.onClick()}>Actions</ButtonDropdown>}
+                    {open && props.primaryAction &&
+                        <Button variant="normal" disabled={props.primaryAction.disabled}
+                                onClick={() => props.primaryAction?.onClick?.()}>{props.primaryAction.text}</Button>}
+                    {/* a phone sheet covers the page: it closes with a word, not a chevron */}
+                    {frame && (phone && open ? <Button variant="normal" ariaExpanded={open} ariaControls={bodyId} onClick={() => frame.onToggle(false)}>Close</Button>
+                        : <Button variant="icon" iconName={open ? 'angle-down' : 'angle-up'} ariaLabel={open ? 'Close panel' : 'Open panel'}
+                                      ariaExpanded={open} ariaControls={bodyId} onClick={() => frame.onToggle(!open)}/>)}
+                </SpaceBetween>
+            </div>
+            <div ref={body} id={bodyId} className={cx("idea-split__body", size != null && "idea-split__body--sized")} hidden={!open} style={frame && size != null ? {height: size} : undefined}>
+                {open && props.children}
+            </div>
+        </section>
+    )
 }
 
 export default IdeaSplitPanel

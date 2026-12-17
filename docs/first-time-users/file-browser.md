@@ -72,7 +72,7 @@ Select the file(s) you want to delete and click "**Actions**" > "**Delete files*
 
 Select exactly one folder and click the visible **Delete folder** button. The same action remains available under **Actions** and in the right-click menu. The confirmation measures the folder and shows its size, file count, last change and measurement time. It warns that deleting the folder and everything inside it is permanent.
 
-Type the folder name exactly to enable **Delete folder**. Deletion stays disabled until a complete measurement and folder identity are available. Scans stop at 100,000 entries or ten seconds, with a directory depth limit of 128; unreadable data also produces a partial result. Partial sizes read **At least**.
+Type the folder name exactly to enable **Delete folder**. Deletion stays disabled until a complete measurement and folder identity are available. Scans stop at 100,000 entries or ten seconds, with a directory depth limit of 128; unreadable data also produces a partial result. Partial sizes read **At least**; folders the scan did not reach read **Not measured yet**.
 
 Only folders inside your home directory can be deleted this way; the home directory itself cannot. If the folder identity no longer matches its measurement, deletion is refused with **Folder changed since it was measured**. Close the confirmation, measure the folder again and review it before retrying. The identity check compares the directory device and inode; it does not detect every change to files inside it.
 

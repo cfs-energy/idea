@@ -14,18 +14,20 @@
 import React, {Component, RefObject} from "react";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import {Button, ColumnLayout, Container, Grid, Header, SpaceBetween} from "@cloudscape-design/components";
+import {Button, ColumnLayout, Container, Header, Link, StatusIndicator, formatSize} from "../../ui";
+import {clusterDateTime} from "./cluster-time";
+import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import {Project, VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, VirtualDesktopTenancy} from "../../client/data-model";
-import Tabs from "../../components/tabs/tabs";
 import Utils from "../../common/utils";
 import VirtualDesktopSoftwareStackEditForm from "./forms/virtual-desktop-software-stack-edit-form";
 import {describeExpiry} from "./virtual-desktop-software-stacks";
 import {VirtualDesktopAdminClient} from "../../client";
 import {withRouter} from "../../navigation/navigation-utils";
 import {DetailLoadState, DetailLoadStatus} from "./components/detail-load-state";
+import {sessionsHref} from "./virtual-desktop-dashboard";
 
 export interface VirtualDesktopSoftwareStackDetailProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 }
@@ -34,6 +36,8 @@ interface VirtualDesktopSoftwareStackDetailState {
     softwareStack: VirtualDesktopSoftwareStack
     showEditSoftwareStackForm: boolean
     loadStatus: DetailLoadStatus
+    // desktops launched from it; undefined until read, or when it could not be
+    inUse?: number
 }
 
 class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftwareStackDetailProps, VirtualDesktopSoftwareStackDetailState> {
@@ -74,21 +78,20 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                 softwareStack: result.software_stack!,
                 loadStatus: 'ready'
             })
+            this.getVirtualDesktopAdminClient().listSessions({filters: [{key: 'stack_id', value: [this.getSoftwareStackId()]}], paginator: {page_size: 1}})
+                .then(sessions => this.setState({inUse: sessions.paginator?.total ?? sessions.listing?.length}))
+                .catch(() => undefined)
         }).catch(() => {
             this.setState({loadStatus: 'error'})
         })
     }
 
     buildProjectsDetails() {
-        return (
-            <ul>
-                {
-                    this.state.softwareStack.projects?.map(project => {
-                        return <li key={project.name}>{project.title} | {project.name}</li>
-                    })
-                }
-            </ul>
-        )
+        const projects = this.state.softwareStack.projects ?? []
+        if (!projects.length) return <span className="vd-quiet">No project yet, so nobody can launch it</span>
+        return <ul className="vd-chips" aria-label="Projects">
+            {projects.map(project => <li key={project.project_id ?? project.name} className="vd-chips__item" title={project.name}>{project.title || project.name}</li>)}
+        </ul>
     }
 
     // Handler for edit button click
@@ -110,87 +113,59 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
 
     buildHeaderActions() {
         return (
-            <Button variant={"primary"} onClick={this.handleEditClick}> Edit </Button>
+            <Button onClick={this.handleEditClick}>Edit</Button>
         )
     }
 
     buildDetails() {
-        return (<SpaceBetween size={"l"}>
-            <Container header={<Header variant={"h2"}>General Information</Header>}>
-                <ColumnLayout variant={"text-grid"} columns={3}>
-                    <KeyValue title="Name" value={this.state.softwareStack.name}/>
-                    <KeyValue title="AMI ID" value={this.state.softwareStack.ami_id} clipboard={true}/>
-                    <KeyValue title="Base OS" value={Utils.getOsTitle(this.state.softwareStack.base_os)}/>
-
-                    <KeyValue title="Instance Tenancy" value={this.state.softwareStack.launch_tenancy}/>
-                    <KeyValue title="Owner" value={this.state.softwareStack.owner ?? '-'}/>
-                    <KeyValue title="Expires" value={describeExpiry(this.state.softwareStack)}/>
-{/*                    <KeyValue title="Warming Pool" value={<EnabledDisabledStatusIndicator enabled={Utils.asBoolean(this.state.softwareStack.pool_enabled, false)}/>} type={"react-node"}/>*/}
-
-                </ColumnLayout>
-            </Container>
-            <Tabs tabs={[
-                {
-                    label: 'Details',
-                    id: 'details',
-                    content: (
-                        <Container header={<Header variant={"h2"}>Stack Details</Header>}>
-                            <Grid gridDefinition={[{colspan: 12}]}>
-                                <ColumnLayout columns={4} variant={"text-grid"}>
-                                    <KeyValue title="Software Stack Id" value={this.state.softwareStack.stack_id} clipboard={true}/>
-                                    <KeyValue title="Minimum Storage Size" value={this.state.softwareStack.min_storage} type="memory"/>
-                                    <KeyValue title="Minimum RAM Size" value={this.state.softwareStack.min_ram} type="memory"/>
-                                    <KeyValue title="Architecture" value={this.state.softwareStack.architecture}/>
-                                    <KeyValue title="GPU" value={this.state.softwareStack.gpu?.replaceAll('_', ' ')}/>
-                                    <KeyValue title="Instance Tenancy" value={this.state.softwareStack.launch_tenancy}/>
-                                    <KeyValue title={"Projects"} value={this.buildProjectsDetails()} type={"react-node"}/>
-                                    <KeyValue title={"Allowed Instance Types"} value={this.formatAllowedInstanceTypes()} type={"react-node"}/>
-                                </ColumnLayout>
-                            </Grid>
-                        </Container>
-                    )
-                },
-/*                {
-                    label: 'Warming Pool',
-                    id: 'pool',
-                    content: (
-                        <Container header={<Header variant={"h2"}>Warming Pool Details</Header>}>
-                            <Grid gridDefinition={[{colspan: 8}, {colspan: 4}]}>
-                                <ColumnLayout columns={2} variant={"text-grid"}>
-                                    <KeyValue title="Warming Pool" value={<EnabledDisabledStatusIndicator enabled={Utils.asBoolean(this.state.softwareStack.pool_enabled, false)}/>} type={"react-node"}/>
-                                    <KeyValue title="Warming Pool ASG" value={this.state.softwareStack.pool_asg_name} clipboard={true}/>
-                                </ColumnLayout>
-                            </Grid>
-                        </Container>
-                    )
-                }*/
-            ]}/>
-        </SpaceBetween>)
+        const stack = this.state.softwareStack
+        const tenancy = Utils.getFormattedTenancy(stack.launch_tenancy)
+        return <Container>
+            <div className="vd-stack">
+                <section aria-labelledby="vd-stack-needs">
+                    <h3 id="vd-stack-needs" className="vd-section-title">What it needs</h3>
+                    <ColumnLayout variant="text-grid" columns={4} className="vd-stack__grid vd-stack__grid--4">
+                        <KeyValue title="Minimum storage" value={formatSize(stack.min_storage?.value, stack.min_storage?.unit)} mono/>
+                        <KeyValue title="Minimum memory" value={formatSize(stack.min_ram?.value, stack.min_ram?.unit)} mono/>
+                        <KeyValue title="GPU" value={!stack.gpu || stack.gpu === 'NO_GPU' ? 'None' : stack.gpu}/>
+                        <KeyValue title="Architecture" value={stack.architecture}/>
+                    </ColumnLayout>
+                </section>
+                <section aria-labelledby="vd-stack-who">
+                    <h3 id="vd-stack-who" className="vd-section-title">Who can launch it, and on what</h3>
+                    <ColumnLayout variant="text-grid" columns={2}>
+                        <KeyValue title="Projects" value={this.buildProjectsDetails()} type="react-node"/>
+                        <KeyValue title="Allowed instance types" value={this.formatAllowedInstanceTypes()} type="react-node"/>
+                    </ColumnLayout>
+                </section>
+                <section aria-labelledby="vd-stack-image">
+                    <h3 id="vd-stack-image" className="vd-section-title">Image</h3>
+                    <ColumnLayout variant="text-grid" columns={3} className="vd-stack__grid vd-stack__grid--3">
+                        <KeyValue title="AMI ID" value={stack.ami_id} clipboard={true}/>
+                        <KeyValue title="Stack ID" value={stack.stack_id} clipboard={true}/>
+                        <KeyValue title="Owner" value={stack.owner || '—'}/>
+                        <KeyValue title="Expires" value={describeExpiry(stack)}/>
+                        <KeyValue title="Tenancy" value={tenancy}/>
+                        <KeyValue title="Created" value={clusterDateTime(stack.created_on)} mono/>
+                    </ColumnLayout>
+                </section>
+            </div>
+        </Container>
     }
 
     formatAllowedInstanceTypes() {
-        const { allowed_instance_types } = this.state.softwareStack;
-
-        if (!allowed_instance_types || allowed_instance_types.length === 0) {
-            return <span>Using cluster global instance type settings</span>;
-        }
-
-        return (
-            <ul style={{ marginTop: 0 }}>
-                {allowed_instance_types.map((instanceType, index) => (
-                    <li key={index}>{instanceType}</li>
-                ))}
-            </ul>
-        );
+        const types = this.state.softwareStack.allowed_instance_types ?? []
+        // no list of its own: the cluster's allow list applies, which settings lists with each type's state
+        if (!types.length) return <Link href="#/virtual-desktop/settings/desktop-lifecycle">Every type the cluster offers</Link>
+        return <ul className="vd-chips" aria-label="Allowed instance types">
+            {types.map(type => <li key={type} className="vd-chips__item mono">{type}</li>)}
+        </ul>
     }
 
     render() {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -204,32 +179,40 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                         href: '#/'
                     },
                     {
-                        text: 'Virtual Desktop',
+                        text: 'Virtual desktop',
                         href: '#/virtual-desktop/software-stacks'
                     },
                     {
-                        text: 'Desktop images',
+                        text: 'Software stacks',
                         href: '#/virtual-desktop/software-stacks'
                     },
                     {
-                        text: this.state.softwareStack.name ?? 'Desktop image',
+                        text: this.state.softwareStack.name ?? 'Software stack',
                         href: ''
                     }
                 ]}
                 header={
                     <Header
                         variant={"h1"}
+                        description={this.state.loadStatus === 'ready' ? <span className="vd-detail__summary">
+                            {this.state.softwareStack.enabled === false
+                                ? <StatusIndicator type="stopped">Disabled</StatusIndicator> : <StatusIndicator type="success">Enabled</StatusIndicator>}
+                            <span>{Utils.getOsTitle(this.state.softwareStack.base_os)}</span>
+                            {this.state.inUse !== undefined && <Link href={sessionsHref({stack_id: this.getSoftwareStackId()})}>
+                                {this.state.inUse === 1 ? '1 desktop uses it' : `${this.state.inUse} desktops use it`}</Link>}
+                            {this.state.softwareStack.description && <span>{this.state.softwareStack.description}</span>}
+                        </span> : undefined}
                         actions={this.state.loadStatus === 'ready' && this.buildHeaderActions()}
                     >
-                        {this.state.softwareStack.name ? `Stack: ${this.state.softwareStack.name}` : 'Desktop image'}
+                        {this.state.softwareStack.name ?? 'Software stack'}
                     </Header>
                 }
                 contentType={"default"}
                 content={
-                    <div>
+                    <div className="vd-detail-body">
                         {this.state.loadStatus === 'ready'
                             ? this.buildDetails()
-                            : <DetailLoadState status={this.state.loadStatus} loadingText="Loading this desktop image" errorText="This desktop image could not be loaded." onRetry={this.loadSoftwareStack}/>}
+                            : <DetailLoadState status={this.state.loadStatus} loadingText="Loading this software stack" errorText="This software stack could not be loaded." onRetry={this.loadSoftwareStack}/>}
                         {this.state.showEditSoftwareStackForm &&
                             <VirtualDesktopSoftwareStackEditForm
                                 ref={this.editStackForm}

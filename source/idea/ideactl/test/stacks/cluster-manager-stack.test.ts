@@ -1,51 +1,35 @@
 /**
- * The cluster-manager stack, synthesized through `app.ts` with the captured replay fixtures.
+ * The cluster-manager stack, synthesized through `app.ts` on the committed sample cluster.
  *
- * The parity harness compares the template body, so these tests take the parts a template diff
- * cannot see: the manifest the CDK CLI deploys from (stack name, tags, termination protection,
- * synthesizer roles and asset bucket) and the removal policies, which live outside `Properties`
- * and decide whether an upgrade keeps or destroys a stateful resource.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored; every test that needs them skips
- * when they are absent so the suite still runs without them.
+ * Covers the manifest the CDK CLI deploys from (stack name, tags, termination protection,
+ * synthesizer roles and asset bucket), the removal policies, which decide whether an upgrade
+ * keeps or destroys a stateful resource, and the config branches.
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack } from '../../src/cdk/stacks/cluster-manager.ts';
 import { ECS_SHARED_CAPACITY_VALUES, TARGET_GROUP_HASH } from '../support/ecs-harness.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { NODE_NAG_SUPPRESSION, withNodeHandlers } from '../support/node-handlers.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 import { cacheSetup } from '../support/setup-cache.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.cluster-manager', 'manifest.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-cluster-manager.json');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
 const MODULE = 'cluster-manager';
 const STACK = `${CLUSTER}-${MODULE}`;
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
 
 /** `[rule id, reason]` per suppression, for every resource that carries one. */
 function nagSuppressions(template: Json): Record<string, [string, string][]> {
@@ -62,7 +46,10 @@ after(() => {
   for (const workdir of workdirs) rmSync(workdir, { recursive: true, force: true });
 });
 
-/** Copies the demo1 settings scan, setting each named value (adding it if absent). */
+/**
+ * Copies the sample settings scan, setting each named value (adding it if absent). Bedrock is on
+ * unless a test turns it off: the sample cluster leaves it off, and most of these tests cover it.
+ */
 function configWith(overrides: Record<string, string | number | boolean | string[]>): string {
   const attribute = (value: string | number | boolean | string[]): Json => {
     if (Array.isArray(value)) return { L: value.map((entry) => ({ S: entry })) };
@@ -70,7 +57,7 @@ function configWith(overrides: Record<string, string | number | boolean | string
     if (typeof value === "boolean") return { BOOL: value };
     return { S: value };
   };
-  overrides = { ...ECS_SHARED_CAPACITY_VALUES, ...overrides };
+  overrides = { ...ECS_SHARED_CAPACITY_VALUES, 'cluster-manager.bedrock.enabled': true, ...overrides };
   const scan = readJson(CONFIG_FILE);
   const remaining = new Set(Object.keys(overrides));
   for (const item of scan.Items as Json[]) {
@@ -196,8 +183,8 @@ describe('cluster-manager stack manifest', () => {
     const { manifest, assets, template } = await synthClusterManager();
     const artifact = manifest.artifacts[STACK];
 
-    // shake_256('idea-demo1').hexdigest(5): the qualifier every bootstrap role name embeds
-    const qualifier = 'd98389644e';
+    // shake_256('sample-one').hexdigest(5): the qualifier every bootstrap role name embeds
+    const qualifier = 'dab4a722a1';
     assert.equal(artifact.properties.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${qualifier}/version`);
     assert.equal(artifact.properties.requiresBootstrapStackVersion, 6);
     assert.match(artifact.properties.assumeRoleArn, new RegExp(`role/cdk-${qualifier}-deploy-role-`));
@@ -223,30 +210,6 @@ describe('cluster-manager stack manifest', () => {
     }
   });
 
-  test('matches the manifest the Python administrator wrote', async () => {
-    const { manifest } = await synthClusterManager();
-    const mine = manifest.artifacts[STACK];
-    const python = readJson(PYTHON_MANIFEST).artifacts[STACK];
-
-    assert.equal(mine.environment, python.environment);
-    assert.equal(mine.displayName, python.displayName);
-    assert.deepEqual(mine.dependencies, python.dependencies);
-    for (const property of [
-      'templateFile',
-      'terminationProtection',
-      'tags',
-      'validateOnSynth',
-      'assumeRoleArn',
-      'cloudFormationExecutionRoleArn',
-      'requiresBootstrapStackVersion',
-      'bootstrapStackVersionSsmParameter',
-      'additionalDependencies',
-      'lookupRole',
-    ]) {
-      assert.deepEqual(mine.properties[property], python.properties[property], property);
-    }
-  });
-
   test('exports nothing and imports nothing', async () => {
     const { template } = await synthClusterManager();
     assert.equal(template.Outputs, undefined);
@@ -269,7 +232,7 @@ describe('cluster-manager removal policies', () => {
       'webportalendpoint',
       'externalendpoint',
       'internalendpoint',
-      'ideademo1clustermanagersettings',
+      'sampleoneclustermanagersettings',
     ]) {
       assert.deepEqual(policies[id], ['Delete', 'Delete'], id);
     }
@@ -292,8 +255,8 @@ describe('cluster-manager removal policies', () => {
     // resource on the next delete. The JWT secret is the trap - its name is reserved for the
     // recovery window, so a Retain then recreate cycle cannot redeploy.
     for (const id of [
-      'clustermanagerrole4D8ECACE',
-      'clustermanagerpolicyEF9BA73D',
+      'clustermanagertaskrole5581B7DF',
+      'clustermanagertaskexecutionrole4BAA7283',
       'projectroleboundaryD13C6967',
       'bedrockinvocationlogging054720CC',
       'clustermanagersecuritygroupDD4A1A52',
@@ -307,8 +270,8 @@ describe('cluster-manager removal policies', () => {
     // never holds the name the replacement wants.
     for (const id of [
       'clustermanagerjwtsigningsecret',
-      'ideademo1userpoolresourceserverF2A5DA79',
-      'ideademo1userpoolclustermanagerclientC69CFBDE',
+      'sampleoneuserpoolresourceserver618884B4',
+      'sampleoneuserpoolclustermanagerclient58102CC9',
       'clustermanageradministratorsgroup',
       'clustermanagerusersgroup',
       'clustertaskssqsqueuePolicy751D36E7',
@@ -344,7 +307,7 @@ describe('cluster-manager branches', () => {
 
   test('bedrock disabled drops its nine resources and its three settings', async () => {
     const { template } = await synthClusterManager(
-      configWith({ 'cluster-manager.bedrock.enabled': 'false' }),
+      configWith({ 'cluster-manager.bedrock.enabled': false }),
     );
     for (const id of [
       'projectroleboundaryD13C6967',
@@ -361,36 +324,55 @@ describe('cluster-manager branches', () => {
     ]) {
       assert.equal(template.Resources[id], undefined, id);
     }
-    const settings = template.Resources.ideademo1clustermanagersettings.Properties.settings;
+    const settings = template.Resources.sampleoneclustermanagersettings.Properties.settings;
     assert.equal(settings['bedrock.invocation_log_group_name'], undefined);
     assert.equal(settings['bedrock.invocation_log_role_arn'], undefined);
     assert.ok(settings['jwt_signing_secret_arn'] !== undefined);
   });
 
-  test('the cdk-nag suppressions are the deployed ones, resource for resource', async () => {
-    // Every suppression is part of the deployed template, so a lost one and an invented one are
-    // both a `cdk diff` on a stack that must not diff. Driven off the live template, so a
-    // suppression removed from the stack fails here even if this list is never updated.
+  test('the cdk-nag suppressions are these, resource for resource', async () => {
+    // Every suppression is part of the template, so a lost one and an invented one are both a
+    // `cdk diff` on a stack that must not diff.
     const { template } = await synthClusterManager(CONFIG_FILE, { nag: true });
-    const live = nagSuppressions(withNodeHandlers(readJson(LIVE_TEMPLATE)));
-    const current = nagSuppressions(template);
-    for (const [id, rules] of Object.entries(live)) {
-      if (template.Resources[id] !== undefined) assert.deepEqual(current[id], rules, id);
-    }
-
-    // Spelled out, so a change to both sides at once still fails.
-    assert.deepEqual(live.clustermanagerclientid, [
-      ['AwsSolutions-SMG4', 'Secret rotation not applicable for OAuth 2.0 ClientId/Secret'],
-    ]);
-    assert.deepEqual(live.clustermanagerclientsecret, live.clustermanagerclientid);
-    // A ported handler carries the Node suppression in place of the Python pair.
-    assert.deepEqual(live.detachprojectboundarieslambdaBF006DAF, [NODE_NAG_SUPPRESSION]);
+    const scoped = 'Wild-card policies are scoped with conditions and/or applicable prefixes.';
+    const node: [string, string] = ['AwsSolutions-L1', 'Node 22 is the runtime the deploy tool is built and tested with.'];
+    const oauth: [string, string] = ['AwsSolutions-SMG4', 'Secret rotation not applicable for OAuth 2.0 ClientId/Secret'];
+    assert.deepEqual(nagSuppressions(template), {
+      clustermanagerclientid: [oauth],
+      clustermanagerclientsecret: [oauth],
+      clustertaskssqsqueuedlq6F21DEB2: [['AwsSolutions-SQS3', 'Dead letter queue']],
+      notificationssqsqueuedlqDE01C0A5: [['AwsSolutions-SQS3', 'Dead letter queue']],
+      projectroleboundaryD13C6967: [
+        [
+          'AwsSolutions-IAM5',
+          'AWS Managed Policies are expected to be customized and scoped down.AWS Managed policies are copied over to enable these customizations.',
+        ],
+      ],
+      detachprojectboundarieslambdapolicy941B0FC6: [['AwsSolutions-IAM5', scoped]],
+      detachprojectboundarieslambdaBF006DAF: [node],
+      ensurebedrockloggrouplambdapolicy4449C6A0: [['AwsSolutions-IAM5', scoped]],
+      ensurebedrockloggrouplambda051BC7B4: [node],
+      bedrockinvocationloggingpolicyD7BA525E: [['AwsSolutions-IAM5', scoped]],
+      clustermanagersecuritygroupDD4A1A52: [['AwsSolutions-EC23', 'suppress warning: parameter referencing intrinsic function']],
+      clustermanagertaskrole5581B7DF: [['AwsSolutions-IAM5', 'CDK grants use per-resource wildcards.']],
+      clustermanagertaskapplicationpolicyF32F7B67: [['AwsSolutions-IAM5', scoped]],
+      clustermanagertasktablespolicy67DF7E2B: [['AwsSolutions-IAM5', scoped]],
+      clustermanagertaskprojectspolicyCF6CB991: [['AwsSolutions-IAM5', scoped]],
+      clustermanagertaskexecutionrole4BAA7283: [
+        ['AwsSolutions-IAM4', 'AmazonECSTaskExecutionRolePolicy is the documented role for pulling the image and writing task logs.'],
+        ['AwsSolutions-IAM5', "The default policy holds the CDK grants for the task's secrets and log streams, which are per-resource wildcards."],
+      ],
+      clustermanagertaskdefinitionF3EC0AA3: [
+        [
+          'AwsSolutions-ECS2',
+          'Environment variables carry non-secret cluster configuration; secrets reach the task through Secrets Manager references.',
+        ],
+      ],
+    });
 
     // cdk-nag raises AwsSolutions-SMG4 on the JWT signing secret (a CfnSecret with no rotation
-    // schedule) and neither administrator suppresses it: idea-admin.sh defaults
-    // IDEA_ADMIN_ENABLE_CDK_NAG_SCAN to false, so no deploy has ever run the scan. A suppression
-    // here would add a Metadata block the deployed stack does not have.
-    assert.equal(live.clustermanagerjwtsigningsecret, undefined);
+    // schedule) and it stays unsuppressed: deploys run with IDEA_ADMIN_ENABLE_CDK_NAG_SCAN off, and
+    // a suppression would add a Metadata block to a stack that must not diff.
     assert.equal(template.Resources.clustermanagerjwtsigningsecret.Metadata?.cdk_nag, undefined);
   });
 
@@ -415,24 +397,26 @@ describe('cluster-manager branches', () => {
       "webportaltargetgroup",
       "clustermanagerexternaltargetgroup",
       "clustermanagerinternaltargetgroup",
-      "clustermanagersecuritygroupfromideademo1clustermanagerbastionhostsecuritygroupBA0DB40122B3EADF79",
+      // the host role and its policy: the task runs as an identity this stack creates
+      "clustermanagerrole4D8ECACE",
+      "clustermanagerpolicyEF9BA73D",
     ]) {
       assert.equal(resources[id], undefined, id);
     }
+    // nor the host's SSH ingress from the bastion
+    assert.deepEqual(Object.keys(resources).filter((id) => id.includes("bastionhostsecuritygroup")), []);
 
     assert.equal(forwardedTargetGroupName(resources, "webportalendpoint"), `${CLUSTER}-cm-ecs-w-${TARGET_GROUP_HASH["cluster-manager"]}`);
     assert.equal(forwardedTargetGroupName(resources, "externalendpoint"), `${CLUSTER}-cm-ecs-e-${TARGET_GROUP_HASH["cluster-manager"]}`);
     assert.equal(forwardedTargetGroupName(resources, "internalendpoint"), `${CLUSTER}-cm-ecs-i-${TARGET_GROUP_HASH["cluster-manager"]}`);
-    // The task runs as an identity this stack creates, so the host role never trusts the task
-    // service. Two sets of roles coexist through the transition.
-    assert.doesNotMatch(
-      JSON.stringify(resources.clustermanagerrole4D8ECACE.Properties.AssumeRolePolicyDocument),
+    assert.match(
+      JSON.stringify(resources.clustermanagertaskrole5581B7DF.Properties.AssumeRolePolicyDocument),
       /ecs-tasks\./,
     );
 
     // The published identity is the service name spelled out, not a reference to the service: the
     // service has to start after this resource, because the application reads its rows at boot.
-    const settings = resources.ideademo1clustermanagersettings.Properties.settings;
+    const settings = resources.sampleoneclustermanagersettings.Properties.settings;
     assert.equal(settings.asg_name, `${CLUSTER}-cluster-manager`);
     assert.match(
       JSON.stringify(settings.asg_arn),
@@ -440,16 +424,14 @@ describe('cluster-manager branches', () => {
     );
 
     for (const id of [
-      "ideademo1userpoolclustermanagerclientC69CFBDE",
+      "sampleoneuserpoolclustermanagerclient58102CC9",
       "clustermanagerjwtsigningsecret",
       "clustertaskssqsqueue319A7909",
       "notificationssqsqueue60B47557",
-      "clustermanagerrole4D8ECACE",
-      "clustermanagerpolicyEF9BA73D",
       "clustermanagersecuritygroupDD4A1A52",
-      "clustermanagersecuritygroupfromideademo1clustermanagerexternalloadbalancersecuritygroup226FFA078443861A9FB0",
+      "clustermanagersecuritygroupfromsampleoneclustermanagerexternalloadbalancersecuritygroupC28CBA8C844384D529EE",
       "bedrockinvocationloggroup",
-      "ideademo1clustermanagersettings",
+      "sampleoneclustermanagersettings",
     ]) {
       assert.ok(resources[id] !== undefined, id);
     }

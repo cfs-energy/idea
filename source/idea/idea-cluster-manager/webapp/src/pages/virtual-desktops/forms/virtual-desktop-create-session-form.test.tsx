@@ -1,86 +1,87 @@
 import React from 'react';
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, render, screen, waitFor, within} from '@testing-library/react';
 import {vi} from 'vitest';
 import userEvent from '@testing-library/user-event';
-import createWrapper, {FormFieldWrapper} from '@cloudscape-design/components/test-utils/dom';
 import VirtualDesktopCreateSessionForm from './virtual-desktop-create-session-form';
 import {initTestAppContext} from '../../../test-support';
 
-function renderForm(projects: any[], props: any = {}) {
+const size = (name: string, cpus: number, gib: number, opts: {arch?: string, gpu?: string, level?: string} = {}) => ({
+    InstanceType: name,
+    VCpuInfo: {DefaultVCpus: cpus},
+    MemoryInfo: {SizeInMiB: gib * 1024},
+    ProcessorInfo: {SupportedArchitectures: [opts.arch ?? 'x86_64']},
+    GpuInfo: opts.gpu ? {Gpus: [{Manufacturer: 'NVIDIA', Name: opts.gpu, Count: 1, MemoryInfo: {SizeInMiB: 24576}}]} : undefined,
+    IdeaAvailability: opts.level ? {level: opts.level} : undefined,
+});
+
+const STACKS = [
+    {stack_id: 's-lin', base_os: 'rocky9', enabled: true, description: 'Rocky 9', name: 'rocky9', architecture: 'x86_64', gpu: 'NO_GPU'},
+    {stack_id: 's-win', base_os: 'windows2022', enabled: true, description: 'Windows 2022', name: 'win2022', architecture: 'x86_64', gpu: 'NO_GPU'},
+];
+
+function renderForm(projects: any[], props: any = {}, sizes: any[] = []) {
     const context = initTestAppContext();
     const clients = context.client();
     vi.spyOn(clients.auth(), 'listUsersInGroup').mockResolvedValue({listing: []} as any);
-    vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: ['amazonlinux2023']} as any);
-    const listSoftwareStacks = vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({listing: []} as any);
+    vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: ['rocky9', 'windows2022']} as any);
+    const listSoftwareStacks = vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({listing: STACKS} as any);
+    const listAllowed = vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockResolvedValue({listing: sizes} as any);
     const getProject = vi.spyOn(clients.projects(), 'getProject').mockRejectedValue({errorCode: 'UNAUTHORIZED_ACCESS'});
     const form = React.createRef<VirtualDesktopCreateSessionForm>();
     render(<VirtualDesktopCreateSessionForm ref={form} projects={projects} maxRootVolumeMemory={500}
                                             onSubmit={() => Promise.resolve(true)} onDismiss={() => {}} {...props}/>);
-    return {form, listSoftwareStacks, getProject, clients};
+    return {form, listSoftwareStacks, listAllowed, getProject, clients};
 }
 
-describe('create desktop form', () => {
-    afterEach(() => {
-        vi.restoreAllMocks();
+const ONE = [{project_id: 'p1', title: 'One'}];
+const TWO = [{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}];
+
+async function open(projects: any[], props: any = {}, sizes: any[] = []) {
+    const rendered = renderForm(projects, props, sizes);
+    await act(async () => rendered.form.current!.showModal());
+    return rendered;
+}
+
+/** Opens a select by its label and picks the option. */
+async function choose(label: string, option: string) {
+    await userEvent.click(screen.getByRole('button', {name: label}));
+    await userEvent.click(await screen.findByRole('option', {name: new RegExp(option)}));
+}
+
+/** The empty label shows inside the open list of the field. */
+async function emptyLabelOf(label: string): Promise<string> {
+    await userEvent.click(screen.getByRole('button', {name: label}));
+    const text = screen.getByRole('listbox').textContent ?? '';
+    await userEvent.keyboard('{Escape}');
+    return text;
+}
+
+async function toSizes(os: string, stack: string) {
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Operating system'})).toBeEnabled());
+    await choose('Operating system', os);
+    await choose('Software stack', stack);
+}
+
+const sizeNames = () => within(screen.getByRole('radiogroup', {name: 'Desktop size'})).getAllByRole('radio').map(r => (r as HTMLInputElement).value);
+
+describe('launch panel', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('docks as a labelled panel, not a modal', async () => {
+        await open(TWO);
+        expect(screen.getByRole('complementary', {name: 'New desktop'})).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('does not ask for a project the person may not belong to', async () => {
-        const {getProject} = renderForm([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}]);
-        await act(async () => {});
+        const {getProject} = await open(TWO);
         expect(getProject).not.toHaveBeenCalled();
     });
 
     it('picks the only project and loads what it offers', async () => {
-        const {form, listSoftwareStacks} = renderForm([{project_id: 'p1', title: 'One'}]);
-        await act(async () => form.current!.showModal());
+        const {listSoftwareStacks} = await open(ONE);
         await waitFor(() => expect(listSoftwareStacks).toHaveBeenCalledWith(expect.objectContaining({project_id: 'p1'})));
-        expect(screen.getByText('One')).toBeInTheDocument();
-    });
-
-    it('leaves the choice open with several projects', async () => {
-        const {form, listSoftwareStacks} = renderForm([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}]);
-        await act(async () => form.current!.showModal());
-        await act(async () => {});
-        expect(listSoftwareStacks).not.toHaveBeenCalled();
-    });
-
-    /** Cloudscape shows the empty label inside the open dropdown. */
-    async function emptyLabelOf(label: string): Promise<string> {
-        const field = createWrapper().findAll(`.${FormFieldWrapper.rootSelector}`)
-            .map(found => new FormFieldWrapper(found.getElement()))
-            .find(found => found.findLabel()?.getElement().textContent === label)!;
-        const select = field.findControl()!.findSelect()!;
-        select.openDropdown();
-        return select.findDropdown()!.getElement().textContent ?? '';
-    }
-
-    const open = async (projects: any[], props: any = {}) => {
-        const rendered = renderForm(projects, props);
-        await act(async () => rendered.form.current!.showModal());
-        await act(async () => {await new Promise(resolve => setTimeout(resolve, 150));});
-        return rendered;
-    };
-
-    it('uses plain names and offers no subnet to a non-admin', async () => {
-        const {form} = await open([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}]);
-        for (const title of ['Desktop name', 'Software', 'Desktop size', 'Hibernate']) {
-            expect(screen.getByText(title)).toBeInTheDocument();
-        }
-        expect(screen.getByText("Save your open work when the desktop stops. The size can't be changed later.")).toBeInTheDocument();
-        for (const jargon of ['Session Name', 'Software Stack', 'Virtual Desktop Size', 'Enable Instance Hibernation']) {
-            expect(screen.queryByText(jargon)).not.toBeInTheDocument();
-        }
-        await act(async () => form.current!.getForm().setParamValue('advanced_options', true));
-        expect(await screen.findByText('Session type')).toBeInTheDocument();
-        expect(screen.queryByText('DCV Session Type')).not.toBeInTheDocument();
-        expect(screen.queryByText('VPC Subnet Id')).not.toBeInTheDocument();
-        expect(screen.getByText('Network subnet')).toBeInTheDocument();
-    });
-
-    it('does not name the image in a software choice', () => {
-        const form = new VirtualDesktopCreateSessionForm({projects: [], maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
-        expect(form.generateSoftwareStackListing([{enabled: true, description: 'Rocky 9 with GPU', name: 'rocky9-gpu', ami_id: 'ami-0123', base_os: 'rocky9', stack_id: 's1'}]))
-            .toEqual([{title: 'Rocky 9 with GPU', description: 'rocky9-gpu', value: 's1'}]);
+        expect(screen.getByRole('button', {name: 'Project'})).toHaveTextContent('One');
     });
 
     it('tells someone with no project what to do', async () => {
@@ -89,71 +90,166 @@ describe('create desktop form', () => {
     });
 
     it('asks for the project before the operating system', async () => {
-        await open([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}]);
+        await open(TWO);
         expect(await emptyLabelOf('Operating system')).toContain('Choose a project first.');
-    });
-
-    it('says a project with nothing to offer has no software', async () => {
-        await open([{project_id: 'p1', title: 'One'}]);
-        await waitFor(async () => expect(await emptyLabelOf('Operating system')).toContain('No software is set up for this project. Ask your administrator.'));
-    });
-
-    it('does not call a failed request an empty list', async () => {
-        const {clients, form} = renderForm([{project_id: 'p1', title: 'One'}]);
-        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockRejectedValue({errorCode: 'GENERAL_ERROR', message: 'Service Unavailable'});
-        await act(async () => form.current!.showModal());
-        expect(await screen.findByText('The operating systems could not be loaded. Close this form and try again.', {}, {timeout: 2000})).toBeInTheDocument();
     });
 
     it('says when the projects themselves could not be loaded', async () => {
         await open([], {projectsLoadFailed: true});
-        expect(screen.getByText('Your projects could not be loaded. Close this form and try again.')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Your projects could not be loaded. Close this form and try again.');
     });
 
-    it('rejects a name longer than the server allows, in plain words', async () => {
-        await open([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}], {defaultName: 'x'.repeat(65)});
-        await userEvent.setup().click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.').length).toBeGreaterThan(1);
-        expect(screen.queryByText(/regex/)).not.toBeInTheDocument();
+    it('does not call a failed request an empty list', async () => {
+        const {clients, form} = renderForm(ONE);
+        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockRejectedValue({errorCode: 'GENERAL_ERROR'});
+        await act(async () => form.current!.showModal());
+        expect(await screen.findByText('The operating systems could not be loaded. Close this form and try again.')).toBeInTheDocument();
     });
 
-    it('refuses a name with characters outside the desktop name rule', async () => {
-        await open([{project_id: 'p1', title: 'One'}, {project_id: 'p2', title: 'Two'}], {defaultName: 'my$desk'});
-        await userEvent.setup().click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.').length).toBeGreaterThan(1);
+    it('keeps Launch off until the form can succeed, and says what is missing first', async () => {
+        await open(TWO, {defaultName: 'my$desk'});
+        // a filled field that breaks a rule says the rule; Launch cannot be pressed into a failure
+        expect(screen.getByRole('button', {name: 'Launch my$desk'})).toBeDisabled();
+        // the field's description and the footer both say the rule
+        expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.')).toHaveLength(2);
+        await userEvent.clear(screen.getByRole('textbox', {name: 'Desktop name'}));
+        await userEvent.type(screen.getByRole('textbox', {name: 'Desktop name'}), 'mydesk');
+        // an empty field asks for it, in form order
+        expect(screen.getByText('Choose a project')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Launch mydesk'})).toBeDisabled();
     });
 
-    it('says what is happening during the slow submit', async () => {
-        let answer: (value: boolean) => void = () => {};
-        const {form} = await open([{project_id: 'p1', title: 'One'}], {onSubmit: () => new Promise<boolean>(resolve => {answer = resolve;}), defaultName: 'good-name'});
-        const message = 'Requesting your desktop. This can take up to a minute.';
-        expect(screen.queryByText(message)).not.toBeInTheDocument();
-        vi.spyOn(form.current!.getForm(), 'validate').mockReturnValue(true);
-        await act(async () => form.current!.getForm().handleOnSubmit());
-        expect(screen.getByText(message)).toBeInTheDocument();
-        await act(async () => answer(true));
-        expect(screen.queryByText(message)).not.toBeInTheDocument();
+    it('offers no subnet until advanced options are shown', async () => {
+        await open(TWO);
+        expect(screen.queryByRole('textbox', {name: 'Network subnet'})).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('switch', {name: 'Show advanced options'}));
+        expect(screen.getByRole('textbox', {name: 'Network subnet'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Session type'})).toBeInTheDocument();
+        expect(screen.queryByRole('switch', {name: /Custom Instance Types/})).not.toBeInTheDocument();
     });
 });
 
-describe('software that is past its date', () => {
+describe('launch panel sizes', () => {
     afterEach(() => vi.restoreAllMocks());
 
+    it('shows exactly the allowed list for the chosen stack, as cards by family', async () => {
+        const sizes = [size('m7i.xlarge', 4, 16, {level: 'available'}), size('c7i.xlarge', 4, 8), size('r7i.xlarge', 4, 32), size('g6.xlarge', 4, 16, {gpu: 'L4'})];
+        const {listAllowed} = await open(ONE, {}, sizes);
+        await toSizes('Rocky', 'Rocky 9');
+        await waitFor(() => expect(listAllowed).toHaveBeenCalledWith({hibernation_support: false, software_stack: expect.objectContaining({stack_id: 's-lin'})}));
+        expect(sizeNames().sort()).toEqual(['c7i.xlarge', 'm7i.xlarge']);
+        await userEvent.click(screen.getByRole('button', {name: 'Memory'}));
+        expect(sizeNames()).toEqual(['r7i.xlarge']);
+        await userEvent.click(screen.getByRole('button', {name: 'GPU'}));
+        expect(sizeNames()).toEqual(['g6.xlarge']);
+        expect(screen.getByText(/L4 24 GB/)).toBeInTheDocument();
+        expect(screen.getByText((_, node) => node?.textContent === '4 sizes allowed for this stack' && node.classList.contains('vd-launch__note'))).toBeInTheDocument();
+    });
+
+    it('hides Graviton sizes when the stack is Windows', async () => {
+        const sizes = [size('m7i.large', 2, 8), size('m7a.large', 2, 8), size('m7g.large', 2, 8, {arch: 'arm64'})];
+        await open(ONE, {}, sizes);
+        await toSizes('Windows', 'Windows 2022');
+        await waitFor(() => expect(sizeNames().sort()).toEqual(['m7a.large', 'm7i.large']));
+        expect(screen.getByText((_, node) => node?.textContent === '2 sizes allowed for this stack · Graviton sizes are hidden on Windows' && node.classList.contains('vd-launch__note'))).toBeInTheDocument();
+    });
+
+    it('keeps Graviton sizes for a Linux stack', async () => {
+        await open(ONE, {}, [size('m7i.large', 2, 8), size('m7g.large', 2, 8, {arch: 'arm64'})]);
+        await toSizes('Rocky', 'Rocky 9');
+        await waitFor(() => expect(sizeNames().sort()).toEqual(['m7g.large', 'm7i.large']));
+    });
+
+    it('lets a family deny beat the allowed list', async () => {
+        const sizes = [size('g4dn.xlarge', 4, 16, {gpu: 'T4'}), size('g6.xlarge', 4, 16, {gpu: 'L4'}), size('m7i.large', 2, 8)];
+        await open(ONE, {deniedInstanceTypes: ['g4dn', 'm7i.large']}, sizes);
+        await toSizes('Rocky', 'Rocky 9');
+        await waitFor(() => expect(sizeNames()).toEqual(['g6.xlarge']));
+        expect(screen.queryByText('g4dn.xlarge')).not.toBeInTheDocument();
+        expect(screen.getByText((_, node) => !!node?.classList.contains('vd-launch__note') && /^1 size allowed for this stack/.test(node.textContent ?? ''))).toBeInTheDocument();
+    });
+
+    it('prices a size and a workday from recorded rates, and shows no price without one', async () => {
+        const costs = {currency: 'USD', bySession: new Map(), rates: new Map([['m7i.large', 2.24]])};
+        await open(ONE, {costs}, [size('m7i.large', 2, 8), size('m7a.large', 2, 8)]);
+        await toSizes('Rocky', 'Rocky 9');
+        await waitFor(() => expect(screen.getByText('$2.24/h')).toBeInTheDocument());
+        await userEvent.click(screen.getByRole('radio', {name: /m7i\.large/}));
+        expect(screen.getByText('$17.92')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('radio', {name: /m7a\.large/}));
+        expect(screen.getAllByText('No price yet').length).toBeGreaterThan(1);
+    });
+
+    it('offers a like-for-like size when the chosen one is unavailable', async () => {
+        await open(ONE, {}, [size('m7i.large', 2, 8, {level: 'unavailable'}), size('m7a.large', 2, 8, {level: 'available'})]);
+        await toSizes('Rocky', 'Rocky 9');
+        await userEvent.click(await screen.findByRole('radio', {name: /m7i\.large/}));
+        await userEvent.click(screen.getByRole('button', {name: 'Switch to m7a.large'}));
+        expect(screen.getByRole('radio', {name: /m7a\.large/})).toBeChecked();
+    });
+
+    it('shows the project budget left', async () => {
+        const {getProject, form} = renderForm(ONE);
+        getProject.mockResolvedValue({project: {project_id: 'p1', enable_budgets: true, budget: {budget_limit: {amount: 5000}, actual_spend: {amount: 1820}}}} as any);
+        await act(async () => form.current!.showModal());
+        expect(await screen.findByTestId('launch-budget')).toHaveTextContent('$3,180 of $5,000 left');
+    });
+});
+
+describe('launch panel submit', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('shows a submit error in the panel and keeps it open', async () => {
+        const form = React.createRef<VirtualDesktopCreateSessionForm>();
+        const onSubmit = vi.fn(() => {
+            form.current!.setError('INVALID_PARAMS', 'The project budget is used up.');
+            return Promise.resolve(false);
+        });
+        const context = initTestAppContext();
+        const clients = context.client();
+        vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: ['rocky9']} as any);
+        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({listing: STACKS} as any);
+        vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockResolvedValue({listing: [size('m7i.large', 2, 8)]} as any);
+        vi.spyOn(clients.projects(), 'getProject').mockRejectedValue({});
+        render(<VirtualDesktopCreateSessionForm ref={form} projects={ONE} defaultName="wing-viz" maxRootVolumeMemory={500} onSubmit={onSubmit} onDismiss={() => {}}/>);
+        await act(async () => form.current!.showModal());
+        await toSizes('Rocky', 'Rocky 9');
+        await userEvent.click(await screen.findByRole('radio', {name: /m7i\.large/}));
+        await userEvent.click(screen.getByRole('button', {name: 'Launch wing-viz'}));
+        expect(onSubmit).toHaveBeenCalledWith('wing-viz', '', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.large', 10, false, '', false);
+        const panel = screen.getByRole('complementary', {name: 'New desktop'});
+        expect(within(panel).getByRole('alert')).toHaveTextContent('The project budget is used up.');
+    });
+
+    it('says what is happening during the slow submit and blocks a second one', async () => {
+        let answer: (value: boolean) => void = () => {};
+        const onSubmit = vi.fn(() => new Promise<boolean>(resolve => {answer = resolve;}));
+        const {form} = await open(ONE, {onSubmit, defaultName: 'good-name'});
+        vi.spyOn(form.current!, 'validate').mockReturnValue({});
+        await act(async () => {form.current!.handleSubmit();});
+        expect(screen.getByText('Requesting your desktop. This can take up to a minute.')).toBeInTheDocument();
+        await act(async () => {form.current!.handleSubmit();});
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+        await act(async () => answer(true));
+        expect(screen.queryByText('Requesting your desktop. This can take up to a minute.')).not.toBeInTheDocument();
+    });
+});
+
+describe('software choices', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('does not name the image in a software choice', () => {
+        const form = new VirtualDesktopCreateSessionForm({projects: [], maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
+        expect(form.generateSoftwareStackListing([{enabled: true, description: 'Rocky 9 with GPU', name: 'rocky9-gpu', ami_id: 'ami-0123', base_os: 'rocky9', stack_id: 's1'}]))
+            .toEqual([{title: 'Rocky 9 with GPU', description: 'rocky9-gpu', value: 's1'}]);
+    });
+
     it('warns in the choice and names what to use instead', () => {
-        const {form} = renderForm([{project_id: 'p1', title: 'One'}]);
-        const [choice] = form.current!.generateSoftwareStackListing([{
-            enabled: true,
-            description: 'Rocky 9 pinned',
-            name: 'rocky9-pinned',
-            stack_id: 's1',
+        const form = new VirtualDesktopCreateSessionForm({projects: [], maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
+        const [choice] = form.generateSoftwareStackListing([{
+            enabled: true, description: 'Rocky 9 pinned', name: 'rocky9-pinned', stack_id: 's1',
             expiry_warning: 'Past its expiry date, 2026-01-01. Use Rocky 9 instead.'
         }]);
         expect(choice.description).toBe('rocky9-pinned – Past its expiry date, 2026-01-01. Use Rocky 9 instead.');
-    });
-
-    it('says nothing about a stack with no warning', () => {
-        const {form} = renderForm([{project_id: 'p1', title: 'One'}]);
-        const [choice] = form.current!.generateSoftwareStackListing([{enabled: true, description: 'Rocky 9', name: 'rocky9', stack_id: 's1'}]);
-        expect(choice.description).toBe('rocky9');
     });
 });

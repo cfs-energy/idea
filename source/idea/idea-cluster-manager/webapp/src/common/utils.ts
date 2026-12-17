@@ -18,14 +18,15 @@ import {
     SocaMemory, SocaAmount, SocaDateRange,
     SocaUserInputChoice, VirtualDesktopGPU, VirtualDesktopSchedule, VirtualDesktopScheduleType, User, VirtualDesktopTenancy
 } from "../client/data-model";
-import {IdeaFormFieldRegistry} from "../components/form-field";
-import {levelOf, likeForLike} from "../components/availability/availability";
-import {v4 as uuid} from "uuid"
-import {DateRangePickerProps} from "@cloudscape-design/components";
-import dot from "dot-object";
-import moment from "moment";
+import type {IdeaFormFieldRegistry} from "../components/form-field";
+import {levelOf, likeForLike} from "../components/availability/levels";
+import type {DateRangePickerProps} from "../ui/forms";
+import dot from "./dot";
+import {daysBetween} from "./dates";
 import IdeaException from "./exceptions";
 import {Constants} from "./constants";
+import {uuid} from "./uuid";
+import {formatMoney, formatSize} from "../ui/format";
 
 const TRUE_VALUES = ['true', 'yes', 'y']
 const FALSE_VALUES = ['false', 'no', 'n']
@@ -351,24 +352,16 @@ class Utils {
 
     static getFormattedMemory(memory?: SocaMemory): string {
         if (memory == null) {
-            return '-'
+            return '—'
         }
-        return `${memory.value}${memory.unit}`.toUpperCase()
+        return formatSize(memory.value, memory.unit)
     }
     static getFormattedAmount(amount?: SocaAmount): string {
         if (amount == null) {
-            return '-'
+            return '—'
         }
-        return `${amount.amount.toLocaleString(
-            Utils.getBrowserLocale(),
-            {
-                    style: 'currency',
-                    currency: 'USD', // This may not match the browser locale, but it is the pricing API values
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                }
-            )
-        }`
+        // the pricing API answers in USD whatever the browser locale
+        return formatMoney(amount.amount, 'USD')
     }
 
 
@@ -818,9 +811,7 @@ class Utils {
     }
 
     static getDaysBetween(date1: Date, date2: Date): number {
-        const m1 = moment(date1)
-        const m2 = moment(date2)
-        return m1.diff(m2, 'days')
+        return daysBetween(date1, date2)
     }
 
     static getUserGroupName(moduleId: string) {

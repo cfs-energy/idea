@@ -124,7 +124,7 @@ start_endpoint() {
     -e AWS_ACCOUNT_ID="${ACCOUNT}" -e AWS_REGION_NAME="${REGION}" \
     python:3.13-slim python /work/iam-endpoint.py >/dev/null
   for _ in $(seq 1 30); do
-    if d logs "${TAG}-iam" 2>&1 | grep -q 'listening on'; then return 0; fi
+    if grep -q 'listening on' < <(d logs "${TAG}-iam" 2>&1); then return 0; fi
     sleep 1
   done
   echo "the endpoint did not start" >&2
@@ -155,7 +155,7 @@ run_scheduler() {
     "${IMAGE}" >/dev/null
   local deadline=$((SECONDS + ${SCHED_TIMEOUT:-360}))
   while (( SECONDS < deadline )); do
-    if d logs "${TAG}-sched" 2>&1 | grep -q "${MARKER}"; then
+    if grep -q "${MARKER}" < <(d logs "${TAG}-sched" 2>&1); then
       echo "reached"
       return 0
     fi
@@ -165,7 +165,7 @@ run_scheduler() {
       # before calling it never reached.
       sleep 2
       for _ in 1 2; do
-        if d logs "${TAG}-sched" 2>&1 | grep -q "${MARKER}"; then
+        if grep -q "${MARKER}" < <(d logs "${TAG}-sched" 2>&1); then
           echo "reached"
           return 0
         fi

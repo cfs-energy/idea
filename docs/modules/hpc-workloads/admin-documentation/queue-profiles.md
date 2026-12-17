@@ -46,6 +46,8 @@ To edit a queue profile, select the profile and click "**Action**" > "**Edit Que
 
 ## Enable/Disable a queue profile
 
+Select the profile and choose **Actions** > **Disable Queue Profile**. While a profile is disabled, users cannot submit jobs to its queues.
+
 ## Queue Profile Parameters
 
 ### Basic Info
@@ -337,9 +339,3 @@ The scheduler reclaims job nodes that remain **down** or **unknown** past `sched
 Select whether or not you want to enable system metrics collection
 
 Associated Job Resource: [#system\_metrics](../user-documentation/supported-ec2-parameters.md#system\_metrics "mention")
-
-#### Enable Anonymous Metrics?
-
-Select whether or not you want to anonymous metrics collection [https://docs.aws.amazon.com/solutions/latest/scale-out-computing-on-aws/collection-of-operational-metrics.html](https://docs.aws.amazon.com/solutions/latest/scale-out-computing-on-aws/collection-of-operational-metrics.html)
-
-Associated Job Resource: [#anonymous\_metrics](../user-documentation/supported-ec2-parameters.md#anonymous\_metrics "mention")

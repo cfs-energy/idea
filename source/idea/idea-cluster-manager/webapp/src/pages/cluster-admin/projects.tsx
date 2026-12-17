@@ -15,19 +15,21 @@ import {IdeaFormValidate} from "../../components/form-field/form-field";
 import {GROUP_OR_PROJECT_NAME_PATTERN, patternOrUnchanged, PROJECT_TITLE_PATTERN} from "../../common/form-patterns";
 import React, {Component, RefObject} from "react";
 
-import {TableProps} from "@cloudscape-design/components/table";
 import {Project, SocaUserInputChoice, SocaUserInputParamMetadata} from '../../client/data-model'
-import IdeaListView from "../../components/list-view";
+import IdeaListView, {IdeaListViewColumn} from "../../components/list-view";
 import {AccountsClient, ProjectsClient} from "../../client";
 import {AppContext} from "../../common";
-import {Box, Button, Header, Modal, Popover, ProgressBar, SpaceBetween, StatusIndicator, TagEditor} from "@cloudscape-design/components";
+import {Alert, Box, Button, Modal, Popover, SpaceBetween, StatusIndicator, TagEditor, TagEditorProps, formatMoney} from "../../ui";
+import {GroupCell, groupsExport} from "../user-management/group-cell";
+import './admin.css';
 import IdeaForm from "../../components/form";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import {Constants} from "../../common/constants";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
+import {ListDate, TaskFailureStatus} from "../user-management/group-cell";
 
 export interface ProjectsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -38,14 +40,40 @@ export interface ProjectsState {
     createProjectModalType: string // create or update
     showCreateProjectForm: boolean
     showTagEditor: boolean
-    tags: any[]
+    tags: TagEditorProps.Tag[]
+    tagsValid: boolean
+    tagsSaving: boolean
+    tagsError: string
     bedrockEnabled: boolean
     bedrockCatalog: string[]
     bedrockUsageLoggingManaged: boolean
     settingsLoaded: boolean
 }
 
-const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] = [
+/** One line: spend of limit, a thin bar, the share. A forecast past the limit is the only reason for a second line. */
+export function BudgetCell({budget}: {budget: NonNullable<Project['budget']>}) {
+    const spend = Utils.asNumber(budget.actual_spend?.amount, 0)
+    const limit = Utils.asNumber(budget.budget_limit?.amount, 0)
+    const forecast = budget.forecasted_spend?.amount == null ? undefined : Utils.asNumber(budget.forecasted_spend.amount, 0)
+    const currency = budget.budget_limit?.unit ?? 'USD'
+    const usage = limit > 0 ? (spend / limit) * 100 : 0
+    const forecastOver = forecast != null && limit > 0 && forecast > limit
+    const tone = usage > 100 ? 'over' : usage >= 90 ? 'near' : 'ok'
+    return <div className="admin-budget">
+        <div className="admin-budget__line">
+            <span className="admin-num admin-budget__amount">{formatMoney(spend, currency)} <span className="admin-muted">of</span> {formatMoney(limit, currency)}</span>
+            <span className={`admin-budget__bar admin-budget__bar--${tone}`} aria-hidden="true"><span style={{width: `${Math.min(100, usage)}%`}}/></span>
+            <span className={`admin-num admin-budget__share admin-budget__share--${tone}`}>{limit > 0 ? `${Math.round(usage)}%` : '—'}</span>
+        </div>
+        {/* AWS Budgets' own forecast, named as such: the Costs pages project the month from billed spend, a different method */}
+        {spend > limit && limit > 0 ? <div className="admin-budget__forecast admin-budget__forecast--over">Over by <span className="admin-num">{formatMoney(spend - limit, currency)}</span>
+                {forecast != null && <> · AWS Budgets forecast <span className="admin-num">{formatMoney(forecast, currency)}</span></>}</div>
+            : forecastOver ? <div className="admin-budget__forecast">AWS Budgets forecast <span className="admin-num">{formatMoney(forecast, currency)}</span>, over the limit</div>
+            : forecast != null && <span className="ui-sr-only">AWS Budgets forecast {formatMoney(forecast, currency)}</span>}
+    </div>
+}
+
+const PROJECT_TABLE_COLUMN_DEFINITIONS: IdeaListViewColumn<Project>[] = [
     {
         id: 'title',
         header: 'Title',
@@ -54,18 +82,18 @@ const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] =
     },
     {
         id: 'name',
-        header: 'Project Code',
-        cell: project => project.name,
+        header: 'Project code',
+        cell: project => <span className="mono">{project.name}</span>,
         sortingField: 'name'
     },
     {
         id: 'enabled',
         header: 'Status',
-        cell: project => project.last_task_failure ?
-            <StatusIndicator type="error" iconAriaLabel="Error">
-                Last change failed: {project.last_task_failure.message}
-            </StatusIndicator> : (project.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-            <StatusIndicator type="stopped">Disabled</StatusIndicator>,
+        width: 140,
+        // a status names itself ("● Enabled"): no label on a phone card
+        cardLabel: false,
+        cell: project => project.last_task_failure ? <TaskFailureStatus failure={project.last_task_failure} label="Change failed"/>
+            : project.enabled ? <StatusIndicator type="success">Enabled</StatusIndicator> : <StatusIndicator type="stopped">Disabled</StatusIndicator>,
         sortingComparator: (a, b) => {
             const valueA = a.enabled ? 1 : 0;
             const valueB = b.enabled ? 1 : 0;
@@ -74,32 +102,22 @@ const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] =
     },
     {
         id: 'budgets',
-        header: 'Budgets',
+        header: 'Budget',
         minWidth: 240,
+        cardSpan: 'full',
         cell: project => {
             if (project.enable_budgets) {
                 if (project.budget) {
                     if (project.budget.is_missing) {
                         return <StatusIndicator type="error">Budget not found: {project.budget.budget_name}</StatusIndicator>
                     }
-                    const actualSpend = Utils.asNumber(project.budget.actual_spend?.amount, 0)
-                    const limit = Utils.asNumber(project.budget.budget_limit?.amount, 0)
-                    const usage = limit > 0 ? (actualSpend / limit) * 100 : 0
-                    return (
-                        <ProgressBar
-                            value={Math.min(100, usage)}
-                            status={usage > 100 ? 'error' : 'in-progress'}
-                            resultText={usage > 100 ? 'Over budget' : undefined}
-                            additionalInfo={`Limit: ${Utils.getFormattedAmount(project.budget.budget_limit)}, Forecasted: ${Utils.getFormattedAmount(project.budget.forecasted_spend)}`}
-                            description={`Actual Spend: ${Utils.getFormattedAmount(project.budget.actual_spend)} for budget: ${project.budget.budget_name}`}
-                        />
-                    )
+                    return <BudgetCell budget={project.budget}/>
                 } else {
                     // Handle when budget is enabled but budget data is missing
                     return <StatusIndicator type="warning">Budget unavailable</StatusIndicator>
                 }
             } else {
-                return <span style={{color: 'grey'}}> -- </span>
+                return <span className="admin-muted">—</span>
             }
         },
         sortingComparator: (a, b) => {
@@ -127,21 +145,9 @@ const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] =
     {
         id: 'ldap-group',
         header: 'Groups',
-        cell: (project) => {
-            if (project.ldap_groups && project.ldap_groups.length > 0) {
-                return (
-                    <div>
-                        {
-                            project.ldap_groups.map((ldap_group, index) => {
-                                return <li key={index}>{ldap_group}</li>
-                            })
-                        }
-                    </div>
-                )
-            } else {
-                return <span style={{color: 'grey'}}>None</span>
-            }
-        },
+        hideBelow: 820,
+        cell: project => <GroupCell groups={project.ldap_groups} empty="None"/>,
+        exportValue: project => groupsExport(project.ldap_groups),
         sortingComparator: (a, b) => {
             const aGroups = a.ldap_groups || [];
             const bGroups = b.ldap_groups || [];
@@ -150,8 +156,10 @@ const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] =
     },
     {
         id: 'updated_on',
-        header: 'Updated On',
-        cell: project => new Date(project.updated_on!).toLocaleString(),
+        header: 'Updated',
+        nowrap: true,
+        hideBelow: 700,
+        cell: project => <ListDate value={project.updated_on}/>,
         sortingComparator: (a, b) => {
             const dateA = a.updated_on ? new Date(a.updated_on).getTime() : 0;
             const dateB = b.updated_on ? new Date(b.updated_on).getTime() : 0;
@@ -162,22 +170,20 @@ const PROJECT_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>[] =
 
 // shown only when bedrock.enabled. usageLoggingManaged (invocation_logging.manage_configuration
 // off) makes a zero mean "not collected", not "no usage".
-const buildBedrockUsageColumn = (usageLoggingManaged: boolean): TableProps.ColumnDefinition<Project> => ({
+const BEDROCK_USAGE_HELP = "Tokens over the last 30 days, recorded by Amazon Bedrock model invocation logging and attributed to the project. The cost beside them is Bedrock spend from AWS Cost Explorer for the same 30 days and the project cost allocation tag, so it trails the tokens by about a day and is not backfilled for activity recorded before the tags were activated. Project budgets are still enforced per calendar month by AWS Budgets, and the breakdown per model and per user is on the AI Usage page."
+
+// the header is a sort button, so the explanation's popover sits beside it, not inside it
+const buildBedrockUsageColumn = (usageLoggingManaged: boolean): IdeaListViewColumn<Project> => ({
     id: 'bedrock-usage',
-    header: (
-        <Popover
-            header="AI usage, last 30 days"
-            content="Tokens over the last 30 days, recorded by Amazon Bedrock model invocation logging and attributed to the project. The cost beside them is Bedrock spend from AWS Cost Explorer for the same 30 days and the project cost allocation tag, so it trails the tokens by about a day and is not backfilled for activity recorded before the tags were activated. Project budgets are still enforced per calendar month by AWS Budgets, and the breakdown per model and per user is on the AI Usage page."
-            triggerType="text"
-            dismissButton={false}
-        >
-            AI Usage
-        </Popover>
-    ),
+    header: 'AI usage',
+    headerInfo: <Popover header="AI usage, last 30 days" content={BEDROCK_USAGE_HELP} dismissButton={false} triggerType="custom" position="bottom" size="large">
+        <Button variant="inline-icon" iconName="status-info" ariaLabel="About AI usage"/>
+    </Popover>,
+    exportValue: project => String(Utils.asNumber(project.bedrock_usage?.total_tokens, 0)),
     minWidth: 220,
     cell: project => {
         if (!project.bedrock?.enabled) {
-            return <span style={{color: 'grey'}}> -- </span>
+            return <span className="admin-muted">—</span>
         }
         const usage = project.bedrock_usage
         if (usage?.is_unavailable) {
@@ -193,17 +199,17 @@ const buildBedrockUsageColumn = (usageLoggingManaged: boolean): TableProps.Colum
                         triggerType="text"
                         dismissButton={false}
                     >
-                        <span style={{color: 'grey'}}>Not collected</span>
+                        <span className="admin-muted">Not collected</span>
                     </Popover>
                 )
             }
-            return <span style={{color: 'grey'}}>No usage recorded</span>
+            return <span className="admin-muted">No usage recorded</span>
         }
         // no answer from cost explorer must never read as zero spend.
         const spendLabel = (usage.spend_is_unavailable || !usage.spend) ? 'cost unavailable' : `${Utils.getFormattedAmount(usage.spend)} (30d)`
         return (
             <SpaceBetween size="xxs" direction="vertical">
-                <Box variant="awsui-key-label">{totalTokens.toLocaleString()} tokens, {spendLabel}</Box>
+                <span className="admin-num">{totalTokens.toLocaleString()} tokens, {spendLabel}</span>
                 <Box fontSize="body-s" color="text-body-secondary">
                     {Utils.asNumber(usage.invocations, 0).toLocaleString()} {Utils.asNumber(usage.invocations, 0) === 1 ? 'request' : 'requests'} in the last 30 days
                 </Box>
@@ -230,6 +236,9 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
             createProjectModalType: '',
             showTagEditor: false,
             tags: [],
+            tagsValid: true,
+            tagsSaving: false,
+            tagsError: '',
             bedrockEnabled: false,
             bedrockCatalog: [],
             bedrockUsageLoggingManaged: true,
@@ -329,7 +338,7 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
         return [
             {
                 name: 'bedrock.enabled',
-                title: 'Do you want to enable Amazon Bedrock for this project?',
+                title: 'Allow Amazon Bedrock',
                 description: 'Project members can invoke the selected models from their virtual desktop sessions.',
                 data_type: 'bool',
                 param_type: 'confirm',
@@ -340,9 +349,9 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
             },
             {
                 name: 'bedrock.model_ids',
-                title: 'Bedrock Models',
-                description: 'Select the models this project can invoke',
-                help_text: 'Choices come from the cluster model catalog. Add models to the catalog under Cluster Management > Settings > Bedrock.',
+                title: 'Models',
+                description: 'The models this project can invoke.',
+                help_text: 'Choices come from the approved models in Settings › AI access.',
                 param_type: 'select',
                 multiple: true,
                 data_type: 'str',
@@ -381,7 +390,8 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                       name="create-update-project"
                       modal={true}
                       modalSize="medium"
-                      title={(isUpdate) ? 'Update Project' : 'Create new Project'}
+                      title={(isUpdate) ? 'Edit project' : 'Create project'}
+                      primaryCtaTitle={isUpdate ? 'Save changes' : 'Create project'}
                       values={values}
                       onSubmit={() => {
                           if (!this.getCreateProjectForm().validate()) {
@@ -450,7 +460,6 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                           {
                             name: 'title',
                             title: 'Title',
-                            description: 'Enter a user friendly project title',
                             data_type: 'str',
                             param_type: 'text',
                             validate: {
@@ -461,9 +470,8 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                           },
                           {
                               name: 'name',
-                              title: 'Code',
-                              description: 'Enter a project code',
-                              help_text: 'Project code cannot contain white spaces or special characters. hyphens (-) are OK.',
+                              title: 'Project code',
+                              help_text: 'Lowercase letters, digits and hyphens. It cannot change later.',
                               data_type: 'str',
                               param_type: 'text',
                               readonly: isUpdate,
@@ -477,15 +485,14 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                           {
                               name: 'description',
                               title: 'Description',
-                              description: 'Enter the project description',
                               data_type: 'str',
                               param_type: 'text',
                               multiline: true
                           },
                           {
                               name: 'ldap_groups',
-                              title: 'Groups',
-                              description: 'Select applicable ldap groups for the Project (optional)',
+                              title: 'Groups (optional)',
+                              description: 'Members of these groups work in the project.',
                               param_type: 'select',
                               multiple: true,
                               data_type: 'str',
@@ -496,7 +503,7 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                           },
                           {
                               name: 'enable_budgets',
-                              title: 'Do you want to enable budgets for this project?',
+                              title: 'Track an AWS budget',
                               data_type: 'bool',
                               param_type: 'confirm',
                               default: false,
@@ -506,7 +513,8 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                           },
                           {
                               name: 'budget.budget_name',
-                              title: 'Enter the AWS budget name for the project',
+                              title: 'AWS budget name',
+                              description: 'The budget as it is named in AWS Budgets.',
                               data_type: 'str',
                               param_type: 'text',
                               validate: {
@@ -525,27 +533,35 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
 
     buildTagEditor() {
         const onCancel = () => {
-            this.hideTagEditor()
+            if (!this.state.tagsSaving) this.hideTagEditor()
         }
 
         const onSubmit = () => {
+            const project = this.getSelected()
+            if (!project || !this.state.tagsValid || this.state.tagsSaving) {
+                return
+            }
+            this.setState({tagsSaving: true, tagsError: ''})
             this.projects().updateProject({
                 project: {
-                    project_id: this.getSelected()?.project_id,
-                    tags: this.state.tags
+                    project_id: project.project_id,
+                    tags: this.state.tags.filter(tag => !tag.markedForRemoval).map(tag => ({key: tag.key, value: tag.value}))
                 }
             }).then(() => {
                 this.props.onFlashbarChange({
                     items: [
                         {
                             type: 'success',
-                            content: `Tags updated for project: ${this.getSelected()?.name}`,
+                            content: `Tags updated for project: ${project.name}`,
                             dismissible: true
                         }
                     ]
                 })
-                this.getListing().fetchRecords()
                 this.hideTagEditor()
+                this.getListing().fetchRecords()
+            }).catch(error => {
+                // the modal stays open with the draft, so a retry does not mean typing it again
+                this.setState({tagsSaving: false, tagsError: `Tags were not saved: ${error?.message ?? 'the request did not complete.'}`})
             })
         }
 
@@ -554,119 +570,45 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                 size="large"
                 visible={this.state.showTagEditor}
                 onDismiss={onCancel}
-                header={
-                    <Header variant="h3">Tags: {this.getSelected()?.title}</Header>
-                }
+                header={`Tags: ${this.getSelected()?.title ?? ''}`}
                 footer={
                     <Box float="right">
                         <SpaceBetween direction="horizontal" size="xs">
-                            <Button variant="link" onClick={onCancel}>Cancel</Button>
-                            <Button variant="primary" onClick={onSubmit}>Submit</Button>
+                            <Button variant="link" disabled={this.state.tagsSaving} onClick={onCancel}>Cancel</Button>
+                            <Button variant="primary" loading={this.state.tagsSaving} disabled={!this.state.tagsValid} onClick={onSubmit}>Submit</Button>
                         </SpaceBetween>
                     </Box>
                 }
             >
-                <TagEditor
-                    tags={this.state.tags}
-                    tagLimit={20}
-                    onChange={(event) => {
-                        const tags: any[] = []
-                        event.detail.tags.forEach((tag) => {
-                            tags.push({
-                                key: tag.key,
-                                value: tag.value
-                            })
-                        })
-                        this.setState({
-                            tags: tags
-                        })
-                    }}
-                    i18nStrings={{
-                        keyPlaceholder: "Enter key",
-                        valuePlaceholder: "Enter value",
-                        addButton: "Add new tag",
-                        removeButton: "Remove",
-                        undoButton: "Undo",
-                        undoPrompt:
-                            "This tag will be removed upon saving changes",
-                        loading:
-                            "Loading tags that are associated with this resource",
-                        keyHeader: "Key",
-                        valueHeader: "Value",
-                        optional: "optional",
-                        keySuggestion: "Custom tag key",
-                        valueSuggestion: "Custom tag value",
-                        emptyTags:
-                            "No tags associated with the resource.",
-                        tooManyKeysSuggestion:
-                            "You have more keys than can be displayed",
-                        tooManyValuesSuggestion:
-                            "You have more values than can be displayed",
-                        keysSuggestionLoading: "Loading tag keys",
-                        keysSuggestionError:
-                            "Tag keys could not be retrieved",
-                        valuesSuggestionLoading: "Loading tag values",
-                        valuesSuggestionError:
-                            "Tag values could not be retrieved",
-                        emptyKeyError: "You must specify a tag key",
-                        maxKeyCharLengthError:
-                            "The maximum number of characters you can use in a tag key is 128.",
-                        maxValueCharLengthError:
-                            "The maximum number of characters you can use in a tag value is 256.",
-                        duplicateKeyError:
-                            "You must specify a unique tag key.",
-                        invalidKeyError:
-                            "Invalid key. Keys can only contain alphanumeric characters, spaces and any of the following: _.:/=+@-",
-                        invalidValueError:
-                            "Invalid value. Values can only contain alphanumeric characters, spaces and any of the following: _.:/=+@-",
-                        awsPrefixError: "Cannot start with aws:",
-                        tagLimit: availableTags =>
-                            availableTags === 1
-                                ? "You can add up to 1 more tag."
-                                : "You can add up to " +
-                                availableTags +
-                                " more tags.",
-                        tagLimitReached: tagLimit =>
-                            tagLimit === 1
-                                ? "You have reached the limit of 1 tag."
-                                : "You have reached the limit of " +
-                                tagLimit +
-                                " tags.",
-                        tagLimitExceeded: tagLimit =>
-                            tagLimit === 1
-                                ? "You have exceeded the limit of 1 tag."
-                                : "You have exceeded the limit of " +
-                                tagLimit +
-                                " tags.",
-                        enteredKeyLabel: key => 'Use "' + key + '"',
-                        enteredValueLabel: value => 'Use "' + value + '"'
-                    }}
-                />
+                <SpaceBetween size="m">
+                    {this.state.tagsError && <Alert type="error">{this.state.tagsError}</Alert>}
+                    <TagEditor
+                        tags={this.state.tags}
+                        tagLimit={20}
+                        onChange={event => this.setState({tags: [...event.detail.tags], tagsValid: event.detail.valid})}
+                        i18nStrings={{addButton: 'Add new tag', removeButton: 'Remove'}}
+                    />
+                </SpaceBetween>
             </Modal>
         )
     }
 
     showTagEditor() {
-        const tags: any[] = []
-        const selected = this.getSelected()
-        if (selected != null) {
-            selected.tags?.forEach(tag => {
-                tags.push({
-                    key: tag.key,
-                    value: tag.value
-                })
-            })
-        }
         this.setState({
             showTagEditor: true,
-            tags: tags
+            tags: (this.getSelected()?.tags ?? []).map(tag => ({key: tag.key ?? '', value: tag.value ?? '', existing: false})),
+            tagsValid: true,
+            tagsSaving: false,
+            tagsError: ''
         })
     }
 
     hideTagEditor() {
         this.setState({
             showTagEditor: false,
-            tags: []
+            tags: [],
+            tagsSaving: false,
+            tagsError: ''
         })
     }
 
@@ -676,12 +618,12 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                 ref={this.listing}
                 preferencesKey={'projects'}
                 showPreferences={false}
-                title="Projects"
-                description="Cluster Project Management"
+                title="All projects"
+                description="Projects group users for budgets and cost reporting."
                 selectionType="single"
                 primaryAction={{
                     id: 'create-project',
-                    text: 'Create Project',
+                    text: 'Create project',
                     onClick: () => {
                         this.showCreateProjectForm('create')
                     }
@@ -690,14 +632,22 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                 secondaryActions={[
                     {
                         id: 'edit-project',
-                        text: 'Edit Project',
+                        text: 'Edit project',
                         onClick: () => {
                             this.showCreateProjectForm('update')
                         }
                     },
                     {
+                        id: 'update-tags',
+                        text: 'Update tags',
+                        onClick: () => {
+                            this.showTagEditor()
+                        }
+                    },
+                    // the consequential one goes last
+                    {
                         id: 'toggle-enable-project',
-                        text: (this.isSelectedProjectEnabled()) ? 'Disable Project' : 'Enable Project',
+                        text: (this.isSelectedProjectEnabled()) ? 'Disable project' : 'Enable project',
                         onClick: () => {
                             let enableOrDisable
                             if (this.isSelectedProjectEnabled()) {
@@ -714,19 +664,12 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                                     items: [
                                         {
                                             type: 'error',
-                                            content: `Operation failed: ${error.message}`,
+                                            content: `Could not ${this.isSelectedProjectEnabled() ? 'disable' : 'enable'} the project: ${error.message}`,
                                             dismissible: true
                                         }
                                     ]
                                 })
                             })
-                        }
-                    },
-                    {
-                        id: 'update-tags',
-                        text: 'Update Tags',
-                        onClick: () => {
-                            this.showTagEditor()
                         }
                     }
                 ]}
@@ -762,8 +705,11 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                 onSelectionChange={() => {
                     this.setState({
                         projectSelected: true
-                    }, () => {
                     })
+                }}
+                onRecordsFetched={() => {
+                    // a fetch clears the row selection, so the actions must follow
+                    this.setState({projectSelected: false})
                 }}
                 onFetchRecords={() => {
                     return this.projects().listProjects({
@@ -783,9 +729,6 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -798,7 +741,7 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                         href: '#/'
                     },
                     {
-                        text: 'Cluster Management',
+                        text: 'Cluster management',
                         href: '#/cluster/status'
                     },
                     {
@@ -807,11 +750,11 @@ class Projects extends Component<ProjectsProps, ProjectsState> {
                     }
                 ]}
                 content={
-                    <div>
+                    <SpaceBetween size="s">
                         {this.buildCreateProjectForm()}
                         {this.buildTagEditor()}
                         {this.buildListing()}
-                    </div>
+                    </SpaceBetween>
                 }/>
         )
     }

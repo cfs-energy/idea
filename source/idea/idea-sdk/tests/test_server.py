@@ -327,6 +327,19 @@ def test_server(monkeypatch, http_client, unix_client, logger, server):
     assert Utils.is_socket(server.options.unix_socket_file) is True
 
 
+def test_a_unix_socket_nothing_listens_on_is_a_connection_error(context, tmp_path):
+    client = SocaClient(
+        context=context,
+        options=SocaClientOptions(
+            endpoint='http://localhost/test-server/api/v1',
+            unix_socket=str(tmp_path / 'absent.sock'),
+        ),
+    )
+    with pytest.raises(exceptions.SocaException) as raised:
+        client.invoke_alt('Calculator.Add', payload=CalculateRequest(num1=1, num2=2))
+    assert raised.value.error_code == errorcodes.CONNECTION_ERROR
+
+
 def test_cors_preflight(logger, server):
     # OPTIONS routes are added after the app is finalized; this asserts they go through the
     # same registration path as ordinary routes, so request handling finds the middleware it expects.

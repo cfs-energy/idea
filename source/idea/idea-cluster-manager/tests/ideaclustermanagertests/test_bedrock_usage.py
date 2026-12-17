@@ -39,7 +39,6 @@ from ideaclustermanager.app.projects.projects_service import ProjectsService
 from ideadatamodel import (
     constants,
     exceptions,
-    locale,
     ListBedrockUsageRequest,
     ListProjectsResult,
     Project,
@@ -53,13 +52,7 @@ import botocore.exceptions
 import pytest
 
 
-@pytest.fixture(autouse=True)
-def initialized_locale():
-    # SocaAmount reads the currency code the app context normally initializes.
-    try:
-        locale.get_currency_code()
-    except Exception:
-        locale.init('C')
+pytestmark = pytest.mark.usefixtures('initialized_locale')
 
 
 CLUSTER_NAME = 'idea-test'

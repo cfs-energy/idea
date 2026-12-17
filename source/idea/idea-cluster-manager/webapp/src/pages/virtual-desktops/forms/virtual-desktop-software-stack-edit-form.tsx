@@ -191,7 +191,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                 name="edit-software-stack"
                 modal={true}
                 modalSize="medium"
-                title={`Edit Software Stack: ${this.props.softwareStack.name}`}
+                title={`Edit software stack: ${this.props.softwareStack.name}`}
+                primaryCtaTitle="Save changes"
                 values={{
                     ...this.props.softwareStack,
                     launch_tenancy: this.props.softwareStack.launch_tenancy || 'default',
@@ -268,8 +269,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                 params={[
                     {
                         name: 'name',
-                        title: 'Stack Name',
-                        description: 'Enter a name for the Software Stack',
+                        title: 'Name',
+                        description: 'What people see when they pick a stack',
                         data_type: 'str',
                         param_type: 'text',
                         default: this.props.softwareStack?.name,
@@ -280,7 +281,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'description',
                         title: 'Description',
-                        description: 'Enter a user friendly description for the software stack',
+                        description: 'One line users see when they pick it',
                         data_type: 'str',
                         param_type: 'text',
                         default: this.props.softwareStack?.description,
@@ -315,7 +316,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'ami_id',
                         title: 'AMI ID',
-                        description: 'Update the AMI ID for this software stack',
+                        description: 'Starts with ami-',
                         help_text: 'AMI ID must start with ami-xxx',
                         data_type: 'str',
                         param_type: 'text',
@@ -323,8 +324,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'min_ram',
-                        title: 'Min. RAM (GB)',
-                        description: 'Enter the min. RAM for your virtual desktop in GBs',
+                        title: 'Minimum memory (GiB)',
+                        description: 'Smallest memory a desktop from this stack may have',
                         data_type: 'int',
                         param_type: 'text',
                         default: this.props.softwareStack?.min_ram?.value,
@@ -334,8 +335,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'min_storage',
-                        title: 'Min. Storage Size (GB)',
-                        description: 'Enter the min. storage size for your virtual desktop in GBs. This must be greater or equal to the root volume size of the AMI.',
+                        title: 'Minimum storage (GiB)',
+                        description: 'At least the root volume size of the AMI',
                         data_type: 'int',
                         param_type: 'text',
                         default: this.props.softwareStack?.min_storage?.value,
@@ -346,7 +347,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'projects',
                         title: 'Projects',
-                        description: 'Select applicable projects for the software stack',
+                        description: 'Projects that can launch this stack',
                         data_type: 'str',
                         param_type: 'select',
                         multiple: true,
@@ -357,8 +358,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'launch_tenancy',
-                        title: 'Instance Launch Tenancy',
-                        description: 'Instance Launch Tenancy',
+                        title: 'Launch tenancy',
+                        description: 'Where the instance runs',
                         data_type: 'str',
                         param_type: 'select',
                         choices: this.state.tenancyChoices,
@@ -369,8 +370,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'allowed_instance_types',
-                        title: 'Allowed Instance Families/Types',
-                        description: 'Enter the instance families or specific types to allow with this software stack',
+                        title: 'Allowed instance families and types',
+                        description: 'Limit which sizes this stack can use',
                         data_type: 'str',
                         param_type: 'text',
                         multiple: true,

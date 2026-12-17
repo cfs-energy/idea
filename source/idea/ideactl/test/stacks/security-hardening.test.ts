@@ -2,12 +2,12 @@
  * Production security checks for the container control plane.
  *
  * The shared-capacity cases synthesize the container stack from synthetic settings. Every task
- * case replays the captured module settings, because each task is built by the module stack that
- * publishes the rows its process reads at boot.
+ * case synthesizes the module stacks from the sample cluster's settings, because each task is
+ * built by the module stack that publishes the rows its process reads at boot.
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -18,16 +18,13 @@ import { makeContext } from "../../src/cdk/constructs/base.ts";
 import { ClusterConfig } from "../../src/config/cluster-config.ts";
 import type { SynthReads } from "../../src/cdk/synth-reads.ts";
 import { ideaVersion } from "../../src/version.ts";
-import { settingsLookup } from "../../tools/parity/intended-drift.ts";
-import { requireCapture } from "../support/fixtures.ts";
+import { settingsLookup } from "../support/construct-harness.ts";
 import { ECS_HOST_SETTINGS, ECS_TASK_SETTINGS } from "../support/ecs-settings.ts";
 import {
   CONFIG_FILE,
-  CONTEXT_FILE,
   ECS_HOST_SECURITY_GROUP_ID,
   FIXTURE_CLUSTER,
   REGION as FIXTURE_REGION,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   synthClusterManagerWithEcs,
   synthContainerStacks,
@@ -36,10 +33,6 @@ import {
   type ContainerTemplates,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 type Json = Record<string, unknown>;
 
@@ -61,21 +54,25 @@ const MODULE_SECURITY_GROUP_IDS = [
   "sg-0123456789abcdef5",
   "sg-0123456789abcdef6",
 ];
-const APPLICATION_ROLES = ["cluster-manager", "scheduler", "vdc", "dcv-broker"];
-/** Logical ids in the desktop template: the gateway task identities, and the host roles. */
+/** Logical ids in the desktop template: the gateway task identities. */
 const GATEWAY_TASK_ROLES = ["dcvconnectiongatewaytaskrole083CEE07", "dcvconnectiongatewaytaskexecutionroleD6FA88E6"];
-const DESKTOP_HOST_ROLES = ["vdccontrollerroleB8A27FF1", "vdcbrokerrole21DFD357", "vdcgatewayroleDD58223F"];
 const GATEWAY_TASK_DEFINITION = "dcvconnectiongatewaytaskdefinitionCA8DCE2B";
-/** The certificate pair the gateway execution role reads, as the captured settings publish it. */
+/** The certificate pair the gateway execution role reads, as the cluster settings publish it. */
 const GATEWAY_CERTIFICATE_ROWS = [
   "vdc.dcv_connection_gateway.certificate.certificate_secret_arn",
   "vdc.dcv_connection_gateway.certificate.private_key_secret_arn",
 ] as const;
+/** The cluster's session-manager and metrics managed policies, which every module task role carries. */
+const INSTANCE_MANAGED_POLICY_ROWS = [
+  "cluster.iam.policies.amazon_ssm_managed_instance_core_arn",
+  "cluster.iam.policies.cloud_watch_agent_server_arn",
+] as const;
+/** The internal load balancer certificate, which the gateway reads to trust the internal endpoint. */
+const INTERNAL_CERTIFICATE_ROW = "cluster.load_balancers.internal_alb.certificates.certificate_secret_arn";
 const CLUSTER_PREFIX_LIST = "pl-0123456789abcdef0";
 const OPERATOR_PREFIX_LIST = "pl-0fedcba9876543210";
 const DATADOG_DIGEST =
   `123456789012.dkr.ecr.us-east-2.amazonaws.com/observability-agent@sha256:${"a".repeat(64)}`;
-const REQUEST_FILE = new URL("../../docs/port/requests/security-fix.md", import.meta.url);
 const workdirs: string[] = [];
 
 const SYNTH_READS: SynthReads = {
@@ -359,6 +356,18 @@ function resourceId(value: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * Requires a container to hold no host control: not privileged, and Linux parameters that are at
+ * most the init process that forwards the stop signal, with no added capability or device.
+ */
+function assertNoHostControl(container: Json, label: string): void {
+  assert.notEqual(container["Privileged"], true, `${label} is not privileged`);
+  const linux = container["LinuxParameters"];
+  if (linux !== undefined) {
+    assert.deepEqual(linux, { Capabilities: {}, InitProcessEnabled: true }, `${label} runs only the init process`);
+  }
+}
+
 /** Reads the task definition containers as JSON objects. */
 function containers(task: Json): Json[] {
   const value = properties(task, "Task definition")["ContainerDefinitions"];
@@ -366,11 +375,6 @@ function containers(task: Json): Json[] {
     throw new Error("Task definition has no ContainerDefinitions");
   }
   return value.map((container) => record(container, "Container is an object"));
-}
-
-/** Reads the security hardening request. */
-function requestText(): string {
-  return readFileSync(REQUEST_FILE, "utf8");
 }
 
 /** The three module stacks with the container flag on, synthesized once for the task cases. */
@@ -407,9 +411,8 @@ const TASK_IDENTITY_NAMES: Record<keyof ContainerTemplates, string[]> = {
 /**
  * Requires that only the task identities trust the task service, in every module stack.
  *
- * Each module stack now builds both: the instance roles its hosts run on until they retire, and
- * the task roles its tasks run on. Naming the trusting set rather than counting it is what makes a
- * host role that gains the trust fail here.
+ * Naming the trusting set rather than counting it is what makes any other role of the stack that
+ * gains the trust fail here.
  */
 async function assertModuleInstanceRolesOmitTaskTrust(): Promise<void> {
   const all = await moduleStacks();
@@ -426,10 +429,6 @@ async function assertModuleInstanceRolesOmitTaskTrust(): Promise<void> {
       TASK_IDENTITY_NAMES[stack],
       `only the task identities trust the task service in ${stack}`,
     );
-  }
-  const desktopResources = resourcesOf(await desktop());
-  for (const id of DESKTOP_HOST_ROLES) {
-    assert.ok(desktopResources[id] !== undefined, `${id} is still an instance role of this stack`);
   }
 }
 
@@ -459,26 +458,6 @@ test("1. pins metadata isolation on every replacement host", () => {
     JSON.stringify(launchData["UserData"]).includes(
       "ECS_AWSVPC_BLOCK_IMDS=true",
     ),
-  );
-
-  const request = requestText();
-  const coverageSentence = request.match(
-    /The check must cover [\s\S]*?after each service reaches its desired/,
-  )?.[0];
-  if (coverageSentence === undefined) {
-    throw new Error("Startup proof names the roles it covers");
-  }
-  for (const role of [
-    "cluster-manager",
-    "scheduler",
-    "VDC controller",
-    "DCV broker",
-    "DCV gateway",
-  ]) {
-    assert.ok(coverageSentence.includes(role), `Startup proof names ${role}`);
-  }
-  assert.ok(
-    request.includes("Fail application startup if instance metadata is reachable"),
   );
 });
 
@@ -698,24 +677,40 @@ test("4. gives every task its own identity instead of a module instance role", a
       `${role} task role trusts the task service only from this account`,
     );
 
-    // A task role carries the managed policies the module instance role carries, so moving to its
-    // own identity does not silently drop a permission the host role granted.
-    const managed = (properties(taskRole, `${role} task role`)["ManagedPolicyArns"] as unknown[]).map((arn) =>
-      JSON.stringify(arn),
+    // A task role carries the cluster's session-manager and metrics policies first, so moving to
+    // its own identity does not silently drop a permission the host role granted. Any further
+    // managed policy is one of this stack's own.
+    const managedArns = properties(taskRole, `${role} task role`)["ManagedPolicyArns"] as unknown[];
+    const managed = managedArns.map((arn) => JSON.stringify(arn));
+    assert.deepEqual(
+      managed.slice(0, 2),
+      INSTANCE_MANAGED_POLICY_ROWS.map((row) => JSON.stringify(settingsLookup(CONFIG_FILE)(row))),
+      `${role} session-manager and metrics policies`,
     );
-    assert.equal(managed.length, 2, `${role} task role carries two managed policies`);
-    assert.ok(managed[0]?.includes("amazon-ssm-managed-instance-core"), `${role} session-manager policy`);
-    assert.ok(managed[1]?.includes("cloud-watch-agent-server-policy"), `${role} metrics and logs policy`);
+    const ownManaged = managedArns.slice(2).map((arn) => {
+      const id = refId(arn);
+      assert.notEqual(id, undefined, `${role} task role's further managed policies are resources of this stack`);
+      const policy = record(resources[id ?? ""], `${role} managed policy ${String(id)}`);
+      assert.equal(policy["Type"], "AWS::IAM::ManagedPolicy");
+      return policy;
+    });
 
     // Each task policy came from its own module's template, and the four differ. The CDK-generated
     // default policy carries the command-execution grants rather than the module's own template,
-    // so the rendered one is the one this asserts on.
-    const [, policy] = findResource(resources, "AWS::IAM::Policy", (resource, id) => {
+    // so the rendered policies, inline and managed, are the ones this asserts on.
+    const inline = byType(resources, "AWS::IAM::Policy").filter(([id, resource]) => {
       if (id.includes("DefaultPolicy")) return false;
       const roles = properties(resource, "IAM policy")["Roles"];
       return Array.isArray(roles) && roles.some((entry) => refId(entry) === taskRoleId);
+    }).map(([, resource]) => resource);
+    const rendered = [...inline, ...ownManaged];
+    assert.ok(rendered.length > 0, `${role} task role carries a rendered policy`);
+    const document = JSON.stringify({
+      Statement: rendered.flatMap((policy) => {
+        const statements = record(properties(policy, `${role} policy`)["PolicyDocument"], "policy document")["Statement"];
+        return Array.isArray(statements) ? statements : [statements];
+      }),
     });
-    const document = JSON.stringify(properties(policy, `${role} policy`)["PolicyDocument"]);
     assert.ok(
       document.includes(`"${POLICY_MARKERS[role]}"`),
       `${role} task policy renders the ${role} template, the only one naming ${POLICY_MARKERS[role]}`,
@@ -794,9 +789,6 @@ test("4. gives every task its own identity instead of a module instance role", a
     "the compute node and spot fleet roles are resources of this stack, not names rebuilt by rule",
   );
 
-  const request = requestText();
-  assert.ok(request.includes("Remove the task principal from the module instance roles"));
-  assert.ok(request.includes("no longer add `ecs-tasks` to a module instance role's trust"));
   await assertModuleInstanceRolesOmitTaskTrust();
 });
 
@@ -908,37 +900,12 @@ test("6. gives no application task a host control path", async () => {
     assert.equal(taskProperties["PidMode"], undefined);
     assert.ok(!JSON.stringify(task).includes("/var/run/docker.sock"));
     for (const container of containers(task)) {
-      assert.notEqual(container["Privileged"], true);
-      assert.equal(container["LinuxParameters"], undefined);
+      assertNoHostControl(container, `${role} ${String(container["Name"])}`);
     }
   }
 });
 
-test("7. records that the module instance roles no longer trust the task service", async () => {
-  const request = requestText();
-  for (const owner of [
-    "src/cdk/stacks/cluster-manager.ts",
-    "src/cdk/stacks/scheduler.ts",
-    "src/cdk/stacks/vdc.ts",
-  ]) {
-    assert.ok(request.includes(owner), `the request names ${owner}`);
-  }
-  assert.ok(
-    request.includes("no longer add `ecs-tasks` to a module instance role's trust"),
-    "the request records the removal as done, not as an open ask",
-  );
-  assert.ok(
-    request.includes("`retain_legacy_host_role_trust` that the previous item asked for is not needed"),
-    "the staged removal flag is withdrawn",
-  );
-  assert.ok(
-    request.includes("rollback to a revision that predates the task roles"),
-    "the one case the withdrawn staging covered is recorded",
-  );
-  assert.ok(
-    request.includes("Do not add a cluster `aws:SourceArn` condition"),
-    "the account condition stays the confused-deputy boundary",
-  );
+test("7. keeps the task service out of the module instance roles' trust", async () => {
   await assertModuleInstanceRolesOmitTaskTrust();
 });
 
@@ -946,15 +913,11 @@ test("8. gives the desktop gateway task its own identity and no host control pat
   const resources = resourcesOf(await desktop());
   const [taskRoleId, executionRoleId] = GATEWAY_TASK_ROLES as [string, string];
 
-  // The task role holds what the host role holds, so moving to its own identity drops no
-  // permission the host granted.
+  // The gateway task role carries no managed policy: command sessions use the default policy CDK
+  // writes for them, and nothing else in the task calls an AWS API.
   const taskRole = record(resources[taskRoleId], "gateway task role");
-  const managed = (properties(taskRole, "gateway task role")["ManagedPolicyArns"] as unknown[]).map(
-    (arn) => JSON.stringify(arn),
-  );
-  assert.equal(managed.length, 2, "the gateway task role carries two managed policies");
-  assert.ok(managed[0]?.includes("amazon-ssm-managed-instance-core"), "session-manager policy");
-  assert.ok(managed[1]?.includes("cloud-watch-agent-server-policy"), "metrics and logs policy");
+  const managed = properties(taskRole, "gateway task role")["ManagedPolicyArns"];
+  assert.ok(managed === undefined || (Array.isArray(managed) && managed.length === 0), "no managed policy on the gateway task role");
 
   // The gateway process calls no AWS API, so the role carries no rendered template, only the
   // command-session grants CDK writes. The certificate pair reaches it through the execution role.
@@ -965,8 +928,8 @@ test("8. gives the desktop gateway task its own identity and no host control pat
   });
   assert.deepEqual(taskPolicies.map(([id]) => id), [], "no rendered policy on the gateway task role");
 
-  // The execution role reads the certificate pair at task start and nothing else. It is separate
-  // from the task role, so the running process never holds the secret grant.
+  // The execution role reads the certificate pair and the internal certificate at task start, and
+  // nothing else. It is separate from the task role, so the running process never holds the grant.
   assert.notEqual(taskRoleId, executionRoleId);
   const secretResources = byType(resources, "AWS::IAM::Policy")
     .filter(([, resource]) => {
@@ -983,11 +946,11 @@ test("8. gives the desktop gateway task its own identity and no host control pat
     .filter((statement) => JSON.stringify(statement["Action"]).includes("secretsmanager:GetSecretValue"))
     .map((statement) => JSON.stringify(statement["Resource"]));
   assert.deepEqual(
-    secretResources,
-    [
-      ...GATEWAY_CERTIFICATE_ROWS.map((row) => JSON.stringify(settingsLookup(CONFIG_FILE)(row))),
-    ],
-    "the gateway execution role reads the certificate pair and no other secret",
+    secretResources.sort(),
+    [...GATEWAY_CERTIFICATE_ROWS, INTERNAL_CERTIFICATE_ROW]
+      .map((row) => JSON.stringify(settingsLookup(CONFIG_FILE)(row)))
+      .sort(),
+    "the gateway execution role reads its certificate pair and the internal certificate, and no other secret",
   );
 
   const task = record(resources[GATEWAY_TASK_DEFINITION], "gateway task definition");
@@ -998,7 +961,6 @@ test("8. gives the desktop gateway task its own identity and no host control pat
   // The daemon socket is a host path, and the gateway runs no host-level observability.
   assert.ok(!JSON.stringify(task).includes("/var/run/datadog"));
   for (const container of containers(task)) {
-    assert.notEqual(container["Privileged"], true);
-    assert.equal(container["LinuxParameters"], undefined);
+    assertNoHostControl(container, `gateway ${String(container["Name"])}`);
   }
 });

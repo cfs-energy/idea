@@ -24,33 +24,6 @@ def _steps(job):
 
 
 class CiPipelineTests(unittest.TestCase):
-    def test_python_test_oracles_install_from_the_hashed_lock(self):
-        jobs = _workflow('ideactl_checks.yaml')['jobs']
-        installs = [
-            step['run']
-            for name in ('checks', 'private-parity-build')
-            for step in _steps(jobs[name])
-            if 'pip install' in step.get('run', '')
-        ]
-        self.assertEqual(len(installs), 2)
-        for run in installs:
-            self.assertNotRegex(run, r"pip install '[^']*==")
-            self.assertIn('--require-hashes', run)
-            with tempfile.TemporaryDirectory() as temp:
-                extract = next(
-                    line for line in run.splitlines() if line.startswith('awk ')
-                )
-                subprocess.run(
-                    ['bash', '-ec', extract],
-                    cwd=ROOT / 'source/idea/ideactl',
-                    env={**os.environ, 'RUNNER_TEMP': temp},
-                    check=True,
-                )
-                oracles = Path(temp, 'oracles.txt').read_text()
-            names = re.findall(r'^([a-z0-9-]+)==', oracles, re.M)
-            self.assertEqual(names, ['jinja2', 'markupsafe', 'pyyaml'])
-            self.assertGreaterEqual(oracles.count('--hash=sha256:'), 3)
-
     def test_renovate_locks_generate_without_credentials_and_commit_without_tooling(
         self,
     ):
@@ -76,9 +49,7 @@ class CiPipelineTests(unittest.TestCase):
             )
             self.assertIs(checkout['with']['persist-credentials'], False)
         # the writer runs git and the accept script, never dependency tooling
-        commands = '\n'.join(step.get('run', '') for step in _steps(commit)).replace(
-            'yarn.lock', ''
-        )
+        commands = '\n'.join(step.get('run', '') for step in _steps(commit))
         self.assertNotRegex(commands, r'\b(mise|npm|npx|yarn|pip3?|node|python3?|uv)\b')
         self.assertTrue(
             all(not s.get('uses', '').startswith('jdx/') for s in _steps(commit))
@@ -89,7 +60,7 @@ class CiPipelineTests(unittest.TestCase):
         script = ROOT / '.github/renovate-locks-accept.sh'
         allowed = (
             'source/idea/ideactl/package-lock.json',
-            'source/idea/idea-cluster-manager/webapp/yarn.lock',
+            'source/idea/idea-cluster-manager/webapp/package-lock.json',
             'requirements/runtime.txt',
         )
 
@@ -524,156 +495,6 @@ sys.exit(0)
         self.assertIn(f' idea-control-plane:{revision} ideactl about', runs[0])
         status, runs, _, _, _ = self._admin({'IDEA_LOCAL_IMAGE': 'true'})
         self.assertEqual((status, runs), (1, []))
-
-    def test_private_parity_runs_test_code_without_network(self):
-        script = ROOT / 'source/idea/ideactl/scripts/private-parity.sh'
-        with tempfile.TemporaryDirectory() as temp:
-            bin_dir, log = Path(temp, 'bin'), Path(temp, 'calls')
-            bin_dir.mkdir()
-            stubs = {
-                'aws': 'exit 0',
-                'node': 'exit 0',
-                # the unpacker is stubbed; the summary filter runs on the real interpreter
-                'python3': f'[[ "$1" == *unpack-private-parity.py ]] && exit 0\nexec {sys.executable} "$@"',
-                'sudo': 'printf "# tests 1\\n# pass 1\\n"',
-            }
-            for name, body in stubs.items():
-                (bin_dir / name).write_text(
-                    f'#!/bin/bash\necho "$(basename "$0") $*" >> {log}\n{body}\n'
-                )
-                (bin_dir / name).chmod(0o755)
-            result = subprocess.run(
-                ['bash', str(script)],
-                cwd=temp,
-                capture_output=True,
-                text=True,
-                env={
-                    **os.environ,
-                    'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-                    'RUNNER_TEMP': temp,
-                    'IDEACTL_PARITY_SHA256': 'a' * 64,
-                    'IDEACTL_PARITY_BUCKET': 'marker-bucket',
-                    'ACTIONS_ID_TOKEN_REQUEST_TOKEN': 'oidc-request-marker',
-                    'ACTIONS_ID_TOKEN_REQUEST_URL': 'https://oidc.invalid/marker',
-                },
-            )
-            calls = log.read_text().splitlines()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('# pass 1', result.stdout)
-        self.assertFalse(
-            [call for call in calls if call.startswith('node ')],
-            'no test code runs with network access',
-        )
-        sudo = [call for call in calls if call.startswith('sudo ')]
-        self.assertEqual(len(sudo), 1)
-        self.assertTrue(
-            sudo[0].startswith('sudo -n unshare --net -- bash -ec'), sudo[0]
-        )
-        self.assertIn('setpriv --reuid=', sudo[0])
-        self.assertIn('env -i "${@:3}" node --test', sudo[0])
-        # only the named variables cross into the namespace; the job's OIDC request token does not
-        self.assertNotIn('marker', sudo[0].replace('marker-bucket', ''))
-        self.assertIn('IDEACTL_REQUIRE_PRIVATE_CAPTURES=1', sudo[0])
-
-    def test_no_dependency_code_runs_in_a_job_that_can_request_an_oidc_token(self):
-        jobs = _workflow('ideactl_checks.yaml')['jobs']
-        build, parity = jobs['private-parity-build'], jobs['private-parity']
-        self.assertEqual(build['permissions'], {'contents': 'read'})
-        self.assertEqual(parity['permissions'].get('id-token'), 'write')
-        self.assertEqual(parity['needs'], 'private-parity-build')
-        self.assertEqual(build['if'], parity['if'])
-        for name, job in jobs.items():
-            if (job.get('permissions') or {}).get('id-token') != 'write':
-                continue
-            for step in _steps(job):
-                body = f'{step.get("uses", "")}\n{step.get("run", "")}'
-                self.assertNotRegex(
-                    body,
-                    r'\b(npm|npx|yarn|pip3?|uv)\b|node (?!--test)|\brun build\b',
-                    f'{name}: {step.get("name")}',
-                )
-                # a checkout runs no repository code; it must be this commit, without credentials
-                if step.get('uses', '').startswith('actions/checkout@'):
-                    self.assertEqual(
-                        step['with'],
-                        {'ref': '${{ github.sha }}', 'persist-credentials': False},
-                    )
-
-    def test_the_parity_job_takes_only_build_outputs_and_runs_its_own_checkout(self):
-        jobs = _workflow('ideactl_checks.yaml')['jobs']
-        archive = next(
-            s['run']
-            for s in _steps(jobs['private-parity-build'])
-            if 'tar -czf' in s.get('run', '')
-        )
-        outputs = [
-            'source/idea/ideactl/node_modules',
-            'source/idea/ideactl/dist',
-            'source/idea/ideactl/.parity-oracles',
-        ]
-        self.assertEqual(re.findall(r'source/idea/ideactl/\S+', archive), outputs)
-        self.assertNotRegex(
-            archive, r'"\$GITHUB_WORKSPACE" \.\s*$', 'not the whole workspace'
-        )
-        steps = _steps(jobs['private-parity'])
-        uses = [s.get('uses', '') for s in steps]
-        checkout = next(
-            i for i, u in enumerate(uses) if u.startswith('actions/checkout@')
-        )
-        unpack = next(
-            i
-            for i, s in enumerate(steps)
-            if 'unpack-parity-build.sh' in s.get('run', '')
-        )
-        self.assertLess(checkout, unpack)
-        script = ROOT / 'source/idea/ideactl/scripts/unpack-parity-build.sh'
-        with tempfile.TemporaryDirectory() as temp:
-            source, workspace = Path(temp, 'source'), Path(temp, 'workspace')
-            for path in outputs:
-                Path(source, path).mkdir(parents=True)
-                Path(source, path, 'built.js').write_text('built\n')
-            Path(workspace, 'source/idea/ideactl/scripts').mkdir(parents=True)
-            reviewed = Path(workspace, 'source/idea/ideactl/scripts/private-parity.sh')
-            reviewed.write_text('reviewed\n')
-            good = Path(temp, 'good.tar.gz')
-            subprocess.run(
-                ['tar', '-czf', str(good), '-C', str(source), *outputs], check=True
-            )
-            result = subprocess.run(
-                ['bash', str(script), str(good), str(workspace)],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(
-                Path(workspace, 'source/idea/ideactl/dist/built.js').exists()
-            )
-            # an archive that also carries a script the parity job runs is refused, nothing unpacked
-            Path(source, 'source/idea/ideactl/scripts').mkdir(parents=True)
-            Path(source, 'source/idea/ideactl/scripts/private-parity.sh').write_text(
-                'replaced\n'
-            )
-            bad = Path(temp, 'bad.tar.gz')
-            subprocess.run(
-                [
-                    'tar',
-                    '-czf',
-                    str(bad),
-                    '-C',
-                    str(source),
-                    *outputs,
-                    'source/idea/ideactl/scripts',
-                ],
-                check=True,
-            )
-            result = subprocess.run(
-                ['bash', str(script), str(bad), str(workspace)],
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('outside its three output directories', result.stdout)
-            self.assertEqual(reviewed.read_text(), 'reviewed\n')
 
     def test_workflows_default_to_read_only_and_pin_actions_by_commit(self):
         writers = {

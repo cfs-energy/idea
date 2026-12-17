@@ -50,7 +50,6 @@ import botocore.exceptions
 import ldap
 import os
 import re
-import stat
 import threading
 import time
 
@@ -102,9 +101,6 @@ class AccountsService:
         self.group_members_dao.initialize()
         self.sso_state_dao.initialize()
 
-        self.ds_automation_dir = self.context.config().get_string(
-            'directoryservice.automation_dir', required=True
-        )
         self._next_password_secret_sweep = 0.0
         self._password_secret_sweep = threading.Lock()
         self._password_sets = threading.BoundedSemaphore(self.PASSWORD_SETS_AT_ONCE)
@@ -391,18 +387,26 @@ class AccountsService:
             if group_name not in additional_groups:
                 additional_groups.append(group_name)
 
-            self.user_dao.update_user(
-                {'username': username, 'additional_groups': additional_groups}
-            )
-            self.group_members_dao.create_membership(group_name, username)
-
-            if group['group_type'] not in (
+            # the user pool first: when it refuses, nothing has been written here
+            in_user_pool = group['group_type'] not in (
                 constants.GROUP_TYPE_USER,
                 constants.GROUP_TYPE_PROJECT,
-            ):
+            )
+            if in_user_pool:
                 self.user_pool.admin_add_user_to_group(
                     username=username, group_name=group_name
                 )
+            try:
+                self.user_dao.update_user(
+                    {'username': username, 'additional_groups': additional_groups}
+                )
+                self.group_members_dao.create_membership(group_name, username)
+            except Exception:
+                if in_user_pool:
+                    self.user_pool.admin_remove_user_from_group(
+                        username=username, group_name=group_name
+                    )
+                raise
 
             if notify:
                 self.send_group_membership_updated(group_name, username, 'add')
@@ -1538,9 +1542,6 @@ class AccountsService:
     def _remove_password_leftovers(self):
         # Only where an administrator or a signed-in user sets a password: the sign-in
         # page's two paths need no session, and would let anyone run these.
-        # ponytail: the file sweep goes with the password_file branch of
-        # accounts.sync-password, in the release after 26.11.2
-        self.remove_stranded_password_files()
         self.remove_stray_password_secrets()
 
     # A password set makes a secret and, when the user pool refuses the password,
@@ -1577,14 +1578,12 @@ class AccountsService:
     )
     # the sign-in page's one answer for each path: true of every cause it covers
     CODE_REFUSED = (
-        'The verification code or the new password was not accepted. Check the '
-        'code or ask for a new one, and do not reuse a recent password. After '
-        'several tries, wait 15 minutes before trying again.'
+        'That code or password was not accepted. Check the code, or resend it. '
+        "You can't reuse a recent password."
     )
     SESSION_REFUSED = (
-        'The sign-in session or the new password was not accepted. Sign in again, '
-        'and do not reuse a recent password. After several tries, wait 15 minutes '
-        'before trying again.'
+        'That sign-in session or password was not accepted. Sign in again. '
+        "You can't reuse a recent password."
     )
     # the symbols the user pool counts, the backslash among them, as the message lists
     PASSWORD_SYMBOLS = r"""[\^\$\*\.\[\]{}\(\)\?"!@#%&\/\\,><':;\|_~`=\+\-]"""
@@ -2008,40 +2007,6 @@ class AccountsService:
             return error.response['Error']['Code']
         return type(error).__name__
 
-    # No queue keeps a message longer than this, so no task is left to read the file.
-    STRANDED_PASSWORD_FILE_SECONDS = 14 * 24 * 3600
-
-    def remove_stranded_password_files(self):
-        """
-        a password file outlives its task when the task is lost: a release that did
-        not clean up after a task it gave up on, or a queue purged by hand. Removes
-        only what change_ldap_password made up to 26.11.1, a folder holding password.txt and
-        nothing else, and never fails the caller.
-        """
-        cutoff = time.time() - self.STRANDED_PASSWORD_FILE_SECONDS
-        try:
-            with os.scandir(self.ds_automation_dir) as entries:
-                folders = [e.path for e in entries if e.is_dir(follow_symlinks=False)]
-        except OSError:
-            return
-        for folder in folders:
-            password_file = os.path.join(folder, 'password.txt')
-            try:
-                if os.listdir(folder) != ['password.txt']:
-                    continue
-                file = os.lstat(password_file)
-                if not stat.S_ISREG(file.st_mode):
-                    continue
-                if max(file.st_mtime, os.lstat(folder).st_mtime) > cutoff:
-                    continue
-                os.remove(password_file)
-                # not rmtree: anything that appeared meanwhile stays
-                os.rmdir(folder)
-                self.logger.info(f'removed a stranded password file: {folder}')
-            except OSError:
-                # another task removed it first, or the file system is away
-                continue
-
     def change_password(
         self, access_token: str, username: str, old_password: str, new_password: str
     ):
@@ -2349,6 +2314,25 @@ class AccountsService:
                     group_type=constants.GROUP_TYPE_CLUSTER,
                 ),
             )
+        try:
+            # the pool group membership is granted through; the identity provider stack
+            # creates only the administrators and managers groups
+            self.user_pool.ensure_group(
+                group_name, 'Operations leads (read-only reporting)'
+            )
+        except Exception as error:
+            reason = (
+                f'Operations leads group {group_name} could not be created in the user '
+                f'pool ({type(error).__name__}); restart cluster-manager to retry. '
+                'Adding users to it fails until it exists.'
+            )
+            self.operations_leads_configuration_status = dict(
+                status='configuration_required',
+                group_name=group_name,
+                reason=reason,
+            )
+            self.logger.warning(reason)
+            return
         self.operations_leads_configuration_status = dict(
             status='ready',
             group_name=group_name,

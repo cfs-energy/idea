@@ -46,7 +46,8 @@ async function submitRecordingRequests(result: SubmitJobResult) {
 
     const user = userEvent.setup();
     renderScriptWorkbench();
-    await user.click(await screen.findByRole('button', { name: /Insert sample script/i }));
+    await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
 
     const submitOnce = async () => {
         await user.click(await screen.findByRole('button', { name: /Check script/i }));
@@ -70,7 +71,8 @@ async function renderWithProject(bedrock: any) {
     });
     const user = userEvent.setup();
     renderScriptWorkbench();
-    await user.click(await screen.findByRole('button', {name: /Insert sample script/i}));
+    await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
     return user;
 }
 
@@ -85,9 +87,6 @@ function renderScriptWorkbench() {
         <MemoryRouter>
             <ScriptWorkbench
                 ideaPageId="script-workbench"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -109,7 +108,8 @@ async function submitRejectedJob(result: SubmitJobResult) {
     const user = userEvent.setup();
     renderScriptWorkbench();
 
-    await user.click(await screen.findByRole('button', { name: /Insert sample script/i }));
+    await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
     await user.click(await screen.findByRole('button', { name: /Check script/i }));
     await screen.findByText('Script passed the check');
     await user.click(await screen.findByRole('button', { name: /Submit job/i }));
@@ -206,7 +206,8 @@ describe('script workbench', () => {
         vi.spyOn(context.client().scheduler(), 'submitJob').mockResolvedValue({...DRY_RUN_ACCEPTED, ...estimate});
         const user = userEvent.setup();
         renderScriptWorkbench();
-        await user.click(await screen.findByRole('button', {name: /Insert sample script/i}));
+        await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
         await user.click(await screen.findByRole('button', {name: /Check script/i}));
         await screen.findByText('Script passed the check');
     }
@@ -231,7 +232,8 @@ describe('script workbench', () => {
         });
         const user = userEvent.setup();
         renderScriptWorkbench();
-        await user.click(await screen.findByRole('button', {name: /Insert sample script/i}));
+        await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
         await user.click(await screen.findByRole('button', {name: /Check script/i}));
         expect(await screen.findByText('Budget not found: marker-budget')).toBeInTheDocument();
         expect(screen.queryByText(/spent of/)).toBeNull();
@@ -329,12 +331,13 @@ describe('script workbench', () => {
         const user = userEvent.setup();
         renderScriptWorkbench();
 
-        await user.click(await screen.findByRole('button', {name: /Insert sample script/i}));
+        await user.click(await screen.findByRole('button', {name: 'Open'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Insert sample script'}));
         await user.click(screen.getByRole('button', {name: /Check script/i}));
 
         expect(await screen.findByText('Fix the script before submitting it')).toBeInTheDocument();
         expect(screen.getByText(message)).toBeInTheDocument();
-        expect(screen.getByRole('button', {name: /Submit job/i})).toBeDisabled();
+        expect(screen.getByRole('button', {name: /Submit job/i})).toHaveAttribute('aria-disabled', 'true');
     });
 });
 

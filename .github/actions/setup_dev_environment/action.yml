@@ -14,18 +14,13 @@ runs:
       uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
       with:
         # renovate: datasource=github-releases depName=jdx/mise
-        version: 2026.11.14
-      env:
-        MISE_ENV: legacy
+        version: 2026.12.6
     - name: Read installed versions
       id: versions
       shell: bash
       run: |
         echo "python_version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
         echo "node_version=$(node --version)" >> "$GITHUB_OUTPUT"
-        echo "MISE_ENV=legacy" >> "$GITHUB_ENV"
-    - name: Setup DynamoDB Local
-      uses: ./.github/actions/setup_dynamodb_local
     - name: Install AWS CLI
       shell: bash
       # Unpack outside the checkout: the installer expands to an aws/ directory of about
@@ -57,17 +52,17 @@ runs:
         echo "LC_ALL=en_US.UTF-8" >> $GITHUB_ENV
         echo "LC_CTYPE=en_US.UTF-8" >> $GITHUB_ENV
         echo "LANG=en_US.UTF-8" >> $GITHUB_ENV
-    - name: Locate Yarn cache
-      id: yarn-cache
+    - name: Locate npm cache
+      id: npm-cache
       shell: bash
-      run: echo "path=$(yarn cache dir)" >> "$GITHUB_OUTPUT"
-    - name: Cache Yarn downloads
+      run: echo "path=$(npm config get cache)" >> "$GITHUB_OUTPUT"
+    - name: Cache npm downloads
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ${{ steps.yarn-cache.outputs.path }}
-        key: yarn-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.node_version }}-${{ hashFiles('source/idea/idea-cluster-manager/webapp/yarn.lock') }}
+        path: ${{ steps.npm-cache.outputs.path }}
+        key: npm-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.node_version }}-${{ hashFiles('source/idea/idea-cluster-manager/webapp/package-lock.json') }}
         restore-keys: |
-          yarn-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.node_version }}-
+          npm-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.node_version }}-
     - name: Cache virtual environment
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       id: cache-venv

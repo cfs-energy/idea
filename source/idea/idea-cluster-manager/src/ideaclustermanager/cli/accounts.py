@@ -393,9 +393,7 @@ def batch_create_users(
 
     if not force:
         context.print(user_table)
-        continue_deployment = context.prompt(
-            'Are you sure you want to add these users?'
-        )
+        continue_deployment = click.confirm('Are you sure you want to add these users?')
         if not continue_deployment:
             for new_user in new_users:
                 status_table.add_row(

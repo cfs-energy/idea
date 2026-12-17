@@ -12,12 +12,13 @@
  */
 
 import React, {Component} from 'react';
-import './App.scss';
+import './App.css';
 import {IdeaAuthChallenge, IdeaAuthConfirmForgotPassword, IdeaAuthenticatedRoute, IdeaAuthForgotPassword, IdeaAuthLogin} from "./pages/auth";
-import Reporting from "./pages/reporting/reporting";
+import Costs from "./pages/costs/costs-page";
 import {AppContext} from "./common";
 import PortalMessage from "./components/portal-message";
 import IdeaAppLayout from "./components/app-layout";
+import NotFound from "./components/not-found/not-found";
 import Users from "./pages/user-management/users";
 import Groups from "./pages/user-management/groups";
 import Queues from "./pages/hpc/queues";
@@ -38,7 +39,7 @@ import AccountSettings from "./pages/account/account-settings";
 import {ShellDock, TerminalRedirect, terminalEnabled} from "./pages/home/terminal";
 import {shellStore} from "./pages/home/terminal/shell-store";
 import SSHAccess from "./pages/home/ssh-access";
-import MyCosts from "./pages/home/my-costs";
+import HomeCockpit from "./pages/home/home";
 import CustomDashboard from "./pages/home/custom-dashboard";
 import PortalSettings from "./pages/cluster-admin/portal-settings";
 import HpcNodes from "./pages/hpc/hpc-nodes";
@@ -47,16 +48,12 @@ import ReconciliationRuns from "./pages/cluster-admin/reconciliation-runs";
 import ScratchCleanup from "./pages/hpc/scratch-cleanup";
 import ClusterStatus from "./pages/cluster-admin/cluster-status";
 import Projects from "./pages/cluster-admin/projects";
-import UserCostsPage from "./pages/cluster-admin/user-costs";
-import {Alert, Box, Button, Header, HelpPanel, Link, SideNavigationProps, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
-import {NonCancelableCustomEvent} from "@cloudscape-design/components/interfaces";
-import {FlashbarProps} from "@cloudscape-design/components/flashbar";
+import {Alert, Button, StatusIndicator, Toasts, toast} from "./ui"
+import type {FlashbarProps, NonCancelableCustomEvent} from "./ui"
+import type {SideNavigationProps} from "./components/side-navigation";
+import {PageMessagesContext} from "./components/app-layout/shell-context";
 import HpcLicenses from "./pages/hpc/hpc-licenses";
 import HpcCustomAmis from "./pages/hpc/hpc-custom-amis";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import {HELP_REHYPE_PLUGINS} from "./common/help-markdown";
-import {applyDensity, applyMode, Density, Mode} from "@cloudscape-design/global-styles";
 import UpdateHpcLicense from "./pages/hpc/update-hpc-license";
 import VirtualDesktopPermissionProfiles from "./pages/virtual-desktops/virtual-desktop-permission-profiles";
 import VirtualDesktopPermissionProfileDetail from "./pages/virtual-desktops/virtual-desktop-permission-profile-detail";
@@ -70,12 +67,10 @@ import IdeaLogTail from "./pages/home/log-tail";
 import Utils from './common/utils';
 import {hasAccess, legacyRoute} from './navigation/task-navigation';
 import {LandingPage} from './navigation/landing-page';
-import {Constants} from './common/constants';
 import ScriptWorkbench from "./pages/hpc/script-workbench";
 
-// context-help markdown, emitted as hashed asset URLs and fetched on demand
-// (replaces CRA's dynamic require of ./docs/<pageId>.md)
-const DOC_URLS = import.meta.glob('./docs/*.md', {query: '?url', import: 'default', eager: true}) as Record<string, string>
+// the design kit's gallery, in dev builds only
+const UiGallery = import.meta.env.DEV ? React.lazy(() => import('./ui/gallery')) : null
 
 export interface IdeaWebPortalAppProps extends IdeaAppNavigationProps {
 }
@@ -86,22 +81,23 @@ export interface IdeaWebPortalAppState {
     sideNavItems: SideNavigationProps.Item[]
     isLoggedIn: boolean
     isInitialized: boolean
-    toolsOpen: boolean
-    tools: React.ReactNode
     flashbarItems: FlashbarProps.MessageDefinition[]
-}
-
-export interface OnToolsChangeEvent {
-    pageId: string
-    open: boolean
 }
 
 export interface OnPageChangeEvent {
     pageId: string
 }
 
+// What a page hands onFlashbarChange. Only the handler signatures differ from the kit's item, and
+// onFlashbarChange replaces onDismiss anyway.
+export type PageMessage = Omit<FlashbarProps.MessageDefinition, 'onDismiss' | 'onButtonClick' | 'buttonText'> & {
+    onDismiss?: (event: any) => void
+    onButtonClick?: (event: any) => void
+    buttonText?: React.ReactNode
+}
+
 export interface OnFlashbarChangeEvent {
-    items: FlashbarProps.MessageDefinition[]
+    items: PageMessage[]
     append?: boolean
 }
 
@@ -117,8 +113,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                 href: '#/'
             },
             sideNavItems: [],
-            toolsOpen: false,
-            tools: null,
             flashbarItems: [],
             startupFailed: false
         }
@@ -137,7 +131,10 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
         const focus = () => {
             const heading = Array.from(document.querySelectorAll('h2')).find(node => node.textContent === title);
             if (!heading) return;
-            heading.tabIndex = -1; heading.scrollIntoView?.({block: 'start'}); heading.focus();
+            // 'nearest' scrolls only when the group is out of view: 'start' pulled a group already on screen to the
+            // top and slid the app header off the page (the old /soca/settings?tab=general links)
+            // the whole marked panel, not only its heading, so a panel at the bottom does not land with just its title showing
+            heading.tabIndex = -1; (heading.closest('.admin-target') ?? heading).scrollIntoView?.({block: 'nearest'}); heading.focus({preventScroll: true});
             this.serviceFocus?.disconnect();
         };
         this.serviceFocus = new MutationObserver(focus);
@@ -222,12 +219,14 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
         shellStore.endSession()
         AppContext.get().getClusterSettingsService().reset()
         return new Promise((resolve, _) => {
+            // nothing the previous person was shown stays on screen for the next one
+            toast.dismiss()
             this.setState({
                 isLoggedIn: false,
-                startupFailed: false
+                startupFailed: false,
+                flashbarItems: []
             }, () => {
-                applyDensity(Density.Comfortable)
-                applyMode(Mode.Light)
+                // the sign-in pages keep the theme this browser chose
                 resolve(true)
             })
         })
@@ -251,72 +250,12 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
         })
     }
 
-    fetchContextHelp = (pageId: string) => {
-        let helpContent = DOC_URLS[`./docs/${pageId}.md`]
-        let footer = DOC_URLS['./docs/_footer.md']
-        if (helpContent == null || footer == null) {
-            return
-        }
-        fetch(helpContent).then(helpContentResponse => {
-            fetch(footer).then(footerResponse => {
-                helpContentResponse.text().then(content => {
-                    footerResponse.text().then(footerContent => {
-                        let lines = content.split('\n')
-                        if (lines.length === 0) {
-                            return
-                        }
-                        const header = lines[0]
-                        const children = lines.splice(1).join('\n')
-                        this.setState({
-                            tools: (<HelpPanel
-                                header={<ReactMarkdown children={header}/>}
-                                children={<ReactMarkdown children={children} remarkPlugins={[remarkGfm]} rehypePlugins={HELP_REHYPE_PLUGINS}/>}
-                                footer={<SpaceBetween size="m">
-                                    <Header variant="h3">API reference</Header>
-                                    {([
-                                        ['cluster', Constants.MODULE_CLUSTER_MANAGER, 'Portal'],
-                                        ['desktop', Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER, 'Desktops'],
-                                        ['jobs', Constants.MODULE_SCHEDULER, 'Jobs']
-                                    ] as const).filter(([access]) => hasAccess(AppContext.get(), access) || hasAccess(AppContext.get(), `${access}-admin`)).map(([, module, title]) => {
-                                        const url = `${AppContext.get().getHttpEndpoint()}${Utils.getApiContextPath(module)}/openapi.yml`
-                                        return <SpaceBetween key={module} size="xs">
-                                            <Link external href={url}>{title} API specification</Link>
-                                            <Link external href={`https://editor-next.swagger.io/?url=${encodeURIComponent(url)}`}>{title} Swagger Editor</Link>
-                                        </SpaceBetween>
-                                    })}
-                                    <Link href="#/">Introduction</Link>
-                                    <ReactMarkdown children={footerContent} remarkPlugins={[remarkGfm]} rehypePlugins={HELP_REHYPE_PLUGINS}/>
-                                </SpaceBetween>}
-                            />)
-                        })
-                    })
-                })
-            })
-        })
-    }
-
     onPageChange = (event: OnPageChangeEvent) => {
-        if (this.state.toolsOpen) {
-            this.setState({
-                tools: (<Box textAlign={"center"} margin={"xxxl"}><StatusIndicator type="loading"/></Box>)
-            }, () => {
-                this.fetchContextHelp(event.pageId)
-            })
-        }
         if (this.state.flashbarItems.length > 0) {
             this.setState({
                 flashbarItems: []
             })
         }
-    }
-
-    onToolsChange = (event: OnToolsChangeEvent) => {
-        this.setState({
-            toolsOpen: event.open,
-            tools: (event.open) ? (<Box textAlign={"center"} margin={"xxxl"}><StatusIndicator type="loading"/></Box>) : null
-        }, () => {
-            this.fetchContextHelp(event.pageId)
-        })
     }
 
     onFlashbarChange = (event: OnFlashbarChangeEvent) => {
@@ -341,7 +280,7 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                 }
                 item.onDismiss = dismiss(item.id!)
             }
-            items.push(item)
+            items.push(item as FlashbarProps.MessageDefinition)
         })
         this.setState({
             flashbarItems: items
@@ -350,10 +289,12 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
 
     render() {
         // The dock sits beside the routes so terminals stay open while navigating.
-        return <>
+        return <PageMessagesContext.Provider value={true}>
             <IdeaErrorBoundary resetKey={this.props.location.pathname}>{this.renderPage()}</IdeaErrorBoundary>
             {this.state.isInitialized && this.state.isLoggedIn && terminalEnabled() && <ShellDock client={AppContext.get().client().terminal()}/>}
-        </>
+            {/* page messages (cleared on page change) and imperative toasts share the one top-right region */}
+            <Toasts items={this.state.flashbarItems}/>
+        </PageMessagesContext.Provider>
     }
 
     renderPage() {
@@ -363,32 +304,30 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                 The portal could not load its settings. Reload the page. If this keeps happening, contact your administrator.
             </PortalMessage>
         }
+        // not a portal route: dev builds only, so it is in neither ROUTE_PATTERNS nor the server's route list
+        if (UiGallery && this.props.location.pathname === '/ui-gallery') return <React.Suspense fallback={null}><UiGallery/></React.Suspense>
         const view = this.props.searchParams.get('view')
         const AdminJobs = view === 'nodes' ? HpcNodes : AdminActiveJobs
         const redirected = legacyRoute(this.props.location.pathname, this.props.location.search, AppContext.get());
         const costs = /\/settings\/(cost-collection|costs)\/?$/.test(this.props.location.pathname) || (this.props.location.pathname === '/cluster/status' && this.props.searchParams.get('operation') === 'backfill-history');
-        if (this.state.isInitialized && costs && !hasAccess(AppContext.get(), 'cluster-admin') && !hasAccess(AppContext.get(), 'jobs-admin')) return <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}><PortalMessage type="warning" header="You do not have access to this page" action={<Button href="#/">Go to Home</Button>}>Costs settings need cluster or jobs administrator access.</PortalMessage></IdeaAuthenticatedRoute>;
+        if (this.state.isInitialized && costs && !hasAccess(AppContext.get(), 'cluster-admin') && !hasAccess(AppContext.get(), 'jobs-admin')) return <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}><PortalMessage type="warning" header="You do not have access to this page" action={<Button href="#/">Go to home</Button>}>Costs settings need cluster or jobs administrator access.</PortalMessage></IdeaAuthenticatedRoute>;
         if (this.state.isInitialized && redirected) return <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}><Navigate to={redirected} replace/></IdeaAuthenticatedRoute>;
 
         return (this.state.isInitialized &&
             <Routes>
-                <Route path="/reporting/*" element={
-                    !this.state.isLoggedIn ? <Navigate to="/auth/login"/> :
-                        !AppContext.get().auth().isReportingResolved() ? <StatusIndicator type="loading">Checking Reporting access</StatusIndicator> :
-                            AppContext.get().auth().isReportingCheckFailed() ? <div role="alert">We couldn't check your access to reports. Reload the page to try again.</div> :
-                            !AppContext.get().auth().canReadReporting() ? <div role="alert">Access denied</div> :
-                                <Reporting
-                                    ideaPageId="reporting"
-                                    toolsOpen={this.state.toolsOpen}
-                                    tools={this.state.tools}
-                                    onToolsChange={this.onToolsChange}
-                                    onPageChange={this.onPageChange}
-                                    sideNavItems={this.state.sideNavItems}
-                                    sideNavHeader={this.state.sideNavHeader}
-                                    onSideNavChange={this.onSideNavChange}
-                                    onFlashbarChange={this.onFlashbarChange}
-                                    flashbarItems={this.state.flashbarItems}
-                                />
+                {/* My costs and All costs; All costs checks its own grant, which has three states */}
+                <Route path="/costs/*" element={
+                    <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
+                        <Costs
+                            ideaPageId="costs"
+                            onPageChange={this.onPageChange}
+                            sideNavItems={this.state.sideNavItems}
+                            sideNavHeader={this.state.sideNavHeader}
+                            onSideNavChange={this.onSideNavChange}
+                            onFlashbarChange={this.onFlashbarChange}
+                            flashbarItems={this.state.flashbarItems}
+                        />
+                    </IdeaAuthenticatedRoute>
                 }/>
                 {/*authentication pages*/}
                 <Route path="/auth/login" element={
@@ -421,7 +360,15 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
 
                 <Route path="/home" element={
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
-                        <LandingPage/>
+                        <HomeCockpit
+                            ideaPageId="home"
+                            onPageChange={this.onPageChange}
+                            sideNavItems={this.state.sideNavItems}
+                            sideNavHeader={this.state.sideNavHeader}
+                            onSideNavChange={this.onSideNavChange}
+                            onFlashbarChange={this.onFlashbarChange}
+                            flashbarItems={this.state.flashbarItems}
+                        />
                     </IdeaAuthenticatedRoute>
                 }/>
 
@@ -436,9 +383,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <AccountSettings
                             ideaPageId="account-settings"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -454,9 +398,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <MyVirtualDesktopSessions
                             ideaPageId="my-virtual-desktop-sessions"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -470,9 +411,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <MySharedVirtualDesktopSessions
                             ideaPageId="my-shared-virtual-desktop-sessions"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -486,9 +424,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ActiveJobs
                             ideaPageId="active-jobs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -502,9 +437,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <CompletedJobs
                             ideaPageId="completed-jobs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -518,9 +450,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <SocaFileBrowser
                             ideaPageId="file-browser"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -534,25 +463,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <IdeaLogTail
                             ideaPageId="log-tail"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
-                            onPageChange={this.onPageChange}
-                            sideNavItems={this.state.sideNavItems}
-                            sideNavHeader={this.state.sideNavHeader}
-                            onSideNavChange={this.onSideNavChange}
-                            onFlashbarChange={this.onFlashbarChange}
-                            flashbarItems={this.state.flashbarItems}
-                        />
-                    </IdeaAuthenticatedRoute>
-                }/>
-                <Route path="/home/my-costs" element={
-                    <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
-                        <MyCosts
-                            ideaPageId="my-costs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -571,9 +481,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <SSHAccess
                             ideaPageId="ssh-access"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -587,9 +494,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <CustomDashboard
                             ideaPageId="custom-dashboard"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -606,9 +510,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <AdminCompletedJobs
                             ideaPageId="completed-jobs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -622,9 +523,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <AdminJobs
                             ideaPageId="active-jobs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -638,9 +536,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <UpdateHpcApplication
                             ideaPageId="create-hpc-application"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -654,9 +549,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <UpdateHpcApplication
                             ideaPageId="update-hpc-application"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -670,9 +562,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <HpcApplications
                             ideaPageId="hpc-applications"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -686,9 +575,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <HpcUpdateQueueProfile
                             ideaPageId="create-queue-profile"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -702,9 +588,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <HpcUpdateQueueProfile
                             ideaPageId="update-queue-profile"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -718,9 +601,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <Queues
                             ideaPageId="queue-profiles"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -734,9 +614,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <SubmitJob
                             ideaPageId="submit-job"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -750,9 +627,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <UpdateHpcLicense
                             ideaPageId="hpc-license-create"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -766,9 +640,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <UpdateHpcLicense
                             ideaPageId="hpc-license-update"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -782,9 +653,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <HpcLicenses
                             ideaPageId="hpc-licenses"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -798,9 +666,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <HpcCustomAmis
                             ideaPageId="hpc-custom-amis"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -814,9 +679,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <PortalSettings
                             ideaPageId="hpc-settings"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -832,9 +694,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopDashboard
                             ideaPageId="virtual-desktop-dashboard"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -848,9 +707,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopSessionDetail
                             ideaPageId="virtual-desktop-session-detail"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -864,9 +720,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopSessions
                             ideaPageId="virtual-desktop-sessions"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -880,9 +733,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopSoftwareStacks
                             ideaPageId="virtual-desktop-software-stacks"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -896,9 +746,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopSoftwareStackDetail
                             ideaPageId="virtual-desktop-software-stack-detail"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -912,9 +759,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <PortalSettings
                             ideaPageId="virtual-desktop-settings"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -928,9 +772,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopDebug
                             ideaPageId="virtual-desktop-debug"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -944,9 +785,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopPermissionProfileDetail
                             ideaPageId="virtual-desktop-permission-profile-detail"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -960,9 +798,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <VirtualDesktopPermissionProfiles
                             ideaPageId="virtual-desktop-permission-profiles"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -977,9 +812,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <Projects
                             ideaPageId="projects"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -989,30 +821,10 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                         />
                     </IdeaAuthenticatedRoute>
                 }/>
-                <Route path="/cluster/user-costs" element={
-                    <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
-                        <UserCostsPage
-                            ideaPageId="user-costs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
-                            onPageChange={this.onPageChange}
-                            sideNavItems={this.state.sideNavItems}
-                            sideNavHeader={this.state.sideNavHeader}
-                            onSideNavChange={this.onSideNavChange}
-                            onFlashbarChange={this.onFlashbarChange}
-                            flashbarItems={this.state.flashbarItems}
-                        />
-                    </IdeaAuthenticatedRoute>
-                }/>
-                <Route path="/cluster/ai-usage" element={<Navigate to="/cluster/user-costs" replace/>}/>
                 <Route path="/cluster/users" element={
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <Users
                             ideaPageId="users"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1026,9 +838,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <Groups
                             ideaPageId="groups"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1042,9 +851,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ServicesPage {...this.props}
                             ideaPageId="services"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1058,9 +864,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ScratchCleanup
                             ideaPageId="scratch-cleanup"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1074,9 +877,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ReconciliationRuns
                             ideaPageId="reconciliation-runs"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1090,9 +890,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ClusterStatus
                             ideaPageId="cluster-status"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1106,9 +903,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <PortalSettings
                             ideaPageId="email-templates"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1122,9 +916,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <PortalSettings
                             ideaPageId="cluster-settings"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1138,9 +929,6 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ScriptWorkbench
                             ideaPageId="script-workbench"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
@@ -1154,16 +942,13 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <IdeaAppLayout
                             ideaPageId="not-found"
-                            toolsOpen={this.state.toolsOpen}
-                            tools={this.state.tools}
-                            onToolsChange={this.onToolsChange}
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}
                             onSideNavChange={this.onSideNavChange}
                             onFlashbarChange={this.onFlashbarChange}
                             flashbarItems={this.state.flashbarItems}
-                            content={<Alert type="info" header="This page does not exist" action={<Button href="#/">Go to Home</Button>}>The link may be out of date.</Alert>}
+                            content={<NotFound/>}
                         />
                     </IdeaAuthenticatedRoute>
                 }/>

@@ -1,11 +1,34 @@
+from datetime import datetime, timezone
+
 import ideaclustermanager
 
 from ideasdk.api import ApiInvocationContext, BaseAPI
-from ideadatamodel import exceptions, ReportingPeriodRequest
+from ideadatamodel import (
+    exceptions,
+    GetMyCostsSummaryRequest,
+    ReportingPeriodRequest,
+)
 from pydantic import ValidationError
 from ideaclustermanager.app.reporting.insights_service import InsightsService
+from ideaclustermanager.app.reporting.reporting_service import resolve_period
 
+from ideaclustermanager.app.costs.personal_costs_collector import period_summary
 from ideaclustermanager.app.costs.personal_costs_store import StoredPersonalCostsService
+
+
+def costs_period(request, context):
+    """
+    a summary or listing request's period, resolved as reporting resolves it, or None
+    for the trailing window the stored figures cover
+    """
+    if request.period is None:
+        if request.start_date is not None or request.end_date is not None:
+            raise exceptions.invalid_params(
+                'Dates are accepted only for a custom period'
+            )
+        return None
+    zone = context.config().get_string('cluster.timezone', 'UTC') or 'UTC'
+    return resolve_period(request, zone, datetime.now(timezone.utc))
 
 
 class MyCostsAPI(BaseAPI):
@@ -22,7 +45,24 @@ class MyCostsAPI(BaseAPI):
         self.monthly_costs = StoredPersonalCostsService(context)
 
     def get_summary(self, context: ApiInvocationContext):
-        context.success(self.my_costs.get_summary(username=context.get_username()))
+        username = context.get_username()
+        period = costs_period(
+            context.get_request_payload_as(GetMyCostsSummaryRequest), self.context
+        )
+        if period is None:
+            context.success(self.my_costs.get_summary(username=username))
+            return
+        # an empty username is refused before anything is read
+        self.monthly_costs.authorize(username)
+        context.success(
+            period_summary(
+                self.context,
+                username,
+                period,
+                lambda: self.monthly_costs.get_costs(username),
+                self.insights.job_ratio(period),
+            )
+        )
 
     def invoke(self, context: ApiInvocationContext):
         # authorized, not merely authenticated: removing a user from the module

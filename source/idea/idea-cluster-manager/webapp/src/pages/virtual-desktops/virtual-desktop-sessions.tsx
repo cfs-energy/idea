@@ -12,29 +12,47 @@
  */
 
 import React, {Component, RefObject} from "react";
-import {TableProps} from "@cloudscape-design/components/table";
-import {Badge, Link} from "@cloudscape-design/components";
-import {SocaUserInputChoice, VirtualDesktopSession, VirtualDesktopSessionBatchResponsePayload} from "../../client/data-model";
+import {TableProps} from "../../ui";
+import {Alert, Badge, Box, Button, Link, usePhone} from "../../ui";
+import {SocaFilter, SocaUserInputChoice, VirtualDesktopSession, VirtualDesktopSessionBatchResponsePayload, VirtualDesktopSessionState} from "../../client/data-model";
 import IdeaListView from "../../components/list-view";
 import {AppContext} from "../../common";
 import {ProjectsClient, VirtualDesktopAdminClient} from '../../client'
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaConfirm from "../../components/modals";
-import ReactJson from "@microlink/react-json-view";
+import JsonTree from "./components/json-tree";
+import "./desktops.css";
+import {SessionStateSummary, SummaryReserve, byState} from "./components/list-summary";
+import {clusterDateTime} from "./cluster-time";
 import IdeaView from "../../components/modals/view";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import IdeaForm from "../../components/form";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
-import VirtualDesktopSessionStatusIndicator from "./components/virtual-desktop-session-status-indicator";
+import VirtualDesktopSessionStatusIndicator, {desktopStateLabel} from "./components/virtual-desktop-session-status-indicator";
 import Utils from "../../common/utils";
-import {FlashbarProps} from "@cloudscape-design/components/flashbar";
+import {FlashbarProps} from "../../ui";
 import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-session-form";
 import {withRouter} from "../../navigation/navigation-utils";
 import VirtualDesktopDCVClient from "../../client/virtual-desktop-dcv-client";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
+import {DesktopCosts, formatMoney, readRatesForOwners, windowLabel} from "./desktop-costs";
+import {RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
 
 export interface VirtualDesktopSessionsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
+}
+
+// The filters links from the overview carry: ?state=READY,STOPPED&base_os=..&instance_type=..&stack_id=..&q=..
+// Only these keys pass through; values are matched exactly by the session listing API.
+const URL_FILTER_KEYS = ['state', 'base_os', 'instance_type', 'stack_id']
+
+export function urlFilters(params?: URLSearchParams): SocaFilter[] {
+    if (!params) {
+        return []
+    }
+    const filters: SocaFilter[] = URL_FILTER_KEYS.filter(key => params.get(key)).map(key => ({key, value: params.get(key)!.split(',')}))
+    const text = params.get('q')
+    return text ? [...filters, {key: '$all', value: text}] : filters
 }
 
 export interface VirtualDesktopSessionsState {
@@ -48,24 +66,96 @@ export interface VirtualDesktopSessionsState {
     showCreateSessionForm: boolean
     showCleanupExemptionForm: boolean
     showMoveProjectForm: boolean
+    summaryKey?: number
+    // the first page has arrived: the summary above the table waits for it, so the page never states counts while the table says loading
+    listLoaded?: boolean
+    costs?: Map<string, DesktopCosts>
 }
 
-const VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<VirtualDesktopSession>[] = [
+export async function ownerCosts(sessions: VirtualDesktopSession[]): Promise<Map<string, DesktopCosts>> {
+    return readRatesForOwners(sessions.map(session => session.owner).filter((owner): owner is string => !!owner))
+}
+
+/** "$0.98/h · $28.75" on one line: the rate while it runs, then this desktop's cost in the window the column
+ *  head names; nothing known is a dash, never $0. */
+export function DesktopCostCell({session, costs}: {session: VirtualDesktopSession, costs?: DesktopCosts}) {
+    if (!costs) return <span className="vd-quiet">—</span>
+    const rate = costs.rates.get(session.server?.instance_type ?? '')
+    const own = costs.bySession.get(session.idea_session_id ?? '')
+    const running = RUNNING_STATES.includes(session.state ?? '')
+    const showRate = running && rate !== undefined
+    const showOwn = !!own && own.hours > 0
+    if (!showRate && !showOwn) return <span className="vd-quiet">—</span>
+    return <span className="vd-cost mono" title={showOwn ? `${formatMoney(own!.cost, costs.currency)}${own!.partial ? '+' : ''} ${windowLabel(costs.window)}` : undefined}>
+        {showRate && <span className="vd-cost__rate">{formatMoney(rate!, costs.currency)}/h</span>}
+        {showRate && showOwn && <span className="vd-cost__sep" aria-hidden="true"> · </span>}
+        {showOwn && <span className="vd-cost__window">{formatMoney(own!.cost, costs.currency)}{own!.partial ? '+' : ''}<span className="ui-sr-only"> {windowLabel(costs.window)}</span></span>}
+    </span>
+}
+
+/** The cost column's head names the window its second figure covers: "Cost, Dec" or "Cost, 30 days". */
+export function costHeader(window?: string, now = new Date()): string {
+    if (!window) return 'Cost'
+    if (window === 'month') return `Cost, ${now.toLocaleDateString('en-US', {month: 'short'})}`
+    return `Cost, ${window.replace(/^last_/, '').replace(/_/g, ' ')}`
+}
+
+// phones get cards, which leave some columns out: what must still show rides inside another cell
+function PhoneOnly({className, children}: {className: string, children: React.ReactNode}) {
+    return usePhone() ? <span className={className}>{children}</span> : null
+}
+
+function PhoneHidden({className, children}: {className: string, children: React.ReactNode}) {
+    return usePhone() ? null : <span className={className}>{children}</span>
+}
+
+const VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<VirtualDesktopSession>[
+    ] = [
     {
         id: 'name',
-        header: 'Session Name',
-        cell: e => <Link href={`/#/virtual-desktop/sessions/${e.idea_session_id}?owner=${e.owner}`}>{e.name}</Link>,
+        header: 'Name',
+        isRowHeader: true,
+        cell: e => <a className="vd-row-link" href={`/#/virtual-desktop/sessions/${e.idea_session_id}?owner=${e.owner}`}>{e.name}</a>,
         sortingField: "name"
     },
     {
+        id: 'state',
+        header: 'State',
+        // a phone card gives the state the full width, so a failure reason under it is not squeezed into half
+        cardSpan: 'full',
+        cell: e => {
+            return <span>
+                <VirtualDesktopSessionStatusIndicator state={e.state!} hibernation_enabled={e.hibernation_enabled!}/>
+                {e.cleanup_exempt && <span> <Badge color="grey">Cleanup exempt</Badge></span>}
+                {/* the reason rides under Failed at every width: a column of its own was covered by the pinned Cost column */}
+                {e.state === 'ERROR' && e.failure_reason && <span className="vd-failure" title={e.failure_reason}>{e.failure_reason}</span>}
+            </span>
+        },
+        sortingField: "state"
+    },
+    {
         id: 'owner',
+        hideBelow: 900,
         header: 'Owner',
         cell: e => e.owner,
         sortingField: "owner"
     },
     {
+        id: 'instance_type',
+        header: 'Instance type',
+        cell: e => e.server?.instance_type ? <span className="mono">{e.server.instance_type}</span> : <span className="vd-quiet">—</span>,
+        sortingComparator: (a, b) => {
+            const valueA = a.server?.instance_type || '';
+            const valueB = b.server?.instance_type || '';
+            return valueA.localeCompare(valueB);
+        }
+    },
+    {
         id: 'os',
-        header: 'Base OS',
+        cardHidden: true,
+        // these step aside before Cost scrolls out of a narrow table
+        hideBelow: 1180,
+        header: 'Operating system',
         cell: e => Utils.getOsTitle(e.software_stack?.base_os),
         sortingComparator: (a, b) => {
             const valueA = a.software_stack?.base_os || '';
@@ -74,43 +164,9 @@ const VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefini
         }
     },
     {
-        id: 'tenancy',
-        header: 'Tenancy',
-        cell: e => Utils.getFormattedTenancy(e.software_stack?.launch_tenancy),
-        sortingComparator: (a, b) => {
-            const valueA = a.software_stack?.launch_tenancy || '';
-            const valueB = b.software_stack?.launch_tenancy || '';
-            return valueA.localeCompare(valueB);
-        }
-    },
-    {
-        id: 'instance_type',
-        header: 'Instance Type',
-        cell: e => e.server?.instance_type,
-        sortingComparator: (a, b) => {
-            const valueA = a.server?.instance_type || '';
-            const valueB = b.server?.instance_type || '';
-            return valueA.localeCompare(valueB);
-        }
-    },
-    {
-        id: 'state',
-        header: 'State',
-        cell: e => {
-            return <span>
-                <VirtualDesktopSessionStatusIndicator state={e.state!} hibernation_enabled={e.hibernation_enabled!}/>
-                {e.cleanup_exempt && <span> <Badge color="grey">Cleanup exempt</Badge></span>}
-            </span>
-        },
-        sortingField: "state"
-    },
-    {
-        id: 'failure_reason',
-        header: 'Failure reason',
-        cell: e => e.state === 'ERROR' && e.failure_reason ? e.failure_reason : '-'
-    },
-    {
         id: 'project_title',
+        cardHidden: true,
+        hideBelow: 1040,
         header: 'Project',
         cell: e => e.project?.title,
         sortingComparator: (a, b) => {
@@ -120,9 +176,25 @@ const VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefini
         }
     },
     {
+        id: 'tenancy',
+        cardHidden: true,
+        header: 'Tenancy',
+        // the same on almost every desktop, so off until someone wants it
+        hiddenByDefault: true,
+        cell: e => Utils.getFormattedTenancy(e.software_stack?.launch_tenancy),
+        sortingComparator: (a, b) => {
+            const valueA = a.software_stack?.launch_tenancy || '';
+            const valueB = b.software_stack?.launch_tenancy || '';
+            return valueA.localeCompare(valueB);
+        }
+    },
+    {
         id: 'created_on',
-        header: 'Created On',
-        cell: e => new Date(e.created_on!).toLocaleString(),
+        cardHidden: true,
+        // steps aside before the pinned Cost column covers it
+        hideBelow: 760,
+        header: 'Created',
+        cell: e => <span className="mono">{clusterDateTime(e.created_on)}</span>,
         sortingComparator: (a, b) => {
             const dateA = a.created_on ? new Date(a.created_on).getTime() : 0;
             const dateB = b.created_on ? new Date(b.created_on).getTime() : 0;
@@ -131,8 +203,10 @@ const VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefini
     },
     {
         id: 'updated_on',
-        header: 'Updated On',
-        cell: e => e.updated_on ? new Date(e.updated_on).toLocaleString() : '-',
+        cardHidden: true,
+        hiddenByDefault: true,
+        header: 'Updated',
+        cell: e => e.updated_on ? <span className="mono">{clusterDateTime(e.updated_on)}</span> : <span className="vd-quiet">—</span>,
         sortingComparator: (a, b) => {
             const dateA = a.updated_on ? new Date(a.updated_on).getTime() : 0;
             const dateB = b.updated_on ? new Date(b.updated_on).getTime() : 0;
@@ -207,6 +281,30 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         })
     }
 
+    componentDidUpdate(prevProps: VirtualDesktopSessionsProps) {
+        if (prevProps.searchParams?.toString() !== this.props.searchParams?.toString()) {
+            this.listing.current?.fetchRecords()
+        }
+    }
+
+    // the URL filters come first so a search typed on this page replaces the URL's free text
+    getFilters(): SocaFilter[] {
+        return [...urlFilters(this.props.searchParams), ...(this.getListing()?.getFilters() ?? [])]
+    }
+
+    buildUrlFilterNotice() {
+        const filters = urlFilters(this.props.searchParams)
+        if (!filters.length) {
+            return null
+        }
+        const describe = (filter: SocaFilter) => filter.key === '$all'
+            ? `search ${filter.value}`
+            : `${filter.key!.replace('_', ' ')} ${(filter.value as string[]).map(value => filter.key === 'state' ? desktopStateLabel(value as VirtualDesktopSessionState) : value).filter((value, index, all) => all.indexOf(value) === index).join(' or ')}`
+        return <Alert type="info" action={<Button onClick={() => this.props.setSearchParams(new URLSearchParams())}>Clear filter</Button>}>
+            Filtered by {filters.map(describe).join(', ')}.
+        </Alert>
+    }
+
     getProjectsClient(): ProjectsClient {
         return AppContext.get().client().projects()
     }
@@ -276,8 +374,9 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 ref={this.createSoftwareStackForm}
                 name={"create-software-stack"}
                 modal={true}
-                title={"Create Software Stack from Session: " + this.state.sessionForSoftwareStack?.name}
+                title={"Create a software stack from " + this.state.sessionForSoftwareStack?.name}
                 modalSize={"medium"}
+                primaryCtaTitle={"Create stack"}
                 onCancel={() => {
                     this.hideCreateSoftwareStackForm()
                 }}
@@ -314,7 +413,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     {
                         name: 'name',
                         title: 'Name',
-                        description: 'Enter a name for the software stack',
+                        description: 'What people see when they pick a stack',
                         data_type: 'str',
                         param_type: 'text',
                         validate: {
@@ -324,7 +423,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     {
                         name: 'description',
                         title: 'Description',
-                        description: 'Enter a user friendly description for the software stack',
+                        description: 'One line users see when they pick it',
                         data_type: 'str',
                         param_type: 'text',
                         validate: {
@@ -333,8 +432,8 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     },
                     {
                         name: 'root_storage_size',
-                        title: 'Storage Size (GB)',
-                        description: 'Enter the storage size for your virtual desktop in GBs',
+                        title: 'Storage (GiB)',
+                        description: 'At least the stack\'s minimum',
                         data_type: 'int',
                         param_type: 'text',
                         default: Math.max(10, this.state.sessionForSoftwareStack?.software_stack?.min_storage?.value!),
@@ -346,7 +445,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     {
                         name: 'projects',
                         title: 'Projects',
-                        description: 'Select applicable projects for the software stack',
+                        description: 'Projects that can launch this stack',
                         data_type: 'str',
                         param_type: 'select',
                         multiple: true,
@@ -375,14 +474,55 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         })
     }
 
-    columnDefinitions: TableProps.ColumnDefinition<VirtualDesktopSession>[] = [
-        ...VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS,
-        {
+    costOf = (session: VirtualDesktopSession) => this.state.costs?.get(session.owner ?? '')
+
+    rateOf = (session: VirtualDesktopSession) => RUNNING_STATES.includes(session.state ?? '') ? this.costOf(session)?.rates.get(session.server?.instance_type ?? '') ?? -1 : -1
+
+    // Cost is the last column, pinned at the table's right edge when the table scrolls (PRODUCT.md: cost is always in view)
+    costColumn = (header: string): TableProps.ColumnDefinition<VirtualDesktopSession> => ({
+        id: 'cost',
+        header,
+        align: 'end' as const,
+        nowrap: true,
+        cell: (e: VirtualDesktopSession) => <DesktopCostCell session={e} costs={this.costOf(e)}/>,
+        // by what it costs right now; stopped desktops last
+        sortingComparator: (a: VirtualDesktopSession, b: VirtualDesktopSession) => this.rateOf(a) - this.rateOf(b)
+    })
+
+    baseColumns: TableProps.ColumnDefinition<VirtualDesktopSession>[] = VIRTUAL_DESKTOP_SESSIONS_TABLE_COLUMN_DEFINITIONS.flatMap(column => {
+        if (column.id === 'state') return [{
+            ...column,
+            cell: (e: VirtualDesktopSession) => <>
+                {column.cell(e)}
+                {e.state === 'READY' && <PhoneOnly className="vd-card-note vd-card-note--action"><Button fullWidth iconName="external" iconAlign="right" onClick={() => this.onConnect(e)}>Connect</Button></PhoneOnly>}
+            </>
+        }, {
+            // the only action on a row sits beside its state; below 1180 it folds into the Name cell
             id: 'connect-session',
-            header: 'Join Session',
-            cell: e => e.state === 'READY' && <Link external onFollow={() => this.onConnect(e)}>Connect</Link>
-        }
-    ]
+            header: 'Connect',
+            hideBelow: 1180,
+            // on a phone card the button rides under the state instead of an empty field on every stopped desktop
+            cardHidden: true,
+            cell: (e: VirtualDesktopSession) => <span className="vd-connect-col">{e.state === 'READY' && <Link external onFollow={() => this.onConnect(e)}>Connect</Link>}</span>
+        }]
+        if (column.id === 'name') return [{
+            ...column,
+            cell: (e: VirtualDesktopSession) => <>
+                {column.cell(e)}
+                {e.state === 'READY' && <PhoneHidden className="vd-connect-inline"><Link external onFollow={() => this.onConnect(e)}>Connect</Link></PhoneHidden>}
+            </>
+        }]
+        return [column]
+    })
+
+    // rebuilt only when the cost head changes (once, when the costs arrive), so the table keeps its column identity
+    private columnsFor?: {header: string, columns: TableProps.ColumnDefinition<VirtualDesktopSession>[]}
+
+    get columnDefinitions(): TableProps.ColumnDefinition<VirtualDesktopSession>[] {
+        const header = costHeader(this.state.costs?.values().next().value?.window)
+        if (this.columnsFor?.header !== header) this.columnsFor = {header, columns: [...this.baseColumns, this.costColumn(header)]}
+        return this.columnsFor.columns
+    }
 
     setFlashMessage = (content: React.ReactNode, type: 'success' | 'info' | 'error') => {
         this.props.onFlashbarChange({
@@ -439,7 +579,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaConfirm
                 ref={this.resumeSessionsConfirmModal}
-                title={"Resume Session(s)"}
+                title={"Start desktops"}
                 onConfirm={() => {
                     const toResume: VirtualDesktopSession[] = []
                     this.getSelectedSessions().forEach(session => toResume.push({
@@ -473,7 +613,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaConfirm
                 ref={this.deleteSessionsConfirmModal}
-                title={(this.state.forceTerminate) ? "Force Terminate Sessions" : "Terminate Sessions"}
+                title={(this.state.forceTerminate) ? "Force terminate desktops" : "Terminate desktops"}
                 onConfirm={() => {
                     const toDelete: VirtualDesktopSession[] = []
                     this.getSelectedSessions().forEach(session => toDelete.push({
@@ -530,8 +670,9 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 ref={this.cleanupExemptionForm}
                 name={"cleanup-exemption"}
                 modal={true}
-                title={"Exempt from Stopped Desktop Cleanup"}
+                title={"Exempt from stopped desktop cleanup"}
                 modalSize={"medium"}
+                primaryCtaTitle={"Exempt"}
                 onCancel={() => {
                     this.setState({showCleanupExemptionForm: false})
                 }}
@@ -616,7 +757,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaConfirm
                 ref={this.clearCleanupExemptionConfirmModal}
-                title="Clear Cleanup Exemption"
+                title="Clear the cleanup exemption"
                 onConfirm={() => {
                     this.setCleanupExemption(false).catch(error => {
                         this.setFlashMessage(error.message, 'error')
@@ -639,7 +780,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaView
                 ref={this.sessionHealthModal}
-                title={'Sessions Health'}
+                title={'Session health'}
                 acknowledgeVariant={"primary"}
                 onAcknowledge={() =>
                     this.setState({
@@ -648,9 +789,8 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 }
             >
                 {Utils.isEmpty(this.state.sessionHealth)
-                    ? <p>The broker has no record of this session.</p>
-                    : <ReactJson defaultValue="" enableClipboard={false} name={false} src={this.state.sessionHealth} displayDataTypes={false}
-                                 iconStyle={"circle"} onEdit={false} theme="grayscale:inverted" collapseStringsAfterLength={45}/>}
+                    ? <Box>The broker has no record of this session.</Box>
+                    : <JsonTree value={this.state.sessionHealth} ariaLabel="Session health"/>}
             </IdeaView>
         )
     }
@@ -659,7 +799,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaConfirm
                 ref={this.stopSessionsConfirmModal}
-                title={(this.state.forceStop) ? 'Force Stop/Hibernate Sessions' : 'Stop/Hibernate Sessions'}
+                title={(this.state.forceStop) ? 'Force stop or hibernate desktops' : 'Stop or hibernate desktops'}
                 onConfirm={() => {
                     const toStop: VirtualDesktopSession[] = []
                     this.getSelectedSessions().forEach(session => toStop.push({
@@ -714,6 +854,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 ref={this.createSessionForm}
                 maxRootVolumeMemory={this.virtualDesktopSettings?.dcv_session.max_root_volume_memory}
                 isAdminView={true}
+                deniedInstanceTypes={this.virtualDesktopSettings?.dcv_session?.instance_types?.deny}
                 projects={this.state.projectChoices.map(choice => ({
                     project_id: choice.value as string,
                     title: choice.title,
@@ -764,10 +905,11 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaListView
                 ref={this.listing}
-                title="Sessions"
+                title="All desktops"
+                stickyColumns={{last: 1}}
                 showPreferences={true}
                 preferencesKey={'user-sessions'}
-                description="Virtual Desktop sessions for all users. End-users see these sessions as Virtual Desktops."
+                description="Every desktop on the cluster, for every owner. Owners see theirs under My desktops."
                 selectionType="multi"
                 enableExportToCsv={true}
                 csvFilename={`idea_virtual_desktop_sessions_export_${new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').split('Z')[0]}.csv`}
@@ -777,7 +919,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         this.setFlashMessage('Preparing CSV export... This may take a moment for large datasets.', 'info');
 
                         // Get current filters and date range, with fallbacks
-                        const filters = this.getListing()?.getFilters() || [];
+                        const filters = this.getFilters();
                         const dateRange = this.getListing()?.getDateRange();
 
                         // Fetch all records with current filters but limited by backend constraints
@@ -810,7 +952,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 }}
                 primaryAction={{
                     id: 'create-session',
-                    text: 'Create Session',
+                    text: 'Launch desktop',
                     onClick: () => {
                         this.showCreateSessionForm()
                     }
@@ -902,7 +1044,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     },
                     {
                         id: "create-software-stack",
-                        text: "Create Software Stack from Session",
+                        text: "Create software stack from session",
                         disabled: !this.canCreateSoftwareStack(),
                         disabledReason: 'Select exactly 1 session to enable this Action',
                         onClick: () => {
@@ -914,7 +1056,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     },
                     {
                         id: 'move-to-project',
-                        text: 'Move to Another Project',
+                        text: 'Move to another project',
                         disabled: this.getSelectedSessions().length !== 1 || this.getSelectedSessions()[0]?.state !== 'STOPPED',
                         disabledReason: 'Select one stopped desktop',
                         onClick: () => {
@@ -927,7 +1069,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     },
                     {
                         id: 'exempt-from-cleanup',
-                        text: 'Exempt from Cleanup',
+                        text: 'Exempt from cleanup',
                         disabled: !this.isSelected(),
                         onClick: () => {
                             this.setState({
@@ -939,7 +1081,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     },
                     {
                         id: 'clear-cleanup-exemption',
-                        text: 'Clear Cleanup Exemption',
+                        text: 'Clear cleanup exemption',
                         disabled: !this.isSelected(),
                         onClick: () => {
                             this.clearCleanupExemptionConfirmModal.current?.show()
@@ -948,9 +1090,10 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                 ]}
                 showPaginator={true}
                 onRefresh={() => {
-                    this.setState({
-                        sessionSelected: false
-                    }, () => {
+                    this.setState(state => ({
+                        sessionSelected: false,
+                        summaryKey: (state.summaryKey ?? 0) + 1
+                    }), () => {
                         this.getListing().fetchRecords()
                     })
                 }}
@@ -973,7 +1116,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         name: 'state',
                         choices: [
                             {
-                                title: 'All States',
+                                title: 'Any state',
                                 value: ''
                             },
                             {
@@ -1018,7 +1161,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         name: 'base_os',
                         choices: [
                             {
-                                title: 'All Operating Systems',
+                                title: 'Any OS',
                                 value: ''
                             },
                             {
@@ -1090,12 +1233,19 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     })
                 }}
                 onFetchRecords={() => {
+                    const sortBy = this.getListing().getSortBy()
                     return this.getVirtualDesktopAdminClient()
                         .listSessions({
-                            filters: this.getListing().getFilters(),
+                            filters: this.getFilters(),
                             paginator: this.getListing().getPaginator(),
-                            sort_by: this.getListing().getSortBy(),
+                            sort_by: sortBy,
                             date_range: this.getListing().getDateRange()
+                        }).then(result => {
+                            // newest first by default: within the page, failed and in-between desktops lead
+                            if (!sortBy || sortBy.order !== 'asc') result.listing = byState(result.listing ?? [])
+                            this.setState({listLoaded: true})
+                            ownerCosts(result.listing ?? []).then(costs => this.setState({costs}))
+                            return result
                         })
                 }}
                 columnDefinitions={this.columnDefinitions}
@@ -1107,9 +1257,6 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -1122,7 +1269,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         href: '#/'
                     },
                     {
-                        text: 'Virtual Desktops',
+                        text: 'Virtual desktops',
                         href: '#/virtual-desktop/sessions'
                     },
                     {
@@ -1135,6 +1282,9 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         {this.buildResumeSessionsConfirmModal()}
                         {this.buildDeleteSessionsConfirmModal()}
                         {this.buildStopSessionsConfirmModal()}
+                        {this.buildUrlFilterNotice()}
+                        {/* the summary's line is held while the first page loads, so the table does not jump down under it */}
+                        {this.state.listLoaded ? <SessionStateSummary reloadKey={this.state.summaryKey}/> : <SummaryReserve/>}
                         {this.buildListing()}
                         {this.buildSessionHealthModal()}
                         {this.state.showCreateSoftwareStackFromSessionForm && this.buildCreateSoftwareStackFromSessionForm()}

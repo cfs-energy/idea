@@ -112,14 +112,6 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
             return None
         return Utils.get_value_as_string('token', self._token)
 
-    def is_access_token_expired(self) -> bool:
-        access_token = self.access_token
-        if Utils.is_empty(access_token):
-            return True
-        if self._token_service is None:
-            return True
-        return self._token_service.is_token_expired(token=access_token)
-
     def is_scope_authorized(self, scope: str) -> bool:
         access_token = self.access_token
         if Utils.is_empty(access_token):
@@ -207,14 +199,6 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
             or self._group_name_helper.get_cluster_operations_leads_group()
             in (authorization.groups or [])
         )
-
-    def is_authenticated_app(self) -> bool:
-        """
-        allow any request as long as the token is issued to a valid app
-        verify the token, but don't check for any scope access
-        """
-        authorization = self.get_authorization()
-        return authorization.type == ApiAuthorizationType.APP
 
     def is_authenticated(self) -> bool:
         """

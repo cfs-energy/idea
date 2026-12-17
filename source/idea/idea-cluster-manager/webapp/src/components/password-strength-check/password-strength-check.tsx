@@ -12,7 +12,8 @@
  */
 
 import React, {Component} from "react";
-import {Box} from "@cloudscape-design/components";
+import {Icon} from "../../ui"
+import "./password-strength-check.css"
 
 export interface PasswordStrengthCheckProps {
     password?: string
@@ -55,28 +56,26 @@ export class PasswordStrengthCheck extends Component<PasswordStrengthCheckProps,
         return hasNumber && hasUpper && hasLower && lengthOk && hasSpecialChar
     }
 
-    private getColor = (status: string): 'text-status-inactive' | 'text-status-success' | 'text-status-error' => {
-        switch (status) {
-            case 'initial':
-                return 'text-status-inactive'
-            case 'success':
-                return 'text-status-success'
-        }
-        return 'text-status-error'
-    };
-
     render() {
-        return (
-            <div>
-                <Box variant="strong" padding={{bottom: 'l'}}>Password Rules</Box>
-                <div>
-                    <li><Box display="inline-block" color={this.getColor(this.state.length)}>Must be at least 8 characters long</Box></li>
-                    <li><Box display="inline-block" color={this.getColor(this.state.special_char)}>Contains at least 1 special character</Box></li>
-                    <li><Box display="inline-block" color={this.getColor(this.state.uppercase)}>Contains at least 1 uppercase letter</Box></li>
-                    <li><Box display="inline-block" color={this.getColor(this.state.lowercase)}>Contains at least 1 lowercase letter</Box></li>
-                    <li><Box display="inline-block" color={this.getColor(this.state.numeric)}>Contains at least 1 number</Box></li>
-                </div>
-            </div>
-        )
+        const rules: [keyof PasswordStrengthCheckState, string][] = [
+            ['length', 'At least 8 characters'],
+            ['uppercase', 'An uppercase letter'],
+            ['lowercase', 'A lowercase letter'],
+            ['numeric', 'A number'],
+            ['special_char', 'A symbol, such as ! or #'],
+        ]
+        return <div className="idea-pw-rules">
+            <div className="idea-pw-rules__title" id="idea-pw-rules">Your password needs</div>
+            <ul aria-labelledby="idea-pw-rules">
+                {rules.map(([key, text]) => {
+                    const met = this.state[key] === 'success'
+                    return <li key={key} className={met ? 'idea-pw-rules__met' : undefined}>
+                        {met ? <Icon name="check" size="small"/> : <span className="idea-pw-rules__dot" aria-hidden="true"/>}
+                        <span>{text}</span>
+                        <span className="ui-sr-only">{met ? ', met' : ', not met yet'}</span>
+                    </li>
+                })}
+            </ul>
+        </div>
     }
 }

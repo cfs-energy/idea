@@ -36,7 +36,7 @@ from ideadatamodel import (
     UserCosts,
 )
 from ideadatamodel.reporting.job_cost import job_spend
-from ideasdk.aws.compute_rate import compute_rate_multiplier
+from ideasdk.aws.compute_rate import list_rate_multiplier
 from ideasdk.utils import Utils
 
 from boto3.dynamodb.conditions import Key
@@ -187,25 +187,45 @@ class MyCostsService:
 
     # summary
 
-    def get_summary(self, username: str) -> GetMyCostsSummaryResult:
+    def get_summary(self, username: str, period=None) -> GetMyCostsSummaryResult:
+        """
+        the trailing window, or a resolved reporting period (resolve_period) when given.
+        """
         # get_username() is Optional, and an empty owner filter reads as every user
         # further down. there is no sensible all-users answer to "what did I cost".
         if Utils.is_empty(username):
             raise exceptions.unauthorized_access()
 
-        window_start, window_end = self.usage_window()
-        # bedrock day rows are keyed by utc date, so ai keeps utc days
-        ai_start, ai_end = usage_window_dates()
+        window, window_start, window_end, ai_start, ai_end = self.window(period)
 
         return GetMyCostsSummaryResult(
             username=username,
-            window=USAGE_WINDOW,
+            window=window,
             start_date=window_start.format('YYYY-MM-DD'),
-            end_date=window_end.format('YYYY-MM-DD'),
+            end_date=window_end.format('YYYY-MM-DD')
+            if period is None
+            else period.end_date,
             currency=locale.get_currency_code(),
-            ai=self._ai(username, ai_start, ai_end),
+            ai=self._ai(username, ai_start, ai_end, dated=period is not None),
             jobs=self._jobs(username, window_start, window_end),
             desktops=self._desktops(username, window_start, window_end),
+        )
+
+    def window(self, period=None):
+        """
+        (name, start, end, ai start date, ai end date) of the trailing window or of a
+        resolved period. bedrock day rows are keyed by utc date, so ai keeps utc days:
+        a period's dates are read as utc dates.
+        """
+        if period is None:
+            window_start, window_end = self.usage_window()
+            return (USAGE_WINDOW, window_start, window_end, *usage_window_dates())
+        return (
+            period.period,
+            arrow.get(period.start),
+            arrow.get(period.end),
+            period.start_date,
+            period.end_date,
         )
 
     def usage_window(self) -> Tuple[arrow.Arrow, arrow.Arrow]:
@@ -225,7 +245,9 @@ class MyCostsService:
             GetUserProjectsRequest(username=username)
         ).projects
 
-    def _ai(self, username: str, start_date: str, end_date: str) -> MyCostsAi:
+    def _ai(
+        self, username: str, start_date: str, end_date: str, dated: bool = False
+    ) -> MyCostsAi:
         try:
             projects = self._user_projects(username)
         except Exception as e:
@@ -234,7 +256,7 @@ class MyCostsService:
 
         rows: List[MyCostsAiProject] = []
         for project in Utils.get_as_list(projects, []):
-            row = self._ai_project(username, project, start_date, end_date)
+            row = self._ai_project(username, project, start_date, end_date, dated)
             if row is not None:
                 rows.append(row)
         rows.sort(key=lambda entry: entry.total_tokens, reverse=True)
@@ -268,17 +290,23 @@ class MyCostsService:
             for row in rows
         )
 
-    def _project_spend(self, project_name: str):
+    def _project_spend(self, project_name: str, start_date=None, end_date=None):
         """
         the project's window spend on its own. not lifted off an unscoped usage read:
         that carries every user's totals, which do not belong on a per caller page.
+        with dates, the spend of those days, the days the tokens cover.
         """
         scratch = ProjectBedrockUsage()
-        self.context.projects.apply_bedrock_spend(scratch, project_name)
+        if start_date is None:
+            self.context.projects.apply_bedrock_spend(scratch, project_name)
+        else:
+            self.context.projects.apply_bedrock_spend(
+                scratch, project_name, start_date, end_date
+            )
         return scratch.spend
 
     def _ai_project(
-        self, username: str, project, start_date: str, end_date: str
+        self, username: str, project, start_date: str, end_date: str, dated=False
     ) -> Optional[MyCostsAiProject]:
         try:
             rows = self._usage_rows(project.project_id, start_date, end_date)
@@ -326,7 +354,11 @@ class MyCostsService:
             ],
         )
         try:
-            spend = self._project_spend(project.name)
+            spend = (
+                self._project_spend(project.name, start_date, end_date)
+                if dated
+                else self._project_spend(project.name)
+            )
         except Exception as e:
             self.logger.warning(
                 f'failed to read project bedrock spend for {project.project_id}: {e}'
@@ -1095,14 +1127,18 @@ class MyCostsService:
 
     # admin listing
 
-    def list_user_costs(self, heads: Optional[Dict] = None) -> ListUserCostsResult:
+    def list_user_costs(
+        self, heads: Optional[Dict] = None, period=None
+    ) -> ListUserCostsResult:
         """
         one row per user with any measured cost in the window, across the same three
         sources the per user summary reads. an unreadable source is reported as
         unavailable rather than leaving rows silently short. with the users' stored
         heads, desktops are only measured again for users whose stored figure can have moved.
+        a resolved period replaces the trailing window; stored desktop figures are for the
+        trailing window, so a period measures desktops again.
         """
-        window_start, window_end = self.usage_window()
+        window, window_start, window_end, ai_start, ai_end = self.window(period)
         start_ms = window_start.int_timestamp * 1000
         end_ms = window_end.int_timestamp * 1000
 
@@ -1111,7 +1147,9 @@ class MyCostsService:
         def row_for(username: str) -> UserCosts:
             return rows.setdefault(username, empty_user_costs(username))
 
-        ai_unavailable = self._ai_by_user(row_for)
+        ai_unavailable = self._ai_by_user(
+            row_for, *((ai_start, ai_end) if period is not None else ())
+        )
         jobs_unavailable = self._jobs_by_user(row_for, window_start, window_end)
         desktops_unavailable = (
             heads is None
@@ -1127,9 +1165,11 @@ class MyCostsService:
         listing.sort(key=lambda entry: entry.total_cost, reverse=True)
 
         return ListUserCostsResult(
-            window=USAGE_WINDOW,
+            window=window,
             start_date=window_start.format('YYYY-MM-DD'),
-            end_date=window_end.format('YYYY-MM-DD'),
+            end_date=window_end.format('YYYY-MM-DD')
+            if period is None
+            else period.end_date,
             currency=locale.get_currency_code(),
             listing=listing,
             ai_unavailable=ai_unavailable,
@@ -1137,7 +1177,7 @@ class MyCostsService:
             desktops_unavailable=desktops_unavailable,
         )
 
-    def _ai_by_user(self, row_for) -> bool:
+    def _ai_by_user(self, row_for, start_date=None, end_date=None) -> bool:
         try:
             projects = list_bedrock_projects(self.context.projects.projects_dao)
         except Exception as e:
@@ -1149,8 +1189,13 @@ class MyCostsService:
                 # unscoped read: the per project total plus its by_user split, the
                 # same call the projects page makes. Known limitation: by_user is
                 # capped at max_users_per_project, so a larger project loses its tail.
+                dates = (
+                    dict(start_date=start_date, end_date=end_date)
+                    if start_date is not None
+                    else {}
+                )
                 usage = self.context.projects.get_project_bedrock_usage(
-                    project_id=project.project_id, project_name=project.name
+                    project_id=project.project_id, project_name=project.name, **dates
                 )
             except Exception as e:
                 self.logger.warning(
@@ -1498,5 +1543,12 @@ class MyCostsService:
         if ondemand <= 0:
             return None
         # every desktop hour (my costs, reporting, the admin listing, idle cost) is priced
-        # through here, so the effective rate is applied here and nowhere else.
-        return ondemand * compute_rate_multiplier(self.context.config(), self.logger)
+        # through here. without the Cost Explorer bill the effective rate is applied here
+        # and nowhere else; with it, the list price, which the bill then scales.
+        try:
+            partition = self.context.aws().aws_partition()
+        except Exception:
+            partition = None
+        return ondemand * list_rate_multiplier(
+            self.context.config(), partition, self.logger
+        )

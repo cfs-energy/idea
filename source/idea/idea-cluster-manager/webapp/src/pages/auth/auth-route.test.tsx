@@ -2,7 +2,7 @@ import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {vi} from 'vitest';
 import {initTestAppContext} from '../../test-support';
-import IdeaAuthenticatedRoute from './auth-route';
+import IdeaAuthenticatedRoute, {mayOpen} from './auth-route';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -164,4 +164,18 @@ it('cancels pending retries and ignores checks that settle after unmount', async
         await vi.advanceTimersByTimeAsync(30000);
     });
     expect(pending.check).toHaveBeenCalledTimes(2);
+});
+
+describe('pages outside the task map', () => {
+    it('checks account settings and the terminal like any other page', () => {
+        const context = initTestAppContext();
+        const access = vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(false);
+        expect(mayOpen('/home/account-settings', '')).toBe(false);
+        expect(mayOpen('/home/terminal', '')).toBe(false);
+        access.mockReturnValue(true);
+        expect(mayOpen('/home/account-settings', '')).toBe(true);
+        expect(mayOpen('/home/terminal', '')).toBe(true);
+        window.idea.app.web_terminal_enabled = false;
+        expect(mayOpen('/home/terminal', '')).toBe(false);
+    });
 });

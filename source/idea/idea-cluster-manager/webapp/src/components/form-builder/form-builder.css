@@ -1,0 +1,8 @@
+.idea-form-builder__row { border-top: 2px solid transparent; padding: var(--space-2) 0; }
+.idea-form-builder__row--over { border-top-color: var(--text-2); }
+.idea-form-builder__grip { display: inline-flex; align-items: center; justify-content: center; min-width: var(--control-h); min-height: 28px; color: var(--text-2); cursor: grab; touch-action: none; }
+.idea-form-builder__intro { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3) var(--space-6); margin-bottom: var(--space-3); }
+.idea-form-builder__intro > :first-child { flex: 1 1 320px; max-width: 72ch; }
+.idea-form-builder__intro p { margin: 0; }
+
+.form-builder__values { align-self: start; }

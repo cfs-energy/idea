@@ -168,7 +168,6 @@ export class ClusterStack extends IdeaBaseStack {
   cloudWatchAgentServerPolicy: ManagedPolicy | undefined;
   amazonPrometheusRemoteWritePolicy: ManagedPolicy | undefined;
 
-  solutionMetricsLambda: LambdaFunction | undefined;
   clusterSettingsLambda: LambdaFunction | undefined;
 
   ec2EventsSnsTopic: SNSTopic | undefined;
@@ -197,7 +196,6 @@ export class ClusterStack extends IdeaBaseStack {
     this.buildEc2NotificationModule();
     this.buildClusterEndpoints();
     this.buildVpcEndpoints();
-    this.buildSolutionMetricsLambda();
     this.buildClusterSettings();
   }
 
@@ -477,36 +475,6 @@ export class ClusterStack extends IdeaBaseStack {
     role.attachInlinePolicy(policy);
     this.clusterSettingsLambda.node.addDependency(policy);
     this.clusterSettingsLambda.node.addDependency(role);
-  }
-
-  /**
-   * Anonymous telemetry is off and the handler now answers without sending anything. The function
-   * itself stays for one release: job stacks created before the upgrade carry a SendAnonymousData
-   * resource whose service token is this ARN, and a Delete against a missing service token wedges
-   * their teardown. Delete this method, the policy and the published
-   * `solution.solution_metrics_lambda_arn` row once no job stack carries that resource.
-   */
-  buildSolutionMetricsLambda(): void {
-    const lambdaName = 'solution-metrics';
-
-    const role = new Role(this.context, `${lambdaName}-role`, this.stack, {
-      description: `Role for solution-metrics metrics Lambda function for Cluster: ${this.clusterName}`,
-      assumedBy: ['lambda'],
-    });
-    const policy = new Policy(this.context, `${lambdaName}-policy`, this.stack, {
-      policyTemplateName: 'solution-metrics-lambda-function.yml',
-    });
-
-    this.solutionMetricsLambda = new LambdaFunction(this.context, lambdaName, this.stack, {
-      ideaCodeAsset: new IdeaCodeAsset('idea_solution_metrics'),
-      description: 'Send anonymous Metrics to AWS',
-      timeoutSeconds: 180,
-      role,
-      logRetentionRole: this.logRetentionRole,
-    });
-    role.attachInlinePolicy(policy);
-    this.solutionMetricsLambda.node.addDependency(policy);
-    this.solutionMetricsLambda.node.addDependency(role);
   }
 
   // --- network ---------------------------------------------------------------------------------
@@ -1005,9 +973,6 @@ export class ClusterStack extends IdeaBaseStack {
         this.amazonPrometheusRemoteWritePolicy.managedPolicyArn;
     }
 
-    clusterSettings['solution.solution_metrics_lambda_arn'] = (
-      this.solutionMetricsLambda as LambdaFunction
-    ).functionArn;
     clusterSettings['cluster_settings_lambda_arn'] = (this.clusterSettingsLambda as LambdaFunction).functionArn;
     clusterSettings['self_signed_certificate_lambda_arn'] = (
       this.selfSignedCertificateLambda as LambdaFunction

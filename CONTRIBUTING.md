@@ -25,20 +25,18 @@ stage. Use `hk fix --all` to apply fixes manually, and `hk check --all` (or `mis
 for a read-only check. To run without shell activation, use `mise exec -- hk check --all`.
 The branch guard rejects local commits to main and master; CI skips only that guard.
 
-Library dependencies still come from `requirements/*.txt`, `package-lock.json`, and
-`yarn.lock`. Install them as described in the
+Library dependencies still come from `requirements/*.txt` and the two
+`package-lock.json` files. Install them as described in the
 [developer onboarding guide](docs/developer-portal/developer-onboarding.md).
 Use `mise run test:sdk` (or `test:cluster-manager`, `test:scheduler`,
 `test:virtual-desktop-controller`, `test:web-portal`) after installing the development
-requirements. The legacy module suites use Corretto 17: run `MISE_ENV=legacy mise install`
-and `MISE_ENV=legacy mise run test:sdk`. ideactl uses `mise run ideactl:build` and
+requirements. ideactl uses `mise run ideactl:build` and
 `mise run ideactl:checks`; install its dependencies with `npm ci` first.
 Keep the development venv's `bin` directory first on `PATH` inside the ideactl test
 process too: its Python oracles import Jinja2 and PyYAML from the dev requirements.
 
-The web portal uses Yarn: run `yarn install --frozen-lockfile` in
-`source/idea/idea-cluster-manager/webapp` before its tests. `npm ci` requires an npm
-lockfile and cannot install the portal's dependencies.
+The web portal uses npm too: `mise run test:web-portal` runs `npm ci` in
+`source/idea/idea-cluster-manager/webapp` and then its tests.
 
 On macOS, the Python bootstrap tests execute Linux shell fragments and need GNU sed
 and GNU date on `PATH`. With Homebrew's `gnu-sed` and `coreutils` installed:
@@ -47,11 +45,11 @@ and GNU date on `PATH`. With Homebrew's `gnu-sed` and `coreutils` installed:
 export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$(brew --prefix coreutils)/libexec/gnubin:$PATH"
 ```
 
-Run the Python suites with the mise Java environment active and local socket access:
-cluster-manager uses DynamoDB Local, and SDK and terminal tests start local listeners.
-Cluster-manager fails if DynamoDB Local cannot start, so its dependent tests cannot
-silently disappear from a passing run. Inspect pytest's skip summary (`-ra`) for
-platform prerequisites such as root access or PowerShell.
+Run the Python suites with local socket access: SDK and terminal tests start local
+listeners. Cluster-manager's DynamoDB is moto's in-process backend. The ideactl
+settings-sync tests start DynamoDB Local (`amazon/dynamodb-local`) in Docker, so Docker
+must be running, or set `DDB_LOCAL_ENDPOINT` to one already up. Inspect pytest's skip
+summary (`-ra`) for platform prerequisites such as root access or PowerShell.
 
 Tool updates belong in mise configuration; Python and Node dependency updates belong in
 the existing manifests and lockfiles. `software_versions.yml` still selects deployed

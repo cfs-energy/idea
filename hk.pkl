@@ -1,7 +1,7 @@
-amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
 
 // Fail after fixing so contributors can review and stage the changes.
-mise = true
 fail_fast = false
 hooks {
   ["pre-commit"] {
@@ -10,194 +10,128 @@ hooks {
   }
 }
 
+local yamlExclude = Regex(#"""
+  (?x)^(
+    .*/templates/.*\.ya?ml$|
+    .*/_templates/.*\.ya?ml$|
+    source/idea/idea-test-utils/src/ideatestutils/config/templates/.*\.ya?ml$|
+    source/idea/idea-sdk/src/ideasdk/metrics/.*/templates/.*\.ya?ml$|
+    source/idea/idea-cluster-manager/resources/defaults/email_templates\.yml$|
+    source/idea/ideactl/resources/policies/.*\.yml$|
+    source/idea/ideactl/resources/cdk/.*\.yml$
+  )$
+  """#)
+
+// hk does not take armoured key files without an extension for text
+local text = List(
+  new FileSelector { types = List("text") },
+  new FileSelector { glob = List("**/*.asc", "**/*-KEY", "**/*-KEY-2") },
+)
+local python = List("**/*.py", "**/*.pyi", "**/*.ipynb")
+
 steps {
-  ["trailing-whitespace"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("package\\.json$")
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "trailing-whitespace", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "trailing-whitespace", "--fix", "{{files}}") }
+  ["trailing-whitespace"] = (Builtins.trailing_whitespace) {
+    types = null
+    match_any = text
+    // a third-party licence text stays byte for byte as shipped
+    exclude = Regex(#"package\.json$|/fonts/[^/]+-LICENSE\.txt$"#)
   }
-  ["end-of-file-fixer"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("^(/docs)")
+  ["end-of-file-fixer"] = (Builtins.newlines) {
+    types = null
+    match_any = text
     depends = "trailing-whitespace"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "end-of-file-fixer", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "end-of-file-fixer", "--fix", "{{files}}") }
   }
-  ["check-added-large-files"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "end-of-file-fixer"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "file", "--check", "check-added-large-files", "{{files}}") }
-  }
-  ["check-json"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "check-added-large-files"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "json", "--check", "check-json", "{{files}}") }
-  }
-  ["pretty-format-json"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("package\\.json$")
-    depends = "check-json"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "json", "--check", "pretty-format-json", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "json", "--check", "pretty-format-json", "--fix", "{{files}}") }
-  }
-  ["check-toml"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "pretty-format-json"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "toml", "--check", "check-toml", "{{files}}") }
+  ["check-added-large-files"] = (Builtins.check_added_large_files) {
+    // the terminal fonts are over the limit and were reviewed when they were added
+    exclude = Regex(#"/fonts/MesloLGS-NF-[^/]+\.woff2$"#)
   }
   ["no-commit-to-branch"] {
-    depends = "check-toml"
     check = "hk util no-commit-to-branch"
   }
-  ["fix-byte-order-marker"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "no-commit-to-branch"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "fix-byte-order-marker", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "fix-byte-order-marker", "--fix", "{{files}}") }
+  // Fixers that write the same files run one after another.
+  ["fix-byte-order-marker"] = (Builtins.byte_order_marker) {
+    types = null
+    match_any = text
+    depends = "end-of-file-fixer"
   }
-  ["check-merge-conflict"] {
-    glob = Regex("")
-    allow_binary = true
+  ["check-merge-conflict"] = (Builtins.check_merge_conflict) {
+    types = null
+    match_any = text
+  }
+  ["fix-smartquotes"] = (Builtins.fix_smart_quotes) {
+    types = null
+    match_any = text
+    exclude = Regex(#"/fonts/[^/]+-LICENSE\.txt$"#)
     depends = "fix-byte-order-marker"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "check-merge-conflict", "{{files}}") }
   }
-  ["forbid-crlf"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "check-merge-conflict"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "forbid-crlf", "{{files}}") }
+  // hk has no builtin for these: JSON syntax and duplicate keys, the formatting of
+  // json.dumps(indent=2) outside package.json, and TOML syntax.
+  ["json"] {
+    glob = "**/*.json"
+    depends = "fix-smartquotes"
+    check = "python scripts/hook-checks.py json {{files}}"
+    fix = "python scripts/hook-checks.py json --fix {{files}}"
   }
-  ["remove-crlf"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "forbid-crlf"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "remove-crlf", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "remove-crlf", "--fix", "{{files}}") }
+  ["toml"] {
+    glob = "**/*.toml"
+    check = "python scripts/hook-checks.py toml {{files}}"
+  }
+  // CRLF line endings, ligatures and the Unicode space separators texthooks replaced
+  ["plain-text"] {
+    match_any = text
+    depends = "json"
+    check = "python scripts/hook-checks.py text {{files}}"
+    fix = "python scripts/hook-checks.py text --fix {{files}}"
   }
   ["forbid-tabs"] {
-    glob = Regex("")
-    allow_binary = true
+    match_any = text
     exclude = Regex("^source/idea/idea-sdk/tests/fixtures/")
-    depends = "remove-crlf"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "forbid-tabs", "{{files}}") }
-  }
-  ["remove-tabs"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("^source/idea/idea-sdk/tests/fixtures/")
-    depends = "forbid-tabs"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "remove-tabs", "{{files}}") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--check", "remove-tabs", "--fix", "{{files}}") }
-  }
-  ["alphabetize-codeowners"] {
-    glob = Regex("^(CODEOWNERS|docs/CODEOWNERS|\\.(github|gitlab|gitea)/CODEOWNERS)$")
-    allow_binary = true
-    depends = "remove-tabs"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--copy-check", "{{files}}", "--", "alphabetize-codeowners") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "{{files}}", "--", "alphabetize-codeowners") }
-  }
-  ["fix-smartquotes"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "alphabetize-codeowners"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--copy-check", "{{files}}", "--", "fix-smartquotes") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "{{files}}", "--", "fix-smartquotes") }
-  }
-  ["fix-ligatures"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "fix-smartquotes"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--copy-check", "{{files}}", "--", "fix-ligatures") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "{{files}}", "--", "fix-ligatures") }
-  }
-  ["fix-spaces"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "fix-ligatures"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "--copy-check", "{{files}}", "--", "fix-spaces") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "{{files}}", "--", "fix-spaces") }
+    depends = "plain-text"
+    check = "python scripts/hook-checks.py tabs {{files}}"
+    fix = "python scripts/hook-checks.py tabs --fix {{files}}"
   }
   ["trufflehog"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "fix-spaces"
     check = new Command { argv = List("bash", "scripts/trufflehog-scan.sh") }
   }
-  ["yamllint"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("(?x)^(\n  .*/templates/.*\\.ya?ml$|\n  .*/_templates/.*\\.ya?ml$|\n  source/idea/idea-test-utils/src/ideatestutils/config/templates/.*\\.ya?ml$|\n  source/idea/idea-sdk/src/ideasdk/metrics/.*/templates/.*\\.ya?ml$|\n  source/idea/idea-cluster-manager/resources/defaults/email_templates\\.yml$|\n  source/idea/ideactl/resources/policies/.*\\.yml$|\n  source/idea/ideactl/resources/cdk/.*\\.yml$\n)$\n")
-    depends = "trufflehog"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "yaml", "{{files}}", "--", "yamllint", "--format", "parsable", "-d", "{extends: relaxed, rules: {line-length: disable}}", "-s") }
+  ["yamlfmt"] = (Builtins.yamlfmt) {
+    exclude = yamlExclude
+    depends = "forbid-tabs"
   }
-  ["yamlfmt"] {
-    glob = Regex("")
-    allow_binary = true
-    exclude = Regex("(?x)^(\n  .*/templates/.*\\.ya?ml$|\n  .*/_templates/.*\\.ya?ml$|\n  source/idea/idea-test-utils/src/ideatestutils/config/templates/.*\\.ya?ml$|\n  source/idea/idea-sdk/src/ideasdk/metrics/.*/templates/.*\\.ya?ml$|\n  source/idea/idea-cluster-manager/resources/defaults/email_templates\\.yml$|\n  source/idea/ideactl/resources/policies/.*\\.yml$|\n  source/idea/ideactl/resources/cdk/.*\\.yml$\n)$\n")
-    depends = "yamllint"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "yaml", "{{files}}", "--", "yamlfmt", "-lint") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "yaml", "{{files}}", "--", "yamlfmt") }
-  }
-  ["ruff"] {
-    glob = Regex("")
-    allow_binary = true
+  ["ruff"] = (Builtins.ruff) {
+    types = null
+    glob = python
     depends = "yamlfmt"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "python", "--type", "pyi", "--type", "jupyter", "{{files}}", "--", "ruff", "check", "--force-exclude") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "python", "--type", "pyi", "--type", "jupyter", "{{files}}", "--", "ruff", "check", "--force-exclude", "--fix") }
   }
-  ["ruff-format"] {
-    glob = Regex("")
-    allow_binary = true
+  ["ruff-format"] = (Builtins.ruff_format) {
+    types = null
+    glob = python
     depends = "ruff"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "python", "--type", "pyi", "--type", "jupyter", "{{files}}", "--", "ruff", "format", "--force-exclude", "--check") }
-    fix = new Command { argv = List("python", "scripts/hook-files.py", "--type", "python", "--type", "pyi", "--type", "jupyter", "{{files}}", "--", "ruff", "format", "--force-exclude") }
   }
   ["j2lint"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "ruff-format"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "jinja", "{{files}}", "--", "j2lint", "--ignore", "jinja-statements-indentation", "--") }
+    glob = List("**/*.j2", "**/*.jinja", "**/*.jinja2")
+    check = "j2lint --ignore jinja-statements-indentation -- {{files}}"
   }
-  ["hadolint"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "j2lint"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "dockerfile", "{{files}}", "--", "hadolint", "--config", ".github/.hadolint.yaml") }
+  ["hadolint"] = (Builtins.hadolint) {
+    glob = List("**/Dockerfile", "**/*.Dockerfile")
+    check = "hadolint --config .github/.hadolint.yaml {{files}}"
   }
-  ["shellcheck"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "hadolint"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "shell", "{{files}}", "--", "shellcheck") }
+  ["shellcheck"] = (Builtins.shellcheck) {
+    // templates and sample job scripts that only start like a shell script
+    exclude = Regex(#"\.(jinja2|txt)$"#)
   }
-  ["actionlint"] {
-    glob = Regex("^\\.github/workflows/")
-    allow_binary = true
-    depends = "shellcheck"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "yaml", "{{files}}", "--", "actionlint") }
-  }
+  ["actionlint"] = Builtins.actionlint
   ["repository-hygiene"] {
-    depends = "actionlint"
     check = new Command { argv = List("node", "source/idea/ideactl/scripts/ci-checks.mjs", "hygiene") }
   }
-  ["lint-cloudscape-usage"] {
-    glob = Regex("^source/idea/idea-cluster-manager/webapp/src/.*\\.(ts|tsx|js|jsx|css|scss)$")
-    allow_binary = true
-    depends = "repository-hygiene"
-    check = "NODE_PATH=$(mise where npm:oxc-parser)/node_modules node source/idea/idea-cluster-manager/webapp/build-support/lint-cloudscape-usage.mjs {{files}}"
+  ["lint-ui-usage"] {
+    glob = Regex("^source/idea/idea-cluster-manager/webapp/src/.*\\.(tsx|jsx)$")
+    check = "NODE_PATH=$(mise where npm:oxc-parser)/node_modules node source/idea/idea-cluster-manager/webapp/build-support/lint-ui-usage.mjs {{files}}"
   }
-  ["typos"] {
-    glob = Regex("")
-    allow_binary = true
-    depends = "lint-cloudscape-usage"
-    check = new Command { argv = List("python", "scripts/hook-files.py", "--type", "text", "{{files}}", "--", "typos", "--config", ".github/_typos.toml") }
+  ["typos"] = (Builtins.typos) {
+    types = null
+    match_any = text
+    check = "typos --config .github/_typos.toml --force-exclude {{files}}"
+    check_diff = null
+    fix = null
   }
 }

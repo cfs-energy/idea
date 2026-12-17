@@ -392,11 +392,6 @@ class JobProvisioningQueue(JobProvisioningQueueProtocol):
         return result.ok()
 
     @staticmethod
-    def _is_wait_on_licenses_applicable(job: SocaJob) -> int:
-        # todo - integrate with license server
-        return LIMIT_CHECK_OK
-
-    @staticmethod
     def _block(timeout: float = 1):
         if timeout > 0:
             time.sleep(timeout)

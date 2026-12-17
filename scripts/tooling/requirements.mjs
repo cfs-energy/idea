@@ -19,15 +19,13 @@ export function checkLocks(directory, trackedDirectory) {
 
 export function compileRequirements() {
   const { values } = parseArgs({ options: {
-    check: { type: 'boolean' }, container: { type: 'boolean' },
+    check: { type: 'boolean' },
     name: { type: 'string' }, upgrade: { type: 'boolean' },
     package: { type: 'string' }, 'package-name': { type: 'string' },
   } });
   const config = readFileSync(join(root, 'mise.toml'), 'utf8');
-  // Keep pip-tools' existing Linux lock format, including its generated command header.
-  const python = config.match(/^python = "([^"]+)"/m)[1];
-  const compilerVersion = config.match(/"pypi:pip-tools" = \{ version = "([^"]+)"/)[1];
-  const click = config.match(/with = \["(click==[^"]+)"\]/)[1];
+  // uv resolves for the Linux image from any host, so macOS needs no container.
+  const python = config.match(/^python = "(\d+\.\d+)/m)[1];
   const temporary = values.check ? mkdtempSync(join(tmpdir(), 'idea-locks-')) : null;
   const directory = temporary ? join(temporary, 'requirements') : join(root, 'requirements');
   try {
@@ -38,23 +36,16 @@ export function compileRequirements() {
       if (!inputs.includes(`${name}.in`)) throw new Error(`Unknown requirements: ${values.name}`);
       inputs = [`${name}.in`];
     }
-    const commands = inputs.map(input => {
+    const uv = run('mise', ['which', 'uv'], { stdio: 'pipe', encoding: 'utf8' }).trim();
+    for (const input of inputs) {
       // Hashes for every pin, setuptools included (sanic needs it), so installs can require them.
-      const args = ['--generate-hashes', '--allow-unsafe', '--strip-extras', '--no-emit-index-url', `--output-file=${input.replace(/\.in$/, '.txt')}`];
+      // uv strips extras, emits setuptools and leaves the index URL out by default.
+      const args = ['pip', 'compile', '--generate-hashes', '--python-version', python, '--python-platform', 'linux',
+        '--output-file', input.replace(/\.in$/, '.txt')];
       if (values.upgrade) args.push('--upgrade');
       if (values.package || values['package-name']) args.push('--upgrade-package', values.package ?? values['package-name']);
-      return [...args, input];
-    });
-    if (process.platform !== 'linux' || values.container) {
-      for (const args of commands) {
-        run('docker', ['run', '--rm', '-v', `${directory}:/requirements`, '-w', '/requirements',
-          `python:${python}-slim`, 'sh', '-ec',
-          'pip install -q "$1" "$2"; shift 2; exec pip-compile "$@"',
-          'sh', `pip-tools==${compilerVersion}`, click, ...args]);
-      }
-    } else {
-      const compiler = run('mise', ['which', 'pip-compile'], { stdio: 'pipe', encoding: 'utf8' }).trim();
-      for (const args of commands) run(compiler, args, { cwd: directory });
+      // relative paths keep the generated header identical in the --check copy
+      run(uv, [...args, input], { cwd: directory });
     }
     if (values.check) {
       checkLocks(directory, join(root, 'requirements'));

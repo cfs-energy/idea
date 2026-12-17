@@ -24,10 +24,10 @@ export interface IdeaAuthState {
     canSubmit?: boolean
 }
 
+// Labels only: a hint that repeats its label is noise on a sign-in card.
 export const AUTH_PARAM_USERNAME: SocaUserInputParamMetadata = {
     name: 'username',
     title: 'Username',
-    description: 'Enter your account\'s username',
     param_type: 'text',
     data_type: 'str',
     auto_focus: true,
@@ -39,7 +39,6 @@ export const AUTH_PARAM_USERNAME: SocaUserInputParamMetadata = {
 export const AUTH_PARAM_PASSWORD: SocaUserInputParamMetadata = {
     name: 'password',
     title: 'Password',
-    description: 'Enter your account\'s password',
     param_type: 'password',
     data_type: 'str',
     validate: {
@@ -49,8 +48,7 @@ export const AUTH_PARAM_PASSWORD: SocaUserInputParamMetadata = {
 
 export const AUTH_PARAM_VERIFICATION_CODE: SocaUserInputParamMetadata = {
     name: 'verificationCode',
-    title: 'Verification Code',
-    description: 'Enter the verification code',
+    title: 'Verification code',
     param_type: 'text',
     data_type: 'str',
     auto_focus: true,
@@ -59,14 +57,26 @@ export const AUTH_PARAM_VERIFICATION_CODE: SocaUserInputParamMetadata = {
     }
 }
 
+/** The new password and its confirmation are two plain fields, so the rules check live on every keystroke. */
 export const AUTH_PARAM_NEW_PASSWORD: SocaUserInputParamMetadata = {
     name: 'password',
-    title: 'New Password',
-    description: 'Enter password',
-    param_type: 'new-password',
+    title: 'New password',
+    param_type: 'password',
     data_type: 'str',
     auto_focus: true,
     validate: {
         required: true
     }
 }
+
+export const AUTH_PARAM_CONFIRM_PASSWORD: SocaUserInputParamMetadata = {
+    name: 'confirmPassword',
+    title: 'Confirm new password',
+    param_type: 'password',
+    data_type: 'str',
+    validate: {
+        required: true
+    }
+}
+
+export const PASSWORD_MISMATCH = 'The two passwords do not match.'

@@ -30,6 +30,8 @@ To create a new project, click "**Create Project**" button located on the top ri
 * Groups: List of LDAP groups assigned to this project
 * (Optional) AWS Budget: Link your group to an existing AWS Budget
 
+Only members of the project's groups can use the project; with no groups, everyone can submit a job with it. A job that uses the project but targets a queue outside the project's queues is rejected. A job is also rejected when the linked AWS Budget exceeds its threshold.
+
 By default, newly created projects are "Disabled". Refer to the section below to learn how to enable it.
 
 ![](../../.gitbook/assets/mods\_cm\_projnewdis.webp)

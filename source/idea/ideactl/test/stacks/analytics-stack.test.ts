@@ -1,57 +1,43 @@
 /**
- * The analytics stack.
+ * The analytics stack, synthesized on the committed sample cluster.
  *
- * The template diff lives in `tools/parity`; what is asserted here is what that diff cannot see:
- * the stack-level manifest entry, the deletion policies on every stateful resource, the three IAM
- * documents CDK writes from L2 grants, the two values that are regenerated on every synth, and the
- * four branches that have no captured template (use-existing, service-linked role, and the two
- * GovCloud ones).
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored; every test that needs them skips
- * when they are absent so the suite still runs without them.
+ * Asserted here: the stack-level manifest entry, the deletion policies on every resource, the
+ * three IAM documents CDK writes from L2 grants, the two values that are regenerated on every
+ * synth, and the use-existing, service-linked role and GovCloud branches.
  */
 
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { App } from 'aws-cdk-lib';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { makeContext } from '../../src/cdk/constructs/base.ts';
-import { CALLER_IDENTITY_KEY, listRolesKey, replaySynthReads } from '../../src/cdk/synth-reads.ts';
+import { describeDomainKey, listRolesKey, replaySynthReads } from '../../src/cdk/synth-reads.ts';
 import { AnalyticsStack, buildStack, serviceLinkedRolePathPrefixes } from '../../src/cdk/stacks/analytics.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
 import { ideaVersion } from '../../src/version.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  fixtureAccount,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 import { cacheSetup } from '../support/setup-cache.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.analytics', 'manifest.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-analytics.json');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
 const STACK = `${CLUSTER}-analytics`;
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
 const DNS_SUFFIX = 'amazonaws.com';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
+const ACCOUNT = '123456789012';
+const QUALIFIER = 'dab4a722a1'; // shake_256('sample-one')[:5]
 
 const workdirs: string[] = [];
 
@@ -65,19 +51,13 @@ function scratch(prefix: string): string {
   return workdir;
 }
 
-/** The account id lives only in the gitignored fixture. */
-function fixtureAccount(): string {
-  return (readJson(SYNTH_READS)[CALLER_IDENTITY_KEY] as Json).account as string;
-}
-
 /**
- * demo1 was captured with the dashboard route on the external load balancer, which is opt-in
- * now, so every synthesis here opts in to stay comparable with the recorded template.
- * analytics-dashboard-route.test.ts covers the default.
+ * The dashboard route on the external load balancer is opt-in; every synthesis here opts in so
+ * the dashboard target group is built. analytics-dashboard-route.test.ts covers the default.
  */
 const PUBLISHED_DASHBOARD: Record<string, Json> = { 'analytics.opensearch.endpoints.external.enabled': { BOOL: true } };
 
-/** Copies the demo1 settings scan, replacing the value of each named key (adding it if absent). */
+/** Copies the sample cluster's settings scan, replacing the value of each named key (adding it if absent). */
 function configWith(requested: Record<string, Json>): string {
   const overrides = { ...PUBLISHED_DASHBOARD, ...requested };
   const scan = readJson(CONFIG_FILE);
@@ -112,7 +92,7 @@ interface AnalyticsSynthOptions {
   fresh?: boolean;
 }
 
-/** Synthesizes through `app.ts`, the way the parity harness and the CLI do. */
+/** Synthesizes through `app.ts`, the way the CLI does. */
 async function synthAnalyticsUncached(
   options: AnalyticsSynthOptions = {},
 ): Promise<{ template: Json; manifest: Json }> {
@@ -174,8 +154,8 @@ async function synthAnalytics(
 
 /**
  * Builds the stack directly, for the branches driven by something other than the cluster settings.
- * `awsRegion` is the stack's region (the GovCloud switch); the environment stays in the captured
- * region so the VPC lookup still resolves from `cdk.context.json`.
+ * `awsRegion` is the stack's region (the GovCloud switch); the environment stays in the sample
+ * cluster's region so the VPC lookup still resolves from `cdk.context.json`.
  */
 function synthDirect(
   options: { configFile?: string; awsRegion?: string; serviceLinkedRoleExists?: boolean } = {},
@@ -214,25 +194,32 @@ const resourcesOf = (template: Json): Json =>
 
 const pathOf = (resource: Json): string => resource.Metadata?.['aws:cdk:path'] as string;
 
-describe('analytics stack, demo1 shape', () => {
-  test('every deployed resource carries the deletion policies the live stack has', async () => {
+describe('analytics stack, sample cluster shape', () => {
+  test('every resource carries exactly the deletion policies the stateful rule gives it', async () => {
     const synth = resourcesOf((await synthAnalytics()).template);
-    // The deployed side carries this branch's retain policy, which is the one change to these
-    // attributes and is itemised in tools/parity/intended-drift.ts. Everything else still has to
-    // match resource for resource.
-    const live = resourcesOf(withRetainedStateful(readJson(LIVE_TEMPLATE)));
-    const policies = (resources: Json) =>
-      Object.fromEntries(
-        Object.entries(resources).map(([id, r]) => [
-          id,
-          { DeletionPolicy: (r as Json).DeletionPolicy, UpdateReplacePolicy: (r as Json).UpdateReplacePolicy },
-        ]),
-      );
-    assert.deepEqual(policies(synth), policies(live));
+    const policies = Object.fromEntries(
+      Object.entries(synth)
+        .filter(([, r]) => (r as Json).DeletionPolicy !== undefined || (r as Json).UpdateReplacePolicy !== undefined)
+        .map(([id, r]) => [id, [(r as Json).DeletionPolicy, (r as Json).UpdateReplacePolicy]]),
+    );
+    // Stateful resources delete on teardown (removal_policy DESTROY) and are retained on
+    // replacement; custom resources are Delete/Delete; nothing else carries either attribute.
+    assert.deepEqual(policies, {
+      analyticssearchloggroupF6E87433: ['Delete', 'Retain'],
+      analyticsapploggroup7CE00917: ['Delete', 'Retain'],
+      analyticsslowindexloggroup2F17F009: ['Delete', 'Retain'],
+      analyticsESLogGroupPolicyc8826513393023157b57fe5c4523165543eb241f3aC21FCC81: ['Delete', 'Delete'],
+      analytics367A4110: ['Delete', 'Retain'],
+      analyticsAccessPolicy13397FB5: ['Delete', 'Delete'],
+      opensearchprivateips: ['Delete', 'Delete'],
+      dashboardendpoint: ['Delete', 'Delete'],
+      analyticskinesisstreamEF4F5950: ['Delete', 'Retain'],
+      sampleoneanalyticssettings: ['Delete', 'Delete'],
+    });
   });
 
   test('the stateful resources delete on teardown from config, and never on update-replace', async () => {
-    // DeletionPolicy is `removal_policy` driven: demo1 configures DESTROY, and a cluster
+    // DeletionPolicy is `removal_policy` driven: the sample configures DESTROY, and a cluster
     // configured RETAIN must get Retain on the same resources. UpdateReplacePolicy is not
     // configurable and is Retain either way, because an update is never the place to lose data.
     const stateful = [
@@ -242,10 +229,10 @@ describe('analytics stack, demo1 shape', () => {
       'analyticsapploggroup7CE00917',
       'analyticsslowindexloggroup2F17F009',
     ];
-    const demo1 = resourcesOf((await synthAnalytics()).template);
+    const sample = resourcesOf((await synthAnalytics()).template);
     for (const id of stateful) {
       assert.deepEqual(
-        { id, deletion: demo1[id].DeletionPolicy, update: demo1[id].UpdateReplacePolicy },
+        { id, deletion: sample[id].DeletionPolicy, update: sample[id].UpdateReplacePolicy },
         { id, deletion: 'Delete', update: 'Retain' },
       );
     }
@@ -277,7 +264,7 @@ describe('analytics stack, demo1 shape', () => {
       assert.equal(resources[id].DeletionPolicy, undefined, id);
       assert.equal(resources[id].UpdateReplacePolicy, undefined, id);
     }
-    for (const id of ['opensearchprivateips', 'dashboardendpoint', 'ideademo1analyticssettings']) {
+    for (const id of ['opensearchprivateips', 'dashboardendpoint', 'sampleoneanalyticssettings']) {
       assert.equal(resources[id].DeletionPolicy, 'Delete', id);
       assert.equal(resources[id].UpdateReplacePolicy, 'Delete', id);
     }
@@ -305,21 +292,30 @@ describe('analytics stack, demo1 shape', () => {
 });
 
 describe('analytics stack, manifest entry', () => {
-  test('matches the properties the Python app wrote', async () => {
+  test('carries the tags, termination protection and synthesizer settings', async () => {
     const { manifest } = await synthAnalytics();
-    const expected = readJson(PYTHON_MANIFEST).artifacts[STACK].properties as Json;
     const actual = manifest.artifacts[STACK].properties as Json;
+    const role = (name: string) => `arn:\${AWS::Partition}:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-${name}-${ACCOUNT}-${REGION}`;
 
     // Stack tags never reach the template body; a dropped tag is invisible to a template diff.
-    assert.deepEqual(actual.tags, expected.tags);
-    assert.equal(actual.terminationProtection, expected.terminationProtection);
-    assert.equal(actual.templateFile, expected.templateFile);
-    assert.equal(actual.requiresBootstrapStackVersion, expected.requiresBootstrapStackVersion);
-    assert.equal(actual.bootstrapStackVersionSsmParameter, expected.bootstrapStackVersionSsmParameter);
-    assert.equal(actual.assumeRoleArn, expected.assumeRoleArn);
-    assert.equal(actual.cloudFormationExecutionRoleArn, expected.cloudFormationExecutionRoleArn);
-    assert.deepEqual(actual.lookupRole, expected.lookupRole);
-    assert.equal(manifest.artifacts[STACK].environment, readJson(PYTHON_MANIFEST).artifacts[STACK].environment);
+    assert.deepEqual(actual.tags, {
+      'idea:ClusterName': CLUSTER,
+      'idea:ModuleId': 'analytics',
+      'idea:ModuleName': 'analytics',
+      'idea:ModuleVersion': ideaVersion(),
+    });
+    assert.equal(actual.terminationProtection, true);
+    assert.equal(actual.templateFile, `${STACK}.template.json`);
+    assert.equal(actual.requiresBootstrapStackVersion, 6);
+    assert.equal(actual.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${QUALIFIER}/version`);
+    assert.equal(actual.assumeRoleArn, role('deploy-role'));
+    assert.equal(actual.cloudFormationExecutionRoleArn, role('cfn-exec-role'));
+    assert.deepEqual(actual.lookupRole, {
+      arn: role('lookup-role'),
+      requiresBootstrapStackVersion: 8,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${QUALIFIER}/version`,
+    });
+    assert.equal(manifest.artifacts[STACK].environment, `aws://${ACCOUNT}/${REGION}`);
   });
 
   test('custom tags merge under the idea tags', async () => {
@@ -334,21 +330,28 @@ describe('analytics stack, manifest entry', () => {
 });
 
 describe('analytics stack, L2-generated IAM documents', () => {
-  const generated = {
-    'ESLogGroupPolicy CustomResourcePolicy':
-      'analyticsESLogGroupPolicyc8803cad36e6f020d595fd57136b9a57c0a2206865CustomResourcePolicy7D66AE30',
-    'AccessPolicy CustomResourcePolicy': 'analyticsAccessPolicyCustomResourcePolicy9ECE5CA0',
-    'sink lambda role DefaultPolicy': 'analyticssinklambdaroleDefaultPolicy74409E1C',
+  // The ESLogGroupPolicy hash is over the construct path, so it embeds the stack name.
+  const generated: Record<string, [string, string]> = {
+    'ESLogGroupPolicy CustomResourcePolicy': [
+      'analyticsESLogGroupPolicyc8826513393023157b57fe5c4523165543eb241f3aCustomResourcePolicyE8B6C3BC',
+      `${STACK}/analytics/ESLogGroupPolicyc8826513393023157b57fe5c4523165543eb241f3a/CustomResourcePolicy/Resource`,
+    ],
+    'AccessPolicy CustomResourcePolicy': [
+      'analyticsAccessPolicyCustomResourcePolicy9ECE5CA0',
+      `${STACK}/analytics/AccessPolicy/CustomResourcePolicy/Resource`,
+    ],
+    'sink lambda role DefaultPolicy': [
+      'analyticssinklambdaroleDefaultPolicy74409E1C',
+      `${STACK}/analytics-sink-lambda-role/DefaultPolicy/Resource`,
+    ],
   };
 
-  test('the documents, logical ids and construct paths match the deployed ones', async () => {
+  test('the logical ids and construct paths are the documented ones', async () => {
     const synth = resourcesOf((await synthAnalytics()).template);
-    const live = resourcesOf(readJson(LIVE_TEMPLATE));
-    for (const [label, id] of Object.entries(generated)) {
+    for (const [label, [id, path]] of Object.entries(generated)) {
       assert.ok(synth[id] !== undefined, `${label}: ${id} not synthesized`);
       assert.equal(synth[id].Type, 'AWS::IAM::Policy', label);
-      assert.deepEqual(synth[id].Properties, live[id].Properties, label);
-      assert.equal(pathOf(synth[id]), pathOf(live[id]), label);
+      assert.equal(pathOf(synth[id]), path, label);
       // CDK names the policy after its own logical id and attaches it to exactly one role.
       assert.equal(synth[id].Properties.PolicyName, id, label);
       assert.equal(synth[id].Properties.Roles.length, 1, label);
@@ -375,14 +378,14 @@ describe('analytics stack, L2-generated IAM documents', () => {
 
 describe('analytics stack, values regenerated every synth', () => {
   test('the dashboard target group name gets a fresh uuid tail on each synth', async () => {
-    const first = resourcesOf((await synthAnalytics({ fresh: true })).template).ideademo1dashboardtargetgroup.Properties.Name;
-    const second = resourcesOf((await synthAnalytics({ fresh: true })).template).ideademo1dashboardtargetgroup.Properties.Name;
+    const first = resourcesOf((await synthAnalytics({ fresh: true })).template).sampleonedashboardtargetgroup.Properties.Name;
+    const second = resourcesOf((await synthAnalytics({ fresh: true })).template).sampleonedashboardtargetgroup.Properties.Name;
     // Reproduced, not fixed: a stable name would leave the deployed target group behind on the
     // first upgrade, and the endpoints lambda expects to be re-pointed.
     assert.notEqual(first, second);
     for (const name of [first, second]) {
       assert.equal(name.length, 32);
-      assert.match(name, /^idea-demo1-dashboard-[0-9a-f]{8}-[0-9a-f]{2}$/);
+      assert.match(name, /^sample-one-dashboard-[0-9a-f]{8}-[0-9a-f]{2}$/);
     }
     assert.equal(first.slice(0, 29), second.slice(0, 29));
   });
@@ -397,8 +400,9 @@ describe('analytics stack, values regenerated every synth', () => {
 });
 
 describe('analytics stack, service-linked role branch', () => {
-  test('demo1 has one, so no ServiceLinkedRole is created', async () => {
-    const resources = resourcesOf((await synthAnalytics()).template);
+  test('an account that has one gets no ServiceLinkedRole', async () => {
+    const synthReadsFile = synthReadsWithRoles([{ RoleName: 'AWSServiceRoleForAmazonOpenSearchService' }]);
+    const resources = resourcesOf((await synthAnalytics({ synthReadsFile })).template);
     assert.equal(
       Object.values(resources).filter((r) => (r as Json).Type === 'AWS::IAM::ServiceLinkedRole').length,
       0,
@@ -408,6 +412,8 @@ describe('analytics stack, service-linked role branch', () => {
   test('an account with none gets one inside the domain construct, and the domain depends on it', async () => {
     const synthReadsFile = synthReadsWithRoles([]);
     const resources = resourcesOf((await synthAnalytics({ synthReadsFile })).template);
+    // The sample replay answers both probes with no role, so its default synthesis creates one.
+    assert.ok(resources.analyticssampleoneesservicelinkedrole79D9BA4F !== undefined);
     const entries = Object.entries(resources).filter(
       ([, r]) => (r as Json).Type === 'AWS::IAM::ServiceLinkedRole',
     );
@@ -425,10 +431,17 @@ describe('analytics stack, service-linked role branch', () => {
       `/aws-service-role/es.${DNS_SUFFIX}`,
       `/aws-service-role/opensearchservice.${DNS_SUFFIX}`,
     ]);
-    const reads = readJson(SYNTH_READS);
-    // demo1 answers the first prefix with one role and the second with none.
-    assert.equal((reads[listRolesKey(`/aws-service-role/es.${DNS_SUFFIX}`)] as Json[]).length, 1);
-    assert.equal((reads[listRolesKey(`/aws-service-role/opensearchservice.${DNS_SUFFIX}`)] as Json[]).length, 0);
+    for (const [index, pathPrefix] of serviceLinkedRolePathPrefixes(DNS_SUFFIX).entries()) {
+      const reads = readJson(SYNTH_READS);
+      for (const prefix of serviceLinkedRolePathPrefixes(DNS_SUFFIX)) {
+        reads[listRolesKey(prefix)] = prefix === pathPrefix ? [{ RoleName: `role-${index}` }] : [];
+      }
+      const file = join(scratch('reads'), 'synth-reads.json');
+      writeFileSync(file, JSON.stringify(reads));
+      const resources = resourcesOf((await synthAnalytics({ synthReadsFile: file })).template);
+      const created = Object.values(resources).filter((r) => (r as Json).Type === 'AWS::IAM::ServiceLinkedRole');
+      assert.equal(created.length, 0, pathPrefix);
+    }
   });
 });
 
@@ -452,7 +465,7 @@ describe('analytics stack, GovCloud branches', () => {
     // The L2 event source is skipped, so the grant that writes the role's DefaultPolicy never runs.
     assert.equal(resources.analyticssinklambdaroleDefaultPolicy74409E1C, undefined);
     assert.equal(
-      resources.analyticssinklambdaKinesisEventSourceideademo1analyticsanalyticskinesisstreamE4FA21FE86898763,
+      resources.analyticssinklambdaKinesisEventSourcesampleoneanalyticsanalyticskinesisstreamBDF91102CBFBD79A,
       undefined,
     );
   });
@@ -460,6 +473,9 @@ describe('analytics stack, GovCloud branches', () => {
   test('a commercial region keeps the L2 mapping and its generated policy', () => {
     const resources = resourcesOf(synthDirect());
     assert.equal(resources.analyticssinklambdaeventsource, undefined);
+    assert.ok(
+      resources.analyticssinklambdaKinesisEventSourcesampleoneanalyticsanalyticskinesisstreamBDF91102CBFBD79A !== undefined,
+    );
     assert.ok(resources.analyticssinklambdaroleDefaultPolicy74409E1C !== undefined);
     assert.equal(resources.analyticskinesisstreamEF4F5950.Properties.StreamModeDetails.StreamMode, 'PROVISIONED');
   });
@@ -478,14 +494,19 @@ describe('analytics stack, GovCloud branches', () => {
 
 describe('analytics stack, use-existing branch', () => {
   test('imports the domain and drops the eight resources the L2 owns', async () => {
+    // A VPC endpoint ends in the domain's 26-character id; the name is everything before it.
     const configFile = configWith({
       'analytics.opensearch.use_existing': { BOOL: true },
       'analytics.opensearch.domain_vpc_endpoint_url': {
-        S: readJson(CONFIG_FILE).Items.find((i: Json) => i.key.S === 'analytics.opensearch.domain_endpoint')
-          .value.S,
+        S: 'vpc-sample-one-analytics-abcdefghijklmnopqrstuvwxyz.us-east-2.es.amazonaws.com',
       },
     });
-    const resources = resourcesOf((await synthAnalytics({ configFile })).template);
+    // The existing domain runs three data nodes; the settings still say two.
+    const reads = readJson(SYNTH_READS);
+    reads[describeDomainKey('sample-one-analytics')] = { DomainName: 'sample-one-analytics', ClusterConfig: { InstanceCount: 3 } };
+    const synthReadsFile = join(scratch('reads'), 'synth-reads.json');
+    writeFileSync(synthReadsFile, JSON.stringify(reads));
+    const resources = resourcesOf((await synthAnalytics({ configFile, synthReadsFile })).template);
 
     for (const id of [
       'analytics367A4110',
@@ -500,9 +521,9 @@ describe('analytics stack, use-existing branch', () => {
       assert.equal(resources[id], undefined, id);
     }
 
-    // The node count comes from the live domain, not from analytics.opensearch.data_nodes.
-    assert.equal(resources.ideademo1dashboardtargetgroup.Properties.Targets.length, 2);
-    assert.equal(resources.opensearchprivateips.Properties.DomainName, 'idea-demo1-analytics');
+    // The node count comes from the existing domain, not from analytics.opensearch.data_nodes.
+    assert.equal(resources.sampleonedashboardtargetgroup.Properties.Targets.length, 3);
+    assert.equal(resources.opensearchprivateips.Properties.DomainName, 'sample-one-analytics');
     // The security group and the kinesis half of the stack are unchanged.
     assert.ok(resources.analyticsopensearchsecuritygroupC59C8839 !== undefined);
     assert.ok(resources.analyticskinesisstreamEF4F5950 !== undefined);

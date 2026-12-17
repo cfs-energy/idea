@@ -15,5 +15,4 @@ __pycache__/
 \.pytest_cache/
 ^source/idea/idea-cluster-manager/webapp/build/
 # lockfiles carry git commit hashes that the GitHub token detector flags
-yarn\.lock$
 package-lock\.json$

@@ -1,0 +1,749 @@
+/* Component styles. Colors only through tokens.css variables. */
+
+/* ---------- text and tones ---------- */
+.ui-box--h1 { font-size: 34px; font-weight: 300; letter-spacing: -0.02em; line-height: 1.15; }
+.ui-box--h2 { font-size: 18px; font-weight: 500; }
+.ui-box--h3 { font-size: 15px; font-weight: 500; }
+.ui-box--h4, .ui-box--h5 { font-size: 14px; font-weight: 500; }
+.ui-box--p { margin: 0; }
+.ui-box--small { font-size: 12px; color: var(--text-2); }
+.ui-box--strong { font-weight: 600; }
+.ui-box--code, .ui-box--pre, .ui-box--samp { font-family: var(--font-mono); font-size: 12.5px; }
+.ui-box--pre { white-space: pre-wrap; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-3); overflow: auto; }
+.ui-box--awsui-key-label { font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
+.ui-box--awsui-value-large { font-family: var(--font-mono); font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ui-color--inherit { color: inherit; }
+.ui-color--text-label, .ui-color--text-body-secondary { color: var(--text-2); }
+.ui-color--text-status-inactive { color: var(--text-3); }
+.ui-color--text-status-error { color: var(--danger); }
+.ui-color--text-status-success { color: var(--ok); }
+.ui-color--text-status-info { color: var(--info); }
+.ui-color--text-status-warning { color: var(--warn); }
+.ui-fs--body-s { font-size: 12px; }
+.ui-fs--body-m { font-size: 14px; }
+.ui-fs--heading-xs { font-size: 14px; font-weight: 500; }
+.ui-fs--heading-s { font-size: 16px; font-weight: 500; }
+.ui-fs--heading-m { font-size: 18px; font-weight: 500; }
+.ui-fs--heading-l { font-size: 22px; font-weight: 500; }
+.ui-fs--heading-xl { font-size: 28px; font-weight: 400; }
+.ui-fs--display-l { font-family: var(--font-mono); font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.ui-fs--inherit { font-size: inherit; }
+.ui-fw--light { font-weight: 300; }
+.ui-fw--normal { font-weight: 400; }
+.ui-fw--bold { font-weight: 600; }
+.ui-fw--heavy { font-weight: 600; }
+
+.ui-tone--ok { --tone: var(--ok); }
+.ui-tone--warn { --tone: var(--warn); }
+.ui-tone--danger { --tone: var(--danger); }
+.ui-tone--info { --tone: var(--info); }
+.ui-tone--plasma { --tone: var(--plasma); }
+.ui-tone--muted { --tone: var(--text-3); }
+
+.ui-icon { display: inline-block; vertical-align: -0.15em; }
+.ui-icon--spin { animation: ui-spin 0.9s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+
+.ui-prose { line-height: 1.55; }
+.ui-prose > * + * { margin-top: var(--space-3); }
+.ui-prose ul, .ui-prose ol { padding-inline-start: 20px; }
+.ui-prose code { font-size: 12.5px; background: var(--bg-sunken); padding: 1px 4px; border-radius: 4px; }
+.ui-prose pre { background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-3); overflow: auto; }
+.ui-prose h1, .ui-prose h2, .ui-prose h3 { font-weight: 500; }
+
+/* ---------- layout ---------- */
+.ui-stack { display: flex; min-width: 0; }
+.ui-stack--vertical { flex-direction: column; }
+.ui-stack--horizontal { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.ui-stack--vertical > * { min-width: 0; }
+
+.ui-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-5); container-type: inline-size; }
+.ui-grid--flush { gap: 0; }
+.ui-grid__cell { min-width: 0; grid-column: calc(var(--offset-default, 0) + 1) / span var(--span-default, 12); }
+@container (min-width: 465px) { .ui-grid__cell { grid-column-end: span var(--span-xxs, var(--span-default, 12)); } }
+@container (min-width: 688px) { .ui-grid__cell { grid-column-end: span var(--span-xs, var(--span-xxs, var(--span-default, 12)));} }
+@container (min-width: 912px) { .ui-grid__cell { grid-column-end: span var(--span-s, var(--span-xs, var(--span-xxs, var(--span-default, 12)))); } }
+@container (min-width: 1120px) { .ui-grid__cell { grid-column-end: span var(--span-m, var(--span-s, var(--span-xs, var(--span-xxs, var(--span-default, 12))))); } }
+@container (min-width: 1280px) { .ui-grid__cell { grid-column-end: span var(--span-l, var(--span-m, var(--span-s, var(--span-xs, var(--span-xxs, var(--span-default, 12)))))); } }
+@container (min-width: 1840px) { .ui-grid__cell { grid-column-end: span var(--span-xl, var(--span-l, var(--span-m, var(--span-s, var(--span-xs, var(--span-xxs, var(--span-default, 12))))))); } }
+
+.ui-columns {
+    display: grid;
+    gap: var(--space-4) var(--space-6);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--min-col), calc((100% - (var(--cols) - 1) * var(--space-6)) / var(--cols)))), 1fr));
+}
+.ui-columns > * { min-width: 0; }
+/* text grids are spaced, not ruled: an auto-fit grid cannot tell which item starts a row, so a
+   divider on "every item after the first" indents and rules the first item of each wrapped row */
+
+.ui-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); min-width: 0; display: flex; flex-direction: column; }
+.ui-panel--embedded { background: transparent; border: 0; }
+.ui-panel--stacked { border-radius: 0; border-top-width: 0; }
+.ui-panel--fit { height: 100%; }
+/* peers in one row share its height (DESIGN.md "Layout"): a panel that is a grid or column cell fills the cell */
+.ui-grid__cell > .ui-panel:only-child, .ui-columns > .ui-panel { height: 100%; }
+.ui-panel__header { padding: 14px var(--panel-pad) 0; }
+.ui-panel__header--flush { padding: 0; }
+.ui-panel__body { padding: var(--space-3) var(--panel-pad) var(--panel-pad); flex: 1; min-width: 0; }
+.ui-panel__body--flush { padding: 0; }
+.ui-panel__footer { border-top: 1px solid var(--line); padding: var(--space-3) var(--panel-pad); }
+
+.ui-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3) var(--space-4); }
+.ui-header__main { min-width: 0; flex: 1 1 240px; }
+/* wraps, so a narrow header puts its info under the title instead of squeezing the title onto two lines */
+.ui-header__title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); }
+.ui-header__title { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.ui-header--h1 .ui-header__title { font-size: 34px; font-weight: 300; letter-spacing: -0.02em; line-height: 1.15; }
+.ui-header--h2 .ui-header__title { font-size: 18px; font-weight: 500; }
+.ui-header--h3 .ui-header__title { font-size: 15px; font-weight: 500; }
+/* a panel's own title: sans, sentence case, a step under the page's section heading */
+.ui-header--in-panel.ui-header--h2 .ui-header__title { font-size: 16px; font-weight: 500; }
+.ui-header--in-panel { align-items: center; }
+/* a panel keeps its title and its links on one row on a phone; only a wide button group drops below */
+.ui-header--in-panel .ui-header__main { flex-basis: 120px; }
+/* a title kept for screen readers only takes no room */
+.ui-header__title-row:has(> .ui-header__title > .ui-sr-only:only-child) { position: absolute; }
+.ui-header__main:not(:has(.ui-header__description)):has(> .ui-header__title-row > .ui-header__title > .ui-sr-only:only-child) { flex: 0 0 0; }
+.ui-header__counter { color: var(--text-3); font-weight: 400; font-size: 0.85em; }
+.ui-header__description { color: var(--text-2); font-size: 13px; margin-top: 4px; max-width: 80ch; }
+.ui-header__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+
+.ui-content-layout { display: flex; flex-direction: column; gap: var(--space-5); }
+
+.ui-kv { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; }
+.ui-kv__pair { min-width: 0; }
+.ui-kv__label { font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
+.ui-kv__value { margin: 0; overflow-wrap: break-word; }
+/* IDs, paths and numbers in a value: mono with tabular figures (DESIGN.md) */
+.ui-kv__value--mono { font-family: var(--font-mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ui-kv__group-title { font-weight: 500; margin-bottom: var(--space-2); }
+/* a copyable value: the copy button centred on the value, which wraps beside it */
+.ui-kv__copy { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.ui-kv__copy > :first-child { min-width: 0; }
+
+/* ---------- buttons and links ---------- */
+.ui-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+    min-height: var(--control-h); padding: 0 14px; border-radius: var(--radius-control);
+    border: 1px solid var(--line-strong); background: var(--surface-raised); color: var(--text);
+    font: 500 13px var(--font-sans); cursor: pointer; text-decoration: none; white-space: nowrap; position: relative;
+}
+.ui-btn:hover { border-color: var(--line-hover); background: var(--selected); text-decoration: none; }
+.ui-btn--primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.ui-btn--primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* the confirm button of an action that destroys something */
+.ui-btn--danger, .ui-btn--danger:hover { background: var(--danger-line); border-color: var(--danger-line); color: #fff; }
+.ui-btn--danger:hover { filter: brightness(0.92); }
+.ui-btn--link, .ui-btn--icon { background: transparent; border-color: transparent; }
+.ui-btn--link { color: var(--text); }
+.ui-btn--link:hover, .ui-btn--icon:hover { background: var(--hover); border-color: transparent; }
+.ui-btn--icon-only { padding: 0; width: var(--control-h); min-width: var(--control-h); flex: none; }
+/* a native file picker: its button is a kit button, so the whole control is a full touch target */
+input[type="file"]:not([hidden]) { display: block; max-width: 100%; min-height: var(--control-h); font: 13px var(--font-sans); color: var(--text-2); cursor: pointer; }
+input[type="file"]::file-selector-button { min-height: var(--control-h); margin-inline-end: var(--space-3); padding: 0 14px; border-radius: var(--radius-control);
+    border: 1px solid var(--line-strong); background: var(--surface-raised); color: var(--text); font: 500 13px var(--font-sans); cursor: pointer; }
+input[type="file"]:hover::file-selector-button { border-color: var(--line-hover); background: var(--selected); }
+.ui-btn--inline-link, .ui-btn--inline-icon { min-height: 0; padding: 0; border: 0; background: none; color: var(--text); font-weight: 400; vertical-align: baseline; }
+/* a link-styled button reads as text: it starts at the line's start, also when a grid cell stretches it */
+.ui-btn--inline-link { justify-content: flex-start; justify-self: start; text-align: start; text-decoration: underline; text-decoration-color: var(--line-hover); text-underline-offset: 2px; }
+.ui-btn--inline-icon { color: var(--text-2); min-width: 24px; min-height: 24px; }
+.ui-btn--inline-link:hover, .ui-btn--inline-icon:hover { background: none; text-decoration: underline; text-decoration-color: currentColor; color: var(--text); }
+.ui-btn--full { width: 100%; }
+.ui-btn:disabled, .ui-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; background: var(--surface-raised); border-color: var(--line); }
+/* a primary that is not ready yet gives up its copper (copper is a live action): a quiet neutral button whose
+   label still reads at full contrast, in both themes; dimmed copper read as broken, white on pale copper in light */
+.ui-btn--primary:disabled, .ui-btn--primary[aria-disabled="true"], .ui-btn--danger:disabled, .ui-btn--danger[aria-disabled="true"] { background: var(--surface-2); border-color: var(--line-strong); color: var(--text-3); opacity: 1; filter: none; }
+.ui-btn--link:disabled, .ui-btn--icon:disabled, .ui-btn--inline-link:disabled, .ui-btn--inline-icon:disabled { background: none; border-color: transparent; }
+.ui-btn__reason { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: min(260px, calc(100vw - 16px)); white-space: normal; padding: 6px 10px; border-radius: var(--radius-control); background: var(--surface-raised); border: 1px solid var(--line-strong); color: var(--text); font-weight: 400; font-size: 12px; box-shadow: var(--shadow); display: none; pointer-events: none; }
+/* hidden with display, not opacity: a hidden reason near the right edge must not widen the page */
+.ui-btn:hover .ui-btn__reason, .ui-btn:focus-visible .ui-btn__reason { display: block; }
+
+.ui-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-hover); text-underline-offset: 3px; display: inline-flex; align-items: baseline; gap: 4px; }
+/* links are text, not copper (copper is money and the primary action): a quiet rule that firms up on hover */
+.ui-link:hover { text-decoration-color: currentColor; }
+.ui-link--info { font-weight: 500; font-size: 12px; }
+.ui-link--button { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.ui-link--button:hover { text-decoration: underline; }
+
+/* ---------- menus, listboxes, popovers ---------- */
+.ui-dropdown { display: inline-flex; }
+.ui-popup, .ui-menu {
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-control);
+    box-shadow: var(--shadow); color: var(--text); overflow: auto;
+}
+.ui-menu { list-style: none; margin: 0; padding: 4px; max-width: min(420px, calc(100vw - 16px)); }
+/* group headings print as written: the account menu's heading is an email */
+.ui-menu__group { padding: 8px 10px 4px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.ui-menu__item { display: flex; align-items: center; gap: var(--space-2); padding: 8px 10px; min-height: 36px; border-radius: 4px; color: var(--text); cursor: pointer; text-decoration: none; outline-offset: -2px; }
+.ui-menu__item:hover, .ui-menu__item:focus { background: var(--selected); text-decoration: none; }
+.ui-menu__item--disabled { color: var(--text-3); cursor: not-allowed; }
+.ui-menu__item--group { font-weight: 500; }
+.ui-menu__item--nested { padding-left: 26px; }
+.ui-menu__text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ui-menu__description { font-size: 12px; color: var(--text-2); }
+.ui-menu__secondary { font-size: 12px; color: var(--text-3); }
+.ui-menu__check { width: 16px; display: inline-flex; }
+
+.ui-select, .ui-multiselect { display: inline-flex; flex-direction: column; gap: var(--space-2); min-width: 0; width: 100%; }
+.ui-select__trigger { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); text-align: start; cursor: pointer; }
+.ui-select__value { display: flex; align-items: center; gap: var(--space-2); min-width: 0; overflow: hidden; }
+.ui-select__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-select__placeholder { color: var(--text-3); }
+.ui-select__chevron { color: var(--text-2); }
+.ui-listbox-popup { display: flex; flex-direction: column; }
+.ui-listbox__filter { padding: 6px; border-bottom: 1px solid var(--line); }
+.ui-listbox { list-style: none; margin: 0; padding: 4px; overflow: auto; outline: none; }
+.ui-listbox__group { padding: 8px 10px 4px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.ui-listbox__option { display: flex; align-items: center; gap: var(--space-2); padding: 7px 10px; min-height: 36px; border-radius: 4px; cursor: pointer; }
+.ui-listbox__option--active { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-hover); }
+.ui-listbox__option[aria-selected="true"] { color: var(--text); }
+.ui-listbox__option--disabled { color: var(--text-3); cursor: not-allowed; }
+.ui-listbox__text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ui-listbox__label { display: flex; justify-content: space-between; gap: var(--space-2); }
+.ui-listbox__tag { color: var(--text-3); font-size: 12px; }
+.ui-listbox__description { font-size: 12px; color: var(--text-2); }
+.ui-listbox__tick { color: var(--text); }
+.ui-listbox__check { width: 16px; height: 16px; border: 1px solid var(--control-border); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ui-listbox__check--on { background: var(--text); border-color: var(--text); color: var(--bg); }
+.ui-listbox__status { padding: 10px; color: var(--text-2); display: flex; gap: var(--space-2); align-items: center; }
+
+.ui-tokens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.ui-token { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; min-height: 28px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-2); font-size: 13px; }
+.ui-token--more { padding-right: 10px; color: var(--text-2); }
+.ui-token__remove { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--text-2); cursor: pointer; }
+.ui-token__remove:hover { background: var(--hover); color: var(--text); }
+
+.ui-popover__anchor { display: inline; }
+.ui-popover__trigger { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.ui-popover__trigger--custom { text-decoration: none; text-align: inherit; }
+/* a status inside a trigger ("Sync failed") is inline-flex, which the trigger's underline skips: it carries its own */
+.ui-popover__trigger .ui-status { text-decoration: underline dotted; text-underline-offset: 3px; }
+.ui-popover { padding: var(--space-3) var(--space-4); font-size: 13px; line-height: 1.5; }
+.ui-popover__header { display: flex; justify-content: space-between; gap: var(--space-2); align-items: flex-start; margin-bottom: 6px; }
+.ui-popover__title { font-weight: 500; }
+
+/* ---------- modal ---------- */
+.ui-modal-overlay { position: fixed; inset: 0; z-index: 900; background: var(--overlay); display: flex; align-items: flex-start; justify-content: center; padding: 8vh var(--space-4) var(--space-4); overflow: auto; }
+.ui-modal { background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-panel); box-shadow: var(--shadow); width: 100%; display: flex; flex-direction: column; max-height: 84vh; outline: none; }
+.ui-modal--small { max-width: 420px; }
+.ui-modal--medium { max-width: 620px; }
+.ui-modal--large { max-width: 900px; }
+.ui-modal--max { max-width: min(1600px, 96vw); }
+.ui-modal__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 14px var(--space-5) 10px; border-bottom: 1px solid var(--line); }
+.ui-modal__title { font-size: 18px; font-weight: 500; margin: 0; }
+.ui-modal__body { padding: var(--space-5); overflow: auto; flex: 1; }
+.ui-modal__body--flush { padding: 0; }
+.ui-modal__body ul { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); }
+.ui-modal__footer { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); }
+.ui-modal__actions { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+/* phone: a sheet from the bottom, as tall as its content and never past the top of the screen */
+@media (max-width: 640px) {
+    .ui-modal-overlay { padding: var(--space-6) 0 0; align-items: flex-end; }
+    .ui-modal, .ui-modal--small, .ui-modal--medium, .ui-modal--large, .ui-modal--max { max-width: none; max-height: calc(100dvh - var(--space-6)); border-radius: var(--radius-panel) var(--radius-panel) 0 0; border-bottom: 0; }
+    .ui-modal__footer { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
+    .ui-modal__actions .ui-btn { min-height: 44px; }
+}
+
+/* ---------- feedback ---------- */
+.ui-alert { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--space-4); border-radius: var(--radius-panel); border: 1px solid color-mix(in srgb, var(--alert) 45%, var(--line)); background: color-mix(in srgb, var(--alert) 8%, var(--surface)); }
+.ui-alert--info { --alert: var(--info); }
+.ui-alert--success { --alert: var(--ok); }
+.ui-alert--warning { --alert: var(--warn); }
+.ui-alert--error { --alert: var(--danger-line); }
+/* the icon sits on the first line of text (20px); beside a 36px action the text and icon drop to its centre */
+.ui-alert__icon { color: var(--alert); display: flex; align-items: center; height: 20px; flex: none; }
+.ui-alert__body { line-height: 20px; }
+.ui-alert:has(> .ui-alert__action, > .ui-btn) > .ui-alert__icon { height: var(--control-h); }
+.ui-alert:has(> .ui-alert__action, > .ui-btn) > .ui-alert__body { padding-block: calc((var(--control-h) - 20px) / 2); }
+.ui-alert--error .ui-alert__icon { color: var(--danger); }
+.ui-alert__body { flex: 1; min-width: 0; }
+.ui-alert > .ui-btn { flex: none; }
+.ui-alert__header { font-weight: 500; }
+.ui-alert__content { color: var(--text); overflow-wrap: anywhere; }
+.ui-alert__header + .ui-alert__content { color: var(--text-2); margin-top: 2px; }
+.ui-alert__action { flex: none; }
+/* the dismiss X stays at the top right at every width, beside the message, never on a row of its own */
+.ui-alert__dismiss { flex: none; order: 9; display: flex; margin-block: calc((20px - var(--control-h)) / 2); margin-inline-end: -8px; }
+@media (max-width: 640px) { .ui-alert__dismiss { margin-block: -12px; } }
+/* a narrow phone: the action goes under the message instead of squeezing it to two words a line */
+@media (max-width: 440px) {
+    .ui-alert:has(> .ui-alert__action, > .ui-btn) { flex-wrap: wrap; }
+    .ui-alert > .ui-alert__action, .ui-alert > .ui-btn { margin-inline-start: calc(20px + var(--space-3)); }
+    .ui-alert:has(> .ui-alert__action, > .ui-btn) > .ui-alert__body { flex-basis: calc(100% - 20px - var(--space-3)); padding-block: 0; }
+    .ui-alert:has(> .ui-alert__action, > .ui-btn) > .ui-alert__icon { height: 20px; }
+}
+
+.ui-status { display: inline-flex; align-items: center; gap: 8px; color: var(--tone); font-size: 13px; }
+.ui-status--nowrap { white-space: nowrap; }
+.ui-status__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); flex: none; }
+.ui-status__dot--hollow { background: none; box-shadow: inset 0 0 0 1.5px var(--tone); }
+
+.ui-badge { display: inline-flex; align-items: center; padding: 1px 8px; min-height: 20px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--tone); border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); background: color-mix(in srgb, var(--tone) 10%, transparent); white-space: nowrap; }
+.ui-spinner { display: inline-flex; color: var(--text-2); }
+
+.ui-progress { display: flex; flex-direction: column; gap: 4px; }
+.ui-progress__label { font-weight: 500; }
+.ui-progress__description, .ui-progress__info { color: var(--text-2); font-size: 12px; }
+.ui-progress__row { display: flex; align-items: center; gap: var(--space-2); }
+.ui-progress__track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.ui-progress__fill { height: 100%; background: var(--info); border-radius: 3px; transition: width 0.2s ease; }
+.ui-progress__value { font-size: 12px; color: var(--text-2); min-width: 4ch; text-align: right; }
+.ui-progress__result { display: flex; gap: var(--space-3); align-items: center; }
+
+/* ---------- toasts and flashbar ---------- */
+.ui-flashbar { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-toasts { position: fixed; top: calc(var(--idea-header-total, 57px) + 8px); right: var(--space-4); z-index: 1200; display: flex; flex-direction: column; gap: var(--space-2); width: min(420px, calc(100vw - 32px)); pointer-events: none; }
+.ui-toasts:empty { display: none; }
+.ui-toasts > * { pointer-events: auto; }
+.ui-toast { --t: var(--info); display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-radius: var(--radius-panel); border: 1px solid color-mix(in srgb, var(--t) 45%, var(--line-strong)); background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow); }
+.ui-toasts .ui-toast { animation: ui-toast-in 0.16s ease-out; }
+@keyframes ui-toast-in { from { opacity: 0; transform: translateY(-4px); } }
+.ui-toast--success { --t: var(--ok); }
+.ui-toast--warning { --t: var(--warn); }
+.ui-toast--error { --t: var(--danger-line); }
+.ui-toast__icon { color: var(--t); padding-top: 1px; }
+.ui-toast--error .ui-toast__icon { color: var(--danger); }
+.ui-toast__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ui-toast__header { font-weight: 500; }
+.ui-toast__header + .ui-toast__content { color: var(--text-2); }
+.ui-toast__action { flex: none; }
+@media (max-width: 640px) { .ui-toasts { top: auto; bottom: var(--space-4); right: var(--space-4); } }
+
+/* ---------- form controls ---------- */
+.ui-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ui-field__label-row { display: flex; align-items: center; gap: var(--space-2); }
+.ui-field__label { font-weight: 500; font-size: 13px; color: var(--text); }
+.ui-field__description, .ui-field__constraint { font-size: 12px; color: var(--text-2); }
+.ui-field__control-row { display: flex; gap: var(--space-2); align-items: flex-start; }
+.ui-field__control { flex: 1; min-width: 0; max-width: 520px; }
+.ui-field--stretch .ui-field__control { max-width: none; }
+/* an IdeaForm's inputs share one width, stretched or not, so a column of fields reads as one edge */
+.idea-form .ui-field__control, .idea-form .ui-field--stretch .ui-field__control { max-width: 640px; }
+.idea-form .ui-field__control .ui-list-row { max-width: none; }
+.ui-field__secondary { flex: none; }
+/* a switch in a dialog sits at the end of its own row, beside its label and help: a column of
+   label / help / switch stacks ran ~100px a setting in the permission-profile dialog */
+.ui-modal .ui-field:has(> .ui-field__control-row .ui-toggle) { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; align-items: center; container-type: inline-size; }
+.ui-modal .ui-field:has(> .ui-field__control-row .ui-toggle) > * { grid-column: 1; }
+.ui-modal .ui-field:has(> .ui-field__control-row .ui-toggle) > .ui-field__control-row { grid-column: 2; grid-row: 1 / span 2; min-width: 128px; margin-left: var(--space-4); }
+/* in a narrow column (two settings a row on a phone) the label would get a few pixels beside the switch: the switch goes under it */
+@container (max-width: 280px) { .ui-modal .ui-field:has(> .ui-field__control-row .ui-toggle) > .ui-field__control-row { grid-column: 1; grid-row: auto; margin-left: 0; } }
+.ui-field__error, .ui-field__warning { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--danger); }
+.ui-field__warning { color: var(--warn); }
+
+.ui-control {
+    width: 100%; min-height: var(--control-h); padding: 0 10px; border-radius: var(--radius-control);
+    border: 1px solid var(--control-border); background: var(--control-bg); color: var(--text); font-size: 14px;
+}
+.ui-control::placeholder { color: var(--text-3); opacity: 1; }
+.ui-control:hover:not(:disabled) { border-color: var(--text-3); }
+.ui-control:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 0; border-color: transparent; }
+.ui-control:disabled, .ui-control[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.ui-control[aria-invalid="true"], .ui-control--invalid { border-color: var(--danger-line); }
+.ui-control--warning { border-color: var(--warn); }
+.ui-control[readonly] { background: var(--surface-2); }
+.ui-textarea { padding: 8px 10px; min-height: 72px; resize: vertical; line-height: 1.45; }
+.ui-native-select { width: auto; padding-right: 28px; }
+.ui-time, .ui-date { width: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.ui-input { position: relative; display: flex; width: 100%; }
+.ui-input__icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3); pointer-events: none; }
+.ui-input--search .ui-control { padding-left: 32px; }
+.ui-input--suffix .ui-control { padding-right: var(--ui-input-suffix); }
+.ui-input__suffix { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3); font: 13px var(--font-mono); pointer-events: none; }
+
+.ui-check, .ui-toggle, .ui-radio { display: inline-flex; align-items: flex-start; gap: var(--space-2); cursor: pointer; min-height: 24px; }
+.ui-check--disabled { cursor: not-allowed; opacity: 0.55; }
+.ui-check__box, .ui-radio__input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--text); flex: none; cursor: inherit; }
+/* the radio is drawn from tokens: the native one renders as a grey disc on the dark surfaces */
+.ui-radio__input { appearance: none; border-radius: 50%; border: 1.5px solid var(--control-border); background: var(--control-bg); }
+.ui-radio__input:hover:not(:disabled) { border-color: var(--text-3); }
+.ui-radio__input:checked { border-color: var(--text); background: var(--text); box-shadow: inset 0 0 0 3px var(--bg); }
+.ui-radio__input:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.ui-radio__input:disabled { opacity: 0.55; }
+.ui-check__label { display: flex; flex-direction: column; }
+.ui-check__description { font-size: 12px; color: var(--text-2); }
+.ui-toggle__input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ui-toggle__track { width: 32px; height: 18px; border-radius: 9px; background: var(--control-border); position: relative; flex: none; margin-top: 1px; transition: background 0.15s; }
+/* off: a light knob on the grey track (a dark knob read as on in the light theme); on: the track fills */
+.ui-toggle__thumb { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong); transition: transform 0.15s; }
+.ui-toggle__input:checked + .ui-toggle__track { background: var(--text); }
+.ui-toggle__input:checked + .ui-toggle__track .ui-toggle__thumb { transform: translateX(14px); background: var(--bg); box-shadow: none; }
+/* a bare switch under a field's label takes the track's height, so the next field sits one field gap below it */
+.ui-field .ui-toggle:not(:has(.ui-check__description)) { min-height: 20px; }
+/* the state in words beside an edit switch (Toggle showState) */
+.ui-toggle__state { color: var(--text-2); }
+.ui-toggle__input:focus-visible + .ui-toggle__track { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.ui-radios { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-tiles { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, max(200px, calc(100% / var(--cols) - var(--space-3)))), 1fr)); }
+.ui-tile { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3) var(--space-4); border: 1px solid var(--control-border); border-radius: var(--radius-panel); background: var(--surface-2); cursor: pointer; }
+.ui-tile:hover { border-color: var(--line-hover); }
+.ui-tile--checked { border-color: var(--text-2); background: var(--selected); }
+.ui-tile:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.ui-tile__image { margin-left: auto; }
+
+.ui-segmented { position: relative; display: inline-flex; align-self: flex-start; border: 1px solid var(--line-strong); border-radius: var(--radius-control); max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ui-segmented__option { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; min-height: calc(var(--control-h) - 2px); padding: 0 14px; border: 0; background: transparent; color: var(--text-2); font: 500 13px var(--font-sans); cursor: pointer; }
+.ui-segmented__option + .ui-segmented__option { border-left: 1px solid var(--line); }
+.ui-segmented__option:hover { color: var(--text); background: var(--hover); }
+.ui-segmented__option[aria-pressed="true"] { background: var(--line-strong); color: var(--text); }
+.ui-segmented__option:focus-visible { outline-offset: -2px; }
+.ui-segmented__option:disabled { opacity: 0.5; cursor: not-allowed; }
+/* inside the group's border the option is 2px short of the phone tap height */
+@media (max-width: 640px) { .ui-segmented__option { min-height: 44px; } }
+
+.ui-daterange { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ui-daterange__dash { color: var(--text-3); }
+.ui-daterange__amount { width: 8ch; }
+.ui-daterange .ui-field__error { flex-basis: 100%; }
+
+.ui-form { display: flex; flex-direction: column; gap: var(--space-5); }
+.ui-form__footer { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.ui-form__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+/* headings and paragraphs a form definition places between its fields */
+.ui-form-static { display: flex; flex-direction: column; gap: 4px; }
+.ui-form-heading { margin: var(--space-2) 0 0; color: var(--text); font-weight: 500; font-size: 14px; }
+.ui-form-heading--1 { font-size: 18px; }
+.ui-form-heading--2 { font-size: 16px; }
+.ui-form-heading--3 { font-size: 15px; }
+.ui-form-paragraph, .ui-form-static__description { margin: 0; color: var(--text-2); font-size: 13px; max-width: 75ch; }
+.ui-form-paragraph { color: var(--text); font-size: 14px; }
+.ui-form__error { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--danger); padding: var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--radius-control); }
+
+/* one item of a list editor: its value, then its remove button beside it at every width */
+.ui-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; max-width: 560px; }
+.ui-list-row > .ui-btn--icon { color: var(--text-2); }
+.ui-tags { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-tags__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; }
+.ui-tags__row--removed .ui-control { text-decoration: line-through; }
+.ui-tags__footer { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) { .ui-tags__row { grid-template-columns: 1fr; } }
+
+.ui-copy { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+.ui-copy__text { overflow-wrap: break-word; min-width: 0; }
+.ui-copy__status { font-size: 12px; color: var(--ok); }
+.ui-copy__status--error { color: var(--danger); }
+
+/* ---------- tabs and expandable sections ---------- */
+.ui-tabs__list { position: relative; display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+/* a strip wider than its box (tabs, a segmented switch) fades out over 48px at the edge with more behind it */
+.ui-tabs__list--more-end, .ui-segmented--more-end { mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+.ui-tabs__list--more-start, .ui-segmented--more-start { mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+.ui-tabs__list--more-start.ui-tabs__list--more-end, .ui-segmented--more-start.ui-segmented--more-end { mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+.ui-tabs__tab { flex: none; position: relative; padding: 10px 14px; min-height: var(--control-h); border: 0; background: none; color: var(--text-2); font: 500 13px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.ui-tabs__tab:hover { color: var(--text); }
+.ui-tabs__tab--active { color: var(--text); }
+.ui-tabs__tab--active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--text); }
+.ui-tabs__tab:disabled { color: var(--text-3); cursor: not-allowed; }
+.ui-tabs__tab:focus-visible { outline-offset: -2px; }
+.ui-tabs__panel { padding-top: var(--space-4); }
+.ui-tabs__panel--flush { padding-top: 0; }
+.ui-tabs__panel:focus-visible { outline-offset: 4px; }
+.ui-tabs--container { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.ui-tabs--container .ui-tabs__list { padding: 0 var(--space-2); }
+.ui-tabs--container .ui-tabs__panel { padding: var(--panel-pad); }
+
+.ui-expandable__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.ui-expandable__heading { margin: 0; font-size: inherit; font-weight: inherit; }
+.ui-expandable__toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 4px 0 0; border: 0; background: none; color: var(--text); font: 500 14px var(--font-sans); cursor: pointer; text-align: start; }
+.ui-expandable__toggle .ui-icon { color: var(--text-2); }
+.ui-expandable__description { color: var(--text-2); font-size: 12px; margin-left: 22px; }
+.ui-expandable__content { padding: var(--space-2) 0 0 22px; }
+.ui-expandable--container { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--space-2) var(--panel-pad); }
+.ui-expandable--footer .ui-expandable__toggle { font-size: 13px; color: var(--text-2); }
+
+/* ---------- table ---------- */
+.ui-table { --table-bg: var(--surface); display: flex; flex-direction: column; min-width: 0; }
+.ui-table--embedded, .ui-table--borderless { --table-bg: var(--bg); }
+.ui-panel .ui-table--embedded, .ui-modal .ui-table { --table-bg: var(--surface); }
+.ui-table--container, .ui-table--full-page { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.ui-table--stacked { border-radius: 0; }
+.ui-table__header { padding: 14px var(--panel-pad) 4px; }
+.ui-table--embedded .ui-table__header, .ui-table--borderless .ui-table__header { padding: 0 0 var(--space-2); }
+.ui-table__tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; justify-content: space-between; padding: var(--space-2) var(--panel-pad); }
+.ui-table--embedded .ui-table__tools, .ui-table--borderless .ui-table__tools { padding: 0 0 var(--space-2); }
+.ui-table__filter { flex: 1 1 260px; min-width: 0; }
+.ui-table__filter:empty { display: none; }
+.ui-table__paging { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+/* no filter: the pager and the column preferences sit on the title row instead of a row of their own */
+.ui-table--tools-beside { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.ui-table--tools-beside > * { grid-column: 1 / -1; }
+.ui-table--tools-beside > .ui-table__header { grid-column: 1; }
+.ui-table--tools-beside > .ui-table__tools { grid-column: 2; grid-row: 1; align-self: end; padding-left: 0; padding-bottom: 4px; }
+.ui-table--embedded.ui-table--tools-beside > .ui-table__tools, .ui-table--borderless.ui-table--tools-beside > .ui-table__tools { padding-bottom: var(--space-2); }
+/* more columns to the right: the right edge fades out until the last column is in view (a sticky end column replaces the fade) */
+.ui-table__frame { position: relative; min-width: 0; }
+.ui-table__frame--more:not(:has(.ui-table__sticky-end)) .ui-table__scroll { mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+/* positioned, so absolutely placed cell content (screen-reader text) scrolls with the table instead of widening the page */
+.ui-table__scroll { position: relative; overflow: auto; min-width: 0; }
+/* stickyHeader: the page scrolls, not the table, and the column heads stay under the app header. A table wider than
+   its box has to scroll sideways, which makes it a scroll box, so its heads stay at its own top instead. */
+.ui-table__scroll--sticky:not(.ui-table__scroll--x) { overflow: visible; }
+.ui-table__scroll--sticky:not(.ui-table__scroll--x) thead th { top: var(--ui-table-sticky-top, 0px); }
+.ui-modal .ui-table__scroll--sticky thead th { top: 0; }
+.ui-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+/* a table of four columns or fewer stops at a reading width on wide screens: at 1920 a full-width one left ~800px of air between Job and State */
+@media (min-width: 1600px) { .ui-table--few table { max-inline-size: 1160px; } }
+.ui-table th, .ui-table td { padding: 0 14px; height: var(--row-h); border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
+.ui-table--compact th, .ui-table--compact td { height: 32px; }
+/* spare width leans to one column (column.grow, else the row header). A share, not 100%: at 100% every other
+   column drops to its min-content width, so a cell with wrapping text (a status line) wraps beside empty space */
+.ui-table thead th.ui-table__cell--grow { width: 40%; }
+.ui-table thead th { position: sticky; top: 0; z-index: 2; background: var(--table-bg); font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); height: 36px; }
+.ui-table tbody tr:last-child > * { border-bottom: 0; }
+.ui-table--embedded tbody tr:last-child > *, .ui-table--borderless tbody tr:last-child > * { border-bottom: 1px solid var(--line); }
+.ui-table tbody th { font-weight: 500; color: var(--text); }
+.ui-table--nowrap td, .ui-table--nowrap tbody th { white-space: nowrap; }
+/* break-word, not anywhere: anywhere shrinks a cell's min-content width, so auto layout squeezes text columns to a letter a line */
+.ui-table--wrap td, .ui-table--wrap tbody th { white-space: normal; overflow-wrap: break-word; padding-top: 8px; padding-bottom: 8px; }
+/* short values (numbers, dates, states) never wrap, also in a wrapping table */
+.ui-table .ui-table__cell--nowrap, .ui-table .ui-table__cell--end { white-space: nowrap; }
+/* a head may take a second line when the box is short of room (seven money columns at 1440), rather than push the table into a scroll */
+.ui-table thead th, .ui-table thead th.ui-table__cell--nowrap, .ui-table thead th.ui-table__cell--end { white-space: normal; text-wrap: balance; line-height: 1.3; padding-block: 6px; }
+.ui-table thead th > .ui-table__sort > span { min-width: 0; }
+.ui-table--striped tbody tr:nth-child(even) > * { background: var(--surface-2); }
+.ui-table__row:hover > * { background: var(--hover); }
+.ui-table__row--selected > *, .ui-table__row--selected:hover > * { background: var(--selected); }
+.ui-table__row--interactive { cursor: pointer; }
+.ui-table__row--interactive:focus-visible { outline-offset: -2px; }
+/* scoped under .ui-table so it outranks the `.ui-table th, .ui-table td { text-align: start }` default */
+.ui-table .ui-table__cell--end { text-align: end; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.ui-table .ui-table__cell--center { text-align: center; }
+/* loading: rows of quiet bars at row height, so the page does not jump when the data lands */
+.ui-table__skeleton { display: block; height: 10px; width: 60%; max-width: 100%; border-radius: 3px; background: var(--line); }
+.ui-table .ui-table__cell--end .ui-table__skeleton { margin-inline-start: auto; width: 48px; }
+.ui-table__card--skeleton { display: flex; flex-direction: column; gap: 10px; }
+.ui-table__card--skeleton .ui-table__skeleton:first-child { width: 45%; height: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+    .ui-table__skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
+    @keyframes ui-skeleton { 50% { opacity: 0.45; } }
+}
+/* a two-line cell (a title over its id): room above and below, so the row grows instead of packing the lines against its
+   rules; the id under the title is the smaller, quieter line */
+.ui-table__stack { display: grid; gap: 2px; min-width: 0; line-height: 1.3; }
+.ui-table__stack > :first-child { font-size: 14px; color: var(--text); }
+.ui-table__stack-sub { font-size: 12px; color: var(--text-3); }
+.ui-table td:has(> .ui-table__stack), .ui-table tbody th:has(> .ui-table__stack) { padding-block: 8px; }
+/* Table totalItem: the total under the rows, aligned to their columns */
+.ui-table tfoot th, .ui-table tfoot td { height: var(--row-h); border-top: 1px solid var(--line-strong); font-weight: 500; color: var(--text); background: var(--table-bg); white-space: nowrap; }
+.ui-table__card--total { background: var(--surface); border-color: var(--line-strong); }
+.ui-table__select { width: 44px; padding-right: 0; }
+/* the whole cell picks the row, not only the 16px control: 44px square on a phone */
+.ui-table tbody .ui-table__select, .ui-table thead .ui-table__select { padding: 0; text-align: center; }
+.ui-table__hit { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 36px; cursor: pointer; }
+@media (max-width: 640px) {
+    .ui-table__hit { min-height: 44px; }
+}
+.ui-table__sticky { position: sticky; left: 0; z-index: 1; background: var(--table-bg); }
+.ui-table__frame--more .ui-table__sticky:not(.ui-table__select) { box-shadow: 1px 0 0 var(--line); }
+.ui-table thead .ui-table__sticky { z-index: 3; }
+.ui-table__sticky--after-select { left: 44px; }
+/* stickyColumns.last: the actions column holds the right edge; its rule replaces the scroll shadow */
+.ui-table__sticky-end { position: sticky; right: 0; z-index: 1; background: var(--table-bg); box-shadow: -1px 0 0 var(--line); }
+.ui-table thead .ui-table__sticky-end { z-index: 3; }
+/* columns scrolled under the sticky end column: a soft shadow on its edge says there is more behind it */
+.ui-table__frame--more .ui-table__sticky-end { box-shadow: -8px 0 8px -8px rgb(0 0 0 / 25%), -1px 0 0 var(--line); }
+/* an empty or error state's button is its own width, not the table's */
+.ui-table__state .ui-btn { width: auto; align-self: center; }
+.ui-table__state { text-align: center !important; color: var(--text-2); padding: var(--space-6) var(--space-4) !important; height: auto !important; white-space: normal !important; }
+
+/* cards: a table's rows as a list, for narrow screens (Table cardColumns) */
+.ui-table__cards { list-style: none; margin: 0; padding: 0 var(--panel-pad) var(--panel-pad); display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-table--embedded .ui-table__cards, .ui-table--borderless .ui-table__cards { padding-inline: 0; }
+.ui-table__card { padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2); font-size: 13px; min-width: 0; }
+/* inside a panel the rows are a divided list, not cards inside a card */
+.ui-panel .ui-table__cards { gap: 0; }
+.ui-panel .ui-table__card:not(.ui-table__card--selected) { border-width: 0 0 1px; border-radius: 0; background: none; padding-inline: 0; }
+.ui-panel .ui-table__card:last-child { border-bottom: 0; }
+.ui-table__card--selected { border-color: var(--line-strong); background: var(--selected); }
+.ui-table__card-head { display: flex; align-items: flex-start; gap: var(--space-2); }
+.ui-table__card-select { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 44px; margin: calc(-1 * var(--space-3)) 0 0 calc(-1 * var(--space-3)); cursor: pointer; }
+.ui-table__card-heading { min-width: 0; flex: 1; }
+.ui-table__card-title { font-weight: 500; color: var(--text); overflow-wrap: break-word; min-width: 0; }
+/* sans, like the card title: a column that is an identifier sets mono itself */
+.ui-table__card-subtitle { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.ui-table__card-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: var(--space-2) var(--space-3); margin: var(--space-2) 0 0; }
+/* each field is two rows of the card's grid, so a label that wraps (or carries an info icon) never pushes its value below its neighbour's */
+.ui-table__card-fields > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; min-width: 0; }
+.ui-table__card-fields dt { font-size: 12px; color: var(--text-2); display: flex; align-items: flex-start; gap: 4px; }
+.ui-table__card-fields dt .ui-table__head-info { margin-left: 0; flex: none; }
+.ui-table__card-fields dd { margin: 2px 0 0; min-width: 0; overflow-wrap: break-word; }
+.ui-table__card-field--full { grid-column: 1 / -1; }
+.ui-table__card-field--number dd { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* with cards the toolbar folds to a search row and one compact row: title, search, actions beside paging */
+.ui-table--cards { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.ui-table--cards > .ui-table__header, .ui-table--cards > .ui-table__header > .ui-header, .ui-table--cards > .ui-table__tools { display: contents; }
+.ui-table--cards .ui-header__main { order: 0; flex: 1 1 140px; padding: 14px var(--space-2) 4px var(--panel-pad); }
+.ui-table--cards .ui-table__filter { order: 1; flex: 1 0 100%; padding: var(--space-2) var(--panel-pad) 0; }
+.ui-table--cards .ui-table__filter .idea-list-view-text-filter { width: auto; flex: 1; }
+.ui-table--cards .ui-textfilter { max-width: none; }
+/* refresh, export and the primary share the title's row (they wrap under it, at the end, when wide); never a row of their own under the search */
+.ui-table--cards .ui-header__actions { order: 0; flex: 0 1 auto; min-width: 0; margin-inline-start: auto; justify-content: flex-end; padding: 14px var(--panel-pad) 4px var(--space-2); }
+.ui-table--cards .ui-table__paging { order: 3; flex-wrap: wrap; margin-inline-start: auto; padding: var(--space-2) var(--panel-pad) var(--space-2) var(--space-2); }
+/* a narrow phone: the list's actions take a row of their own under the title and description, from the start */
+@media (max-width: 480px) {
+    .ui-table--cards .ui-header__main:not(:has(.ui-header__title > .ui-sr-only:only-child)) { flex-basis: 100%; padding-inline-end: var(--panel-pad); }
+    .ui-table--cards .ui-header__actions { flex-basis: 100%; margin-inline-start: 0; justify-content: flex-start; padding: var(--space-2) var(--panel-pad) 0; }
+}
+/* a long list pages under its cards, where the thumb is; the pager above them would only push the first card down */
+.ui-table--cards:has(> .ui-table__paging--end) > .ui-table__tools > .ui-table__paging { display: none; }
+.ui-table--cards > .ui-table__cards, .ui-table--cards > .ui-table__state, .ui-table--cards > .ui-table__footer { order: 4; flex: 1 0 100%; }
+/* after the card rules above, so the repeated pager lands under the cards */
+.ui-table__paging--end { justify-content: flex-end; padding: var(--space-3) var(--panel-pad); }
+.ui-table--embedded > .ui-table__paging--end, .ui-table--borderless > .ui-table__paging--end { padding-inline: 0; }
+/* phone: while cards are picked, the header's actions sit in a bar pinned under the thumb */
+.ui-table--selecting > .ui-table__cards { padding-bottom: 88px; }
+.ui-table--selecting .ui-header__actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 800; margin: 0; display: flex; justify-content: flex-end; align-items: center;
+    padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line-strong); box-shadow: 0 -4px 16px rgb(0 0 0 / 18%); }
+.ui-table--selecting .ui-header__actions .ui-btn { min-height: 44px; }
+.ui-table--cards > .ui-table__paging--end { order: 5; flex: 1 0 100%; justify-content: flex-end; padding: 0 var(--panel-pad) var(--panel-pad); }
+.ui-table thead th:has(.ui-table__resizer) { padding-right: 18px; }
+.ui-table__resizer { position: absolute; top: 6px; bottom: 6px; right: 0; width: 9px; cursor: col-resize; touch-action: none; border-right: 2px solid var(--line-strong); }
+.ui-table__resizer:hover, .ui-table__resizer:focus-visible { border-right-color: var(--text-2); outline-offset: 0; }
+.ui-table__head-info { margin-left: 4px; text-transform: none; letter-spacing: normal; }
+.ui-table__sort { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; min-height: 28px; }
+.ui-table__sort:hover, .ui-table__sort--active { color: var(--text); }
+.ui-table__sort .ui-icon { opacity: 0.6; }
+.ui-table__sort--active .ui-icon { opacity: 1; color: var(--text); }
+.ui-table__cell--end .ui-table__sort { flex-direction: row-reverse; }
+.ui-table__tree { display: inline-flex; align-items: center; gap: 4px; }
+.ui-table__expand { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 4px; background: none; color: var(--text-2); cursor: pointer; }
+.ui-table__expand:hover { background: var(--hover); color: var(--text); }
+.ui-table__expand-spacer { width: 24px; }
+.ui-table__footer { padding: var(--space-3) var(--panel-pad); border-top: 1px solid var(--line); }
+
+.ui-pagination ul { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 2px; }
+.ui-pagination__page, .ui-pagination__step { min-width: 32px; height: 32px; padding: 0 6px; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+.ui-pagination__page:hover:not(:disabled), .ui-pagination__step:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.ui-pagination__page--current { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.ui-pagination__page:disabled, .ui-pagination__step:disabled { opacity: 0.4; cursor: not-allowed; }
+.ui-pagination__gap { color: var(--text-3); padding: 0 4px; }
+
+/* a field whose value is a path, id, queue or instance type (IdeaFormField custom.mono) */
+.ui-field--mono input, .ui-field--mono textarea { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.ui-textfilter { display: flex; align-items: center; gap: var(--space-3); max-width: 560px; }
+.ui-textfilter__count { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.ui-propfilter { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-propfilter__input { display: grid; grid-template-columns: minmax(140px, 200px) minmax(0, 1fr) auto; gap: var(--space-2); max-width: 760px; }
+.ui-propfilter__tokens { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+@media (max-width: 640px) { .ui-propfilter__input { grid-template-columns: 1fr; } }
+
+.ui-prefs { display: flex; flex-direction: column; gap: var(--space-5); }
+.ui-prefs__section { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-prefs__section legend { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin-bottom: var(--space-2); padding: 0; }
+.ui-prefs__order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ui-prefs__order li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ui-prefs__move { display: inline-flex; gap: 4px; }
+
+/* ---------- code editor ---------- */
+.ui-code { border: 1px solid var(--control-border); border-radius: var(--radius-control); overflow: hidden; background: var(--bg-sunken); display: flex; flex-direction: column; }
+.ui-code--loading { padding: var(--space-4); color: var(--text-2); flex-direction: row; gap: var(--space-2); align-items: center; }
+.ui-code__editor { min-height: 160px; resize: vertical; overflow: hidden; }
+.ui-code__editor[hidden] { display: none; }
+/* a wrapped line hangs its continuation 2ch in, so it never reads as a line of its own */
+.ui-code .cm-lineWrapping .cm-line { padding-inline-start: calc(2ch + 6px); text-indent: -2ch; }
+.ui-code__status { display: flex; gap: var(--space-4); align-items: center; padding: 4px var(--space-3); border-top: 1px solid var(--line); font-size: 12px; color: var(--text-2); background: var(--surface-2); }
+.ui-code__status > .ui-btn:last-child { margin-left: auto; }
+.ui-code__tab { padding: 2px 6px; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; cursor: pointer; }
+.ui-code__tab:disabled { cursor: default; }
+.ui-code__tab--error { color: var(--danger); }
+.ui-code__pane { max-height: 160px; overflow: auto; border-top: 1px solid var(--line); background: var(--surface); font-size: 13px; }
+.ui-code__pane ul { list-style: none; margin: 0; padding: 4px; }
+.ui-code__problem { display: flex; gap: var(--space-3); width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; font: inherit; color: var(--text); text-align: start; cursor: pointer; }
+.ui-code__problem:hover { background: var(--hover); }
+.ui-code__problem .mono { color: var(--danger); white-space: nowrap; }
+.ui-code__dialog { display: flex; flex-direction: column; gap: var(--space-4); }
+.ui-code__dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+/* ---------- charts ---------- */
+.ui-chart { position: relative; min-width: 0; }
+.ui-chart__plot { position: relative; }
+.ui-chart__svg { overflow: visible; display: block; }
+.ui-chart__grid { stroke: var(--chart-grid); stroke-width: 1; }
+.ui-chart__tick { font-family: var(--font-mono); font-size: 11px; fill: var(--text-3); }
+.ui-chart__axis-title { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); margin-bottom: 4px; }
+.ui-chart__axis-title--x { text-align: center; margin: 4px 0 0; }
+.ui-chart__billed { stroke: var(--plasma-mark); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.ui-chart__pending-line path { stroke-dasharray: 4 3; }
+.ui-chart__marker { stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.ui-chart__hit { fill: transparent; outline: none; cursor: crosshair; }
+.ui-chart__hit[role="button"] { cursor: pointer; }
+.ui-chart__hit:focus-visible { stroke: var(--accent-text); stroke-width: 2; }
+.ui-chart__focus-band { fill: var(--text); opacity: 0.05; pointer-events: none; }
+.ui-chart__state { display: flex; flex-direction: column; gap: var(--space-2); align-items: center; justify-content: center; color: var(--text-2); text-align: center; }
+.ui-chart__legend { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px var(--space-4); font-size: 12px; color: var(--text-2); }
+.ui-chart__legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ui-chart__swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--swatch); flex: none; display: inline-block; }
+.ui-chart__swatch--line { width: 14px; height: 2px; border-radius: 1px; }
+.ui-chart__swatch--marker { width: 14px; height: 0; border-top: 2px dashed var(--swatch); background: none; border-radius: 0; }
+.ui-chart__swatch--hatch { width: 10px; height: 10px; background: repeating-linear-gradient(45deg, var(--swatch) 0 1.5px, transparent 1.5px 4px); opacity: 0.8; }
+.ui-chart__tooltip { position: absolute; z-index: 5; min-width: 180px; max-width: 280px; padding: var(--space-2) var(--space-3); background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: var(--radius-control); box-shadow: var(--shadow); pointer-events: none; font-size: 12px; }
+.ui-chart__tooltip-title { font-size: 12px; color: var(--text); margin-bottom: 4px; }
+.ui-chart__tooltip-note { color: var(--plasma); font-family: var(--font-sans); }
+.ui-chart__tooltip-row { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px; align-items: center; color: var(--text-2); padding: 1px 0; }
+.ui-chart__tooltip-row .mono { color: var(--text); text-align: right; }
+.ui-chart__tooltip-total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.ui-chart__pie { display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center; }
+.ui-chart__pie-plot { position: relative; flex: none; }
+.ui-chart__segment { outline: none; transition: opacity 0.12s; }
+.ui-chart__segment--dim { opacity: 0.45; }
+.ui-chart__segment:focus-visible { stroke: var(--accent-text) !important; stroke-width: 2.5 !important; }
+.ui-chart__inner { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; }
+.ui-chart__inner-value { font-size: 20px; font-weight: 500; }
+.ui-chart__inner-label { font-size: 11px; color: var(--text-3); max-width: 60%; }
+.ui-chart__tooltip--pie { left: 100%; top: 0; margin-left: 8px; }
+.ui-chart__legend--list { flex-direction: column; flex: 1 1 200px; margin: 0; gap: 6px; }
+.ui-chart__legend--list li { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px; }
+.ui-chart__legend-title { display: flex; flex-direction: column; color: var(--text); }
+.ui-chart__legend-desc { color: var(--text-3); font-size: 11px; }
+
+/* ---------- dev gallery ---------- */
+.ui-gallery__bar { padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--line); background: var(--bg); }
+.ui-gallery__themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 720px), 1fr)); }
+.ui-gallery__theme { background: var(--bg); color: var(--text); padding: var(--space-6) var(--space-5); min-width: 0; }
+.ui-gallery__icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--space-2); }
+.ui-gallery__icon { display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+
+/* touch: text links and inline triggers get a 44px hit area from padding cancelled by a negative margin,
+   so they reach a finger without moving anything around them */
+@media (pointer: coarse), (max-width: 640px) {
+    /* 15px each way: a 13px line is 14-16px tall, so the box reaches 44 for every text size the kit uses */
+    .ui-link, .ui-btn--inline-link, .ui-popover__trigger, .idea-crumbs a, .idea-shell__help a, .ui-table__card-subtitle a,
+    .ui-table__card-title a, .ui-table__card-title button:not(.ui-btn), .costs-hero__lines a { padding: 15px 12px; margin: -15px -12px; }
+    /* a row of view links (Costs views) is a tab strip: tabs are 44px under a finger */
+    /* nav.costs-views: beats costs.css, which loads later at the same specificity */
+    .ui-tabs__tab, nav.costs-views a { min-height: 44px; min-width: 44px; justify-content: center; }
+    /* no hover on touch: a tap on a disabled button says why */
+    .ui-btn:focus .ui-btn__reason { display: block; }
+}
+
+/* phone: every control a 44px touch target */
+@media (max-width: 640px) {
+    /* a record's Edit sits level with its h1, not halfway down the meta lines beside it */
+    .ui-header--h1 { align-items: flex-start; }
+    /* a header with a description: one action (Edit) stays at the end of the title row and the description runs the
+       full width under both; a group of actions takes its own row under the description, from the start.
+       :where keeps this below the card-table toolbar, which lays its header out itself */
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) { display: grid; grid-template-columns: minmax(min(100%, 160px), 1fr) auto; align-items: start; row-gap: 4px; }
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) > .ui-header__main { display: contents; }
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) .ui-header__title-row { grid-column: 1; grid-row: 1; align-self: center; }
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) .ui-header__description { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) > .ui-header__actions { grid-column: 2; grid-row: 1; }
+    :where(.ui-header:not(.ui-table--cards *)):has(> .ui-header__main > .ui-header__description) > .ui-header__actions:has(* ~ .ui-btn, * ~ * .ui-btn) { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; margin-top: var(--space-2); }
+    .ui-menu__item, .ui-listbox__option, .ui-expandable__toggle { min-height: 44px; }
+    .ui-pagination__page, .ui-pagination__step { min-width: 44px; height: 44px; }
+    .ui-btn--inline-icon, .ui-token__remove, .ui-table__expand { min-width: 44px; min-height: 44px; }
+    .ui-check, .ui-toggle, .ui-radio { min-height: 44px; min-width: 44px; }
+    /* the bare switch keeps its 44px touch box, centred on the track, without pushing the next field down */
+    .ui-field .ui-toggle:not(:has(.ui-check__description)) { min-height: 44px; align-items: center; margin-block: -13px; }
+    .ui-segmented__option { min-width: 44px; }
+}
+
+/* ---------- empty, error and not-found states ---------- */
+.ui-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-6) 0; max-width: 60ch; }
+.ui-empty__title { margin: 0; color: var(--text); font-size: 18px; font-weight: 500; }
+.ui-empty--h1 .ui-empty__title { font-size: 34px; font-weight: 300; letter-spacing: -0.02em; line-height: 1.15; }
+.ui-empty--h1 { padding-top: var(--space-7); }
+.ui-empty__text { margin: 0; color: var(--text-2); }
+.ui-empty__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }

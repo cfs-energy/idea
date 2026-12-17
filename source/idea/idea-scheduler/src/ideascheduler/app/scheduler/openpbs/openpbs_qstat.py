@@ -22,7 +22,7 @@ from ideascheduler.app.scheduler.openpbs.openpbs_qselect import OpenPBSQSelect
 
 from typing import Dict, Optional, List, Generator, Set, Tuple
 import logging
-import orjson
+import json
 import re
 
 
@@ -343,7 +343,7 @@ class OpenPBSQStat:
                 response.append(soca_job)
 
             return response
-        except orjson.JSONDecodeError as e:
+        except json.JSONDecodeError as e:
             # the output carries every listed job's environment: its size and the error's
             # position are logged, never the text (SJ-37)
             self._logger.error(

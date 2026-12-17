@@ -84,3 +84,23 @@ it('recolors viewport and scrollback on theme changes without mutating cells or 
     expect(rendered[0]).toMatchObject({fg_r: 240, bg_r: 10});
     expect(renderer.setTheme).toHaveBeenLastCalledWith(expect.objectContaining({selectionForeground: 'rgb(10, 11, 12)'}));
 });
+
+it('never paints over the last column: the scrollbar strip is not drawn inside the text', async () => {
+    const wasm = readFileSync('node_modules/ghostty-web/ghostty-vt.wasm');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true, arrayBuffer: async () => wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength)}));
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const fillRect = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({measureText: () => ({width: 10}), scale() {}, fillRect, fillText() {}} as any);
+    const term = await createTerminal();
+    try {
+        term.open(document.createElement('div'));
+        term.resize(35, 10);
+        const release = configureTerminal(term);
+        fillRect.mockClear();
+        // what 0.4.0 runs while its scrollbar fades in over a terminal with scrollback
+        (term.renderer as any).renderScrollbar(0, 40, 10, 1);
+        expect(fillRect).not.toHaveBeenCalled();
+        release();
+    } finally {term.dispose();}
+});

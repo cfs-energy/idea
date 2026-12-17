@@ -358,22 +358,6 @@ class OpenPBSJob(SocaBaseModel):
             return resources['job_uid']
         return None
 
-    def get_cluster_name(self) -> Optional[str]:
-        resources = self.Resource_List
-        if resources is None:
-            return None
-        if 'cluster_name' in resources:
-            return resources['cluster_name']
-        return None
-
-    def get_cluster_version(self) -> Optional[str]:
-        resources = self.Resource_List
-        if resources is None:
-            return None
-        if 'cluster_version' in resources:
-            return resources['cluster_version']
-        return None
-
     def get_error_message(self) -> Optional[str]:
         resources = self.Resource_List
         if resources is None:

@@ -3,7 +3,7 @@
 # Use the repository root as the build context:
 #   docker buildx build --platform linux/arm64 \
 #     --build-context dcv-packages=/path/to/dcv-packages \
-#     -f deployment/ecr/idea-control-plane/Dockerfile --build-arg IDEA_VERSION=26.12.1 .
+#     -f deployment/ecr/idea-control-plane/Dockerfile --build-arg IDEA_VERSION=26.12.2 .
 # Copy the release tarballs into this directory before the build.
 # The dcv-packages context contains checksums.txt, the broker RPM, both gateway RPMs,
 # and both DCV archives. checksums.txt covers each package file, one sha256sum entry
@@ -50,6 +50,25 @@ RUN set -eux; \
     chmod 4755 /opt/pbs/sbin/pbs_iff; \
     chmod 0755 /opt/pbs/sbin/pbs_rcp
 
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:8272aee6146a36222baaf71d72ab6799770957414ac63b1e940cec58c9197188 AS ldap-wheel
+
+# python-ldap is the lock's only pin with a C extension and no wheel, so it is built here and
+# the runtime stage carries no compiler or headers. The wheel comes from the hashed source
+# archive in the same lock the release bundles install from, built with the lock's setuptools.
+RUN dnf install -y --setopt=install_weak_deps=False \
+      python3.13 python3.13-pip python3.13-devel gcc openldap-devel cyrus-sasl-devel \
+  && dnf clean all
+COPY requirements/runtime.txt /tmp/runtime.txt
+RUN set -eux; \
+    for PIN in setuptools python-ldap; do \
+      awk -v pin="^${PIN}==" '$0 ~ pin {p=1} p{print; if ($0 !~ /\\$/) exit}' /tmp/runtime.txt > "/tmp/${PIN}.txt"; \
+      grep -q -- '--hash=sha256:' "/tmp/${PIN}.txt"; \
+    done; \
+    python3.13 -m pip install --no-cache-dir --require-hashes --no-deps -r /tmp/setuptools.txt; \
+    python3.13 -m pip wheel --no-cache-dir --require-hashes --no-deps --no-build-isolation --check-build-dependencies \
+      -w /wheels -r /tmp/python-ldap.txt; \
+    ls /wheels/python_ldap-*.whl
+
 FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:8272aee6146a36222baaf71d72ab6799770957414ac63b1e940cec58c9197188 AS dcv-runtime
 
 ARG TARGETARCH
@@ -63,16 +82,16 @@ ENV PATH="/opt/pbs/bin:/opt/pbs/sbin:${PATH}"
 
 # Install runtime packages for the module, scheduler, broker, and gateway roles.
 RUN dnf install -y --setopt=install_weak_deps=False \
-      python3.13 python3.13-pip python3.13-devel \
-      gcc openldap-devel cyrus-sasl-devel \
+      python3.13 python3.13-pip openldap cyrus-sasl-lib \
       postgresql17-server postgresql17-contrib \
       expat libedit tcl tk libical hwloc-libs \
       adcli krb5-workstation sssd-ad sssd-ldap sssd-tools realmd authselect openssh-server openssh-clients \
       java-11-amazon-corretto-headless \
-      nginx openssl nmap-ncat libcap \
+      nginx openssl libcap \
       glibc-langpack-en libatomic shadow-utils procps-ng iproute hostname sudo util-linux findutils jq tar gzip which awscli-2 curl-minimal \
-      rsync git vim-minimal vim-enhanced nano tmux \
-  && dnf clean all
+      rsync git vim-enhanced nano tmux \
+  && dnf clean all \
+  && ln -s vim /usr/bin/vi
 
 # Install the session-manager broker, connection gateway, and web viewer from the
 # supplied package context. This avoids a build-time dependency on a public host.
@@ -112,15 +131,15 @@ FROM dcv-runtime
 
 COPY --from=pbs /opt/pbs /opt/pbs
 
-# Tools users had on the x86 host bastion and expect on the arm64 login node (vi, vim and
-# nano are in the package list above; emacs, ~840 MB with its dependencies, is left to a
-# site hook). uv comes as a pinned wheel for the build architecture; AL2023 packages no
+# Tools users had on the x86 host bastion and expect on the arm64 login node (vim and nano
+# are in the package list above and vi links to vim; emacs, ~840 MB with its dependencies, is
+# left to a site hook). uv comes as a pinned wheel for the build architecture; AL2023 packages no
 # hdf5 (h5dump) for either.
-ARG UV_VERSION=0.13.10
+ARG UV_VERSION=0.13.14
 # PyPI's SHA-256 of that version's manylinux wheel for each build architecture; a new
 # UV_VERSION needs both, or the install fails.
-ARG UV_SHA256_AARCH64=ee3bca6523ed93c3ae0d1a90c2733be307f5f7cc5287c746214e93a3bae0da13
-ARG UV_SHA256_X86_64=7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db6429e5
+ARG UV_SHA256_AARCH64=d20f7c69d247b180edd988d8b2cab0c209f059b6225572a3b417c0567d3f1ac6
+ARG UV_SHA256_X86_64=85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632
 RUN set -eux; \
     printf 'uv==%s --hash=sha256:%s --hash=sha256:%s\n' "${UV_VERSION}" "${UV_SHA256_AARCH64}" "${UV_SHA256_X86_64}" > /tmp/uv.txt; \
     python3.13 -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/uv.txt; \
@@ -175,9 +194,12 @@ ARG IDEA_VERSION
 # the module archives, is then built with it and no isolated build environment, so pip fetches
 # nothing the lock does not name. A source pin whose build needs anything the image lacks fails
 # the build (--check-build-dependencies) rather than fetch it. pip check fails the build if the
-# lock misses a runtime requirement.
+# lock misses a runtime requirement. python-ldap goes in first from the ldap-wheel stage, so the
+# lock install finds its pin satisfied.
+COPY --from=ldap-wheel /wheels /tmp/wheels
 RUN --mount=type=bind,source=deployment/ecr/idea-control-plane/all-${IDEA_VERSION}.tar.gz,target=/tmp/release.tar.gz \
     set -eux; \
+    python3.13 -m pip install --no-cache-dir --no-deps --no-index /tmp/wheels/python_ldap-*.whl; \
     mkdir -p /tmp/release; \
     tar -xzf /tmp/release.tar.gz -C /tmp/release; \
     for MODULE in idea-cluster-manager idea-virtual-desktop-controller idea-scheduler; do \
@@ -191,11 +213,11 @@ RUN --mount=type=bind,source=deployment/ecr/idea-control-plane/all-${IDEA_VERSIO
       python3.13 -m pip install --no-cache-dir --require-hashes --no-deps --no-build-isolation --check-build-dependencies -r "${PKG}/requirements.txt"; \
       python3.13 -m pip install --no-cache-dir --no-deps --no-build-isolation --check-build-dependencies "${PKG}"/*-lib.tar.gz; \
       mkdir -p "${IDEA_APP_DEPLOY_DIR}/${APP_NAME}"; \
-      cp -r "${PKG}/resources" "${IDEA_APP_DEPLOY_DIR}/${APP_NAME}/"; \
-      if [ -d "${PKG}/webapp" ]; then cp -r "${PKG}/webapp" "${IDEA_APP_DEPLOY_DIR}/${APP_NAME}/"; fi; \
+      cp -R "${PKG}/resources" "${IDEA_APP_DEPLOY_DIR}/${APP_NAME}/"; \
+      if [ -d "${PKG}/webapp" ]; then cp -R "${PKG}/webapp" "${IDEA_APP_DEPLOY_DIR}/${APP_NAME}/"; fi; \
     done; \
     python3.13 -m pip check; \
-    rm -rf /tmp/release /tmp/idea /tmp/setuptools.txt /root/.cache/pip; \
+    rm -rf /tmp/release /tmp/idea /tmp/wheels /tmp/setuptools.txt /root/.cache/pip; \
     install -d -m 0750 "${IDEA_APP_DEPLOY_DIR}/logs"
 
 # Overlay the gateway web resources.

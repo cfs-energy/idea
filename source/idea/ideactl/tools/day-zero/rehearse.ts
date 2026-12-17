@@ -63,7 +63,8 @@ export interface RehearseOptions {
   completeReads?: boolean;
   /**
    * Writes each synthesized stack's exact inputs (settings, replayed reads, CDK context) under
-   * `<emitInputs>/<module id>/` and the run order to `<emitInputs>/modules.json`, so another
+   * `<emitInputs>/<module id>/`, the run order to `<emitInputs>/modules.json` and the settings
+   * after the last stack to `<emitInputs>/cluster-settings.json`, so another
    * build of the CDK app can synthesize the same stacks from the same inputs.
    */
   emitInputs?: string;
@@ -521,6 +522,8 @@ export async function rehearseDayZero(options: RehearseOptions): Promise<DayZero
     });
     if (options.emitInputs !== undefined) {
       writeFileSync(join(options.emitInputs, "modules.json"), `${JSON.stringify(emitted, null, 2)}\n`);
+      // Every stack's published rows included: the settings of the cluster once deployed.
+      writeFileSync(join(options.emitInputs, "cluster-settings.json"), scanJson(settings));
     }
     const dependencyProblems = validateDeploymentDependencies({
       deploymentOrder: orderedModules,

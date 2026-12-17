@@ -1,15 +1,12 @@
 /**
- * The app entry point, IdeaBaseStack and the common constructs, checked against the
- * demo1 fixtures and the live demo1 templates.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored, and this whole file requires them.
+ * The app entry point, IdeaBaseStack and the common constructs, synthesized on the committed
+ * sample cluster.
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { Aspects, type App } from 'aws-cdk-lib';
@@ -34,42 +31,26 @@ import {
   Role,
   SQSQueue,
 } from '../../src/cdk/constructs/common.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
-import { NODE_LAMBDA_HANDLER, NODE_RUNTIME } from '../support/node-handlers.ts';
 import { ideaVersion } from '../../src/version.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+} from '../support/construct-harness.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const LIVE = join(PKG, 'tools', 'parity', 'live');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const PYTHON_CDK = join(FIXTURES, 'python', '_cdk');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-
-requireCapture(
-  [
-    CONFIG_FILE,
-    SYNTH_READS,
-    CONTEXT_FILE,
-    PYTHON_CDK,
-    join(LIVE, 'idea-demo1-metrics.json'),
-    join(LIVE, 'idea-demo1-cluster.json'),
-    join(LIVE, 'idea-demo1-analytics.json'),
-    join(LIVE, 'idea-demo1-cluster-manager.json'),
-  ],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-const readJson = (path: string): Record<string, any> => JSON.parse(readFileSync(path, 'utf8'));
+const ACCOUNT = '123456789012';
+const QUALIFIER = 'dab4a722a1'; // shake_256('sample-one')[:5]
+const NODE_RUNTIME = 'nodejs22.x';
+const NODE_LAMBDA_HANDLER = 'index.handler';
 
 const workdirs: string[] = [];
 
-/** Synthesizes one stack through `app.ts` with the demo1 fixtures, in a throwaway cwd. */
+/** Synthesizes one stack through `app.ts` on the sample cluster, in a throwaway cwd. */
 async function synth(
   moduleId: string,
   moduleName: string,
@@ -220,9 +201,9 @@ test('readLocalContext merges cdk.json context with cdk.context.json', () => {
   assert.ok(Object.keys(context).some((key) => key.startsWith('vpc-provider:')));
 });
 
-// --- 2.4 stack-level parity -------------------------------------------------------------------
+// --- stack level ------------------------------------------------------------------------------
 
-describe('IdeaBaseStack manifest parity', () => {
+describe('IdeaBaseStack manifest', () => {
   test('stack name, description, terminationProtection, tags, synthesizer qualifier', async () => {
     const { manifest, template } = await synth('metrics', 'metrics', buildMinimal);
 
@@ -240,7 +221,7 @@ describe('IdeaBaseStack manifest parity', () => {
     assert.equal(artifact.properties.templateFile, `${CLUSTER}-metrics.template.json`);
     assert.equal(artifact.properties.terminationProtection, true);
 
-    // tags, in the documented order: custom tags (none on demo1), then the four IDEA tags
+    // tags, in the documented order: custom tags (none on the sample), then the four IDEA tags
     assert.deepEqual(Object.keys(artifact.properties.tags), [
       'idea:ClusterName',
       'idea:ModuleId',
@@ -257,52 +238,42 @@ describe('IdeaBaseStack manifest parity', () => {
     assert.equal(template.Description, `ModuleId: metrics, Cluster: ${CLUSTER}, Version: ${ideaVersion()}`);
 
     // synthesizer: qualifier shake256(cluster,5), bucketPrefix cdk/, cluster bucket
-    assert.equal(template.Parameters.BootstrapVersion.Default, '/cdk-bootstrap/d98389644e/version');
-    assert.equal(artifact.properties.bootstrapStackVersionSsmParameter, '/cdk-bootstrap/d98389644e/version');
-    assert.match(artifact.properties.assumeRoleArn, /role\/cdk-d98389644e-deploy-role-/);
-    assert.match(artifact.properties.stackTemplateAssetObjectUrl, /^s3:\/\/idea-demo1-cluster-us-east-2-\d+\/cdk\//);
-  });
-
-  test('matches the reference manifest for the same stack', async () => {
-    const { manifest } = await synth('metrics', 'metrics', buildMinimal);
-    const python = readJson(join(PYTHON_CDK, 'cdk.out.metrics', 'manifest.json'));
-    const ours = manifest.artifacts[`${CLUSTER}-metrics`].properties;
-    const theirs = python.artifacts[`${CLUSTER}-metrics`].properties;
-    for (const field of [
-      'terminationProtection',
-      'tags',
-      'requiresBootstrapStackVersion',
-      'bootstrapStackVersionSsmParameter',
-      'assumeRoleArn',
-      'cloudFormationExecutionRoleArn',
-      'templateFile',
-    ]) {
-      assert.deepEqual(ours[field], theirs[field], `manifest property ${field}`);
-    }
-    assert.equal(
-      manifest.artifacts[`${CLUSTER}-metrics`].environment,
-      python.artifacts[`${CLUSTER}-metrics`].environment,
+    assert.equal(template.Parameters.BootstrapVersion.Default, `/cdk-bootstrap/${QUALIFIER}/version`);
+    assert.equal(artifact.properties.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${QUALIFIER}/version`);
+    assert.match(artifact.properties.assumeRoleArn, new RegExp(`role/cdk-${QUALIFIER}-deploy-role-`));
+    assert.match(
+      artifact.properties.stackTemplateAssetObjectUrl,
+      new RegExp(`^s3://${CLUSTER}-cluster-${REGION}-${ACCOUNT}/cdk/`),
     );
   });
 
-  test('updateClusterSettings reproduces the live Custom::ClusterSettings shape', async () => {
+  test('the manifest names the environment, deploy roles and bootstrap version', async () => {
+    const { manifest } = await synth('metrics', 'metrics', buildMinimal);
+    const artifact = manifest.artifacts[`${CLUSTER}-metrics`];
+    const role = (name: string) => `arn:\${AWS::Partition}:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-${name}-${ACCOUNT}-${REGION}`;
+    assert.equal(artifact.environment, `aws://${ACCOUNT}/${REGION}`);
+    assert.equal(artifact.properties.requiresBootstrapStackVersion, 6);
+    assert.equal(artifact.properties.assumeRoleArn, role('deploy-role'));
+    assert.equal(artifact.properties.cloudFormationExecutionRoleArn, role('cfn-exec-role'));
+  });
+
+  test('updateClusterSettings writes the Custom::ClusterSettings shape', async () => {
     const { template } = await synth('metrics', 'metrics', buildMinimal);
-    const live = readJson(join(LIVE, 'idea-demo1-metrics.json'));
-    const logicalId = 'ideademo1metricssettings';
+    const logicalId = 'sampleonemetricssettings';
 
     const ours = template.Resources[logicalId];
-    const theirs = live.Resources[logicalId];
-    assert.ok(ours, `logical id ${logicalId} is reproduced`);
+    assert.ok(ours, `logical id ${logicalId} is <cluster><module>settings with the dashes dropped`);
     assert.equal(ours.Type, 'Custom::ClusterSettings');
-    assert.equal(ours.Metadata['aws:cdk:path'], theirs.Metadata['aws:cdk:path']);
-    assert.equal(ours.DeletionPolicy, theirs.DeletionPolicy);
-    assert.equal(ours.UpdateReplacePolicy, theirs.UpdateReplacePolicy);
+    assert.equal(ours.Metadata['aws:cdk:path'], `${CLUSTER}-metrics/${CLUSTER}-metrics-settings/Default`);
+    assert.equal(ours.DeletionPolicy, 'Delete');
+    assert.equal(ours.UpdateReplacePolicy, 'Delete');
     assert.deepEqual(ours.Properties, {
-      ServiceToken: theirs.Properties.ServiceToken,
-      cluster_name: theirs.Properties.cluster_name,
-      module_id: theirs.Properties.module_id,
-      version: theirs.Properties.version,
-      settings: { deployment_id: theirs.Properties.settings.deployment_id },
+      // the cluster stack's settings lambda, read from cluster.cluster_settings_lambda_arn
+      ServiceToken: `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${CLUSTER}-cluster-cluster-settings-lambda-arn`,
+      cluster_name: CLUSTER,
+      module_id: 'metrics',
+      version: ideaVersion(),
+      settings: { deployment_id: DEPLOYMENT_ID },
     });
   });
 
@@ -323,7 +294,7 @@ describe('IdeaBaseStack manifest parity', () => {
 
 // --- common constructs ------------------------------------------------------------------------
 
-/** The cluster stack's hand-rolled cluster-settings provider (`cluster_stack.py:630-675`). */
+/** The cluster stack's hand-rolled cluster-settings provider. */
 const buildClusterSettingsTrio: StackBuilder = (props) => {
   const stack = new MinimalBareStack({
     scope: props.app,
@@ -352,7 +323,7 @@ const buildClusterSettingsTrio: StackBuilder = (props) => {
   fn.node.addDependency(policy);
   fn.node.addDependency(role);
 
-  // CustomResourceProvider's own trio, checked against the analytics stack's live one
+  // CustomResourceProvider's own trio, as the analytics stack builds it
   new CustomResourceProvider(ctx, 'opensearch-private-ips', stack.stack, {
     ideaCodeAsset: new IdeaCodeAsset('idea_custom_resource_opensearch_private_ips'),
     policyTemplateName: 'custom-resource-opensearch-private-ips.yml',
@@ -364,47 +335,58 @@ const buildClusterSettingsTrio: StackBuilder = (props) => {
 class MinimalBareStack extends IdeaBaseStack {}
 
 describe('common constructs', () => {
-  test('cluster-settings trio: live logical ids and DependsOn', async () => {
+  test('cluster-settings trio: logical ids, paths and DependsOn', async () => {
     const { template } = await synth('cluster', 'cluster', buildClusterSettingsTrio, { nag: false });
-    const live = readJson(join(LIVE, 'idea-demo1-cluster.json')).Resources;
 
-    for (const logicalId of ['clustersettingsrole7B76C95D', 'clustersettingspolicyCB373F35', 'clustersettingsBECB5478']) {
+    for (const [logicalId, type, path] of [
+      ['clustersettingsrole7B76C95D', 'AWS::IAM::Role', 'cluster-settings-role/Resource'],
+      ['clustersettingspolicyCB373F35', 'AWS::IAM::Policy', 'cluster-settings-policy/Resource'],
+      ['clustersettingsBECB5478', 'AWS::Lambda::Function', 'cluster-settings/Resource'],
+    ]) {
       assert.ok(template.Resources[logicalId], `logical id ${logicalId} reproduced`);
-      assert.equal(
-        template.Resources[logicalId].Metadata['aws:cdk:path'],
-        live[logicalId].Metadata['aws:cdk:path'],
-        `path for ${logicalId}`,
-      );
-      assert.equal(template.Resources[logicalId].Type, live[logicalId].Type);
+      assert.equal(template.Resources[logicalId].Metadata['aws:cdk:path'], `${CLUSTER}-cluster/${path}`, `path for ${logicalId}`);
+      assert.equal(template.Resources[logicalId].Type, type);
     }
 
-    assert.deepEqual(
-      template.Resources.clustersettingsBECB5478.DependsOn,
-      live.clustersettingsBECB5478.DependsOn,
-    );
+    assert.deepEqual(template.Resources.clustersettingsBECB5478.DependsOn, [
+      'clustersettingspolicyCB373F35',
+      'clustersettingsrole7B76C95D',
+    ]);
 
     const role = template.Resources.clustersettingsrole7B76C95D.Properties;
-    const liveRole = live.clustersettingsrole7B76C95D.Properties;
-    assert.equal(role.RoleName, liveRole.RoleName);
-    assert.equal(role.Description, liveRole.Description);
-    assert.deepEqual(role.AssumeRolePolicyDocument, liveRole.AssumeRolePolicyDocument);
-    assert.deepEqual(role.Tags, liveRole.Tags);
+    assert.equal(role.RoleName, `${CLUSTER}-cluster-settings-role-${REGION}`);
+    assert.equal(role.Description, `Role for cluster-settings lambda function for Cluster: ${CLUSTER}`);
+    assert.deepEqual(role.AssumeRolePolicyDocument, {
+      Statement: [
+        {
+          Action: 'sts:AssumeRole',
+          Effect: 'Allow',
+          Principal: { Service: { 'Fn::Join': ['', ['lambda.', { Ref: 'AWS::URLSuffix' }]] } },
+        },
+      ],
+      Version: '2012-10-17',
+    });
+    assert.deepEqual(role.Tags, [
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-cluster-settings-role` },
+    ]);
 
     const fn = template.Resources.clustersettingsBECB5478.Properties;
-    const liveFn = live.clustersettingsBECB5478.Properties;
-    for (const field of ['FunctionName', 'MemorySize', 'Timeout', 'Description', 'Tags']) {
-      assert.deepEqual(fn[field], liveFn[field], `lambda property ${field}`);
-    }
-    // The handler is the TypeScript port, which is an in-place code update: the function name is
-    // unchanged above, and the runtime move is itemised in tools/parity/intended-drift.ts.
+    assert.equal(fn.FunctionName, `${CLUSTER}-cluster-settings`);
+    assert.equal(fn.MemorySize, 128);
+    assert.equal(fn.Timeout, 180);
+    assert.equal(fn.Description, 'Update cluster settings during cluster module deployment');
+    assert.deepEqual(fn.Tags, [
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-cluster-settings` },
+    ]);
+    // The handler is the TypeScript port.
     assert.equal(fn.Handler, NODE_LAMBDA_HANDLER);
     assert.equal(fn.Runtime, NODE_RUNTIME);
-    assert.equal(liveFn.Handler, 'idea_custom_resource_update_cluster_settings.handler.handler');
   });
 
   test('CustomResourceProvider reproduces the policy/role/lambda trio ids and DependsOn', async () => {
     const { template } = await synth('cluster', 'cluster', buildClusterSettingsTrio, { nag: false });
-    const liveAnalytics = readJson(join(LIVE, 'idea-demo1-analytics.json')).Resources;
 
     const ids = {
       policy: 'opensearchprivateipslambdapolicy2C1A5D98',
@@ -418,11 +400,10 @@ describe('common constructs', () => {
       template.Resources[ids.lambda].Metadata['aws:cdk:path'],
       `${CLUSTER}-cluster/opensearch-private-ips-lambda/Resource`,
     );
-    assert.deepEqual(template.Resources[ids.lambda].DependsOn, liveAnalytics[ids.lambda].DependsOn);
     assert.deepEqual(template.Resources[ids.lambda].DependsOn, [ids.policy, ids.role]);
     assert.equal(
       template.Resources[ids.role].Properties.Description,
-      'Role for Custom::OpensearchPrivateIps for Cluster: idea-demo1',
+      `Role for Custom::OpensearchPrivateIps for Cluster: ${CLUSTER}`,
     );
   });
 
@@ -454,7 +435,7 @@ describe('common constructs', () => {
 // --- base stack members -----------------------------------------------------------------------
 
 describe('lookupUserPool / buildAccessControlGroups / getEc2InstanceManagedPolicies', () => {
-  test('the cluster-manager groups and managed policies equal the live ones', async () => {
+  test('the cluster-manager groups and managed policies', async () => {
     let userPoolId: string | undefined;
     let userPoolNodeId: string | undefined;
     let managedPolicies: string[] | undefined;
@@ -475,23 +456,33 @@ describe('lookupUserPool / buildAccessControlGroups / getEc2InstanceManagedPolic
     };
 
     const { template } = await synth('cluster-manager', 'cluster-manager', builder, { nag: false });
-    // The deployed side carries this branch's retain policy on its stateful resources, the one
-    // change to these attributes, itemised in tools/parity/intended-drift.ts.
-    const live = withRetainedStateful(readJson(join(LIVE, 'idea-demo1-cluster-manager.json'))).Resources;
 
     // the user pool is imported, not created: the two groups are the only resources
     assert.equal(userPoolNodeId, `${CLUSTER}-user-pool`);
-    assert.deepEqual(Object.keys(template.Resources).sort(), [
-      'clustermanageradministratorsgroup',
-      'clustermanagerusersgroup',
-    ]);
-    for (const logicalId of ['clustermanageradministratorsgroup', 'clustermanagerusersgroup']) {
-      assert.deepEqual(template.Resources[logicalId], live[logicalId], `resource ${logicalId}`);
-    }
-    assert.equal(template.Resources.clustermanageradministratorsgroup.Properties.UserPoolId, userPoolId);
+    assert.equal(userPoolId, 'us-east-2_SampleOne');
+    const group = (kind: string, description: string, precedence: number) => ({
+      Type: 'AWS::Cognito::UserPoolGroup',
+      Properties: {
+        Description: `${description} for module id: cluster-manager, cluster: ${CLUSTER}`,
+        GroupName: `cluster-manager-${kind}-module-group`,
+        Precedence: precedence,
+        UserPoolId: userPoolId,
+      },
+      // Cognito is stateful, so a replacement keeps the old group.
+      UpdateReplacePolicy: 'Retain',
+      Metadata: { 'aws:cdk:path': `${CLUSTER}-cluster-manager/cluster-manager-${kind}-group` },
+    });
+    assert.deepEqual(template.Resources, {
+      clustermanageradministratorsgroup: group('administrators', 'Module administrators group', 3),
+      clustermanagerusersgroup: group('users', 'Module user group', 4),
+    });
 
-    // Policy order: SSM core, CloudWatch agent, optional Prometheus, then the config list.
-    assert.deepEqual(managedPolicies, live.clustermanagerrole4D8ECACE.Properties.ManagedPolicyArns);
+    // Policy order: SSM core, CloudWatch agent, optional Prometheus, then the config list. The
+    // sample sets neither of the optional ones, so only the two cluster policies remain.
+    assert.deepEqual(managedPolicies, [
+      `arn:aws:iam::${ACCOUNT}:policy/${CLUSTER}-cluster-iam-policies-amazon-ssm-managed-instance-core-arn`,
+      `arn:aws:iam::${ACCOUNT}:policy/${CLUSTER}-cluster-iam-policies-cloud-watch-agent-server-arn`,
+    ]);
   });
 });
 
@@ -536,7 +527,7 @@ describe('ExistingSocaCluster', () => {
 
 // --- per-stack imports --------------------------------------------------------------------------
 
-/** The demo1 settings plus the rows demo1 does not carry, so every lookup can be exercised. */
+/** The sample settings plus the rows it does not carry, so every lookup can be exercised. */
 function configFileWith(extra: Record<string, string>): string {
   const scan = readJson(CONFIG_FILE) as { Items: Array<Record<string, any>> };
   for (const [key, value] of Object.entries(extra)) {
@@ -555,10 +546,10 @@ describe('per-stack imports keep their pinned construct ids', () => {
       'cluster.route53.private_hosted_zone_id': 'Z0123456789ABCDEFGHIJ',
       'cluster.ebs.kms_key_id': '11111111-2222-3333-4444-555555555555',
       'cluster.ec2.state_change_notifications_sns_topic_arn':
-        'arn:aws:sns:us-east-2:123456789012:idea-test1-cluster-ec2-state-change',
-      'cluster.backups.role_arn': 'arn:aws:iam::123456789012:role/idea-test1-backup-role',
+        'arn:aws:sns:us-east-2:123456789012:sample-one-cluster-ec2-state-change',
+      'cluster.backups.role_arn': 'arn:aws:iam::123456789012:role/sample-one-backup-role',
       'cluster.backups.backup_vault.arn':
-        'arn:aws:backup:us-east-2:123456789012:backup-vault:idea-test1-cluster-backup-vault',
+        'arn:aws:backup:us-east-2:123456789012:backup-vault:sample-one-cluster-backup-vault',
       'analytics.opensearch.domain_vpc_endpoint_url': 'vpc-analytics.us-east-2.es.example.invalid',
     });
 

@@ -49,7 +49,7 @@ export function isLiveModuleSetRow(key: string, generated: { has(key: string): b
 /** Keys whose Phase 3 write moves a row from an old template default to the new one. */
 export function isTemplateDefaultKey(key: string): boolean {
   return key.endsWith(".metrics.cost.interval_hours") || key.endsWith(".metrics.cost.lookback_days") || key.startsWith("global-settings.package_config.dcv.")
-    || key.endsWith(".ssl_policy");
+    || key.endsWith(".ssl_policy") || key.endsWith(".web_portal.default_landing_page");
 }
 
 /** One current table row, including the metadata the preview is allowed to print. */

@@ -1,6 +1,6 @@
+import {sentenceCase} from '../../ui';
 import {buildBudgetUsage} from '../../components/job-budget-usage';
 import {render, screen} from '@testing-library/react';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import {JobInfo, JobWaitingSignals, JobStatus, JobCosts, JobBudgetImpact} from './jobs';
 import {SocaJob} from '../../client/data-model';
 import {initTestAppContext} from '../../test-support';
@@ -10,9 +10,11 @@ const NOW = new Date('2026-08-19T12:00:00Z');
 // KeyValue renders <div><Box>{title}</Box>{value}</div>, so the value is what is
 // left of the wrapper's text once the title is removed
 const valueOf = (title: string): string => {
-    const label = screen.getByText(title);
+    // detail labels print in sentence case
+    const shown = sentenceCase(title);
+    const label = screen.getByText(shown);
     const text = label.parentElement?.textContent ?? '';
-    return text.replace(title, '').trim();
+    return text.replace(shown, '').trim();
 };
 
 describe('job info panel', () => {
@@ -46,7 +48,6 @@ describe('job info panel', () => {
             params: {walltime: '05:00:00', compute_stack: 'tbd'}
         };
         render(<JobInfo job={job} now={NOW}/>);
-        expect(valueOf('Elapsed vs Requested')).toBe('Not started');
         expect(valueOf('Queued For')).toBe('45 min');
         expect(valueOf('Requested Walltime')).toBe('05:00:00');
         // requested walltime must never be rendered as time the job has used
@@ -63,10 +64,10 @@ describe('job info panel', () => {
             params: {walltime: '05:00:00'}
         };
         const {container} = render(<JobInfo job={job} now={NOW}/>);
-        expect(valueOf('Start Time')).toBe('-');
-        expect(valueOf('End Time')).toBe('-');
-        expect(valueOf('Queued For')).toBe('-');
-        expect(valueOf('Elapsed vs Requested')).toBe('Running, start time not recorded');
+        expect(valueOf('Start Time')).toBe('—');
+        expect(valueOf('End Time')).toBe('—');
+        expect(valueOf('Queued For')).toBe('—');
+        expect(screen.getByText('Running, start time not recorded')).toBeInTheDocument();
         expect(container.textContent).not.toContain('Invalid Date');
     });
 
@@ -79,7 +80,8 @@ describe('job info panel', () => {
             params: {walltime: '05:00:00'}
         };
         render(<JobInfo job={job} now={NOW}/>);
-        expect(valueOf('Elapsed vs Requested')).toBe('1 hr 30 min of 5 hr requested');
+        // once, in the status: there is no second elapsed row
+        expect(screen.getAllByText('1 hr 30 min of 5 hr requested')).toHaveLength(1);
         expect(valueOf('Queued For')).toBe('30 min');
     });
 
@@ -95,7 +97,6 @@ describe('job info panel', () => {
             params: {walltime: '05:00:00', compute_stack: 'tbd'}
         };
         render(<JobInfo job={job} now={new Date('2026-09-06T12:00:00Z')}/>);
-        expect(valueOf('Elapsed vs Requested')).toBe('Not started');
         expect(valueOf('Total Time')).toBe('-');
         // 12 min, not the 18 days since the job was recorded
         expect(valueOf('Queued For')).toBe('12 min');
@@ -115,8 +116,10 @@ describe('job info panel', () => {
         render(<JobInfo job={job} now={NOW}/>);
         expect(valueOf('Exit Status')).toBe('0');
         expect(valueOf('Total Time')).toBe('1 hr 2 min');
-        expect(valueOf('Elapsed vs Requested')).toBe('1 hr 2 min of 5 hr requested');
         expect(valueOf('Provisioning Time')).not.toBe('-');
+        // figures in the mono face
+        expect(screen.getByText('2349').closest('.mono')).not.toBeNull();
+        expect(screen.getByText('05:00:00').closest('.mono')).not.toBeNull();
     });
 });
 
@@ -190,8 +193,15 @@ describe('active job costs', () => {
 
     it('says when the cost comes rather than showing an empty table', () => {
         render(<JobCosts job={{job_id: '2345', state: 'running'}}/>);
-        expect(screen.getByText('Cost is calculated when the job finishes.')).toBeInTheDocument();
+        expect(screen.getByText(/estimate is worked out when it finishes/)).toBeInTheDocument();
         expect(screen.queryByRole('table')).toBeNull();
+    });
+
+    it('shows a running job its cost so far from the rate of its instance type', () => {
+        const rates = new Map([['c8i.4xlarge|default', 0.8]]);
+        const running = {job_id: '2345', state: 'running', start_time: new Date(Date.now() - 2.5 * 3600e3).toISOString(), params: {nodes: 2, instance_types: ['c8i.4xlarge']}} as any;
+        render(<JobCosts job={running} rates={rates}/>);
+        expect(screen.getByText('\u2248 $4.00')).toBeInTheDocument();
     });
 
     it('still shows no price on a finished job with no estimate', () => {
@@ -220,11 +230,12 @@ describe('job info panel words', () => {
     });
 
     it('keeps internal fields behind Technical details, closed until asked for', () => {
-        const {container} = render(<JobInfo job={job} now={NOW}/>);
+        render(<JobInfo job={job} now={NOW}/>);
         const toggle = screen.getByRole('button', {name: 'Technical details'});
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        const section = createWrapper(container).findExpandableSection()!.findContent().getElement();
-        for (const title of ['Disposition', 'Reason Class', 'Comment', 'Job Group', 'Queue Type', 'Scaling Mode']) {
+        const section = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+        expect(section).not.toBeVisible();
+        for (const title of ['Disposition', 'Reason class', 'Comment', 'Job group', 'Queue type', 'Scaling mode']) {
             expect(section).toHaveTextContent(title);
         }
     });
@@ -238,14 +249,20 @@ describe('job info panel words', () => {
 describe('job status and costs', () => {
     beforeEach(() => initTestAppContext());
 
-    it('gives a failed job a next step', () => {
+    it('keeps the next step after a failure out of the row: the row says what happened, the detail what to do', () => {
         render(<JobStatus job={{job_id: '2345', name: 'plasma', state: 'finished', start_time: '2026-08-19T09:00:00Z', exit_status: 2}}/>);
+        expect(screen.getByText('Failed (exit 2)')).toBeInTheDocument();
+        expect(screen.queryByText(/plasma\.o2345/)).toBeNull();
+    });
+
+    it('gives a failed job a next step', () => {
+        render(<JobStatus detail={true} job={{job_id: '2345', name: 'plasma', state: 'finished', start_time: '2026-08-19T09:00:00Z', exit_status: 2}}/>);
         expect(screen.getByText('Failed (exit 2)')).toBeInTheDocument();
         expect(screen.getByText(/plasma\.o2345 and plasma\.e2345/)).toBeInTheDocument();
     });
 
     it('explains exit 271 as a signal, not as the script', () => {
-        render(<JobStatus job={{job_id: '2345', name: 'plasma', state: 'finished', start_time: '2026-08-19T09:00:00Z', exit_status: 271}}/>);
+        render(<JobStatus detail={true} job={{job_id: '2345', name: 'plasma', state: 'finished', start_time: '2026-08-19T09:00:00Z', exit_status: 271}}/>);
         expect(screen.getByText('Failed (exit 271)')).toBeInTheDocument();
         expect(screen.getByText('Stopped by a signal, often the walltime limit.')).toBeInTheDocument();
     });

@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, ColumnLayout, Container, FormField, Header, Input, KeyValuePairs, SpaceBetween} from '@cloudscape-design/components';
+import {Alert, Button, ColumnLayout, Container, FormField, Header, Input, KeyValuePairs, SpaceBetween} from '../../ui';
 import {AppContext} from '../../common';
 import {FetchPricingRatesResult} from '../../client/data-model';
 import {hasAccess} from '../../navigation/task-navigation';
-import CatalogSettingsSection, {settingAnchor, settingValue} from './catalog-settings-section';
+import CatalogSettingsSection, {labelUnit, settingAnchor, settingValue} from './catalog-settings-section';
 
 const labels: Record<string, string> = {
     ebs_gp3_storage: 'EBS gp3 storage (USD/GB-month)',
@@ -81,26 +81,29 @@ export default function CostEstimationSettings(props: React.ComponentProps<typeo
     const field = (setting: typeof fields[number]) => {
         const label = setting.label || labels[setting.path.split('.')[1]];
         const value = editing && setting.path in draft ? draft[setting.path] : settingValue(values.scheduler, setting.path);
+        // "EBS gp3 storage (USD/GB-month)" reads as the label "EBS gp3 storage" over "$0.08 / GB-month"
+        const unit = labelUnit({...setting, label});
         return <div key={setting.key} id={settingAnchor(setting.key)} className={`setting-editor${highlightedKey === setting.key ? ' setting-highlight' : ''}`}>
             {editing ? <FormField label={label}><Input ariaLabel={label} type="number" disabled={saving} value={value == null ? '' : String(value)} onChange={event => {
                 invalidate(); setDraft(current => ({...current, [setting.path]: event.detail.value}));
-            }}/></FormField> : <KeyValuePairs columns={1} items={[{label, value: value == null ? 'Not set' : String(value)}]}/>}
+            }}/></FormField> : <KeyValuePairs columns={1} items={[{label: unit?.[0] ?? label, value: value == null || value === '' ? 'Not set'
+                : <span className="mono">{unit ? unit[1](typeof value === 'number' && Number.isInteger(value) ? value.toLocaleString('en-US') : String(value)) : String(value)}</span>}]}/>}
         </div>;
     };
-    const middle = Math.ceil(fields.length / 2);
     return <Container header={<Header variant="h2" actions={editing ? <SpaceBetween direction="horizontal" size="xs">
         <Button disabled={saving} onClick={() => {invalidate(); setDraft({}); setError(''); setProvenance(null); setRegion(clusterRegion ?? ''); onEditingEnd();}}>Cancel</Button>
         <Button variant="primary" loading={saving} disabled={saving || fetching || !Object.keys(draft).length} onClick={save}>Save</Button>
     </SpaceBetween> : canEdit && fields.length ? <Button disabled={editDisabled} onClick={onEdit}>Edit</Button> : undefined}>Cost estimation</Header>}><SpaceBetween size="m">
-        <p>Job-estimation defaults, excluding discounts. These rates do not set shared-storage billing. Lustre assumes SCRATCH_2 / SSD, converting USD/GB-month to USD/GB-hour by dividing by 730. Override the rate for persistent or mixed tiers.</p>
-        {error && <div role="alert"><Alert type="error">{error}</Alert></div>}{notice && <Alert type="success">{notice}</Alert>}
+        <p>List prices that job cost estimates use, before discounts. They do not set shared-storage billing.</p>
+        {editing && <p className="admin-muted">The Lustre rate assumes SCRATCH_2 on SSD: the monthly price divided by 730 hours. Override it for persistent or mixed tiers.</p>}
+        {error && <Alert type="error">{error}</Alert>}{notice && <Alert type="success">{notice}</Alert>}
         {editing && canEdit && <FormField label="Fetch region" description={`Cluster runs in ${clusterRegion || 'an unknown region'}. Fetch updates drafts; Save applies the rates.`}>
             <SpaceBetween size="s"><Input ariaLabel="Fetch region" disabled={saving} value={region} onChange={event => {invalidate(); setRegion(event.detail.value);}}/>
                 <Button disabled={saving || fetching || !fields.length || !/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(region)} loading={fetching} onClick={fetchRates}>Fetch current rates</Button>
             </SpaceBetween>
         </FormField>}
-        <p>Rates shown for {provenance?.region ?? region}{stale ? ' — stale: region or rates have changed; fetch again to refresh provenance.' : ''}</p>
-        {provenance && <SpaceBetween size="xs"><p>Fetched {provenance.as_of} (retrieval time)</p>{(provenance.assumptions ?? []).map(value => <p key={value}>{value}</p>)}</SpaceBetween>}
-        <ColumnLayout columns={2} minColumnWidth={280} variant={editing ? 'default' : 'text-grid'}><SpaceBetween size="m">{fields.slice(0, middle).map(field)}</SpaceBetween><SpaceBetween size="m">{fields.slice(middle).map(field)}</SpaceBetween></ColumnLayout>
+        <p>Rates for <span className="mono">{provenance?.region ?? region}</span>{(provenance?.region ?? region) === clusterRegion ? ', the cluster Region' : ''}.{stale ? ' The region or a rate changed after the fetch; fetch again to refresh where they came from.' : ''}</p>
+        {provenance && <SpaceBetween size="xs"><p>Fetched from the AWS Price List at <span className="mono">{provenance.as_of}</span>.</p>{(provenance.assumptions ?? []).map(value => <p key={value}>{value}</p>)}</SpaceBetween>}
+        <ColumnLayout columns={2} minColumnWidth={280} variant={editing ? 'default' : 'text-grid'}>{fields.map(field)}</ColumnLayout>
     </SpaceBetween></Container>;
 }

@@ -11,7 +11,7 @@
  * and limitations under the License.
  */
 
-import IdeaAppLayout, {IdeaAppLayoutProps} from "./app-layout";
+import IdeaAppLayout, {AppLayoutProps, BreadcrumbGroupProps, IdeaAppLayoutProps} from "./app-layout";
 
 export default IdeaAppLayout
-export type {IdeaAppLayoutProps}
+export type {AppLayoutProps, BreadcrumbGroupProps, IdeaAppLayoutProps}

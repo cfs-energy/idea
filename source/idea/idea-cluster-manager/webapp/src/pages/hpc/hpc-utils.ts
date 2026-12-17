@@ -12,10 +12,10 @@
  */
 
 import {
-    HpcQueueProfile, ListProjectsRequest, SocaFSxLustreConfig, ListProjectsResult, Project, SocaJobParams, SocaJob, SocaCapacityType, SocaInstanceTypeOptions
+    HpcQueueProfile, ListProjectsRequest, SocaFSxLustreConfig, ListProjectsResult, Project, SocaJobParams, SocaJob
 } from "../../client/data-model";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 
 export type JobElapsedState = 'not-started' | 'no-walltime' | 'within-limit' | 'near-limit' | 'over-limit'
 
@@ -116,10 +116,10 @@ export function prepareQueueProfileForSave(queueProfile: any, stored: any = {}):
     dot.del(SCRATCH_OFF_NOTICE, queueProfile)
     dot.del(SCRATCH_PROVIDER_NOTICE, queueProfile)
     dot.del(SPOT_OFF_NOTICE, queueProfile)
-    const project_ids = dot.pick('project_ids', queueProfile, true) || []
+    const project_ids = dot.del('project_ids', queueProfile) || []
     queueProfile.projects = project_ids.map((project_id: string) => ({project_id: project_id}))
     applyFsxThroughputForSave(queueProfile)
-    const utils = new QueueUtils(queueProfile)
+    const utils = queueParams(queueProfile)
 
     const keep_forever = Utils.asBoolean(dot.pick('keep_forever', queueProfile), false)
     if (keep_forever) {
@@ -225,7 +225,7 @@ export function parseWalltimeSeconds(walltime?: string): number | null {
  * seconds would only ever render clock drift. */
 export function formatDurationMinutes(seconds?: number | null): string {
     if (seconds == null || !Number.isFinite(seconds) || seconds < 0) {
-        return '-'
+        return '—'
     }
     const totalMinutes = Math.floor(seconds / 60)
     if (totalMinutes < 1) {
@@ -320,48 +320,8 @@ export class JobParamUtils {
     }
 }
 
-export class QueueUtils extends JobParamUtils {
-
-    queue: HpcQueueProfile
-
-    constructor(queue: HpcQueueProfile) {
-        super((queue.default_job_params) ? queue.default_job_params : {})
-        this.queue = queue
-    }
-
-    hasMetrics(): boolean {
-        return false
-    }
-
-    getQueueMetric(name: string): number {
-        return 0
-    }
-
-    getActiveJobs(): number {
-        return this.getQueueMetric('active_jobs')
-    }
-
-    getDesiredCapacity(): number {
-        return this.getQueueMetric('desired_capacity')
-    }
-
-    getOnDemandCapacity(): number {
-        return this.getQueueMetric('ondemand_capacity')
-    }
-
-    getOnDemandNodes(): number {
-        return this.getQueueMetric('ondemand_nodes')
-    }
-
-    getSpotCapacity(): number {
-        return this.getQueueMetric('spot_capacity')
-    }
-
-    getSpotNodes(): number {
-        return this.getQueueMetric('spot_nodes')
-    }
-
-}
+/** The job parameter checks, read from a queue profile's defaults. */
+export const queueParams = (queue: HpcQueueProfile) => new JobParamUtils(queue.default_job_params ?? {})
 
 export class JobUtils extends JobParamUtils {
 
@@ -370,174 +330,6 @@ export class JobUtils extends JobParamUtils {
     constructor(job: SocaJob) {
         super((job.params) ? job.params : {})
         this.job = job
-    }
-
-    getCapacityType(): SocaCapacityType | null {
-        if (this.job.params == null) {
-            return null
-        }
-        if (Utils.isTrue(this.job.params.spot)) {
-            const spotAllocationCount = Utils.asNumber(this.job.params.spot_allocation_count, 0)
-            if (spotAllocationCount === 0) {
-                return 'spot'
-            } else {
-                return 'mixed'
-            }
-        } else {
-            return 'on-demand'
-        }
-    }
-
-    isSpotCapacity(): boolean {
-        const capacityType = this.getCapacityType()
-        if (capacityType == null) {
-            return false
-        }
-        return capacityType === 'spot'
-    }
-
-    isOnDemandCapacity(): boolean {
-        const capacityType = this.getCapacityType()
-        if (capacityType == null) {
-            return false
-        }
-        return capacityType === 'on-demand'
-    }
-
-    isMixedCapacity(): boolean {
-        const capacityType = this.getCapacityType()
-        if (capacityType == null) {
-            return false
-        }
-        return capacityType === 'mixed'
-    }
-
-    getOnDemandNodes(): number {
-        if (this.job.params == null) {
-            return 0
-        }
-        if (this.isSpotCapacity()) {
-            return 0
-        }
-        const nodes = Utils.asNumber(this.job.params.nodes, 0)
-        const spotAllocationCount = Utils.asNumber(this.job.params.spot_allocation_count, 0)
-        return nodes - spotAllocationCount
-    }
-
-    getOnDemandCapacity(): number {
-        return this.getOnDemandNodes() * this.getWeightedCapacity()
-    }
-
-    getDesiredNodes(): number {
-        if (this.job.params == null) {
-            return 0
-        }
-        return Utils.asNumber(this.job.params.nodes, 0)
-    }
-
-    getDesiredCapacity(instanceType?: string): number {
-        if (this.job.params == null) {
-            return 0
-        }
-        if (this.isSharedCapacity()) {
-            return this.getDesiredNodes() * Utils.asNumber(this.job.params.cpus, 1)
-        } else {
-            return this.getDesiredNodes() * this.getWeightedCapacity(instanceType)
-        }
-    }
-
-    getSpotNodes(): number {
-        if (this.isSpotCapacity()) {
-            return this.getDesiredNodes()
-        } else if (this.isMixedCapacity()) {
-            return Utils.asNumber(this.job.params?.spot_allocation_count, 0)
-        }
-        return 0
-    }
-
-    getSpotCapacity(): number {
-        return this.getSpotNodes() * this.getWeightedCapacity()
-    }
-
-    getDefaultInstanceTypeOption(): SocaInstanceTypeOptions | null {
-        if (this.job.provisioning_options == null) {
-            return null
-        }
-        if (this.job.provisioning_options.instance_types == null || this.job.provisioning_options.instance_types.length === 0) {
-            return null
-        }
-        return this.job.provisioning_options.instance_types[0]
-    }
-
-    getInstanceTypeOption(instanceType: string): SocaInstanceTypeOptions | null {
-        if (this.job.provisioning_options == null) {
-            return null
-        }
-        if (this.job.provisioning_options.instance_types == null || this.job.provisioning_options.instance_types.length === 0) {
-            return null
-        }
-        const found = this.job.provisioning_options.instance_types.find(option => option.name === instanceType)
-        if (found) {
-            return found
-        }
-        return null
-    }
-
-    getWeightedCapacity(instanceType?: string): number {
-        let option
-        if (Utils.isNotEmpty(instanceType)) {
-            option = this.getInstanceTypeOption(instanceType!)
-        } else {
-            option = this.getDefaultInstanceTypeOption()
-        }
-        if (option == null) {
-            return 0
-        }
-        return Utils.asNumber(option.default_vcpu_count, 0)
-    }
-
-    getInstanceTypeCpuCount(instanceType?: string): number {
-        const instanceTypeOption = (!instanceType) ? this.getDefaultInstanceTypeOption() : this.getInstanceTypeOption(instanceType)
-        return Utils.asNumber(instanceTypeOption?.threads_per_core, 0) * Utils.asNumber(instanceTypeOption?.default_core_count, 0)
-    }
-
-    isEphemeralCapacity(): boolean {
-        if (this.job.provisioning_options == null) {
-            return false
-        }
-        if (Utils.isTrue(this.job.provisioning_options.keep_forever)) {
-            return false
-        }
-        const terminateWhenIdle = Utils.asNumber(this.job.provisioning_options.terminate_when_idle, 0)
-        if (terminateWhenIdle > 0) {
-            return false
-        }
-        return true
-    }
-
-    isSharedCapacity(): boolean {
-        return !this.isEphemeralCapacity()
-    }
-
-    isPersistentCapacity(): boolean {
-        if (this.job.provisioning_options == null) {
-            return false
-        }
-        return Utils.isTrue(this.job.provisioning_options.keep_forever)
-    }
-
-    getFormattedSpotPrice(): string {
-        if (this.params == null) {
-            return '-'
-        }
-        if (!this.isSpotCapacity() && !this.isMixedCapacity()) {
-            return '-'
-        }
-        if (this.params.spot_price != null) {
-            return `${this.params.spot_price.amount} ${this.params.spot_price.unit}`
-        } else {
-            return 'auto'
-        }
     }
 
     getRequestedWalltimeSeconds(): number | null {
@@ -724,3 +516,134 @@ export async function listAllProjects(client: {listProjects: (req: ListProjectsR
     } while (cursor)
     return projects
 }
+
+/** A job id as a person reads it: PBS writes an array as "31230[]", which reads as "31230".
+ * A subjob ("31230[4]") keeps its index, which names the subjob. */
+export function displayJobId(jobId?: string | null): string {
+    if (Utils.isEmpty(jobId)) {
+        return ''
+    }
+    return jobId!.endsWith('[]') ? jobId!.slice(0, -2) : jobId!
+}
+
+/** Whether PBS wrote this id as a job array ("31230[]"). */
+export const isArrayJobId = (jobId?: string | null) => !!jobId && jobId.endsWith('[]')
+
+/** "Dec 15, 08:22": a date and time short enough for a table cell; the full one goes in a tooltip. */
+export function formatShortDateTime(value?: string | null): string {
+    const millis = toEpochMillis(value ?? undefined)
+    if (millis == null) {
+        return '–'
+    }
+    return new Date(millis).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})
+}
+
+/** "2 hr 6 min ago": how long ago a time was, to the minute. */
+export function formatAgo(value?: string | null, now: Date = new Date()): string {
+    const millis = toEpochMillis(value ?? undefined)
+    if (millis == null) {
+        return '–'
+    }
+    const seconds = Math.floor((now.getTime() - millis) / 1000)
+    if (seconds < 60) {
+        return 'just now'
+    }
+    return `${formatDurationMinutes(seconds)} ago`
+}
+
+/** Hourly rates by instance type and lifecycle ("c8i.4xlarge|spot"), learned from finished jobs. */
+export type JobRates = Map<string, number>
+
+const rateKey = (instanceType: string, spot: boolean) => `${instanceType}|${spot ? 'spot' : 'default'}`
+
+/** The hourly rate of one instance of each type, read back from finished jobs' cost estimates. There is
+ * no price list for the browser: a compute line item gives its unit price, and a job without line items
+ * gives its total over node-hours (storage included, so a little high). A type nobody has finished a
+ * job on has no rate, and is never priced at zero. */
+export function readJobRates(jobs: SocaJob[]): JobRates {
+    const parts = new Map<string, {cost: number, hours: number}>()
+    const add = (key: string, cost: number, hours: number) => {
+        const entry = parts.get(key) ?? {cost: 0, hours: 0}
+        entry.cost += cost
+        entry.hours += hours
+        parts.set(key, entry)
+    }
+    for (const job of jobs) {
+        const bom = job.estimated_bom_cost
+        if (!bom || bom.price_unavailable) {
+            continue
+        }
+        const computeItems = (bom.line_items ?? []).filter(item => item.service === 'aws.ec2' && item.unit === 'per hour')
+        if (computeItems.length > 0) {
+            for (const item of computeItems) {
+                const type = /instance_type=([^,]+)/.exec(item.product ?? '')?.[1]
+                const price = item.unit_price?.amount
+                if (type && price != null && price > 0) {
+                    add(rateKey(type, /lifecycle=spot/.test(item.product ?? '')), price, 1)
+                }
+            }
+            continue
+        }
+        const type = job.params?.instance_types?.[0]
+        const total = bom.line_items_total?.amount
+        const seconds = Number(job.total_time_secs)
+        const nodes = job.params?.nodes ?? 1
+        if (type && total != null && total > 0 && Number.isFinite(seconds) && seconds > 0 && nodes > 0) {
+            add(rateKey(type, !!job.params?.spot), total, nodes * seconds / 3600)
+        }
+    }
+    const rates: JobRates = new Map()
+    parts.forEach((entry, key) => rates.set(key, entry.cost / entry.hours))
+    return rates
+}
+
+/** What a running job has cost so far: its run time x its nodes x its instance type's hourly rate.
+ * Null before it starts, and when no finished job gives its type a rate. */
+export function jobCostSoFar(job: SocaJob, rates: JobRates, now: Date = new Date()): number | null {
+    const utils = new JobUtils(job)
+    if (!utils.isRunning()) {
+        return null
+    }
+    const seconds = utils.getElapsedSeconds(now)
+    const type = job.params?.instance_types?.[0]
+    const rate = type ? rates.get(rateKey(type, !!job.params?.spot)) : undefined
+    if (seconds == null || rate == null) {
+        return null
+    }
+    return rate * (job.params?.nodes ?? 1) * seconds / 3600
+}
+
+/** A form module whose select fields also offer the value a record already holds. A record written
+ * through the API can hold a value the form does not list, and a select with no matching option left
+ * the wizard's review step reading the label of nothing. The stored value shows as itself. */
+export function withStoredChoices<M extends {sections?: any[]}>(module: M, values: any): M {
+    const visit = (param: any) => {
+        if (param?.param_type !== 'select' || !Array.isArray(param.choices) || param.multiple) {
+            return param
+        }
+        const stored = dot.pick(param.name, values ?? {})
+        if (stored == null || stored === '' || param.choices.some((choice: any) => choice.value === stored)) {
+            return param
+        }
+        return {...param, choices: [...param.choices, {title: String(stored), value: stored}]}
+    }
+    return {
+        ...module,
+        sections: module.sections?.map(section => ({
+            ...section,
+            params: section.params?.map(visit),
+            groups: section.groups?.map((group: any) => ({...group, params: group.params?.map(visit)}))
+        }))
+    }
+}
+
+/** The scheduler's own default for scheduler.job_provisioning.max_nodes_per_job (constants.DEFAULT_MAX_NODES_PER_JOB). */
+const DEFAULT_CLUSTER_NODES_PER_JOB = 100
+export const clusterNodesPerJob = (schedulerSettings: any): number => Number(schedulerSettings?.job_provisioning?.max_nodes_per_job ?? DEFAULT_CLUSTER_NODES_PER_JOB)
+
+/** The nodes-per-job limit a queue profile enforces. Unlike the other limits, a 0 here is not "no limit": the scheduler
+ * falls back to the cluster-wide setting (job_param_builder.max_nodes_per_job), which is no limit only when it is 0 too. */
+export const nodesPerJobLimit = (value?: number, clusterLimit?: number) => value == null ? undefined
+    : value > 0 ? value
+    : clusterLimit == null ? 'Cluster limit'
+    : clusterLimit > 0 ? `Cluster limit (${clusterLimit.toLocaleString()})` : 'No limit'

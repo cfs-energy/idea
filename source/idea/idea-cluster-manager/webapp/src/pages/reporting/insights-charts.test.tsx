@@ -1,15 +1,14 @@
 import {render, screen} from '@testing-library/react';
 import {ReportLoading} from './insights-table';
-import {CostBars, DailyChart, InsightTab} from './insights-components';
+import {CostBars, DailyChart} from './insights-components';
+import {DesktopsView, JobsView, StorageView} from '../costs/costs-views';
 import {insightsFixture} from './insights-fixture';
-import {ReportingSummary} from '../../client/reporting-model';
 
-const charts = vi.hoisted(() => ({bar: vi.fn(), line: vi.fn(), area: vi.fn()}));
-vi.mock('@cloudscape-design/components', async importOriginal => {
-    const actual = await importOriginal<typeof import('@cloudscape-design/components')>();
+const charts = vi.hoisted(() => ({bar: vi.fn(), line: vi.fn()}));
+vi.mock('../../ui', async importOriginal => {
+    const actual = await importOriginal<typeof import('../../ui')>();
     return {...actual, BarChart: (props: unknown) => {charts.bar(props); return <div data-testid="bar-chart"/>;},
-        LineChart: (props: unknown) => {charts.line(props); return <div data-testid="line-chart"/>;},
-        AreaChart: (props: unknown) => {charts.area(props); return <div data-testid="area-chart"/>;}};
+        LineChart: (props: unknown) => {charts.line(props); return <div data-testid="line-chart"/>;}};
 });
 beforeEach(() => {vi.clearAllMocks(); localStorage.clear();});
 it.each([[], [{name: 'Project Cedar', cost: '0', count: 1, share_pct: 0}], [{name: 'Project Cedar', cost: '2', count: 1, share_pct: 100}]].map(rows => ({rows})))('uses a tile below two nonzero bars', ({rows}) => {
@@ -24,9 +23,11 @@ it('uses one series without a legend and drops zero bars', () => {
     expect(props.series[0].data).toHaveLength(2);
     expect(props.hideLegend).toBe(true);
 });
-it('uses real dates and zero fills the selected daily money period', () => {
-    render(<DailyChart title="Daily job cost by project" points={[{name: 'Project Cedar', x: '2026-09-02', value: 2}]} currency="USD" timezone="America/New_York" empty="No jobs finished in this period" period={{start: '2026-09-01', end: '2026-09-03', label: 'September'}}/>);
-    const props = charts.area.mock.calls[0][0];
+it('uses real dates, stacked bars and zero fills the selected daily money period', () => {
+    render(<DailyChart title="Daily job cost by project" points={[{name: 'Project Cedar', x: '2026-09-02', value: 2}]} currency="USD" timezone="America/New_York" empty="No jobs finished in this period" period={{start: '2026-09-01', end: '2026-09-03', label: 'September'}} billedThrough="2026-09-02"/>);
+    const props = charts.bar.mock.calls[0][0];
+    expect(props.stackedBars).toBe(true);
+    expect(props.billedThrough).toEqual(new Date('2026-09-02T12:00:00Z'));
     expect(props.xScaleType).toBe('time');
     expect(props.series[0].data.map((p: {y: number}) => p.y)).toEqual([0, 2, 0]);
     expect(props.series[0].data[0].x).toBeInstanceOf(Date);
@@ -39,16 +40,16 @@ it('uses a line chart from zero with distinct storage ticks', () => {
     expect(props.yTickFormatter(6.78)).toBe('6.78 GiB');
     expect(props.yTickFormatter(6.79)).toBe('6.79 GiB');
 });
-it('preserves entity colors across tabs and uses the same stored value for a tile and ranking', () => {
+it('keeps one colour per series within a chart and one storage unit per chart', () => {
     const data = insightsFixture();
-    const props = {insights: data, summary: {tiles: {}, coverage: {}} as ReportingSummary, timezone: 'UTC'};
-    const {rerender} = render(<InsightTab {...props} tab="overview"/>);
-    const projectColor = charts.area.mock.calls[0][0].series[0].color;
-    rerender(<InsightTab {...props} tab="desktops"/>);
-    rerender(<InsightTab {...props} tab="overview"/>);
-    expect(charts.area.mock.calls.at(-1)![0].series[0].color).toBe(projectColor);
-    rerender(<InsightTab {...props} tab="storage"/>);
-    expect(screen.getAllByText('1.0 TiB')).toHaveLength(3);
+    const daily = () => charts.bar.mock.calls.filter(([chart]) => (chart as {ariaLabel: string}).ariaLabel === 'Daily job cost by project');
+    const {rerender} = render(<JobsView insights={data} timezone="UTC" sort="cost" onSort={() => undefined}/>);
+    const projectColor = daily()[0][0].series[0].color;
+    rerender(<DesktopsView insights={data} timezone="UTC"/>);
+    rerender(<JobsView insights={data} timezone="UTC" sort="cost" onSort={() => undefined}/>);
+    expect(daily().at(-1)![0].series[0].color).toBe(projectColor);
+    rerender(<StorageView insights={data} timezone="UTC"/>);
+    expect(screen.getAllByText('1 TiB').length).toBeGreaterThan(0);
 });
 
 it('suppresses chart and tile empty states during refresh', () => {
@@ -56,6 +57,6 @@ it('suppresses chart and tile empty states during refresh', () => {
         <DailyChart title="Daily job cost by project" points={[]} currency="USD" timezone="UTC" empty="No jobs finished in this period"/>
     </ReportLoading.Provider>);
     expect(screen.queryByText('No costs in this period')).toBeNull();
-    expect(charts.area.mock.calls[0][0].statusType).toBe('loading');
-    expect(charts.area.mock.calls[0][0].empty).toBeNull();
+    expect(charts.bar.mock.calls[0][0].statusType).toBe('loading');
+    expect(charts.bar.mock.calls[0][0].empty).toBeNull();
 });
