@@ -20,7 +20,7 @@
 # The PostgreSQL major version must match an existing PBS_HOME/datastore/PG_VERSION.
 # PBS_HOME lives on shared storage; pbs_dblock permits one server at a time.
 # A replacement keeps the datastore and server name while jobs stay on execution hosts.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:8272aee6146a36222baaf71d72ab6799770957414ac63b1e940cec58c9197188 AS pbs
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:e21d9648cbc2158506b0f7568656266afcdc76d9cc2d122b4161ac5f3c549f89 AS pbs
 
 ARG OPENPBS_VERSION=23.06.06
 ARG OPENPBS_URL=https://github.com/openpbs/openpbs/archive/v23.06.06.tar.gz
@@ -50,7 +50,7 @@ RUN set -eux; \
     chmod 4755 /opt/pbs/sbin/pbs_iff; \
     chmod 0755 /opt/pbs/sbin/pbs_rcp
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:8272aee6146a36222baaf71d72ab6799770957414ac63b1e940cec58c9197188 AS ldap-wheel
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:e21d9648cbc2158506b0f7568656266afcdc76d9cc2d122b4161ac5f3c549f89 AS ldap-wheel
 
 # python-ldap is the lock's only pin with a C extension and no wheel, so it is built here and
 # the runtime stage carries no compiler or headers. The wheel comes from the hashed source
@@ -69,7 +69,7 @@ RUN set -eux; \
       -w /wheels -r /tmp/python-ldap.txt; \
     ls /wheels/python_ldap-*.whl
 
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:8272aee6146a36222baaf71d72ab6799770957414ac63b1e940cec58c9197188 AS dcv-runtime
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023@sha256:e21d9648cbc2158506b0f7568656266afcdc76d9cc2d122b4161ac5f3c549f89 AS dcv-runtime
 
 ARG TARGETARCH
 
@@ -135,11 +135,11 @@ COPY --from=pbs /opt/pbs /opt/pbs
 # are in the package list above and vi links to vim; emacs, ~840 MB with its dependencies, is
 # left to a site hook). uv comes as a pinned wheel for the build architecture; AL2023 packages no
 # hdf5 (h5dump) for either.
-ARG UV_VERSION=0.13.14
+ARG UV_VERSION=0.13.15
 # PyPI's SHA-256 of that version's manylinux wheel for each build architecture; a new
 # UV_VERSION needs both, or the install fails.
-ARG UV_SHA256_AARCH64=d20f7c69d247b180edd988d8b2cab0c209f059b6225572a3b417c0567d3f1ac6
-ARG UV_SHA256_X86_64=85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632
+ARG UV_SHA256_AARCH64=7f8d136d62775710dbcf4b00b784ffbee59151d6f6a68e5dc832505290fb4086
+ARG UV_SHA256_X86_64=58264a947daa2a6da71cd7d63542c0cb3369e70aec905fa13d936d7c67c93b28
 RUN set -eux; \
     printf 'uv==%s --hash=sha256:%s --hash=sha256:%s\n' "${UV_VERSION}" "${UV_SHA256_AARCH64}" "${UV_SHA256_X86_64}" > /tmp/uv.txt; \
     python3.13 -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/uv.txt; \
@@ -150,11 +150,11 @@ RUN set -eux; \
 # neovim for the login node: AL2023 packages none, so the release tarball, pinned and
 # checked against the digest GitHub records for each asset.
 ARG TARGETARCH
-ARG NVIM_VERSION=0.12.5
+ARG NVIM_VERSION=0.13.0
 RUN set -eux; \
     case "${TARGETARCH:-}" in \
-      amd64) A=x86_64; SUM=bce0f56eda1f1b1db6eee8f4133d7a38813ea07933837dd1777411ca384c6875 ;; \
-      arm64) A=arm64; SUM=1aa5ca085249580ae0f91eb14f27ec0919773ff2d99a163d03f3d6c21ac29725 ;; \
+      amd64) A=x86_64; SUM=c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0 ;; \
+      arm64) A=arm64; SUM=2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8 ;; \
       *) echo "TARGETARCH must be amd64 or arm64 (build with buildx); got '${TARGETARCH:-}'" >&2; exit 1 ;; \
     esac; \
     curl -fsSL -o /tmp/nvim.tar.gz "https://github.com/neovim/neovim/releases/download/v${NVIM_VERSION}/nvim-linux-${A}.tar.gz"; \
@@ -168,12 +168,12 @@ RUN set -eux; \
 
 # Build ideactl and include its pinned CDK CLI.
 # The build uses the repository path expected by its resource-copy script.
-ARG NODE_VERSION=26.13.1
-# Node archive checksums for 26.13.1
+ARG NODE_VERSION=26.15.0
+# Node archive checksums for 26.15.0
 RUN set -eux; \
     case "${TARGETARCH:-}" in \
-      amd64) N=x64; SUM=518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778 ;; \
-      arm64) N=arm64; SUM=80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d ;; \
+      amd64) N=x64; SUM=a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0 ;; \
+      arm64) N=arm64; SUM=7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67 ;; \
       *) echo "TARGETARCH must be amd64 or arm64 (build with buildx); got '${TARGETARCH:-}'" >&2; exit 1 ;; \
     esac; \
     mkdir -p /usr/local/node; \

@@ -128,8 +128,8 @@ runs:
         # Renovate proposes the version; its PR must also take the Linux-ARM64 line of that
         # release's trivy_<version>_checksums.txt into SCANNER_SHA256, or the scan fails closed.
         # renovate: datasource=github-releases depName=aquasecurity/trivy
-        SCANNER_VERSION: 0.76.2
-        SCANNER_SHA256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+        SCANNER_VERSION: 0.77.0
+        SCANNER_SHA256: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
       run: |
         bash scripts/ci-scan-image.sh "$IMAGE"
         df -h / "$RUNNER_TEMP"

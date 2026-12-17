@@ -895,9 +895,9 @@ sys.exit(0)
         )
 
     TRIVY_REFERENCE = (
-        'https://raw.githubusercontent.com/aquasecurity/trivy/3f6334d223b52188324af3b9923b4249cd206652/'
+        'https://raw.githubusercontent.com/aquasecurity/trivy/4443afacf0ed5869ea54462418ba06d9aaecdc0d/'
         'docs/guide/references/configuration/cli/trivy_image.md'
-    )  # tag v0.76.2; sha256 5b69ac231bc6d25e6a7385d2d851e46fad8673ae5e84cc8c037a8193f6ba0d67 before tabs and the final newline were normalised
+    )  # tag v0.77.0; sha256 3a77a3895ca56e847b4133fcc4063a450ef22fe25d6e27f8e520bb15fe38d7b4 before tabs and the final newline were normalised
 
     def test_every_scanner_flag_is_documented_for_the_pinned_version(self):
         action = (
