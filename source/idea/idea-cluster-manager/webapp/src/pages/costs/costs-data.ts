@@ -265,6 +265,17 @@ export function shareOf(value: number, total: number | null | undefined) {
     return Math.max(0, value / total * 100);
 }
 
+/**
+ * What every share on the costs pages is of: the rows' own sum (measured jobs, desktops, people) plus any spend in the
+ * total that no row names, so the rows add to 100% in every scope. A person's or project's total is their bill, the rows
+ * plus an adjustment of either sign: the adjustment is taken off and never gets a share. The server's share_pct agrees.
+ */
+export function rowsBase(values: number[], total: number | null | undefined, adjustment?: number | null) {
+    const listed = values.reduce((sum, value) => sum + Math.max(0, value), 0);
+    const rest = total == null ? 0 : total - (adjustment ?? 0) - listed;
+    return listed + (rest >= 0.5 ? rest : 0);
+}
+
 const STOPPED_DISK_STATES = ['stopped', 'stopping'];
 /**
  * One person's waste, the same on My costs and on All costs scoped to them: unused cores and idle

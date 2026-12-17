@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {insightsFixture} from '../reporting/insights-fixture';
 import {budgetLabelX, budgetLabelY} from './costs-hero';
-import {anchoredDaily, budgetKey, burnLine, delta, idleHours, monthPace, paceText, pendingText, personalWaste, shareOf, budgetPeriodText, budgetSourceGap, monthBilledThrough, shareText, waste} from './costs-data';
+import {anchoredDaily, budgetKey, burnLine, delta, idleHours, monthPace, paceText, pendingText, personalWaste, rowsBase, shareOf, budgetPeriodText, budgetSourceGap, monthBilledThrough, shareText, waste} from './costs-data';
 
 afterEach(() => vi.restoreAllMocks());
 const days = (count: number) => Array.from({length: count}, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
@@ -43,6 +43,13 @@ describe('scope shares and keys', () => {
         expect(warn).toHaveBeenCalled();
         expect(shareOf(250, 1000)).toBe(25);
         expect(shareOf(5, 0)).toBeNull();
+    });
+    it('takes shares of the rows, the adjustment off, in either sign', () => {
+        expect(rowsBase([600, 500], 1000, -100)).toBe(1100);
+        expect(rowsBase([600, 200], 1000, 200)).toBe(800);
+        // spend no row names stays in the base, as its own row
+        expect(rowsBase([600, 137, 300], 1389)).toBe(1389);
+        expect(rowsBase([600, 400], null)).toBe(1000);
     });
     it('matches a budget by its project id, not its title', () => {
         expect(budgetKey({...insightsFixture().budgets[0], project: 'CFD Aero', project_id: 'prj-1'})).toBe('prj-1');

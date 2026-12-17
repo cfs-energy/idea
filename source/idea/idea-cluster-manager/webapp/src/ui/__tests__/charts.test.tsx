@@ -59,6 +59,17 @@ describe('BarChart', () => {
         expect(adjustment.y).toBeCloseTo(jobs.y + jobs.height);
     });
 
+    it('draws an overlay as a tick per day, unstacked, in the legend, the point label and the table', () => {
+        const {container} = render(<BarChart series={SERIES.slice(0, 1)} stackedBars xTickFormatter={fmt} ariaLabel="Daily job cost" xTitle="Day"
+            overlay={{title: 'Billed', data: [{x: day(1), y: 40}, {x: day(2), y: 250}], valueFormatter: y => `$${y}`}}/>);
+        // two days ticked, each a halo and a line
+        expect(container.querySelectorAll('g > line[stroke-width="2.5"]')).toHaveLength(2);
+        expect(screen.getByRole('list', {name: 'Legend'})).toHaveTextContent('Billed');
+        expect(screen.getByRole('columnheader', {name: 'Billed'})).toBeInTheDocument();
+        expect(container.querySelector('[aria-label^="Dec 1"]')?.getAttribute('aria-label')).toContain('Billed $40');
+        expect(container.querySelector('[aria-label^="Dec 3"]')?.getAttribute('aria-label')).not.toContain('Billed');
+    });
+
     it('shows the empty slot with no data and the error slot with a retry', async () => {
         const user = userEvent.setup();
         const onRecoveryClick = vi.fn();

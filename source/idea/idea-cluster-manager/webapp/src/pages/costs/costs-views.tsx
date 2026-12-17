@@ -87,7 +87,7 @@ export function JobsView({insights: data, timezone, personal = false, scoped = f
         <div className="costs-grid costs-grid--7-5">
             <DailyChart period={data.period} title="Daily job cost by project" billedThrough={data.billed_through} points={data.jobs.daily_by_project.map(row => ({name: row.project, x: row.date, value: Number(row.cost)}))} currency={currency} timezone={timezone} empty={jobsEmpty ?? 'No jobs finished in this period'}/>
             <SwitchBars currency={currency} color="var(--info)" options={[
-                ...(!scoped ? [{id: 'user', text: 'User', title: 'Job cost by user', entity: 'User', rows: data.jobs.by_user ?? []}] : []),
+                ...(!scoped ? [{id: 'user', text: 'User', title: 'Job cost by user', entity: 'User', rows: data.jobs.by_user ?? [], adjustment}] : []),
                 {id: 'project', text: 'Project', title: 'Job cost by project', entity: 'Project', rows: data.jobs.by_project, empty: jobsEmpty, adjustment},
                 {id: 'queue', text: 'Queue', title: 'Job cost by queue', entity: 'Queue', rows: data.jobs.by_queue, empty: jobsEmpty, adjustment},
                 {id: 'family', text: 'Instance family', title: 'Job cost by instance family', entity: 'Instance family', rows: data.jobs.by_instance_family, empty: jobsEmpty, adjustment}

@@ -146,7 +146,9 @@ const seriesTable = (series: {title: string; data: {x: string; y: number | null}
 export function DailyChart({title, points, currency, timezone, storage = false, empty, period, billedThrough}: {title: string; points: NamedPoint[]; currency: string; timezone: string; storage?: boolean; empty: string; period?: ReportingInsights['period']; billedThrough?: string | null}) {
     const loading = useContext(ReportLoading);
     const label = useUserLabel();
-    const tiers = storage ? measuredTierPoints(points) : points;
+    // an adjustment to billed is not a stack of its own: the bars are the rows, and each billed day's total is a tick over them
+    const adjusted = !storage && points.some(point => point.name === ADJUSTMENT_LABEL);
+    const tiers = storage ? measuredTierPoints(points) : points.filter(point => point.name !== ADJUSTMENT_LABEL);
     const unit = storageUnit(Math.max(0, ...tiers.map(point => point.value)));
     // colours follow the name (stable across charts and tabs); no two series in one chart share one
     const measured = tiers.map(point => ({...point, name: label(point.name), value: storage ? point.value / unit.scale : point.value}));
@@ -157,13 +159,30 @@ export function DailyChart({title, points, currency, timezone, storage = false, 
     // storage tiers keep the storage colours they have everywhere else
     const series = named.map(series => ({...series, ...(storage ? {color: storageCategory(series.title === 'SSD' ? 'ssd' : 'capacity_pool').color} : {}), data: series.data.map(point => ({x: toDate(point.x), y: point.y}))}));
     const format = (value: number) => storage ? unit.format(value) : money(value, currency);
+    const days = named[0]?.data.map(point => point.x) ?? [];
+    const billed = adjusted ? billedDays(points, days, billedThrough) : null;
+    const extra = billed ? [{title: ADJUSTMENT_LABEL, data: days.map(x => ({x, y: billed.adjustment.get(x) ?? null}))}, {title: 'Billed', data: days.map(x => ({x, y: billed.total.get(x) ?? null}))}] : [];
     const common = {xDomain: start && end ? [toDate(start), toDate(end)] : undefined, xScaleType: 'time' as const, yScaleType: 'linear' as const,
         xTitle: 'Date', yTitle: storage ? `Stored data (${unit.unit})` : `Cost (${currency})`, xTickFormatter: (value: Date) => dayLabel(value, start?.slice(0, 4) !== end?.slice(0, 4)), yTickFormatter: storage ? format : (value: number) => axisMoney(value, currency),
-        height: 280, hideLegend: series.length < 2, ariaLabel: title, statusType: loading && !points.length ? 'loading' as const : 'finished' as const, empty: loading ? null : <Box>{empty}</Box>};
-    return <ChartPanel title={title} info={storage ? 'Shows dates with measurements for all displayed tiers.' : undefined} data={{...seriesTable(named), format}}>{storage
+        height: 280, hideLegend: series.length < 2 && !billed, ariaLabel: title, statusType: loading && !points.length ? 'loading' as const : 'finished' as const, empty: loading ? null : <Box>{empty}</Box>};
+    return <ChartPanel title={title} info={storage ? 'Shows dates with measurements for all displayed tiers.' : undefined} data={{...seriesTable([...named, ...extra]), format}}
+        footer={billed ? 'Bars are the rows at the cluster-wide rate; the tick is what AWS billed that day.' : undefined}>{storage
         ? <LineChart {...common} height={200} yDomain={[0, niceMax(Math.max(1, ...measured.map(point => point.value)))]} series={series.map(series => ({...series, type: 'line', valueFormatter: format}))}/>
         : <BarChart {...common} stackedBars detailTotalFormatter={format} billedThrough={billedThrough ? toDate(billedThrough) : undefined}
+            overlay={billed ? {title: 'Billed', data: days.filter(x => billed.total.has(x)).map(x => ({x: toDate(x), y: billed.total.get(x)!})), valueFormatter: format} : undefined}
             series={series.map(series => ({...series, type: 'bar', valueFormatter: format}))}/>}</ChartPanel>;
+}
+/** Each billed day's total (its rows plus its adjustment) and adjustment; days after billedThrough have no bill yet, so no entry. */
+export function billedDays(points: NamedPoint[], days: string[], billedThrough?: string | null) {
+    const total = new Map<string, number>(), adjustment = new Map<string, number>();
+    for (const point of points) {
+        if (billedThrough && point.x > billedThrough) continue;
+        total.set(point.x, (total.get(point.x) ?? 0) + point.value);
+        if (point.name === ADJUSTMENT_LABEL) adjustment.set(point.x, (adjustment.get(point.x) ?? 0) + point.value);
+    }
+    // a day with nothing in it gets no tick
+    for (const day of [...total.keys()]) if (!days.includes(day) || Math.abs(total.get(day)!) < 0.005 && !adjustment.has(day)) total.delete(day);
+    return {total, adjustment};
 }
 const sumBy = <T, >(rows: T[], key: (row: T) => string, value: (row: T) => number) => {
     const totals = new Map<string, number>();

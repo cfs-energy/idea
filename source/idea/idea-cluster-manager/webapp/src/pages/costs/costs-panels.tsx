@@ -4,7 +4,7 @@ import {Badge, Button, Container, Header, Icon, Link, SegmentedControl, Select, 
 import {ReportingBudget} from '../../client/reporting-model';
 import {ADJUSTMENT_LABEL, money, numeric, percent, signedMoney} from '../reporting/reporting-format';
 import {Missing} from '../reporting/costs-ui';
-import {basisMoney, BUDGET_STATUS, budgetHeadroom, budgetPeriodText, budgetRollup, budgetSourceGap, budgetStatus, delta, Mover, shareOf, shareText, Waste} from './costs-data';
+import {basisMoney, BUDGET_STATUS, budgetHeadroom, budgetPeriodText, budgetRollup, budgetSourceGap, budgetStatus, delta, Mover, rowsBase, shareOf, shareText, Waste} from './costs-data';
 
 export function Delta({value}: {value: ReturnType<typeof delta>}) {
     return <span className="costs-change mono">
@@ -206,11 +206,10 @@ export function BreakdownPanel({title, options, selected, onSelect, rows, curren
     const named = rows.filter(row => row.key !== 'Other'), serverOther = rows.find(row => row.key === 'Other');
     const top = named.slice(0, limit), rest = named.slice(limit);
     const other = rest.reduce((sum, row) => sum + row.value, 0) + (serverOther?.value ?? 0);
-    const listed = rows.reduce((sum, row) => sum + Math.max(0, row.value), 0);
-    // rows over the total (a negative adjustment) are shares of the rows, so no bar passes 100%
-    const base = total && total > 0 && !(adjustment != null && adjustment < 0) ? total : listed;
+    // shares are of the rows (the adjustment taken off), the same basis as every brief line and the server's share_pct
+    const base = rowsBase(rows.map(row => row.value), total, adjustment);
     // the rows must add up to the total under them: what no row accounts for is a row of its own
-    const unattributed = total != null && total - listed - (adjustment ?? 0) >= 0.5 ? total - listed - (adjustment ?? 0) : 0;
+    const unattributed = base - rows.reduce((sum, row) => sum + Math.max(0, row.value), 0);
     const width = (value: number) => `${shareOf(value, base) ?? 0}%`;
     const pct = (value: number) => base > 0 ? percent(shareOf(value, base)) : '';
     return <Container className="costs-breakdown" header={<Header variant="h2" info={info} actions={more}>{title}</Header>}>
@@ -221,7 +220,7 @@ export function BreakdownPanel({title, options, selected, onSelect, rows, curren
         {error ? <div className="costs-empty">{error}</div> : loading && !rows.length ? <ul className="costs-skeleton-list" aria-busy="true" aria-label="Loading">{[0, 1, 2, 3].map(i => <li key={i}><span className="costs-skeleton"/></li>)}</ul>
             : !rows.length && adjustment == null ? <p className="costs-empty">No spend to break down in this period.</p>
             : <table className="costs-ranked" aria-label={title}>
-                <thead className="ui-sr-only"><tr><th scope="col">Name</th><th scope="col">Share</th><th scope="col">Amount</th></tr></thead>
+                <thead className="ui-sr-only"><tr><th scope="col">Name</th><th scope="col">{adjustment != null ? 'Share of rows' : 'Share'}</th><th scope="col">Amount</th></tr></thead>
                 <tbody>
                     {top.map(row => <tr key={row.key}>
                         <th scope="row"><span className="costs-ranked__name" title={row.title}>{row.href ? <Link href={row.href}>{row.name}</Link> : row.name}</span>
@@ -234,19 +233,20 @@ export function BreakdownPanel({title, options, selected, onSelect, rows, curren
                         <td className="costs-ranked__bar"><span className="costs-ranked__track"><span style={{width: width(other)}}/></span><span className="mono costs-ranked__pct">{pct(other)}</span></td>
                         <td className="mono costs-ranked__amount">{money(other, currency)}</td>
                     </tr>}
-                    {unattributed > 0 && <tr className="costs-ranked__other">
+                    {unattributed >= 0.5 && <tr className="costs-ranked__other">
                         <th scope="row"><span title="Spend in the total that the rows above don't name: jobs without a measured owner, or spend not split this way.">Not attributed</span></th>
                         <td className="costs-ranked__bar"><span className="costs-ranked__track"><span style={{width: width(unattributed)}}/></span><span className="mono costs-ranked__pct">{pct(unattributed)}</span></td>
                         <td className="mono costs-ranked__amount">{money(unattributed, currency)}</td>
                     </tr>}
                     {adjustment != null && <tr className="costs-ranked__other">
                         <th scope="row"><span title="Job rows are on-demand estimates at one cluster-wide rate, so a job costs the same on every page. This line takes them to what AWS billed.">{ADJUSTMENT_LABEL}</span></th>
-                        <td className="costs-ranked__bar"><span className="costs-ranked__track"><span style={{width: width(Math.max(0, adjustment))}}/></span><span className="mono costs-ranked__pct">{adjustment > 0 ? pct(adjustment) : ''}</span></td>
+                        <td className="costs-ranked__bar"><span className="mono costs-ranked__pct"/></td>
                         <td className="mono costs-ranked__amount">{signedMoney(adjustment, currency)}</td>
                     </tr>}
                 </tbody>
                 <tfoot><tr><th scope="row">{totalLabel}</th><td/><td className="mono costs-ranked__amount">{money(total ?? base, currency)}</td></tr></tfoot>
             </table>}
+        {adjustment != null && base > 0 && <p className="costs-note">Shares are of the {money(base, currency)} the rows add up to, before the adjustment.</p>}
     </Container>;
 }
 

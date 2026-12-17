@@ -120,6 +120,17 @@ it('reconciles a person\'s rows at the cluster rate to their bill with an Adjust
     expect(rows.at(-1)).toContain('$1,000');
 });
 
+it('gives every row a share of the rows, never of the bill, and the adjustment none', () => {
+    view(<BreakdownPanel title="Where" options={[{id: 'project', text: 'Project'}]} selected="project" onSelect={() => undefined} currency="USD" totalLabel="Job spend" total={1000} adjustment={200}
+        rows={[{key: 'a', name: 'Ada', value: 600}, {key: 'b', name: 'Ben', value: 200}]}/>);
+    const rows = within(screen.getByRole('table', {name: 'Where'})).getAllByRole('row').map(row => row.textContent ?? '');
+    expect(rows[1]).toContain('75%');
+    expect(rows[2]).toContain('25%');
+    expect(rows.at(-2)).toContain('Adjustment to billed');
+    expect(rows.at(-2)).not.toMatch(/%/);
+    expect(screen.getByText(/Shares are of the \$800 the rows add up to/)).toBeVisible();
+});
+
 it('shows the jobs adjustment under the bars and says the rows are at one cluster-wide rate', () => {
     const insights = insightsFixture();
     insights.jobs = {...insights.jobs, cost: '1500.00', billed_adjustment: '-24.22', efficiency_cost: '1524.22'};

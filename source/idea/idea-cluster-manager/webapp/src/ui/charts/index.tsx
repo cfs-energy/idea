@@ -59,6 +59,8 @@ export interface CartesianChartProps<X extends ChartX = ChartX> extends ChartSta
     onItemClick?: NonCancelableEventHandler<{x: X}>;
     /** new: dashed value lines across the plot, such as a budget or a forecast, named in the legend; the axis grows to show them */
     markers?: ReadonlyArray<ChartMarker>;
+    /** new: one series drawn as a level tick over each x, never stacked (a day's billed total over its estimated rows); in the legend, tooltip and table */
+    overlay?: ChartSeries<X>;
 }
 
 export interface ChartMarker {
@@ -159,7 +161,7 @@ type Kind = 'line' | 'area' | 'bar';
 
 function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & {kind: Kind}) {
     const {series, xScaleType = kind === 'bar' ? 'categorical' : 'time', xDomain, yDomain, xTitle, yTitle, xTickFormatter, yTickFormatter, detailPopoverSeriesContent,
-        detailTotalFormatter, stackedBars, horizontalBars, billedThrough, billedThroughLabel, onItemClick, markers = [], hideLegend, height = 240, ariaLabel, ariaDescription, legendTitle} = props;
+        detailTotalFormatter, stackedBars, horizontalBars, billedThrough, billedThroughLabel, onItemClick, markers = [], overlay, hideLegend, height = 240, ariaLabel, ariaDescription, legendTitle} = props;
     const [wrap, width] = useWidth();
     const uid = useId().replace(/:/g, '');
     const stacked = kind === 'area' || (kind === 'bar' && !!stackedBars);
@@ -172,12 +174,16 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
     }), [series, xs]);
     // a stack grows up from 0 with its positive values and down with its negative ones (an adjustment, a refund)
     const totals = stackTotals(values), lows = stackTotals(values, -1);
+    const overlayValues = useMemo(() => {
+        const byX = new Map((overlay?.data ?? []).map(point => [xKey(point.x), point.y]));
+        return xs.map(x => byX.get(xKey(x)) ?? null);
+    }, [overlay, xs]);
     const hasData = series.some(s => s.data.length > 0);
     const roving = useRoving(xs.length, onItemClick ? index => fire(onItemClick, {x: xs[index]}) : undefined);
     if (props.statusType === 'loading' || props.statusType === 'error' || !hasData) return <div className="ui-chart"><StatusBlock props={props} height={height}/></div>;
 
     const flat = values.flat().filter((v): v is number => v != null);
-    const marked = markers.map(marker => marker.value);
+    const marked = [...markers.map(marker => marker.value), ...overlayValues.filter((v): v is number => v != null)];
     const yMax = yDomain?.[1] ?? Math.max(0, ...(stacked ? totals : flat), ...marked);
     const yMin = yDomain?.[0] ?? Math.min(0, ...(stacked ? lows : flat), ...marked);
     const ticks = niceTicks(yMin, yMax, 5);
@@ -206,6 +212,7 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
     const pendingAny = billedThrough != null && xs.some(x => isPending(x, billedThrough));
     const markerX = billedIndex < 0 || !pendingAny ? null : banded ? margin.left + band * (billedIndex + 1) : (xPos(billedIndex) + xPos(billedIndex + 1)) / 2;
     const colors = series.map((s, i) => s.color ?? seriesColor(i));
+    const overlayColor = overlay?.color ?? 'var(--text)';
     const stride = labelStride(xs.length, horizontal ? plotH : plotW, horizontal ? rowHeight : 64);
 
     // hit target bounds per x index
@@ -218,12 +225,13 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
     const describe = (index: number) => {
         const x = xs[index];
         const rows = series.map((s, si) => values[si][index] == null ? null : (detailPopoverSeriesContent?.({series: s, x, y: values[si][index]!}) ?? {key: s.title, value: fmtY(values[si][index]!, s, x, yTickFormatter)}));
-        return {x, rows, total: stacked && series.length > 1 ? (detailTotalFormatter ?? yTickFormatter ?? ((t: number) => t.toLocaleString()))((totals[index] ?? 0) + (lows[index] ?? 0)) : null, pending: isPending(x, billedThrough)};
+        const over = overlay && overlayValues[index] != null ? {key: overlay.title, value: fmtY(overlayValues[index]!, overlay, x, yTickFormatter)} : null;
+        return {x, rows, over, total: stacked && series.length > 1 ? (detailTotalFormatter ?? yTickFormatter ?? ((t: number) => t.toLocaleString()))((totals[index] ?? 0) + (lows[index] ?? 0)) : null, pending: isPending(x, billedThrough)};
     };
     const textOf = (node: ReactNode) => typeof node === 'string' || typeof node === 'number' ? String(node) : '';
     const labelFor = (index: number) => {
         const d = describe(index);
-        return [xLabels[index], ...d.rows.filter(Boolean).map(r => `${textOf(r!.key)} ${textOf(r!.value)}`), d.total ? `total ${d.total}` : '', d.pending ? 'not billed yet' : ''].filter(Boolean).join(', ');
+        return [xLabels[index], ...d.rows.filter(Boolean).map(r => `${textOf(r!.key)} ${textOf(r!.value)}`), d.total ? `total ${d.total}` : '', d.over ? `${d.over.key} ${d.over.value}` : '', d.pending ? 'not billed yet' : ''].filter(Boolean).join(', ');
     };
 
     const marks: ReactNode[] = [];
@@ -268,6 +276,13 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
             }
         });
     }
+    // the overlay: a level tick a little wider than the bar, haloed so it reads over any fill
+    const tickHalf = (kind === 'bar' ? band * 0.35 : 6) + 2;
+    overlayValues.forEach((v, i) => {
+        if (v == null || horizontal) return;
+        const line = {x1: xPos(i) - tickHalf, x2: xPos(i) + tickHalf, y1: y(v), y2: y(v)};
+        marks.push(<g key={`o${i}`}><line {...line} style={{stroke: 'var(--surface)'}} strokeWidth={5} strokeLinecap="round"/><line {...line} style={{stroke: overlayColor}} strokeWidth={2.5} strokeLinecap="round"/></g>);
+    });
     const active = roving.active;
     const detail = active == null ? null : describe(active);
     const activeBox = active == null ? null : hit(active);
@@ -275,6 +290,7 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
         ...(hideLegend ? [] : series.map((s, i) => ({title: s.title, color: colors[i], kind: kind === 'line' ? 'line' as const : 'swatch' as const}))),
         ...(markerX != null ? [{title: billedThroughLabel ?? `billed through ${fmtX(billedThrough!, xTickFormatter)}`, color: 'var(--plasma-mark)', kind: 'marker' as const},
             {title: 'not billed yet', color: 'var(--chart-hatch)', kind: 'hatch' as const}] : []),
+        ...(overlay ? [{title: overlay.title, color: overlayColor, kind: 'line' as const}] : []),
         ...markers.map(marker => ({title: marker.title, color: MARKER_COLORS[marker.tone ?? 'plasma'], kind: 'marker' as const}))
     ];
     const tooltipLeft = activeBox ? (horizontal ? Math.min(width - 220, margin.left + 8) : Math.min(Math.max(0, activeBox.x + activeBox.width / 2 + 12), width - 220)) : 0;
@@ -317,11 +333,13 @@ function Cartesian<X extends ChartX>({kind, ...props}: CartesianChartProps<X> & 
                 <div className="ui-chart__tooltip-title mono">{xLabels[active!]}{detail.pending && <span className="ui-chart__tooltip-note"> not billed yet</span>}</div>
                 {detail.rows.map((row, i) => row && <div key={i} className="ui-chart__tooltip-row"><span className="ui-chart__swatch" style={{'--swatch': colors[i]} as React.CSSProperties}/><span>{row.key}</span><span className="mono">{row.value}</span></div>)}
                 {detail.total && <div className="ui-chart__tooltip-row ui-chart__tooltip-total"><span/><span>Total</span><span className="mono">{detail.total}</span></div>}
+                {detail.over && <div className="ui-chart__tooltip-row"><span className="ui-chart__swatch ui-chart__swatch--line" style={{'--swatch': overlayColor} as React.CSSProperties}/><span>{detail.over.key}</span><span className="mono">{detail.over.value}</span></div>}
             </div>}
         </div>
         <Legend entries={legend} title={legendTitle}/>
-        <DataTable caption={ariaLabel} head={[xTitle ?? 'Value', ...series.map(s => s.title)]}
-            rows={xs.map((x, i) => [xLabels[i] + (isPending(x, billedThrough) ? ' (not billed yet)' : ''), ...series.map((s, si) => values[si][i] == null ? '' : fmtY(values[si][i]!, s, x, yTickFormatter))])}/>
+        <DataTable caption={ariaLabel} head={[xTitle ?? 'Value', ...series.map(s => s.title), ...(overlay ? [overlay.title] : [])]}
+            rows={xs.map((x, i) => [xLabels[i] + (isPending(x, billedThrough) ? ' (not billed yet)' : ''), ...series.map((s, si) => values[si][i] == null ? '' : fmtY(values[si][i]!, s, x, yTickFormatter)),
+                ...(overlay ? [overlayValues[i] == null ? '' : fmtY(overlayValues[i]!, overlay, x, yTickFormatter)] : [])])}/>
     </div>;
 }
 

@@ -19,7 +19,7 @@ import {billedAdjustment, COMPUTE_NOTE, money, numeric, partsLine, percent, STOR
 import {CostsCrumb, CostsToolbar, ViewNav} from './costs-chrome';
 import {SpendHero} from './costs-hero';
 import {BreakdownPanel, BreakdownRow, Briefing, BudgetBurn, BudgetsTable, MixPart, ScopeChip, SpendMix, TopMovers, WastePanel} from './costs-panels';
-import {anchoredDaily, basisMoney, dayRecord, budgetKey, budgetStatus, shareOf, budgetRollup, burnLine, delta, FACET_ORDER, FacetAmounts, insightDaily, monthDaily, monthLabel, monthPace, movers, paceText, pendingText, personalWaste, shortDay, waste, wholeMonth} from './costs-data';
+import {anchoredDaily, basisMoney, dayRecord, budgetKey, budgetStatus, rowsBase, shareOf, budgetRollup, burnLine, delta, FACET_ORDER, FacetAmounts, insightDaily, monthDaily, monthLabel, monthPace, movers, paceText, pendingText, personalWaste, shortDay, waste, wholeMonth} from './costs-data';
 import {COSTS_VIEWS, useCostsQuery} from './costs-query';
 import {AiView, DesktopsView, JobsView, ReportGaps, StorageCollection, StorageView} from './costs-views';
 import {monthFacets} from './my-costs-view';
@@ -334,7 +334,10 @@ export function AllCostsView() {
     const breakdownTotal = wholeRows ? total : breakdownBy === 'storage_type' ? numeric(insights?.storage.cost) : numeric(insights?.jobs.cost);
     const fullCount = !scoped && breakdownBy === 'user' ? listed?.now?.user.length : !scoped && breakdownBy === 'project' ? listed?.now?.project.length : undefined;
 
-    const share = breakdownSorted[0] && breakdownTotal ? `${breakdownSorted[0].name} ${percent(shareOf(breakdownSorted[0].value, breakdownTotal))}` : null;
+    const breakdownAdjustment = wholeRows || breakdownBy === 'storage_type' ? null : billedAdjustment(insights?.jobs.billed_adjustment);
+    // the same basis as the table's Share: of the rows, the adjustment taken off
+    const topShare = breakdownSorted[0] ? shareOf(breakdownSorted[0].value, rowsBase(breakdownSorted.map(row => row.value), breakdownTotal, breakdownAdjustment)) : null;
+    const share = topShare != null ? `${breakdownSorted[0].name} ${percent(topShare)}` : null;
     const topFacet = parts.filter(part => part.value).sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
     // budgets in brief: the platform pace against the monthly budgets; a person or project against their own budgets, as AWS Budgets forecasts them
     const budgetBrief = !scoped
@@ -417,7 +420,7 @@ export function AllCostsView() {
                 </div>
                 <div className="costs-area--breakdown" id="breakdown" tabIndex={-1}>
                     <BreakdownPanel title="Who and what drives spend" selected={breakdownBy} onSelect={setBy} currency={currency} rows={breakdownSorted} total={breakdownTotal}
-                        adjustment={wholeRows || breakdownBy === 'storage_type' ? null : billedAdjustment(insights?.jobs.billed_adjustment)}
+                        adjustment={breakdownAdjustment}
                         totalLabel={wholeRows ? 'Total' : breakdownBy === 'storage_type' ? 'Storage' : 'Job spend'}
                         info={scoped && ['user', 'project'].includes(breakdownBy) ? 'Only job spend is attributed to projects, so this split covers job spend.' : undefined}
                         loading={wholeRows && !listed?.now && !listed?.error} error={wholeRows && listed?.error ? listed.error : undefined}

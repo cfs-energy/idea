@@ -33,6 +33,21 @@ it('uses real dates, stacked bars and zero fills the selected daily money period
     expect(props.series[0].data[0].x).toBeInstanceOf(Date);
     expect(props.xTickFormatter(props.series[0].data[0].x)).toBe('Sep 1');
 });
+it('stacks only the rows and ticks each billed day, never stacking an adjustment below zero', () => {
+    render(<DailyChart title="Daily job cost by project" currency="USD" timezone="UTC" empty="None" period={{start: '2026-09-01', end: '2026-09-03', label: 'September'}} billedThrough="2026-09-02" points={[
+        {name: 'Project Cedar', x: '2026-09-01', value: 100}, {name: 'Adjustment to billed', x: '2026-09-01', value: -60},
+        {name: 'Project Cedar', x: '2026-09-02', value: 50}, {name: 'Project Cedar', x: '2026-09-03', value: 70}]}/>);
+    const props = charts.bar.mock.calls[0][0];
+    expect(props.series.map((series: {title: string}) => series.title)).toEqual(['Project Cedar']);
+    // the billed tick is rows plus adjustment; the pending day (after billed through) has none
+    expect(props.overlay.title).toBe('Billed');
+    expect(props.overlay.data.map((p: {x: Date; y: number}) => [p.x.toISOString().slice(0, 10), p.y])).toEqual([['2026-09-01', 40], ['2026-09-02', 50]]);
+    expect(props.hideLegend).toBe(false);
+});
+it('draws no billed tick where there is no adjustment', () => {
+    render(<DailyChart title="Daily job cost by project" points={[{name: 'Project Cedar', x: '2026-09-02', value: 2}]} currency="USD" timezone="UTC" empty="None"/>);
+    expect(charts.bar.mock.calls[0][0].overlay).toBeUndefined();
+});
 it('uses a line chart from zero with distinct storage ticks', () => {
     render(<DailyChart title="Storage by tier" points={[{name: 'SSD', x: '2026-09-01', value: 6.78}]} storage currency="USD" timezone="UTC" empty="No storage measurements in this period"/>);
     const props = charts.line.mock.calls[0][0];
