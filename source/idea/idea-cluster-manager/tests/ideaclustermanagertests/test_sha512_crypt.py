@@ -1,15 +1,19 @@
 """
-LDAP passwords are SHA-512 crypt ($6$) strings. The local implementation must match the
-published spec vectors and the hashes passlib 1.7.4 wrote into existing directories.
+LDAP passwords are SHA-512 crypt ($6$) strings from the system's crypt(3). They must match the
+published spec vectors and the hashes passlib 1.7.4 wrote into existing directories. macOS's
+crypt(3) has no $6$, so these run on Linux (CI and the control-plane image) only.
 """
 
 import pytest
 
 from ideaclustermanager.app.accounts.ldapclient.ldap_utils import LdapUtils
 from ideaclustermanager.app.accounts.ldapclient.sha512_crypt import (
+    available,
     hash_password,
     sha512_crypt,
 )
+
+pytestmark = pytest.mark.skipif(not available(), reason='no $6$ crypt(3) on this host')
 
 # SHA-512 test vectors from https://www.akkadia.org/drepper/SHA-crypt.txt
 SPEC_VECTORS = [
