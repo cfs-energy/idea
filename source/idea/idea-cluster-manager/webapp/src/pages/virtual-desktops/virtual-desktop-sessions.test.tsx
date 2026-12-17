@@ -50,7 +50,7 @@ async function runAction(user: ReturnType<typeof userEvent.setup>, action: strin
 
 async function confirm(user: ReturnType<typeof userEvent.setup>, title: string) {
     // titles print in sentence case; the confirm button is the dialog's last
-    const dialog = screen.getByRole('dialog', { name: new RegExp(`^${title.replace(/[()/]/g, '\\$&')}$`, 'i') });
+    const dialog = screen.getByRole('dialog', { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`, 'i') });
     await user.click(within(dialog).getAllByRole('button').at(-1)!);
 }
 

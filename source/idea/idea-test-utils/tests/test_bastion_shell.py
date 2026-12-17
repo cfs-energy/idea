@@ -1788,6 +1788,13 @@ class RealSshd(unittest.TestCase):
             # positive control: sshd really refuses the old check now; noted as the checks
             # note theirs, as sshd counts it
             self.assertNotEqual(self.keyscan(), 0)
+            # Ubuntu's 10.2 sshd (the 26.04 runner's) exits on the refusal ("child_register:
+            # accepted connection when all N child slots full"); the bastion's sshd and 10.6 refuse
+            # and keep serving, which the bastion-sshd job proves on the bastion's own build
+            if self.sshd.poll() is not None:
+                self.skipTest(
+                    f'this sshd exits when every startup slot is taken (exit {self.sshd.returncode})'
+                )
             # what follows reads the refusal the bastion's 9.9 sends; before 9.8 sshd answers
             # "Exceeded MaxStartups" instead, which the check does not read as a refusal
             version = subprocess.run(
