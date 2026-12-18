@@ -54,6 +54,8 @@ To give the files back, an administrator renames the folder and sets its owner o
 * Select a standard user
 * Click "**Actions**" then "**Set as Admin user**"
 
+Admins have sudo permissions on all systems and full privileges in the web interface. Sudo permissions take a few minutes to synchronize, depending on the size of the cluster. IDEA admins have no access to the AWS account where IDEA is installed.
+
 ### Remove Cluster Admin privileges for a user
 
 * Select a user with admin privileges

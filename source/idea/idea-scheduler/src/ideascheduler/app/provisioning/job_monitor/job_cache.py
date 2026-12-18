@@ -28,10 +28,11 @@ from ideascheduler.app.provisioning.lifecycle_events import (
 from ideadatamodel.model_utils import ModelUtils
 from ideasdk.utils import Utils
 from ideasdk.utils.error_redaction import AWS_IDENTIFIERS
+from ideascheduler.app.provisioning.job_monitor.sqlite_db import SqliteDb, SqliteTable
 
 from typing import List, Optional, Dict
 import arrow
-import dataset
+import hashlib
 import json
 import os
 import logging
@@ -230,7 +231,7 @@ class JobsDB:
                 if os.path.exists(self._db_file):
                     os.remove(self._db_file)
 
-        self.connection_string = f'sqlite:///{self._db_file}'
+        self.connection_string = self._db_file
         self._is_ready = Event()
         self.db = None
         self._db_lock = RLock()  # Keep the RLock for database operations
@@ -354,7 +355,7 @@ class JobsDB:
             return 0
         cutoff = arrow.utcnow().shift(days=-retention_days)
         deleted = 0
-        conn = self.db.engine.raw_connection()
+        conn = self.db.connect()
         try:
             for batch in range(self.PRUNE_MAX_BATCHES):
                 if batch > 0 and self._stop.wait(self.PRUNE_BATCH_PAUSE_SECONDS):
@@ -427,28 +428,8 @@ class JobsDB:
             self._backup_connection.close()
             self._backup_connection = None
 
-    # SQLite serialises writers; with the default rollback journal a writer also blocks
-    # every reader, and the API's job listings share this file with the job monitor's
-    # writes. WAL lets readers run beside the writer, the busy timeout keeps a writer
-    # waiting instead of failing, and the pool covers the API's worker threads plus the
-    # monitors. Measured: at 7 listings a second the defaults starved the pool the
-    # moment a job finished, and every listing then waited out the 30 s pool timeout.
-    ENGINE_KWARGS = {
-        'pool_size': 20,
-        'max_overflow': 20,
-        'pool_timeout': 30,
-        'connect_args': {'timeout': 30, 'check_same_thread': False},
-    }
-
-    def _connect(self):
-        return dataset.connect(
-            self.connection_string,
-            engine_kwargs=self.ENGINE_KWARGS,
-            on_connect_statements=[
-                'PRAGMA journal_mode=WAL',
-                'PRAGMA synchronous=NORMAL',
-            ],
-        )
+    def _connect(self) -> SqliteDb:
+        return SqliteDb(self._db_file)
 
     def init_db(self):
         self._logger.info(f'initializing job cache db file: {self.connection_string}')
@@ -482,7 +463,7 @@ class JobsDB:
 
         with self._db_lock:
             # Use a more explicit transaction approach
-            conn = self.db.engine.raw_connection()
+            conn = self.db.connect()
             try:
                 cursor = conn.cursor()
 
@@ -547,7 +528,7 @@ class JobsDB:
         """
         dropped = False
         with self._db_lock:
-            conn = self.db.engine.raw_connection()
+            conn = self.db.connect()
             try:
                 cursor = conn.cursor()
                 cursor.execute(
@@ -579,7 +560,7 @@ class JobsDB:
         them. best effort: a row left behind costs a few hundred bytes.
         """
         with self._db_lock:
-            conn = self.db.engine.raw_connection()
+            conn = self.db.connect()
             try:
                 # the table name is a module-level constant; identifiers cannot be bound
                 conn.execute(
@@ -593,6 +574,70 @@ class JobsDB:
             finally:
                 conn.close()
 
+    # (table, columns, name, unique), in order: an index is skipped when one already covers
+    # its columns, so the single-column ones come before the composites that include them.
+    # the unnamed index dataset made on finished_jobs.indexed keeps its generated name.
+    INDICES = [
+        (JOBS_TABLE, ['job_id'], 'ix_jobs_job_id', True),
+        (JOBS_TABLE, ['job_group'], 'ix_jobs_job_group', False),
+        (JOBS_TABLE, ['queue_profile'], 'ix_jobs_queue_profile', False),
+        (JOBS_TABLE, ['owner'], 'ix_jobs_owner', False),
+        (JOBS_TABLE, ['state'], 'ix_jobs_state', False),
+        (JOBS_TABLE, ['queue'], 'ix_jobs_queue', False),
+        (
+            FINISHED_JOBS_TABLE,
+            ['indexed'],
+            f'ix_{FINISHED_JOBS_TABLE}_' + hashlib.sha1(b'indexed').hexdigest()[:16],
+            False,
+        ),
+        # job_id is not unique here: it's reused once the scheduler host is replaced,
+        # so several finished jobs can share one. job_uid is the identity stored under.
+        (FINISHED_JOBS_TABLE, ['job_uid'], 'ix_finished_jobs_job_uid', False),
+        (FINISHED_JOBS_TABLE, ['job_id'], 'ix_finished_jobs_job_id', False),
+        (FINISHED_JOBS_TABLE, ['job_group'], 'ix_finished_jobs_job_group', False),
+        (
+            FINISHED_JOBS_TABLE,
+            ['queue_profile'],
+            'ix_finished_jobs_queue_profile',
+            False,
+        ),
+        (FINISHED_JOBS_TABLE, ['owner'], 'ix_finished_jobs_owner', False),
+        (FINISHED_JOBS_TABLE, ['state'], 'ix_finished_jobs_state', False),
+        (FINISHED_JOBS_TABLE, ['queue'], 'ix_finished_jobs_queue', False),
+        (EXECUTION_HOSTS_TABLE, ['job_id'], 'ix_execution_hosts_job_id', False),
+        (
+            EXECUTION_HOSTS_TABLE,
+            ['job_id', 'host'],
+            'ix_execution_hosts_job_id_host',
+            True,
+        ),
+        (ACTIVE_JOB_LICENSES_TABLE, ['job_id'], 'ix_active_job_licenses_job_id', False),
+        (
+            ACTIVE_JOB_LICENSES_TABLE,
+            ['license_name'],
+            'ix_active_job_licenses_license_name',
+            False,
+        ),
+        (
+            ACTIVE_JOB_LICENSES_TABLE,
+            ['job_id', 'license_name'],
+            'ix_active_job_licenses_job_id_license_name',
+            True,
+        ),
+        (
+            JOB_PROVISIONING_ERRORS,
+            ['job_id'],
+            'ix_job_provisioning_errors_job_id',
+            True,
+        ),
+        (
+            JOB_PROVISIONING_RETRIES,
+            ['job_id'],
+            'ix_job_provisioning_retries_job_id',
+            True,
+        ),
+    ]
+
     def init_indices(self):
         """Initialize all indices outside of any transaction"""
         try:
@@ -602,125 +647,8 @@ class JobsDB:
                     raise Exception(
                         'Cannot create indices - one or more required tables are missing'
                     )
-
-                # jobs indices
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_job_id'):
-                    self.db[JOBS_TABLE].create_index(
-                        ['job_id'], unique=True, name='ix_jobs_job_id'
-                    )
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_job_group'):
-                    self.db[JOBS_TABLE].create_index(
-                        ['job_group'], name='ix_jobs_job_group'
-                    )
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_queue_profile'):
-                    self.db[JOBS_TABLE].create_index(
-                        ['queue_profile'], name='ix_jobs_queue_profile'
-                    )
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_owner'):
-                    self.db[JOBS_TABLE].create_index(['owner'], name='ix_jobs_owner')
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_state'):
-                    self.db[JOBS_TABLE].create_index(['state'], name='ix_jobs_state')
-                if not self.db[JOBS_TABLE].has_index('ix_jobs_queue'):
-                    self.db[JOBS_TABLE].create_index(['queue'], name='ix_jobs_queue')
-
-                # finished jobs indices
-                self.db[FINISHED_JOBS_TABLE].create_index(['indexed'])
-                # job_id is not unique here: it's reused once the scheduler host is replaced,
-                # so several finished jobs can share one. job_uid is the identity stored under.
-                if not self.db[FINISHED_JOBS_TABLE].has_index(
-                    'ix_finished_jobs_job_uid'
-                ):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['job_uid'], name='ix_finished_jobs_job_uid'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index(
-                    'ix_finished_jobs_job_id'
-                ):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['job_id'], name='ix_finished_jobs_job_id'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index(
-                    'ix_finished_jobs_job_group'
-                ):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['job_group'], name='ix_finished_jobs_job_group'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index(
-                    'ix_finished_jobs_queue_profile'
-                ):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['queue_profile'], name='ix_finished_jobs_queue_profile'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index('ix_finished_jobs_owner'):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['owner'], name='ix_finished_jobs_owner'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index('ix_finished_jobs_state'):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['state'], name='ix_finished_jobs_state'
-                    )
-                if not self.db[FINISHED_JOBS_TABLE].has_index('ix_finished_jobs_queue'):
-                    self.db[FINISHED_JOBS_TABLE].create_index(
-                        ['queue'], name='ix_finished_jobs_queue'
-                    )
-
-                # execution hosts indices
-                if not self.db[EXECUTION_HOSTS_TABLE].has_index(
-                    'ix_execution_hosts_job_id'
-                ):
-                    self.db[EXECUTION_HOSTS_TABLE].create_index(
-                        ['job_id'], name='ix_execution_hosts_job_id'
-                    )
-                if not self.db[EXECUTION_HOSTS_TABLE].has_index(
-                    'ix_execution_hosts_job_id_host'
-                ):
-                    self.db[EXECUTION_HOSTS_TABLE].create_index(
-                        ['job_id', 'host'],
-                        unique=True,
-                        name='ix_execution_hosts_job_id_host',
-                    )
-
-                # active job licenses indices
-                if not self.db[ACTIVE_JOB_LICENSES_TABLE].has_index(
-                    'ix_active_job_licenses_job_id'
-                ):
-                    self.db[ACTIVE_JOB_LICENSES_TABLE].create_index(
-                        ['job_id'], name='ix_active_job_licenses_job_id'
-                    )
-                if not self.db[ACTIVE_JOB_LICENSES_TABLE].has_index(
-                    'ix_active_job_licenses_license_name'
-                ):
-                    self.db[ACTIVE_JOB_LICENSES_TABLE].create_index(
-                        ['license_name'], name='ix_active_job_licenses_license_name'
-                    )
-                if not self.db[ACTIVE_JOB_LICENSES_TABLE].has_index(
-                    'ix_active_job_licenses_job_id_license_name'
-                ):
-                    self.db[ACTIVE_JOB_LICENSES_TABLE].create_index(
-                        ['job_id', 'license_name'],
-                        unique=True,
-                        name='ix_active_job_licenses_job_id_license_name',
-                    )
-
-                # job provisioning errors indices
-                if not self.db[JOB_PROVISIONING_ERRORS].has_index(
-                    'ix_job_provisioning_errors_job_id'
-                ):
-                    self.db[JOB_PROVISIONING_ERRORS].create_index(
-                        ['job_id'],
-                        unique=True,
-                        name='ix_job_provisioning_errors_job_id',
-                    )
-
-                # job provisioning retries indices
-                if not self.db[JOB_PROVISIONING_RETRIES].has_index(
-                    'ix_job_provisioning_retries_job_id'
-                ):
-                    self.db[JOB_PROVISIONING_RETRIES].create_index(
-                        ['job_id'],
-                        unique=True,
-                        name='ix_job_provisioning_retries_job_id',
-                    )
+                for table, columns, name, unique in self.INDICES:
+                    self.db.ensure_index(table, columns, name, unique=unique)
         except Exception as e:
             self._logger.error(f'Error creating indices: {str(e)}')
             raise
@@ -1196,10 +1124,10 @@ class JobCache(JobCacheProtocol):
                 )
                 self._jobs_db.add(job)
 
-    def get_jobs_table(self) -> dataset.Table:
+    def get_jobs_table(self) -> SqliteTable:
         return self._jobs_db.db[JOBS_TABLE]
 
-    def get_connection(self) -> dataset.Database:
+    def get_connection(self) -> SqliteDb:
         return self._jobs_db.db
 
     def is_ready(self) -> bool:

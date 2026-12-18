@@ -17,10 +17,10 @@ import React, {Component, RefObject} from "react";
 import {withRouter} from "../../navigation/navigation-utils";
 import {AppContext} from "../../common";
 import Utils from "../../common/utils";
-import {Box, Button, Container, Grid, StatusIndicator, StatusIndicatorProps} from "@cloudscape-design/components";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from '@xterm/addon-fit';
-import "@xterm/xterm/css/xterm.css";
+import "./log-tail.css";
+import {AnsiSegment, ansiSegments} from "./ansi";
+import {Button, Checkbox, StatusIndicator} from "../../ui";
+import type {StatusIndicatorProps} from "../../ui";
 
 
 export interface IdeaLogTailProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -39,9 +39,17 @@ export interface IdeaLogTailState {
     pollingStatus: boolean
     emptyReceives: number
     fileIsEmpty: boolean
+    /** the file is not there (any more): the page says so instead of showing an empty canvas */
+    fileGone: boolean
+    shownLines: number
+    /** when the file was last read, in ms */
+    updatedAt: number | null
+    now: number
 }
 
 const MAX_LINE_COUNT = 1000
+// what stays on screen, as the terminal's scrollback did
+export const MAX_SHOWN_LINES = 10000
 const MAX_EMPTY_RECEIVES = 10
 const DEFAULT_POLLING_INTERVAL = 10000 // 10 seconds
 const POLLING_INTERVAL = parseInt(process.env.REACT_APP_TAIL_POLLING_INTERVAL || '') || DEFAULT_POLLING_INTERVAL
@@ -52,7 +60,7 @@ export function describeTailFailure(error: {errorCode?: string, message?: string
         case 'TAIL_THROTTLE':
             return {type: 'warning', text: 'Too many live views are open. Close one if you have several. This one keeps trying.'}
         case 'FILE_NOT_FOUND':
-            return {type: 'error', text: 'This file is gone or was moved. Close this view and go back to Files.'}
+            return {type: 'error', text: 'This file is gone or was moved. Go back to Files to find it.'}
         case 'NOT_A_TEXT_FILE':
             return /too large/i.test(error.message ?? '')
                 ? {type: 'error', text: 'This file is too large to watch here. Download it from Files instead.'}
@@ -64,20 +72,28 @@ export function describeTailFailure(error: {errorCode?: string, message?: string
     }
 }
 
+/** "3 s ago", "4 min ago", "2 h ago": how fresh the lines are, at a glance. */
+export function updatedAgo(at: number, now: number): string {
+    const seconds = Math.max(0, Math.floor((now - at) / 1000))
+    if (seconds < 5) return 'just now'
+    if (seconds < 60) return `${seconds} s ago`
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return `${minutes} min ago`
+    return `${Math.floor(minutes / 60)} h ago`
+}
+
 export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
 
-    logEntries: RefObject<HTMLDivElement | null>
+    log: RefObject<HTMLPreElement | null>
     interval: any
-    xterm: RefObject<HTMLDivElement | null>
-    terminal: Terminal
-    xtermFitAddon: FitAddon
+    clock: any = null
+    lines: AnsiSegment[][] = []
+    // colour set on one line carries to the next, as it did in the terminal view
+    ansi = {style: {}}
 
     constructor(props: IdeaLogTailProps) {
         super(props);
-        this.logEntries = React.createRef()
-        this.xterm = React.createRef()
-        this.terminal = new Terminal()
-        this.xtermFitAddon = new FitAddon()
+        this.log = React.createRef()
         this.interval = null
         this.state = {
             cwd: '',
@@ -86,10 +102,15 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
             autoScroll: true,
             statusType: 'loading',
             statusDescription: '',
-            statusVisible: true,
+            // the first read is announced by the line under the file name
+            statusVisible: false,
             pollingStatus: true,
             emptyReceives: 0,
-            fileIsEmpty: false
+            fileIsEmpty: false,
+            fileGone: false,
+            shownLines: 0,
+            updatedAt: null,
+            now: Date.now()
         }
     }
 
@@ -101,10 +122,8 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
             if (Utils.isEmpty(this.state.next_token)) {
                 return
             }
+            // "updated N s ago" shows the reads; a spinner on every one would only flicker
             this.setState({
-                statusVisible: true,
-                statusType: "loading",
-                statusDescription: 'Checking for new lines',
                 pollingStatus: true
             }, () => {
                 AppContext.get().client().fileBrowser().tailFile({
@@ -124,6 +143,7 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
                     }
                     this.setState({
                         statusVisible: false,
+                        updatedAt: Date.now(),
                         emptyReceives: emptyReceives,
                         fileIsEmpty: this.state.fileIsEmpty && lines.length === 0,
                         next_token: Utils.asString(result.next_token)
@@ -140,6 +160,7 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
                 }).catch((error) => {
                     const failure = describeTailFailure(error)
                     this.setState({
+                        fileGone: error?.errorCode === 'FILE_NOT_FOUND',
                         statusVisible: true,
                         statusType: failure.type,
                         statusDescription: failure.text,
@@ -172,7 +193,16 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
 
     newLogEntry = (line: string) => {
         // leading space is part of the log: a traceback without it is unreadable
-        this.terminal.writeln(line.trimEnd())
+        const segments = ansiSegments(line.trimEnd(), this.ansi)
+        if (segments.length) segments[segments.length - 1].text = segments[segments.length - 1].text.trimEnd()
+        this.lines.push(segments)
+        if (this.lines.length > MAX_SHOWN_LINES) this.lines.splice(0, this.lines.length - MAX_SHOWN_LINES)
+        const log = this.log.current
+        // follow the end only when the reader is already there, so scrolling back to read is not undone
+        const following = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 24
+        this.setState({shownLines: this.lines.length}, () => {
+            if (following && this.log.current) this.log.current.scrollTop = this.log.current.scrollHeight
+        })
     }
 
     componentDidMount() {
@@ -186,21 +216,8 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
             'cwd': cwd
         })
 
-        if (this.xterm.current) {
-            this.terminal.open(this.xterm.current)
-            this.terminal.options = {
-                scrollback: 10000
-            }
-            this.terminal.onKey((event) => {
-                if(event.domEvent.code === 'Enter') {
-                    this.terminal.writeln('')
-                }
-            })
-            this.xtermFitAddon.activate(this.terminal)
-            this.xtermFitAddon.fit()
-        }
-
         this.loadEndOfFile(file)
+        this.clock = setInterval(() => this.setState({now: Date.now()}), 1000)
     }
 
     /** The first read: the end of the file, and the position to poll from. */
@@ -215,8 +232,10 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
             })
             this.setState({
                 next_token: Utils.asString(result.next_token),
+                updatedAt: Date.now(),
                 statusVisible: false,
                 fileIsEmpty: lines.length === 0,
+                fileGone: false,
                 pollingStatus: true
             }, () => {
                 this.startPolling()
@@ -225,7 +244,8 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
             const failure = describeTailFailure(error)
             // nothing is polling yet, so the box must not claim otherwise; ticking it tries again
             this.setState({
-                statusVisible: true,
+                fileGone: error?.errorCode === 'FILE_NOT_FOUND',
+                statusVisible: error?.errorCode !== 'FILE_NOT_FOUND',
                 statusType: failure.type,
                 statusDescription: failure.text,
                 pollingStatus: false
@@ -241,62 +261,71 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
     }
 
     componentWillUnmount() {
+        clearInterval(this.clock)
         this.destroy().finally()
     }
 
-    render() {
-        return <Container
-            disableContentPaddings={true}
-            disableHeaderPaddings={true}
-            header={
-                <Grid gridDefinition={[
-                    {colspan: {xxs: 9}},
-                    {colspan: {xxs: 3}}
-                ]}
-                disableGutters={true}>
-                    <Box className={"idea-log-tail-header"}>
-                        <span className={"title"}>End of file, from the last {MAX_LINE_COUNT.toLocaleString()} lines</span>
-                        <span className={"file-name"}>{this.state.logFile}</span>
-                        <span>
-                            <input type={"checkbox"} checked={this.state.pollingStatus} onChange={(event) => {
-                                this.setState({
-                                    pollingStatus: event.target.checked
-                                }, () => {
-                                    if(event.target.checked) {
-                                        this.setState({statusVisible: false})
-                                        if (Utils.isEmpty(this.state.next_token)) {
-                                            this.loadEndOfFile(this.state.logFile)
-                                        } else {
-                                            this.startPolling()
-                                        }
-                                    } else {
-                                        this.stopPolling()
-                                    }
-                                })
-                            }}/> Auto-refresh
-                        </span>
-                        {this.state.fileIsEmpty && <StatusIndicator type="info">This file is empty. New lines will appear here.</StatusIndicator>}
-                        {this.state.statusVisible && <StatusIndicator type={this.state.statusType}>{this.state.statusDescription}</StatusIndicator>}
-                    </Box>
-
-                    <Box textAlign={"right"} padding={{top: "xxs", right: "xs"}}>
-                        <Button variant={"primary"} onClick={() => {
-                            this.destroy().then(() => {
-                                let url = '/home/file-browser'
-                                if (Utils.isNotEmpty(this.state.cwd)) {
-                                    url = `${url}?cwd=${encodeURIComponent(this.state.cwd)}`
-                                }
-                                this.props.navigate(url)
-                            })
-                        }}>Close</Button>
-                    </Box>
-                </Grid>
+    onAutoRefresh(checked: boolean) {
+        this.setState({
+            pollingStatus: checked
+        }, () => {
+            if (checked) {
+                this.setState({statusVisible: false})
+                if (Utils.isEmpty(this.state.next_token)) {
+                    this.loadEndOfFile(this.state.logFile)
+                } else {
+                    this.startPolling()
+                }
+            } else {
+                this.stopPolling()
             }
-        >
-            <div className={"idea-log-tail"}>
-                <div ref={this.xterm} className={"idea-terminal"}/>
-            </div>
-        </Container>
+        })
+    }
+
+    backToFiles = () => {
+        this.destroy().then(() => {
+            let url = '/home/file-browser'
+            if (Utils.isNotEmpty(this.state.cwd)) {
+                url = `${url}?cwd=${encodeURIComponent(this.state.cwd)}`
+            }
+            this.props.navigate(url)
+        })
+    }
+
+    render() {
+        return <div className="idea-tail">
+            <header className="idea-tail__header">
+                <div className="idea-tail__title">
+                    {/* the name on its own line, whole or cut at its end; the folder under it, quieter */}
+                    <h1 className="idea-tail__file" title={this.state.logFile}>{this.state.logFile?.split('/').pop() || this.state.logFile}</h1>
+                    {this.state.logFile?.includes('/') && <span className="idea-tail__dir">{this.state.logFile.slice(0, this.state.logFile.lastIndexOf('/')) || '/'}</span>}
+                    <span className="idea-tail__meta">
+                        {this.state.updatedAt == null
+                            ? (this.state.statusType === 'loading' ? 'Reading the end of the file' : '')
+                            : `Last ${this.state.shownLines.toLocaleString()} ${this.state.shownLines === 1 ? 'line' : 'lines'} \u00b7 updated ${updatedAgo(this.state.updatedAt, Math.max(this.state.now, this.state.updatedAt))}`}
+                    </span>
+                </div>
+                <Checkbox checked={this.state.pollingStatus} onChange={event => this.onAutoRefresh(event.detail.checked)}>Auto-refresh</Checkbox>
+                {!this.state.fileGone && <Button onClick={this.backToFiles} iconName="angle-left">Back to Files</Button>}
+                <div className="idea-tail__status" aria-live="polite">
+                    {this.state.fileIsEmpty && <StatusIndicator type="info">This file is empty. New lines will appear here.</StatusIndicator>}
+                    {this.state.statusVisible && !this.state.fileGone && <StatusIndicator type={this.state.statusType}>{this.state.statusDescription}</StatusIndicator>}
+                </div>
+            </header>
+            {this.state.fileGone ? <div className="idea-tail__gone" role="alert">
+                <p>This file is gone or was moved.</p>
+                <Button variant="primary" onClick={this.backToFiles} iconName="angle-left">Back to Files</Button>
+            </div> :
+            // Enter adds a blank line, a mark to find your place once new lines arrive.
+            <pre ref={this.log} className="idea-tail__lines" role="log" aria-label={`End of ${this.state.logFile}`} tabIndex={0}
+                 data-lines={this.state.shownLines}
+                 onKeyDown={event => {
+                     if (event.key === 'Enter') this.newLogEntry('')
+                 }}>{this.lines.map((segments, index) => <React.Fragment key={index}>
+                     {index > 0 && '\n'}
+                     {segments.map((segment, part) => segment.className ? <span key={part} className={segment.className}>{segment.text}</span> : segment.text)}
+                 </React.Fragment>)}</pre>}
+        </div>
     }
 
 }

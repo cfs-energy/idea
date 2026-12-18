@@ -138,7 +138,7 @@ fi
 (
   tries=0
   interval="${IDEA_BROKER_REGISTER_INTERVAL:-5}"
-  until dcv-session-manager-broker register-auth-server --url "${PROVIDER_URL}/.well-known/jwks.json" 2>&1 | grep -q "registered"; do
+  until grep -q "registered" < <(dcv-session-manager-broker register-auth-server --url "${PROVIDER_URL}/.well-known/jwks.json" 2>&1); do
     tries=$((tries + 1))
     if (( tries == 60 )); then
       log "ERROR: could not register ${PROVIDER_URL} as the authorization server in 5 minutes; retrying every minute"

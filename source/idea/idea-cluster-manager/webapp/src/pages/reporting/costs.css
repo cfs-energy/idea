@@ -1,0 +1,108 @@
+/* Cost views: My costs, Reporting, By user and the home spend card. Colors only from tokens.css. */
+
+.costs-page { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.costs-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: flex-end; justify-content: space-between; }
+.costs-toolbar__group { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: flex-end; }
+.costs-period { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.costs-crumb { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); }
+.costs-crumb strong { color: var(--text); font-weight: 400; }
+.costs-subtle { color: var(--text-2); font-size: 13px; }
+.costs-caption { color: var(--text-3); font-size: 12px; }
+.costs-status { color: var(--text-2); font-size: 13px; min-height: 1em; }
+
+.costs-tone--ok { --tone: var(--ok); }
+.costs-tone--warn { --tone: var(--warn); }
+.costs-tone--over { --tone: var(--plasma-mark); }
+.costs-tone--info { --tone: var(--info); }
+.costs-tone--muted { --tone: var(--text-3); }
+.costs-text--ok { color: var(--ok); }
+.costs-text--warn { color: var(--warn); }
+.costs-text--over { color: var(--plasma); }
+.costs-text--info { color: var(--info); }
+.costs-text--muted { color: var(--text-3); }
+.costs-text--plasma { color: var(--plasma); }
+
+/* KPI tiles: MetricTile */
+.costs-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: var(--space-4) 18px; min-width: 0; }
+.costs-kpi__label { margin: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.costs-kpi__value { font-size: 28px; font-weight: 700; margin-top: var(--space-2); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+
+.costs-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--space-3); }
+.costs-tile .ui-header--h3 .ui-header__title { font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.costs-tile__value { font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.costs-tile__note { color: var(--text-2); font-size: 12px; margin-top: var(--space-1); }
+
+/* meter */
+.costs-meter { display: flex; align-items: center; gap: var(--space-2); min-width: 96px; }
+.costs-meter__track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: block; }
+.costs-meter__fill { display: block; height: 100%; background: var(--tone, var(--info)); border-radius: 3px; }
+.costs-meter__value { font-size: 12px; min-width: 4ch; text-align: right; }
+
+/* chart panel */
+.costs-chart__tools { display: inline-flex; gap: var(--space-3); align-items: center; font-size: 13px; }
+.costs-chart__note { color: var(--text-3); font-size: 12px; margin-top: var(--space-3); }
+.costs-chart__table { margin-top: var(--space-3); overflow-x: auto; max-height: 360px; border-top: 1px solid var(--line); }
+.costs-chart__table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.costs-chart__table th, .costs-chart__table td { padding: 6px var(--space-3); border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.costs-chart__table th:first-child { text-align: left; font-weight: 400; }
+.costs-chart__table thead th { position: sticky; top: 0; background: var(--surface); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); font-weight: 400; }
+
+/* share bars (storage by type) */
+.costs-share { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.costs-share__row { display: grid; grid-template-columns: minmax(96px, 150px) minmax(0, 1fr) minmax(64px, auto); gap: var(--space-3); align-items: center; }
+.costs-share__name { font-size: 13px; display: flex; flex-direction: column; min-width: 0; }
+.costs-share__detail { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.costs-share__track { height: 10px; border-radius: 2px; background: var(--surface-2); display: block; overflow: hidden; }
+.costs-share__fill { display: block; height: 100%; border-radius: 2px; }
+.costs-share__value { font-size: 13px; text-align: right; }
+
+/* dashboard grids */
+.costs-split { display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: flex-start; }
+.costs-split > .costs-split__wide { flex: 3 1 560px; min-width: 0; }
+.costs-split > .costs-split__narrow { flex: 2 1 320px; min-width: 0; }
+.costs-delta { font-family: var(--font-mono); font-size: 12px; }
+
+/* stacked facet bar on the spend cards */
+.costs-stack { display: flex; height: 14px; border-radius: 3px; overflow: hidden; gap: 2px; background: var(--line); }
+.costs-stack__part { display: block; min-width: 2px; background: var(--swatch); }
+.costs-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-3); font-size: 13px; }
+.costs-legend__key { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: 12px; }
+.costs-legend__amount { font-family: var(--font-mono); font-size: 18px; margin-top: var(--space-1); }
+.costs-swatch { width: 8px; height: 8px; border-radius: 2px; background: var(--swatch); flex: none; display: inline-block; }
+
+/* home spend card */
+.costs-home { display: flex; flex-wrap: wrap; gap: var(--space-7); align-items: stretch; }
+.costs-home__lead { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.costs-home__total { font-family: var(--font-mono); font-size: 40px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
+.costs-home__parts { flex: 2 1 560px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.costs-home__parts .costs-legend { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.costs-home__charts { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+.costs-home__charts > * { flex: 1 1 340px; min-width: 0; }
+.costs-home__compact { display: flex; flex-direction: column; gap: var(--space-2); }
+.costs-home__compact .costs-home__total { font-size: 28px; }
+.costs-home__row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: 13px; color: var(--text-2); }
+.costs-home__row .mono { color: var(--text); }
+.costs-home__foot { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); border-top: 1px solid var(--line); padding-top: var(--space-3); }
+
+@media (max-width: 640px) {
+    /* the period stays one line: the segmented control scrolls sideways instead of wrapping */
+    .costs-period, .costs-period .ui-field, .costs-period .ui-field__control { min-width: 0; max-width: 100%; }
+    .costs-period .ui-segmented { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .costs-period .ui-segmented__option { flex: none; white-space: nowrap; padding: 0 10px; }
+    .costs-toolbar__group { min-width: 0; max-width: 100%; }
+    /* KPI tiles two to a row */
+    .costs-tiles, .costs-billboard__tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+    .costs-kpi { padding: var(--space-3); }
+    .costs-tile__value { font-size: 20px; }
+    /* Refresh stays in the header row beside the title */
+    .ui-header:has(.costs-header-actions) { flex-wrap: nowrap; align-items: flex-start; }
+    .ui-header:has(.costs-header-actions) .ui-header__main { flex-basis: 0; }
+    .ui-header:has(.costs-header-actions) .ui-header__actions { flex: none; max-width: 50%; justify-content: flex-end; }
+    .costs-kpi__value { font-size: 24px; }
+    .costs-home__total { font-size: 32px; }
+    .costs-share__row { grid-template-columns: minmax(80px, 110px) minmax(0, 1fr) auto; }
+}
+
+/* the By user detail billboard */
+.costs-billboard__headline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3) var(--space-7); }
+.costs-billboard__tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-4); }

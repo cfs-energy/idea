@@ -168,7 +168,7 @@ test("built commands load copied resources without the administrator source tree
       "});",
       "const config = ClusterConfig.fromFile(JSON.stringify({ Items: typedEntries }), JSON.stringify({ Items: [] }));",
       'const policy = renderPolicy("amazon-ssm-managed-instance-core.yml", { config });',
-      'const asset = new IdeaCodeAsset("idea_solution_metrics").assetPath();',
+      'const asset = new IdeaCodeAsset("idea_custom_resource_update_cluster_settings").assetPath();',
       "await runBootstrap(deps, {",
       '  clusterName: "sample-cluster", awsRegion: "us-east-2", moduleSet: "default",',
       "});",
@@ -204,7 +204,7 @@ test("built commands load copied resources without the administrator source tree
       "rendered policy is missing ssmmessages:CreateControlChannel",
     );
     assert.equal(typeof report.asset, "string");
-    assert.match(report.asset ?? "", /idea_solution_metrics/);
+    assert.match(report.asset ?? "", /idea_custom_resource_update_cluster_settings/);
     assert.equal(existsSync(report.asset ?? ""), true);
     assert.equal(
       existsSync(join(compiled, "resources", "integration_tests", "job_test_cases.yml")),

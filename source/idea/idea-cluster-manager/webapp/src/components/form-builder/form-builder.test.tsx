@@ -1,12 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import IdeaFormBuilder from './form-builder';
 import { initTestAppContext } from '../../test-support';
 
 describe('form builder', () => {
-    // The Form Builder tab is the only drag-and-drop surface in the web portal.
-    // @hello-pangea/dnd emits data-rfd-* attributes (react-beautiful-dnd used data-rbd-*).
-    it('renders a droppable list with one draggable per form field', async () => {
+    const fieldOrder = () => screen.getAllByText(/^Field (One|Two)$/).map(node => node.textContent);
+
+    // The Form Builder tab is the only reorderable list in the web portal: a row moves by dragging
+    // its handle or with its Move up / Move down buttons.
+    it('lists one row per form field and reorders them from the keyboard', async () => {
         initTestAppContext();
         render(
             <IdeaFormBuilder
@@ -17,13 +19,18 @@ describe('form builder', () => {
             />
         );
 
-        await userEvent.click(await screen.findByRole('tab', { name: 'Form Builder' }));
+        await userEvent.click(await screen.findByRole('tab', { name: 'Fields' }));
 
-        await waitFor(() => {
-            expect(document.querySelector('[data-rfd-droppable-id="test"]')).not.toBeNull();
-        });
-        expect(document.querySelectorAll('[data-rfd-draggable-id]')).toHaveLength(2);
-        // each field row carries edit/copy/delete FontAwesome icons
-        expect(document.querySelectorAll('svg[data-icon="trash"]')).toHaveLength(2);
+        // each field row carries edit, copy and delete buttons
+        expect(await screen.findAllByRole('button', { name: 'Delete field' })).toHaveLength(2);
+        expect(screen.getAllByRole('button', { name: 'Edit field' })).toHaveLength(2);
+        expect(screen.getAllByRole('button', { name: 'Copy field' })).toHaveLength(2);
+        expect(screen.getAllByTitle('Drag to reorder')).toHaveLength(2);
+        expect(fieldOrder()).toEqual(['Field One', 'Field Two']);
+
+        expect(screen.getAllByRole('button', { name: 'Move field up' })[0]).toBeDisabled();
+        expect(screen.getAllByRole('button', { name: 'Move field down' })[1]).toBeDisabled();
+        await userEvent.click(screen.getAllByRole('button', { name: 'Move field down' })[0]);
+        expect(fieldOrder()).toEqual(['Field Two', 'Field One']);
     });
 });

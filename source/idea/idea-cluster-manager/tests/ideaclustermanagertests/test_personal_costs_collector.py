@@ -18,6 +18,7 @@ from ideadatamodel import (
     MyCostsDesktops,
     MyCostsAi,
     MyCostsStorageShare,
+    MyCostsDaily,
 )
 from ideaclustermanager.app.api.my_costs_api import MyCostsAPI
 from ideaclustermanager.app.costs.personal_costs_store import (
@@ -197,6 +198,8 @@ def test_api_is_stored_only_and_scoped_to_caller(setup, namespace):
         namespace='MyCosts.' + namespace,
         is_authorized_user=lambda: True,
         get_username=lambda: 'user-a',
+        # no payload: the trailing window the stored projection covers
+        get_request_payload_as=lambda model: model(),
         success=Mock(),
     )
     MyCostsAPI(context).invoke(invocation)
@@ -617,88 +620,6 @@ def test_default_quota_rule_persists_zero_for_absent_users(setup):
     calc._workers.shutdown()
 
 
-@pytest.mark.parametrize('exchange_rate,expected', [(0.9, 27.0), (None, None)])
-def test_storage_day_uses_cluster_currency(setup, monkeypatch, exchange_rate, expected):
-    context, store, _ = setup
-    monkeypatch.setattr('ideadatamodel.locale.get_currency_code', lambda: 'EUR')
-    context.config().get_float = lambda key, default=None: exchange_rate
-    context.config().get_config = lambda *args, **kwargs: {
-        'data': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        }
-    }
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate',
-        lambda *args, **kwargs: 120,
-    )
-    start = arrow.get('2026-09-02')
-    store.put_source(
-        SYSTEM,
-        'share:2026-09-02:fs-test',
-        {
-            'users': {'user-a': 100, 'user-b': 300},
-            'total_bytes': 400,
-            'complete': True,
-            'measured_at': start.timestamp(),
-        },
-    )
-    calc = DailyCostsCalculator(context, store)
-    try:
-        result = calc.storage_day('user-a', start, start.shift(days=1))
-        assert result.cost == expected
-        assert result.status == (
-            'unavailable' if expected is None else 'estimated_share'
-        )
-    finally:
-        calc._workers.shutdown()
-
-
-def test_shared_storage_prices_only_the_dated_complete_share(setup, monkeypatch):
-    context, store, _ = setup
-    context.config().get_config = lambda *args, **kwargs: {
-        'data': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        }
-    }
-    calc = DailyCostsCalculator(context, store)
-    rate = Mock(return_value=20)
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate', rate
-    )
-    start = arrow.get('2026-09-02')
-    store.put_source(
-        SYSTEM,
-        'share:2026-09-02:fs-test',
-        {
-            'users': {'user-a': 10, 'user-b': 30},
-            'total_bytes': 100,
-            'capacity_pool_bytes': 9000,
-            'filesystem_id': 'fs-test',
-            'complete': True,
-            'measured_at': start.timestamp(),
-        },
-    )
-    result = calc.storage_day('user-a', start, start.shift(days=1))
-    assert (
-        result.cost == 2 and result.status == 'estimated_share'
-    )  # system space remains unassigned
-    assert (
-        calc.storage_day(
-            'user-a', start.shift(months=-1), start.shift(months=-1, days=1)
-        ).cost
-        is None
-    )
-    assert result.source_as_of == start.isoformat()
-    assert rate.call_args_list[0].kwargs['capacity_pool_bytes'] == 9000
-    rate.return_value = None
-    unavailable = calc.storage_day('user-a', start, start.shift(days=1))
-    assert unavailable.cost is None and unavailable.status == 'unavailable'
-    assert unavailable.coverage.missing_prices == 1
-    calc._workers.shutdown()
-
-
 def test_ai_spend_without_token_denominator_is_not_a_free_day(setup, monkeypatch):
     context, store, _ = setup
     calc = DailyCostsCalculator(context, store)
@@ -860,28 +781,6 @@ def test_source_records_encode_boto_datetimes(setup):
     assert stored['volumes'][0]['Attachments'][0]['AttachTime'] == attached.isoformat()
 
 
-def test_storage_day_tolerates_entries_without_a_costs_block(setup, monkeypatch):
-    from pyhocon import ConfigFactory
-
-    context, store, _ = setup
-    tree = ConfigFactory.parse_string(
-        'data { provider = fsx_netapp_ontap, mount_dir = /data, fsx_netapp_ontap { file_system_id = fs-1 } }'
-    )
-    context.config().get_config = lambda key, default=None: (
-        tree if key == 'shared-storage' else default
-    )
-    calc = DailyCostsCalculator(context, store)
-    seen = []
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate',
-        lambda *args, **kwargs: seen.append(args) or None,
-    )
-    line = calc.storage_day('user-a', arrow.get('2026-09-02'), arrow.get('2026-09-03'))
-    assert 'costs' not in (line.reason or '')
-    assert seen, 'pricing must be reached once the entry parses'
-    calc._workers.shutdown()
-
-
 def test_facet_failures_log_once_per_run_and_keep_authored_reasons(
     setup, monkeypatch, caplog
 ):
@@ -894,7 +793,7 @@ def test_facet_failures_log_once_per_run_and_keep_authored_reasons(
     def no_rows(*args):
         raise ValueError('AI spend has no token denominator')
 
-    for name in ('_compute_jobs', '_desktops', 'disk_day', 'storage_day'):
+    for name in ('_compute_jobs', '_desktops', 'disk_day', 'estimated_storage_day'):
         monkeypatch.setattr(calc, name, boom)
     monkeypatch.setattr(calc, '_ai', no_rows)
     calc.begin()
@@ -908,272 +807,6 @@ def test_facet_failures_log_once_per_run_and_keep_authored_reasons(
     assert first['ai'].reason == 'AI spend has no token denominator'
     assert first['jobs'].reason == 'Source unavailable.'
     calc._workers.shutdown()
-
-
-@pytest.mark.parametrize('rate', [20, None])
-def test_stored_month_carries_latest_storage_shares(setup, monkeypatch, rate):
-    context, store, _ = setup
-    context.config().get_config = lambda *args, **kwargs: {
-        'data': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        },
-        'shared': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        },
-        'archive': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-other'},
-        },
-    }
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate',
-        lambda *args, **kwargs: rate,
-    )
-    start = arrow.get('2026-09-01')
-    for day, used in [(0, 2), (1, 3)]:
-        observed = start.shift(days=day)
-        for fs_id in ('fs-test', 'fs-other'):
-            if fs_id == 'fs-other' and day == 1:
-                continue
-            store.put_source(
-                SYSTEM,
-                f'share:{observed.format("YYYY-MM-DD")}:{fs_id}',
-                {
-                    'users': {'user-a': used * 1024**3, 'user-b': 0},
-                    'total_bytes': 10 * 1024**3,
-                    'complete': True,
-                    'measured_at': observed.timestamp(),
-                },
-            )
-    calc = DailyCostsCalculator(context, store)
-    calc._compute_jobs = lambda *args: MyCostsJobs(cost=0)
-    calc._desktops = lambda *args: MyCostsDesktops(cost=0)
-    calc.disk_day = lambda *args: calc._line(0, False)
-    calc._ai = lambda *args: MyCostsAi(cost=0)
-    try:
-        result = calc.month('user-a', start, start.shift(days=3))
-        store.publish(
-            'user-a',
-            GetMyCostsResult(currency='USD', state='ready', current=result),
-            GetMyCostsSummaryResult(username='user-a'),
-        )
-        stored = StoredPersonalCostsService(context).get_costs('user-a').current
-        assert len(stored.storage) == 2
-        assert {item.filesystem for item in stored.storage} == {
-            'data, shared',
-            'archive',
-        }
-        for item in stored.storage:
-            latest_day = 1 if item.filesystem == 'data, shared' else 0
-            assert item.used_bytes == (2 + latest_day) * 1024**3
-            assert item.share == pytest.approx((2 + latest_day) / 10)
-            assert item.measured_at == start.shift(days=latest_day).timestamp()
-            assert item.cost == (
-                (10 if latest_day else 4) if rate is not None else None
-            )
-            assert item.status == ('partial' if rate is not None else 'unavailable')
-        assert stored.shared_storage.cost == (14 if rate is not None else None)
-        other = calc.month('user-b', start, start.shift(days=2))
-        assert all(item.used_bytes == 0 and item.share == 0 for item in other.storage)
-        assert calc.month('user-a', start.shift(months=-1), start).storage == []
-    finally:
-        calc._workers.shutdown()
-
-
-@pytest.mark.parametrize('captured_day', ['2026-08-19', '2026-09-19'])
-@pytest.mark.parametrize('changed_field', ['capacity', 'throughput'])
-def test_captured_storage_rate_survives_configuration_change(
-    setup, monkeypatch, captured_day, changed_field
-):
-    context, store, _ = setup
-    context.config().get_config = lambda *args, **kwargs: {
-        'home': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        }
-    }
-    filesystem = {
-        'StorageCapacity': 100,
-        'OntapConfiguration': {
-            'DeploymentType': 'SINGLE_AZ_1',
-            'ThroughputCapacity': 50,
-        },
-    }
-    context.aws().aws_partition = lambda: 'aws'
-    context.aws().aws_region = lambda: 'us-east-2'
-    fsx = Mock()
-    fsx.describe_file_systems.return_value = {'FileSystems': [filesystem]}
-    context.aws().fsx = lambda: fsx
-    context.aws().pricing = lambda: None
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.storage_rates.lookup_price',
-        lambda *args: (1, None, None),
-    )
-    start = arrow.get(captured_day)
-    snapshot = dict(
-        measured_at=start.shift(hours=12).timestamp(),
-        users={'user-a': 25},
-        complete=True,
-        filesystem_id='fs-test',
-        total_bytes=100,
-    )
-    context.storage_metrics = SimpleNamespace(
-        usage_by_filesystem=lambda: {'fs-test': snapshot}
-    )
-    calc = DailyCostsCalculator(context, store)
-    try:
-        calc.capture_storage(['user-a'], start.shift(hours=13))
-        before = calc.storage_day('user-a', start, start.shift(days=1))
-        if changed_field == 'capacity':
-            filesystem['StorageCapacity'] *= 2
-        else:
-            filesystem['OntapConfiguration']['ThroughputCapacity'] *= 2
-        calc.begin()
-        calc.capture_storage(['user-a'], start.shift(days=1, hours=1))
-        after = calc.storage_day('user-a', start, start.shift(days=1))
-        assert after.cost == before.cost
-        record = store.get(SYSTEM, f'share:{captured_day}:fs-test')
-        assert record['daily_rate'] == pytest.approx(
-            150 / (31 if start.month == 8 else 30)
-        )
-        fsx.describe_file_systems.assert_called_once()
-    finally:
-        calc._workers.shutdown()
-
-
-def test_complete_snapshot_keeps_users_without_default_quota(setup, monkeypatch):
-    context, store, _ = setup
-    start = arrow.get('2026-09-02')
-    context.config().get_config = lambda *args, **kwargs: {
-        name: {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': fs_id},
-        }
-        for name, fs_id in [('home', 'fs-test'), ('shared', 'fs-other')]
-    }
-    snapshots = {
-        fs_id: dict(
-            measured_at=start.timestamp(),
-            users=users,
-            complete=True,
-            zero_when_absent=False,
-            filesystem_id=fs_id,
-            total_bytes=100,
-        )
-        for fs_id, users in [
-            ('fs-test', {'user-a': 10}),
-            ('fs-other', {'user-a': 10, 'user-b': 20}),
-        ]
-    }
-    context.storage_metrics = SimpleNamespace(usage_by_filesystem=lambda: snapshots)
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate',
-        lambda *args, **kwargs: 20,
-    )
-    calc = DailyCostsCalculator(context, store)
-    try:
-        calc.capture_storage(['user-a', 'user-b'], start.shift(hours=1))
-        record = store.get(SYSTEM, 'share:2026-09-02:fs-test')
-        assert record is not None and 'user-b' not in record['users']
-        assert calc.storage_day('user-a', start, start.shift(days=1)).cost == 4
-        storage = {}
-        result = calc.storage_day('user-b', start, start.shift(days=1), storage)
-        assert result.cost == 4 and result.status == 'partial'
-        assert storage['fs-test'][0].status == 'no_usage_data'
-        assert storage['fs-test'][0].used_bytes is None
-    finally:
-        calc._workers.shutdown()
-
-
-@pytest.mark.parametrize('with_ontap', [True, False])
-def test_storage_excludes_providers_without_user_shares(setup, monkeypatch, with_ontap):
-    context, store, _ = setup
-    entries = {
-        name: {'provider': provider, provider: {'file_system_id': 'fs-' + name}}
-        for name, provider in [
-            ('apps', 'efs'),
-            ('scratch', 'fsx_lustre'),
-            ('shared', 'fsx_windows_file_server'),
-        ]
-    }
-    if with_ontap:
-        entries['home'] = {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        }
-    context.config().get_config = lambda *args, **kwargs: entries
-    start = arrow.get('2026-09-02')
-    store.put_source(
-        SYSTEM,
-        'share:2026-09-02:fs-test',
-        {
-            'users': {'user-a': 10},
-            'total_bytes': 100,
-            'complete': True,
-            'measured_at': start.timestamp(),
-        },
-    )
-    rate = Mock(return_value=20)
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate', rate
-    )
-    calc = DailyCostsCalculator(context, store)
-    try:
-        storage = {}
-        result = calc.storage_day('user-a', start, start.shift(days=1), storage)
-        assert result.status == ('estimated_share' if with_ontap else 'ready')
-        assert result.cost == (2 if with_ontap else 0)
-        assert result.coverage.missing_prices == 0
-        assert set(storage) == ({'fs-test'} if with_ontap else set())
-        assert rate.call_count == int(with_ontap)
-        assert 'excluded' in result.reason.lower()
-        assert all(name in result.reason for name in ('apps', 'scratch', 'shared'))
-    finally:
-        calc._workers.shutdown()
-
-
-@pytest.mark.parametrize(
-    'stored_rate,expected,calls', [(0, 0, 0), (8, 2, 0), (None, 5, 1)]
-)
-def test_storage_rate_fallback_preserves_stored_zero(
-    setup, monkeypatch, stored_rate, expected, calls
-):
-    context, store, _ = setup
-    context.config().get_config = lambda *args, **kwargs: {
-        'home': {
-            'provider': 'fsx_netapp_ontap',
-            'fsx_netapp_ontap': {'file_system_id': 'fs-test'},
-        }
-    }
-    start = arrow.get('2026-09-02')
-    store.put_source(
-        SYSTEM,
-        'share:2026-09-02:fs-test',
-        {
-            'users': {'user-a': 25},
-            'total_bytes': 100,
-            'daily_rate': stored_rate,
-            'complete': True,
-            'measured_at': start.timestamp(),
-        },
-    )
-    rate = Mock(return_value=20)
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.personal_costs_collector.daily_storage_rate', rate
-    )
-    calc = DailyCostsCalculator(context, store)
-    try:
-        result = calc.storage_day('user-a', start, start.shift(days=1))
-        assert result.cost == expected and result.status == 'estimated_share'
-        assert rate.call_count == calls
-        storage = {}
-        absent = calc.storage_day('user-b', start, start.shift(days=1), storage)
-        assert absent.cost is None and absent.status == 'partial'
-        assert storage['fs-test'][0].status == 'no_usage_data'
-    finally:
-        calc._workers.shutdown()
 
 
 def settling(context, store, value=None):
@@ -2109,3 +1742,375 @@ def test_the_header_time_is_the_collection_and_a_settled_gap_is_not_stale(
         assert result.state == 'ready'
         assert arrow.get(result.refreshed_at) == arrow.get(when)
     calc._workers.shutdown()
+
+
+def billed_calculator(context, store, shared_storage):
+    """a calculator reading the Cost Explorer bill, as on a cluster that keeps it"""
+    config = context.config()
+    config.get_config = lambda key, default=None: (
+        shared_storage if key == 'shared-storage' else default
+    )
+    config.is_module_enabled = lambda module: True
+    config.get_module_id = lambda module: {
+        'scheduler': 'scheduler',
+        'virtual-desktop-controller': 'vdc',
+    }[module]
+    calc = DailyCostsCalculator(context, store)
+    calc.begin()
+    calc.billed = True
+    return calc
+
+
+ONTAP = {
+    'home': {
+        'provider': 'fsx_netapp_ontap',
+        'fsx_netapp_ontap': {'file_system_id': 'fs-1'},
+    },
+    'scratch': {'provider': 'fsx_lustre', 'fsx_lustre': {'file_system_id': 'fs-l'}},
+}
+
+
+@pytest.mark.parametrize(
+    'currency,exchange,expected', [('USD', None, 15.0), ('EUR', 0.5, 7.5)]
+)
+def test_storage_day_allocates_the_billed_day_by_quota_share(
+    setup, monkeypatch, currency, exchange, expected
+):
+    context, store, _ = setup
+    monkeypatch.setattr('ideadatamodel.locale.get_currency_code', lambda: currency)
+    context.config().get_float = lambda key, default=None: exchange
+    calc = billed_calculator(context, store, ONTAP)
+    start = arrow.get('2026-09-02')
+    day = start, start.shift(days=1)
+    try:
+        # not billed yet: pending, never an estimate
+        assert calc.storage_day('user-a', *day).status == 'pending'
+        store.put_source(
+            SYSTEM,
+            'storage-bill:2026-09-02',
+            {'use2-storage.saz_2n:ssd': 40.0, 'use2-storage': 20.0},
+        )
+        calc.begin()
+        calc.billed = True
+        # billed, but no quota measurement that day
+        missing = calc.storage_day('user-a', *day)
+        assert missing.cost is None and missing.status == 'unavailable'
+        for fs_id, users, total in (
+            ('fs-1', {'user-a': 100, 'user-b': 50}, 400),
+            # Lustre has no user shares: its row never counts
+            ('fs-l', {'user-a': 1000}, 1000),
+        ):
+            store.put_source(
+                SYSTEM,
+                f'share:2026-09-02:{fs_id}',
+                dict(
+                    filesystem_id=fs_id,
+                    users=users,
+                    total_bytes=total,
+                    complete=True,
+                    measured_at=start.timestamp(),
+                ),
+            )
+        calc.begin()
+        calc.billed = True
+        shares = {}
+        line = calc.storage_day('user-a', *day, storage=shares)
+        assert line.cost == expected and line.status == 'ready'
+        assert [row.filesystem for row in shares['fs-1']] == ['home']
+        assert shares['fs-1'][0].cost == expected and 'fs-l' not in shares
+    finally:
+        calc._workers.shutdown()
+
+
+def test_jobs_and_desktops_are_the_owner_billed_spend_and_pending_days_stay_open(setup):
+    context, store, _ = setup
+    calc = billed_calculator(context, store, ONTAP)
+    calc._ai = lambda *args: MyCostsAi(cost=0)
+    calc.disk_day = lambda *args: calc._line(0, False)
+    now = arrow.utcnow().floor('day')
+    billed = now.shift(days=-SETTLE_DAYS - 2)
+    store.put_source(
+        SYSTEM,
+        f'compute-bill:{billed.format("YYYY-MM-DD")}',
+        {
+            'rows': [
+                ['scheduler', 'research', 'user-a', 3.5],
+                ['scheduler', 'design', 'user-a', 1.0],
+                ['vdc', 'research', 'user-a', 2.0],
+                ['vdc', 'research', 'user-b', 9.0],
+            ]
+        },
+    )
+    # every facet of the day is billed: storage too
+    store.put_source(
+        SYSTEM, f'storage-bill:{billed.format("YYYY-MM-DD")}', {'use2-storage': 1.0}
+    )
+    try:
+        lines = calc.day('user-a', billed, billed.shift(days=1))
+        assert (lines['jobs'].cost, lines['desktops'].cost) == (4.5, 2.0)
+        pending = calc.day('user-a', billed.shift(days=1), billed.shift(days=2))
+        assert pending['jobs'].status == pending['desktops'].status == 'pending'
+        month = calc.month('user-a', billed, billed.shift(days=2))
+        assert [p.amount for p in month.jobs.daily] == [4.5, None]
+        # the billed day is settled, the pending one is computed again
+        assert calc.settled == {billed.format('YYYY-MM-DD')}
+    finally:
+        calc._workers.shutdown()
+
+
+def test_a_pending_day_never_brings_back_an_earlier_amount():
+    day = lambda amount, status: MyCostsDaily(  # noqa: E731
+        date='2026-09-02', day=2, amount=amount, status=status
+    )
+    old, new = month(), month()
+    old.jobs.daily = [day(5.0, 'ready')]
+    new.jobs = MyCostsAmount(
+        cost=None, status='unavailable', daily=[day(None, 'pending')]
+    )
+    PersonalCostsCollector.retain_known(new, old)
+    assert new.jobs.cost is None and new.jobs.daily[0].status == 'pending'
+
+
+def test_summary_ratio_uses_only_the_billed_days_and_scales_only_them():
+    from ideadatamodel import MyCostsDesktopSession, MyCostsJob, MyCostsJobGroup
+    from ideaclustermanager.app.costs.personal_costs_collector import calibrate_summary
+
+    costs = GetMyCostsResult(currency='USD', state='ready', current=month())
+    costs.current.jobs.daily = [
+        MyCostsDaily(date='2026-09-01', day=1, amount=6.0, status='ready'),
+        MyCostsDaily(date='2026-09-02', day=2, amount=None, status='pending'),
+    ]
+    costs.current.desktops.daily = []
+    summary = GetMyCostsSummaryResult(
+        username='user-a',
+        start_date='2026-09-01',
+        end_date='2026-09-02',
+        jobs=MyCostsJobs(
+            cost=10.0,
+            by_project=[MyCostsJobGroup(name='p', cost=10.0)],
+            recent_jobs=[
+                MyCostsJob(cost=6.0, end_time='2026-09-02T03:00:00+00:00'),
+                MyCostsJob(cost=4.0, end_time='2026-09-01T20:00:00+00:00'),
+                MyCostsJob(),
+            ],
+        ),
+        desktops=MyCostsDesktops(cost=8.0, sessions=[MyCostsDesktopSession(cost=8.0)]),
+    )
+    reader = Mock()
+    seen = []
+
+    def billed_jobs(username, lower, upper):
+        seen.append((username, lower.isoformat(), upper.isoformat()))
+        # the estimate of the billed UTC day alone
+        return MyCostsJobs(cost=4.0, by_project=[MyCostsJobGroup(name='p', cost=4.0)])
+
+    reader._jobs = billed_jobs
+    context = Mock()
+    context.config.return_value.get_bool.return_value = False
+    calibrate_summary(summary, costs, context, reader)
+    assert seen == [
+        ('user-a', '2026-09-01T00:00:00+00:00', '2026-09-02T00:00:00+00:00')
+    ]
+    # 6 billed over 4 estimated on the same day, not over the whole window's 10
+    assert summary.jobs.cost == 6.0
+    assert summary.jobs.by_project[0].cost == 6.0
+    # the pending day's job keeps its estimate, the billed day's job is scaled
+    assert [job.cost for job in summary.jobs.recent_jobs] == [6.0, 6.0, None]
+    # no billed desktop day: the effective rate (unset, 1.0) and marked an estimate
+    assert summary.desktops.cost == 8.0
+    assert summary.fallback_estimate is True
+
+
+def test_summary_job_rows_take_the_cluster_ratio_and_totals_stay_billed():
+    from ideadatamodel import MyCostsJob, MyCostsJobGroup
+    from ideaclustermanager.app.costs.personal_costs_collector import calibrate_summary
+
+    costs = GetMyCostsResult(currency='USD', state='ready', current=month())
+    costs.current.jobs.daily = [
+        MyCostsDaily(date='2026-09-01', day=1, amount=6.0, status='ready')
+    ]
+    costs.current.desktops.daily = []
+    summary = GetMyCostsSummaryResult(
+        username='user-a',
+        start_date='2026-09-01',
+        end_date='2026-09-01',
+        jobs=MyCostsJobs(
+            cost=4.0,
+            recent_jobs=[MyCostsJob(cost=4.0, end_time='2026-09-01T20:00:00+00:00')],
+        ),
+    )
+    reader = Mock()
+    reader._jobs = lambda *args: MyCostsJobs(
+        cost=4.0, by_project=[MyCostsJobGroup(name='p', cost=4.0)]
+    )
+    context = Mock()
+    context.config.return_value.get_bool.return_value = False
+    calibrate_summary(summary, costs, context, reader, job_ratio=0.5)
+    # the person's bill of 6 is their total; their job is 4 at the cluster's 0.5
+    assert summary.jobs.cost == 6.0
+    assert summary.jobs.by_project[0].cost == 6.0
+    assert [job.cost for job in summary.jobs.recent_jobs] == [2.0]
+
+
+def estimate_sources(calc):
+    calc._compute_jobs = lambda *args: MyCostsJobs(cost=3.0, job_count=1)
+    calc._desktops = lambda *args: MyCostsDesktops(cost=2.0, session_count=1)
+    calc.disk_day = lambda *args: calc._line(0, False)
+    calc._ai = lambda *args: MyCostsAi(cost=0)
+
+
+def put_share(store, day, fs_id='fs-1', users=None, total=400, complete=True, rate=20):
+    store.put_source(
+        SYSTEM,
+        f'share:{day}:{fs_id}',
+        dict(
+            filesystem_id=fs_id,
+            users=users or {'user-a': 100, 'user-b': 50},
+            total_bytes=total,
+            complete=complete,
+            measured_at=arrow.get(day).shift(hours=6).timestamp(),
+            daily_rate=rate,
+        ),
+    )
+
+
+def test_without_the_bill_the_month_is_the_list_price_estimate(setup):
+    """GovCloud: no Cost Explorer collection, so the pre-26.12.2 estimates, marked"""
+    context, store, _ = setup
+    context.config().get_config = lambda key, default=None: (
+        ONTAP if key == 'shared-storage' else default
+    )
+    calc = DailyCostsCalculator(context, store)
+    calc.begin()
+    assert not calc.billed and calc.fallback
+    estimate_sources(calc)
+    put_share(store, '2026-09-02')
+    try:
+        result = calc.month('user-a', arrow.get('2026-09-02'), arrow.get('2026-09-03'))
+        assert result.fallback_estimate is True
+        # the rows already carry the effective rate: none is applied again here
+        assert (result.jobs.cost, result.desktops.cost) == (3.0, 2.0)
+        # 20 a day x 100 of 400 bytes
+        assert result.shared_storage.cost == 5.0
+        assert result.shared_storage.note.startswith(
+            'Estimate: Cost Explorer data unavailable'
+        )
+        # without the bill an estimate is final, as before
+        assert calc.settled == {'2026-09-02'}
+    finally:
+        calc._workers.shutdown()
+
+
+def test_a_period_the_bill_has_no_day_for_falls_back_until_it_does(setup, monkeypatch):
+    context, store, _ = setup
+    calc = billed_calculator(context, store, ONTAP)
+    context.config().get = lambda key, default=None: (
+        0.5 if key == 'cluster.costs.compute_rate_multiplier' else default
+    )
+    monkeypatch.setattr(
+        'ideaclustermanager.app.costs.cost_explorer_bill.cost_explorer_active',
+        lambda context: True,
+    )
+    estimate_sources(calc)
+    day = arrow.utcnow().floor('day').shift(days=-SETTLE_DAYS - 2)
+    date = day.format('YYYY-MM-DD')
+    put_share(store, date)
+    try:
+        result = calc.month('user-a', day, day.shift(days=1))
+        assert result.fallback_estimate is True
+        # list-price rows times the effective rate, applied when read
+        assert (result.jobs.cost, result.desktops.cost) == (1.5, 1.0)
+        assert result.shared_storage.cost == 5.0
+        # an estimate standing in for a bill is not settled
+        assert calc.settled == set()
+        store.put_source(
+            SYSTEM,
+            f'compute-bill:{date}',
+            {'rows': [['scheduler', 'p', 'user-a', 4.0]]},
+        )
+        store.put_source(SYSTEM, f'storage-bill:{date}', {'use2-storage': 40.0})
+        calc.begin()
+        calc.billed = True
+        billed = calc.month('user-a', day, day.shift(days=1))
+        # the bill wins once it has the period
+        assert billed.fallback_estimate is False
+        assert (billed.jobs.cost, billed.desktops.cost) == (4.0, 0.0)
+        assert billed.shared_storage.cost == 10.0
+    finally:
+        calc._workers.shutdown()
+
+
+def test_storage_breakdown_uses_the_headline_denominator(setup):
+    context, store, _ = setup
+    shared = dict(
+        ONTAP,
+        archive={
+            'provider': 'fsx_netapp_ontap',
+            'fsx_netapp_ontap': {'file_system_id': 'fs-2'},
+        },
+    )
+    calc = billed_calculator(context, store, shared)
+    store.put_source(SYSTEM, 'storage-bill:2026-09-02', {'use2-storage': 40.0})
+    put_share(store, '2026-09-02', 'fs-1', {'user-a': 100}, total=400)
+    # an incomplete report: never part of the allocation
+    put_share(store, '2026-09-02', 'fs-2', {'user-a': 100}, total=600, complete=False)
+    try:
+        shares = {}
+        line = calc.storage_day(
+            'user-a', arrow.get('2026-09-02'), arrow.get('2026-09-03'), storage=shares
+        )
+        assert line.cost == 10.0
+        breakdown = [row.cost for rows in shares.values() for row in rows if row.cost]
+        assert sum(breakdown) == line.cost
+    finally:
+        calc._workers.shutdown()
+
+
+def test_us_cluster_pairs_an_evening_measurement_with_the_utc_bill(setup):
+    """21:30 in New York is the next UTC day: the share is that day's, like its bill"""
+    context, store, _ = setup
+    measured = arrow.get('2026-09-03T01:30:00Z')
+    context.storage_metrics = SimpleNamespace(
+        usage_by_filesystem=lambda: {
+            'fs-1': dict(
+                measured_at=measured.timestamp(),
+                users={'user-a': 100},
+                complete=True,
+                filesystem_id='fs-1',
+                total_bytes=400,
+            )
+        }
+    )
+    calc = billed_calculator(context, store, ONTAP)
+    calc.capture_storage(['user-a'], measured.to('America/New_York'))
+    assert store.get(SYSTEM, 'share:2026-09-03:fs-1') is not None
+    assert store.get(SYSTEM, 'share:2026-09-02:fs-1') is None
+    store.put_source(SYSTEM, 'storage-bill:2026-09-03', {'use2-storage': 40.0})
+    try:
+        start = arrow.get('2026-09-03', tzinfo='America/New_York')
+        line = calc.storage_day('user-a', start, start.shift(days=1))
+        assert line.cost == 10.0
+    finally:
+        calc._workers.shutdown()
+
+
+def test_the_leader_alone_keeps_the_fleet_ratios_warm(monkeypatch):
+    from ideaclustermanager.app.costs.personal_costs_collector import (
+        PersonalCostsCollector,
+    )
+    from ideaclustermanager.app.reporting import insights_service
+
+    warmed = []
+    monkeypatch.setattr(
+        insights_service.InsightsService,
+        'warm_ratios',
+        lambda self: warmed.append(self.context),
+    )
+    collector = PersonalCostsCollector.__new__(PersonalCostsCollector)
+    collector.context = Mock()
+    collector.context.is_leader.return_value = False
+    collector.warm_ratios()
+    assert warmed == []
+    collector.context.is_leader.return_value = True
+    collector.warm_ratios()
+    assert warmed == [collector.context]

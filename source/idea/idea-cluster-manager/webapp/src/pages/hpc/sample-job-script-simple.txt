@@ -19,9 +19,7 @@ cd "$PBS_O_WORKDIR"
 
 ## [Begin: Actual solver command]
 %binary_location% %input_file% \
-    --param1 %param1% \
-    --param2 %param2% \
-    --param3 %param3% \
+    -case %case_dir% \
     # Enter  here any command to be added to the solver command that changed be edited by the users #
 ## [End: Actual solver command]
 

@@ -7,7 +7,7 @@ import { flattenConfigDir, generateConfigFromTemplates } from '../../src/config/
 import { loadValuesFile } from '../../src/config/values.ts';
 import { configVpcEndpoints, regionVpcEndpoints, settingsVpcEndpoints, vpcEndpointsFor, type VpcEndpointServices } from '../../src/config/vpc-endpoints.ts';
 
-const NEW_VPC = join(import.meta.dirname, '../parity/fixtures-synthetic/network-new.yml');
+const NEW_VPC = join(import.meta.dirname, '../fixtures/values/network-new.yml');
 
 function region(offered: { Gateway: string[]; Interface: string[] }) {
   const calls: string[] = [];

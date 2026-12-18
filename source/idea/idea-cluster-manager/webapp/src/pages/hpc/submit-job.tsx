@@ -13,7 +13,6 @@
 
 import {buildBudgetUsage} from '../../components/job-budget-usage';
 import React, {Component, RefObject} from "react";
-import {v4 as uuid} from "uuid";
 
 import IdeaForm from "../../components/form";
 import IdeaConfirm from "../../components/modals";
@@ -24,14 +23,12 @@ import {
     ColumnLayout,
     Container, ExpandableSection,
     Form,
-    FormField, Grid,
-    Header, Link,
+    FormField,
+    Header, Icon, Link, Mono,
     Modal,
     Select, SelectProps,
-    SpaceBetween, StatusIndicator, Table, Tabs, TextFilter, Tiles
-} from "@cloudscape-design/components";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {faBug, faCheckCircle, faEdit, faPlay, faStar, faRefresh, faCircleMinus} from "@fortawesome/free-solid-svg-icons";
+    SegmentedControl, SpaceBetween, StatusIndicator, Table, TextFilter, Tiles
+} from "../../ui";
 import {
     HpcApplication, JobValidationResultEntry, QueueSummary,
     SocaInstanceTypeOptions,
@@ -44,7 +41,7 @@ import {ProjectsClient, SchedulerClient} from "../../client";
 import IdeaException from '../../common/exceptions'
 import {AppContext} from "../../common";
 import Utils, {encodeFileContent} from "../../common/utils";
-import {TableProps} from "@cloudscape-design/components/table";
+import {TableProps} from "../../ui";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {JobTemplate} from "../../service/job-templates-service";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -54,6 +51,8 @@ import {ncpusExceedsCoresMessage} from "./hpc-utils";
 
 import {renderJobTemplate, replacePlaceholders} from "./job-template"
 import {availabilityLabel, levelFromReadings} from "../../components/availability/availability"
+import "./hpc.css"
+import {uuid} from "../../common/uuid";
 
 
 export interface SubmitJobProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -64,6 +63,32 @@ export interface JobSizeEstimate {
     nodeCount: number
     cpusPerInstance: number
     instanceType: string
+    // what sized it, so the alert can say why; hyperThreading: more than one thread per core
+    cpus?: number
+    hyperThreading?: boolean
+    // the form's own Nodes value before it was set to the count the CPUs need
+    nodesFrom?: number
+}
+
+/** The job's size in words: the CPUs asked for, the nodes they need and why, and a Nodes field the size overrode. */
+/** Two letters for an application without a thumbnail: two words' first letters, or a one-word title's capitals (OpenFOAM: OF). */
+export function appInitials(title?: string): string {
+    const words = (title ?? '').split(/[\s_-]+/).filter(Boolean)
+    if (words.length > 1) return (words[0][0] + words[1][0]).toUpperCase()
+    const word = words[0] ?? ''
+    const capitals = word.slice(1).match(/[A-Z0-9]/)
+    return (word[0] ?? '').toUpperCase() + (capitals ? capitals[0] : word.slice(1, 2)).toUpperCase()
+}
+
+export function jobSizeText(estimate: JobSizeEstimate): React.ReactNode {
+    // a type's vCPU count is threads x cores: with one thread per core a 32 vCPU type gives 16
+    const each = estimate.hyperThreading === false ? `${estimate.cpusPerInstance} cores each, one thread per core` : `${estimate.cpusPerInstance} CPUs each`
+    const nodes = estimate.nodeCount === 1 ? 'node' : 'nodes'
+    return <>
+        {estimate.cpus != null ? <><Mono>{estimate.cpus}</Mono> CPUs need </> : 'This job requests '}
+        <Mono>{estimate.nodeCount}</Mono> {'\u00d7'} <Mono>{estimate.instanceType}</Mono> {nodes} ({each}), one EC2 instance per node.
+        {estimate.nodesFrom != null && <> Nodes changed from <Mono>{estimate.nodesFrom}</Mono> to <Mono>{estimate.nodeCount}</Mono> to fit them.</>}
+    </>
 }
 
 export interface SubmitJobState {
@@ -71,6 +96,8 @@ export interface SubmitJobState {
 
     showApplicationSelectModal: boolean
     applications: HpcApplication[]
+    // the first list of applications has answered (or failed)
+    applicationsLoaded?: boolean
     applicationFilterText: string,
     filteredApplications: HpcApplication[]
     selectedApplicationId: string | null
@@ -112,16 +139,36 @@ const JOB_SIZE_PARAMS = ['cpus', 'instance_type', 'ht_support', 'enable_ht_suppo
 
 const TAB_SUBMIT_JOB = 'submit-job'
 const TAB_COST_ESTIMATES = 'cost-estimates'
-const TAB_SERVICE_QUOTAS = 'service-quotas'
-const TAB_BUDGET_USAGE = 'budget-usage'
 const TAB_JOB_SCRIPT = 'job-script'
 const TAB_JOB_PARAMETERS = 'job-parameters'
+
+/** What a queue allows, as a sentence: the queue's own instance types when it lists them, else its rules text. */
+export function queueRulesText(queue?: {name?: string, instance_types?: string[], instance_type_rules?: string}): string {
+    const types = queue?.instance_types ?? []
+    if (types.length > 0) {
+        const list = types.length === 1 ? types[0] : `${types.slice(0, -1).join(', ')} and ${types[types.length - 1]}`
+        return `Queue ${queue!.name} allows ${list}.`
+    }
+    return queue?.instance_type_rules ? `Queue ${queue.name}. ${queue.instance_type_rules}` : ''
+}
+
+/** The time the cost estimate covers: the walltime the job asks for, else the one hour the estimator assumes. */
+const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+export function costBasisText(walltime?: string | null): string {
+    const match = /^(\d+):(\d\d)(?::\d\d)?$/.exec(walltime ?? '')
+    if (!match) {
+        return 'for 1 hour (no run time limit set)'
+    }
+    const hours = Number(match[1]), minutes = Number(match[2])
+    return `for ${[hours ? `${hours} hr` : '', minutes ? `${minutes} min` : ''].filter(Boolean).join(' ') || '1 hour'} requested`
+}
 
 /** The application picker for someone with no applications: why, and the way to run a job anyway. */
 export function NoApplications({navigate}: {navigate: (path: string) => void}) {
     return <SpaceBetween size="s">
         <Box>No applications are available for your projects. Ask an administrator to add you to a project, or write your own job script.</Box>
-        <Button variant="primary" onClick={() => navigate('/home/script-workbench')}>Write script</Button>
+        <Button onClick={() => navigate('/home/script-workbench')}>Write script</Button>
     </SpaceBetween>
 }
 
@@ -194,6 +241,13 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
     }
 
     componentDidMount() {
+        // the page opens on the list of forms, so a job is one click from here
+        this.getSchedulerClient().getUserApplications({})
+            .then(result => this.setState({applications: result.applications ?? [], filteredApplications: result.applications ?? [], applicationsLoaded: true}))
+            .catch(error => {
+                this.setState({applicationsLoaded: true})
+                this.onError(error, 'Failed to list applications')
+            })
         this.getSchedulerClient().listQueues()
             .then(result => this.setState({queues: result.listing ?? []}))
             .catch(() => this.setState({queues: []}))
@@ -353,7 +407,9 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             submitJobResult: undefined,
             jobSizeEstimate: undefined
         }, () => {
-            this.props.searchParams.set('state', '')
+            // set() alone changed the object and left ?state= in the address, so a reload restored the form
+            this.props.searchParams.delete('state')
+            this.props.setSearchParams(this.props.searchParams)
         })
     }
 
@@ -368,7 +424,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             <Modal visible={this.state.showApplicationSelectModal}
                    size="large"
                    onDismiss={onCancel}
-                   header="Select an Application to Submit your Job"
+                   header="Choose an application"
                    footer={
                        <Box float="right">
                            <SpaceBetween size="xs" direction="horizontal">
@@ -386,7 +442,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                        </Box>
                    }
             >
-                <div style={{height: '60vh', overflow: 'auto'}}>
+                <div className="hpc-modal-scroll">
                     {this.state.applications.length === 0 ? <NoApplications navigate={this.props.navigate}/> :
                     <SpaceBetween size="m" direction="vertical">
                         <TextFilter
@@ -495,7 +551,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                       name="save-job-template"
                       modal={true}
                       modalSize="medium"
-                      title="Save Job Template"
+                      title="Save job template"
                       description="You can create a new job template or update an existing one"
                       onCancel={onCancel}
                       onStateChange={(event) => {
@@ -619,7 +675,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             <Modal visible={this.state.showJobTemplatesModal}
                    size="large"
                    onDismiss={onCancel}
-                   header="Select a saved Job Template"
+                   header="Load a job template"
                    footer={
                        <div>
                            <Box float="left">
@@ -634,17 +690,17 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                                    <Button variant="normal" onClick={onCancel}>Cancel</Button>
                                    <Button variant="primary"
                                            disabled={this.state.selectedJobTemplateId == null}
-                                           onClick={onLoadJobTemplate}>Load Job Template</Button>
+                                           onClick={onLoadJobTemplate}>Load job template</Button>
                                </SpaceBetween>
                            </Box>
                        </div>
                    }
             >
-                <div style={{height: '60vh', overflow: 'auto'}}>
+                <div className="hpc-modal-scroll">
                     <SpaceBetween size="m" direction="vertical">
                         <TextFilter
                             filteringText={this.state.jobTemplateFilterText}
-                            filteringPlaceholder="Search Job Templates"
+                            filteringPlaceholder="Find job templates"
                             onChange={(event) => {
                                 this.setState({
                                     jobTemplateFilterText: event.detail.filteringText
@@ -734,9 +790,8 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 alt={application.title}
             />
         } else {
-            return <div className="application-placeholder-image">
-                No Image
-            </div>
+            // no thumbnail: the title's initials in a quiet square, never the words "No Image"
+            return <span className="hpc-app-initials" aria-hidden="true">{appInitials(application.title)}</span>
         }
     }
 
@@ -773,10 +828,16 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             choices: param.choices?.map(withLevel),
             description: [
                 param.description,
-                queue?.instance_type_rules ? `Queue ${queue.name}. ${queue.instance_type_rules}` : '',
+                queueRulesText(queue),
                 !param.choices?.length && defaultsNow.length ? `Capacity right now: ${defaultsNow.join(', ')}.` : '',
             ].filter(Boolean).join(' ')
         })
+    }
+
+    /** The walltime the job asks for: the dry run's own reading of the script, else the script's directive. */
+    requestedWalltime(): string | undefined {
+        return this.state.submitJobResult?.job?.params?.walltime
+            ?? /#PBS\s+-l\s+(?:\S*,)?walltime=(\d+:\d\d(?::\d\d)?)/.exec(this.state.jobScript ?? '')?.[1]
     }
 
     buildSubmitJobForm() {
@@ -790,35 +851,18 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
 
         return (
             <div>
-                <Form header={<h3>Fill the below form to submit your job.</h3>} variant="embedded">
+                <Form variant="embedded">
                     <SpaceBetween size="l" direction="vertical">
-                        <FormField
-                            label="Application"
-                            description="Select an application to submit the job"
-                        >
-                            <SpaceBetween size="m" direction="horizontal">
-                                {this.state.application &&
-                                    <div className={"hpc-application-card"}>
-                                        {this.buildApplicationCard(this.state.application)}
-                                    </div>
-                                }
-                                <Button variant="normal" onClick={() => {
-                                    this.getSchedulerClient().getUserApplications({
-                                    }).then(result => {
-                                        const listing: HpcApplication[] = (result.applications) ? result.applications : []
-                                        this.setState({
-                                            applications: [...listing],
-                                            filteredApplications: [...listing],
-                                            showApplicationSelectModal: true
-                                        })
-                                    }).catch(error => {
-                                        this.onError(error, 'Failed to list applications')
-                                    })
-                                }}><FontAwesomeIcon icon={faEdit}/></Button>
+                        {this.state.application ? <FormField label="Application">
+                            <SpaceBetween size="m" direction="horizontal" alignItems="center">
+                                <div className={"hpc-application-card"}>
+                                    {this.buildApplicationCard(this.state.application)}
+                                </div>
+                                <Button variant="normal" onClick={() => this.setState({showApplicationSelectModal: true, filteredApplications: [...this.state.applications]})}>Change</Button>
                             </SpaceBetween>
-                        </FormField>
+                        </FormField> : this.buildApplicationChoices()}
                         {this.state.application && <FormField label="Project"
-                                    description="Select a project to tag AWS resources for the Job"
+                                    description="The project this job is charged to."
                                     errorText={getProjectErrorText()}
                         >
                             <Select selectedOption={this.state.selectedProject}
@@ -855,6 +899,32 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         )
     }
 
+    /** Before anything is chosen the page is the list of submission forms: each one a button that opens its form. */
+    buildApplicationChoices() {
+        if (!this.state.applicationsLoaded) {
+            return <StatusIndicator type="loading">Loading applications</StatusIndicator>
+        }
+        if (this.state.applications.length === 0) {
+            return <NoApplications navigate={this.props.navigate}/>
+        }
+        // the projects line only helps when the applications differ in who can use them
+        const projectsOf = (application: HpcApplication) => (application.projects ?? []).map(project => project.title || project.name).join(', ')
+        const sameProjects = new Set(this.state.applications.map(projectsOf)).size === 1
+        return <section aria-labelledby="hpc-app-choices-title">
+            <h3 id="hpc-app-choices-title" className="hpc-app-choices__title">Choose an application</h3>
+            <p className="hpc-app-choices__text">Each one opens a form for its job. To run a script of your own, use Write script, or <Button variant="inline-link" onClick={() => this.showJobTemplatesSelectionModal()}>load a saved template</Button>.</p>
+            <ul className="hpc-app-choices">
+                {this.state.applications.map(application => <li key={application.application_id}>
+                    <button type="button" className="hpc-app-choice" onClick={() => this.loadApplication(application)}>
+                        <span className="hpc-app-choice__title">{application.title}</span>
+                        {application.description && <span className="hpc-app-choice__text">{application.description}</span>}
+                        {!sameProjects && !!application.projects?.length && <span className="hpc-app-choice__meta">{projectsOf(application)}</span>}
+                    </button>
+                </li>)}
+            </ul>
+        </section>
+    }
+
     buildJobSizeEstimate() {
         const jobSizeEstimate = this.state.jobSizeEstimate
         if (!jobSizeEstimate) {
@@ -862,10 +932,9 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         }
         const isLargeJob = jobSizeEstimate.nodeCount >= JOB_SIZE_CONFIRM_NODE_COUNT
         return (
-            <Alert type={(isLargeJob) ? 'warning' : 'info'} header="Compute Nodes">
-                This job will request <strong>{jobSizeEstimate.nodeCount}</strong> x <strong>{jobSizeEstimate.instanceType}</strong> node(s),
-                one EC2 instance per node, at {jobSizeEstimate.cpusPerInstance} cpus per node.
-                {isLargeJob && <p>The node count is computed from the requested cpus. Reduce cpus if this is not what you intended.</p>}
+            <Alert type={(isLargeJob) ? 'warning' : 'info'} header="Compute nodes">
+                {jobSizeText(jobSizeEstimate)}
+                {isLargeJob && <p>The node count comes from the CPUs. Ask for fewer CPUs if this is more than you meant.</p>}
             </Alert>
         )
     }
@@ -874,13 +943,11 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         const jobSizeEstimate = this.state.jobSizeEstimate
         return (
             <IdeaConfirm ref={this.jobSizeConfirmModal}
-                         title="Confirm Job Size"
-                         confirmLabel="Submit Job"
+                         title="Confirm job size"
+                         confirmLabel="Submit job"
                          onConfirm={this.runSubmitJob}>
                 <Alert type="warning">
-                    This job will provision <strong>{jobSizeEstimate?.nodeCount}</strong> x <strong>{jobSizeEstimate?.instanceType}</strong> EC2
-                    instances ({jobSizeEstimate?.cpusPerInstance} cpus per node). The node count is computed from the requested cpus.
-                    Cancel and reduce cpus if this is not what you intended.
+                    {jobSizeEstimate && jobSizeText(jobSizeEstimate)} The node count comes from the CPUs: cancel and ask for fewer if this is more than you meant.
                 </Alert>
             </IdeaConfirm>
         )
@@ -957,14 +1024,10 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
     }
 
     buildEmptyTabMessage = () => {
-        return <Alert type="info" header={"Job Submission or Dry Run Results"}>
-            <Box variant="div">
-                <li>Click <strong>Dry Run</strong> to validate job parameters, compute cost estimations and applicable service
-                    quotas.
-                </li>
-                <li>Click <strong>Submit Job</strong> to submit your simulation job.</li>
-            </Box>
-        </Alert>
+        return <Box color="text-body-secondary">
+            <div><strong>Dry run</strong> checks the job, its cost and your service quotas without queueing it.</div>
+            <div><strong>Submit job</strong> queues it.</div>
+        </Box>
     }
 
     buildCostEstimates() {
@@ -979,7 +1042,8 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 {
                     id: 'qty',
                     header: 'Qty',
-                    cell: item => (item.quantity) ? item.quantity.toFixed(2) : 0.0
+                    align: 'end',
+                    cell: item => <Mono>{(item.quantity ?? 0).toFixed(2)}</Mono>
                 },
                 {
                     id: 'unit',
@@ -988,13 +1052,15 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 },
                 {
                     id: 'unit-price',
-                    header: 'Unit Price',
-                    cell: item => Utils.getFormattedAmount(item.unit_price)
+                    header: 'Unit price',
+                    align: 'end',
+                    cell: item => <Mono>{Utils.getFormattedAmount(item.unit_price)}</Mono>
                 },
                 {
                     id: 'total-price',
-                    header: 'Total Price',
-                    cell: item => Utils.getFormattedAmount(item.total_price)
+                    header: 'Total price',
+                    align: 'end',
+                    cell: item => <Mono className="hpc-money">{Utils.getFormattedAmount(item.total_price)}</Mono>
                 }
             ]
         }
@@ -1007,16 +1073,14 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                         <Table items={(estimated_bom_cost.line_items) ? estimated_bom_cost.line_items! : []}
                                columnDefinitions={getColumnDefinitions()}/>}
 
-                    <ColumnLayout columns={2}>
-                        <Box textAlign="left">
-                            <h3>Estimated total for the requested walltime (1 hour if none set)</h3>
-                        </Box>
-                        <Box textAlign="right">
-                            <h3>{estimated_bom_cost.price_unavailable ? 'Price not available' : Utils.getFormattedAmount(estimated_bom_cost?.line_items_total)}</h3>
-                        </Box>
-                    </ColumnLayout>
+                    {/* the total on one row with its price; what it covers on a quiet line under it */}
+                    <div className="hpc-estimate-total">
+                        <h3>Estimated total</h3>
+                        <h3 className="hpc-estimate-total__price">{estimated_bom_cost.price_unavailable ? 'Price not available' : Utils.getFormattedAmount(estimated_bom_cost?.line_items_total)}</h3>
+                        <p className="hpc-estimate-total__basis">{sentenceCase(costBasisText(this.requestedWalltime()))}</p>
+                    </div>
 
-                    <ExpandableSection header="Disclaimer: Baseline numbers">
+                    <ExpandableSection header="How these numbers are worked out">
                         <p>These numbers are just an estimate.</p>
                         <ul>
                             <li>Does not reflect any additional charges such as network or storage transfer, usage of io1 volume (default to
@@ -1096,7 +1160,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                     return <Box>Budget impact can't be calculated without a price.</Box>
                 }
 
-                return buildBudgetUsage(budget)
+                return buildBudgetUsage(budget, undefined, true)
             } else {
                 return <Box color="text-body-secondary">
                     Budgets are not enabled for project: <strong>{this.state.selectedProject?.label}</strong>
@@ -1147,16 +1211,38 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
 
     buildSubmitJobResults() {
 
-        const buildPostSubmissionLinks = () => {
-            return (
-                <ul>
-                    <li><Link onFollow={() => this.showTab(TAB_COST_ESTIMATES)}>Show Cost Estimates</Link></li>
-                    <li><Link onFollow={() => this.showTab(TAB_SERVICE_QUOTAS)}>Show Service Quota Usage</Link></li>
-                    <li><Link onFollow={() => this.showTab(TAB_BUDGET_USAGE)}>Show Budget Usage</Link></li>
-                    <li><Link onFollow={() => this.showTab(TAB_JOB_SCRIPT)}>Show Job Script</Link></li>
-                    <li><Link onFollow={() => this.showTab(TAB_JOB_PARAMETERS)}>Show Job Parameters</Link></li>
-                </ul>
-            )
+        // what a dry run or a submission found, in three rows: the cost, the quotas and the budget. The details
+        // (line items, every quota, the budget chart, the script) are under Show.
+        const buildResultSummary = () => {
+            const result = this.state.submitJobResult
+            const cost = result?.estimated_bom_cost
+            const quotas = result?.service_quotas ?? []
+            const short = quotas.filter(quota => (quota.desired ?? 0) > (quota.available ?? 0) - (quota.consumed ?? 0))
+            const budget = result?.budget_usage
+            const budgetMissing = result?.incidentals?.results?.some(entry => entry.error_code === 'Budgets.LimitExceeded' && entry.message?.includes('Budget not found'))
+            const left = budget ? (budget.budget_limit?.amount ?? 0) - Math.max(budget.actual_spend?.amount ?? 0, budget.forecasted_spend?.amount ?? 0) : 0
+            const amount = (value: number) => Utils.getFormattedAmount({amount: value, unit: budget?.budget_limit?.unit ?? 'USD'})
+            return <dl className="hpc-result-rows">
+                <div>
+                    <dt>Estimated cost</dt>
+                    <dd>{cost && !cost.price_unavailable
+                        ? <span className="mono hpc-money">{Utils.getFormattedAmount(cost.line_items_total)}</span>
+                        : <span className="hpc-cost-none">Price not available</span>}
+                        <span className="hpc-result-rows__note">{costBasisText(this.requestedWalltime())}</span></dd>
+                </div>
+                {quotas.length > 0 && <div>
+                    <dt>Service quotas</dt>
+                    <dd>{short.length === 0 ? <StatusIndicator type="success">Enough for this job</StatusIndicator>
+                        : <StatusIndicator type="error">Short: {short.map(quota => quota.quota_name).join(', ')}</StatusIndicator>}</dd>
+                </div>}
+                <div>
+                    <dt>Budget</dt>
+                    <dd>{budgetMissing ? <StatusIndicator type="error">Budget not found for {this.state.selectedProject?.label}</StatusIndicator>
+                        : budget ? (left < 0 ? <StatusIndicator type="warning">Over by <Mono>{amount(-left)}</Mono> after forecast</StatusIndicator>
+                            : <><span className="mono hpc-money">{amount(left)}</span> <span className="hpc-result-rows__note">left in {budget.budget_name} after forecast</span></>)
+                        : <span className="hpc-result-rows__note">No budget on {this.state.selectedProject?.label ?? 'this project'}</span>}</dd>
+                </div>
+            </dl>
         }
 
         // gate on the result and not on result.job: a rejected job is returned without a job object,
@@ -1185,34 +1271,33 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             } else if (this.isAccepted()) {
                 if (this.isDryRun()) {
                     return (
-                        <ColumnLayout columns={1}>
-                            <h3>Dry Run Results</h3>
-                            <StatusIndicator type="success">Job can be submitted successfully</StatusIndicator>
-                            {this.isSubmitted() && buildPostSubmissionLinks()}
-                        </ColumnLayout>
+                        <SpaceBetween size="m">
+                            <h3 className="hpc-result-title">Dry run</h3>
+                            <StatusIndicator type="success">This job can be submitted</StatusIndicator>
+                            {this.isSubmitted() && buildResultSummary()}
+                        </SpaceBetween>
                     )
                 } else {
                     return <ColumnLayout columns={1}>
-                        <Box variant="h3" color="text-status-success"><FontAwesomeIcon icon={faCheckCircle}/> Job Submitted
-                            Successfully</Box>
+                        <Box variant="h3" color="text-status-success"><Icon name="status-positive"/> Job submitted</Box>
                         <SpaceBetween size="m" direction="horizontal">
                             <Button variant="normal"
                                     onClick={() => {
                                         this.resetForm()
-                                    }}>Reset Form and Submit Another Job</Button>
+                                    }}>Submit another job</Button>
                             <Button variant="primary"
                                     onClick={() => {
                                         this.props.navigate('/home/active-jobs')
-                                    }}>Show Active Jobs</Button>
+                                    }}>Show active jobs</Button>
                         </SpaceBetween>
-                        {this.isSubmitted() && buildPostSubmissionLinks()}
+                        {this.isSubmitted() && buildResultSummary()}
                     </ColumnLayout>
                 }
             } else {
                 // job was rejected without any validation entry - never render the neutral empty state.
                 return (
                     <div>
-                        <Box variant="h3" color="text-status-error"><FontAwesomeIcon icon={faCircleMinus}/> Job Submission Failed</Box>
+                        <Box variant="h3" color="text-status-error"><Icon name="status-negative"/> Job not submitted</Box>
                         <p>
                             <StatusIndicator type="error">
                                 {(this.hasSubmissionErrors()) ? this.state.errorMessage : 'Job was not accepted by the scheduler and no reason was returned. Contact your cluster administrator.'}
@@ -1224,7 +1309,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         } else if (this.hasSubmissionErrors()) {
             return (
                 <div>
-                    <Box variant="h3" color="text-status-error"><FontAwesomeIcon icon={faCircleMinus}/> Job Submission Failed</Box>
+                    <Box variant="h3" color="text-status-error"><Icon name="status-negative"/> Job not submitted</Box>
                     <p>{this.state.errorMessage}</p>
                 </div>
             )
@@ -1245,12 +1330,13 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         }
         return (
             <SpaceBetween size="xs" direction="horizontal">
-                <Button variant="normal"
-                        disabled={!canSubmitJob()}
-                        onClick={() => this.resetForm()}><FontAwesomeIcon icon={faRefresh}/> Reset Form</Button>
-                <ButtonDropdown
+                {/* the occasional actions share one menu so the toolbar stays one row on a phone */}
+                {this.state.application && <ButtonDropdown
+                    ariaLabel="More job actions"
                     onItemClick={(event) => {
-                        if (event.detail.id === 'load') {
+                        if (event.detail.id === 'reset') {
+                            this.resetForm()
+                        } else if (event.detail.id === 'load') {
                             this.showJobTemplatesSelectionModal()
                         } else if (event.detail.id === 'save') {
                             this.showSaveJobTemplateForm()
@@ -1258,24 +1344,34 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                     }}
                     items={[
                         {
+                            id: 'reset',
+                            text: 'Reset form',
+                            disabled: !canSubmitJob()
+                        },
+                        {
                             id: 'save',
-                            text: 'Save Job Template',
+                            text: 'Save job template',
                             disabled: !canSubmitJob(),
-                            disabledReason: 'Select an application before saving job template'
+                            disabledReason: 'Choose an application first'
                         },
                         {
                             id: 'load',
-                            text: 'Load Job Template'
+                            text: 'Load job template'
                         }
-                    ]}><FontAwesomeIcon icon={faStar}/> Job Templates</ButtonDropdown>
-                <Button variant="normal"
+                    ]}>More</ButtonDropdown>}
+                {/* the application list is a step of its own: nothing to run yet, so no dead Dry run or Submit */}
+                {this.state.application && <Button variant="normal"
                         disabled={!canSubmitJob()}
+                        disabledReason={this.state.application ? 'Choose a project first' : 'Choose an application first'}
                         loading={this.state.dryRunLoading}
-                        onClick={this.onDryRun}><FontAwesomeIcon icon={faBug}/> Dry Run</Button>
-                <Button variant="primary"
+                        iconName="bug"
+                        onClick={this.onDryRun}>Dry run</Button>}
+                {this.state.application && <Button variant="primary"
                         disabled={!canSubmitJob()}
+                        disabledReason={this.state.application ? 'Choose a project first' : 'Choose an application first'}
                         loading={this.state.submitJobLoading}
-                        onClick={this.onSubmitJob}><FontAwesomeIcon icon={faPlay}/> Submit Job</Button>
+                        iconName="play"
+                        onClick={this.onSubmitJob}>Submit job</Button>}
             </SpaceBetween>
         )
     }
@@ -1438,9 +1534,26 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             return {
                 nodeCount: nodeCount,
                 cpusPerInstance: smallest.cpuCount,
-                instanceType: smallest.name
+                instanceType: smallest.name,
+                cpus: Utils.asNumber(values.cpus, 0),
+                hyperThreading: smallest.cpuCount > smallest.coreCount
             }
         })
+    }
+
+    /** A form with its own Nodes field follows the count its CPUs need, so the form, the script's
+     * {{ nodes }} and the select line agree. Returns the value it replaced, if it changed one. */
+    syncNodesField(nodeCount: number): number | undefined {
+        const form = this.getJobSubmissionForm()
+        if (!form || !this.getJobSubmissionFormTemplateParams().some(param => param.name === 'nodes')) {
+            return undefined
+        }
+        const current = form.getValue('nodes')
+        if (current == null || current === '' || Utils.asNumber(current, 0) === nodeCount) {
+            return undefined
+        }
+        form.setParamValue('nodes', nodeCount)
+        return Utils.asNumber(current, 0)
     }
 
     /**
@@ -1463,6 +1576,11 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         }
         return this.computeJobSizeEstimate(this.getJobSubmissionFormValues())
             .then(jobSizeEstimate => {
+                if (jobSizeEstimate) {
+                    const nodesFrom = this.syncNodesField(jobSizeEstimate.nodeCount)
+                    // a change made earlier keeps its note until the CPUs change the count again
+                    jobSizeEstimate.nodesFrom = nodesFrom ?? (this.state.jobSizeEstimate?.nodeCount === jobSizeEstimate.nodeCount ? this.state.jobSizeEstimate?.nodesFrom : undefined)
+                }
                 this.setState({
                     jobSizeEstimate: (jobSizeEstimate) ? jobSizeEstimate : undefined
                 })
@@ -1539,12 +1657,20 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 })
             }
             const nodeCount = Math.ceil(requestedCpus / cpusPerInstance)
+            const nodesFrom = this.syncNodesField(nodeCount)
+            if ('nodes' in values) {
+                // the script's {{ nodes }} says what the select line asks for
+                values.nodes = nodeCount
+            }
 
             this.setState({
                 jobSizeEstimate: {
                     nodeCount: nodeCount,
                     cpusPerInstance: cpusPerInstance,
-                    instanceType: smallest.name
+                    instanceType: smallest.name,
+                    cpus: requestedCpus,
+                    hyperThreading: cpusPerInstance > smallest.coreCount,
+                    nodesFrom: nodesFrom ?? (this.state.jobSizeEstimate?.nodeCount === nodeCount ? this.state.jobSizeEstimate?.nodesFrom : undefined)
                 }
             })
 
@@ -1609,9 +1735,6 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -1628,7 +1751,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                         href: ''
                     }
                 ]}
-                header={<Header variant={"h1"} actions={this.buildJobActions()}>Submit job</Header>}
+                // no header: the My jobs tab already says Submit job, so the actions open the page on their own row
                 contentType={"form"}
                 content={
                     <div>
@@ -1636,120 +1759,72 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                         {this.buildJobTemplatesSelectionModal()}
                         {this.buildJobSizeConfirmModal()}
                         {this.state.showSaveJobTemplatesModal && this.buildSaveJobTemplateForm()}
+                        <div className="hpc-submit-actions">{this.buildJobActions()}</div>
                         <Container className={"hpc-submit-job"}>
-                            <Tabs
-                                activeTabId={this.state.activeTab}
-                                onChange={(event) => this.setState({
-                                    activeTab: event.detail.activeTabId
-                                })}
-                                tabs={[
+                            {/* before any result there is only the form. After one, a segmented switch (not a second tab
+                                strip under the page's tabs) shows the result's details */}
+                            {(views => views.length === 1 ? views[0].content : <SpaceBetween size="l">
+                                <SegmentedControl label="Show" selectedId={views.some(view => view.id === this.state.activeTab) ? this.state.activeTab : TAB_SUBMIT_JOB}
+                                                  onChange={event => this.setState({activeTab: event.detail.selectedId})}
+                                                  options={views.map(view => ({id: view.id, text: view.label}))}/>
+                                {(views.find(view => view.id === this.state.activeTab) ?? views[0]).content}
+                            </SpaceBetween>)([
                                     {
                                         id: TAB_SUBMIT_JOB,
-                                        label: 'Submit Job Form',
+                                        label: 'Form',
                                         content: (
-                                            <SpaceBetween size="m" direction="vertical">
-                                                <Grid gridDefinition={[{colspan: {s: 6, xxs: 12}}, {colspan: {s: 6, xxs: 12}}]}>
-                                                    {this.buildSubmitJobForm()}
-                                                    {this.buildSubmitJobResults()}
-                                                </Grid>
-                                            </SpaceBetween>
+                                            // until a form is chosen the choices take the whole width; then the form, with its result beside it on a wide screen
+                                            !this.state.application ? this.buildSubmitJobForm() : <div className="hpc-submit-layout">
+                                                {this.buildSubmitJobForm()}
+                                                <div className="hpc-submit-side">{this.buildSubmitJobResults()}</div>
+                                            </div>
                                         )
                                     },
+                                    // the summary's three rows in full (line items, every quota, the budget), one view instead of three
+                                    // that each repeated a row of the summary
                                     {
                                         id: TAB_COST_ESTIMATES,
                                         disabled: !this.isSubmitted(),
-                                        label: 'Cost Estimates',
-                                        content: this.buildCostEstimates()
-                                    },
-                                    {
-                                        id: TAB_SERVICE_QUOTAS,
-                                        disabled: !this.isSubmitted(),
-                                        label: 'AWS Service Quotas',
-                                        content: this.buildServiceQuotas()
-                                    },
-                                    {
-                                        id: TAB_BUDGET_USAGE,
-                                        disabled: !this.isSubmitted(),
-                                        label: 'Budget Usage',
-                                        content: this.buildBudgetUsage()
+                                        label: 'Details',
+                                        content: <SpaceBetween size="l">{this.buildCostEstimates()}{this.buildServiceQuotas()}{this.buildBudgetUsage()}</SpaceBetween>
                                     },
                                     {
                                         id: TAB_JOB_SCRIPT,
                                         disabled: !this.isSubmitted(),
-                                        label: 'Job Script',
+                                        label: 'Script',
                                         content: (
                                             <div className={"job-script"}>
-                                                <Container>
-                                                    <SpaceBetween size="l" direction="vertical">
-                                                        <ColumnLayout columns={2}>
-                                                            <Box>
-                                                                <Header variant="h3">PBS Job Script</Header>
-                                                                <p>
-                                                                    This is the PBS job script generated based on your inputs.
-                                                                    This script will be used to submit your job to the scheduler.
-                                                                </p>
-                                                                {this.isDryRun() && (
-                                                                    <StatusIndicator type="success">
-                                                                        This script has been validated and is ready for submission.
-                                                                    </StatusIndicator>
-                                                                )}
-                                                            </Box>
-                                                            <Box textAlign="right">
-                                                                <SpaceBetween size="m" direction="vertical">
-                                                                    {scriptPath && (
-                                                                        <div>
-                                                                            <Button
-                                                                                iconName="external"
-                                                                                variant="primary"
-                                                                                href={`#/home/script-workbench?file=${encodeURIComponent(scriptPath)}`}
-                                                                            >
-                                                                                Open in Script Workbench
-                                                                            </Button>
-                                                                        </div>
-                                                                    )}
-                                                                    {this.isDryRun() && scriptPath && (
-                                                                        <Alert type="info">
-                                                                            You can edit this script before final submission by opening it in the Script Workbench.
-                                                                        </Alert>
-                                                                    )}
-                                                                </SpaceBetween>
-                                                            </Box>
-                                                        </ColumnLayout>
-
-                                                        <Container header={<Header variant="h3">Script Contents</Header>}>
-                                                            <Box variant="code" padding="m" color="text-body-secondary">
-                                                                <pre style={{
-                                                                    padding: '12px',
-                                                                    margin: 0,
-                                                                    overflowX: 'auto',
-                                                                    fontFamily: 'monospace',
-                                                                    lineHeight: '1.4',
-                                                                    maxHeight: '600px'
-                                                                }}>
-                                                                    {this.state.jobScript}
-                                                                </pre>
-                                                            </Box>
-                                                        </Container>
-                                                    </SpaceBetween>
-                                                </Container>
+                                                <SpaceBetween size="m" direction="vertical">
+                                                    <Header variant="h3"
+                                                            description="The PBS job script generated from your inputs. It is what gets submitted to the scheduler."
+                                                            actions={scriptPath && (
+                                                                <Button iconName="external"
+                                                                        href={`#/home/script-workbench?file=${encodeURIComponent(scriptPath)}`}>
+                                                                    Open in Write script
+                                                                </Button>
+                                                            )}>PBS job script</Header>
+                                                    {this.isDryRun() && (
+                                                        <StatusIndicator type="success">
+                                                            This script has been validated and is ready for submission.
+                                                        </StatusIndicator>
+                                                    )}
+                                                    <pre className="hpc-script hpc-script--bare">{this.state.jobScript}</pre>
+                                                </SpaceBetween>
                                             </div>
                                         )
                                     },
                                     {
                                         id: TAB_JOB_PARAMETERS,
                                         disabled: !this.isSubmitted(),
-                                        label: 'Job Parameters',
+                                        label: 'Parameters',
                                         content: (
                                             <div className={"job-parameters"}>
-                                                <Box variant="code">
-                                <pre style={{padding: '8px'}}>
-                                    {this.state.submitJobResult && JSON.stringify(this.state.submitJobResult.job, null, 4)}
-                                </pre>
-                                                </Box>
+                                                <Box variant="pre" className="hpc-script">{this.state.submitJobResult && JSON.stringify(this.state.submitJobResult.job, null, 4)}</Box>
                                             </div>
                                         )
                                     }
-                                ]}/>
+                                // the result tabs appear once a dry run or a submission has something to show
+                                ].filter(tab => !tab.disabled))}
                         </Container>
                     </div>
                 }

@@ -14,18 +14,11 @@
 import React, {Component, RefObject} from "react";
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE, patternOrUnchanged} from "../../common/form-patterns";
 
-import {
-    Alert,
-    Box,
-    Button,
-    Cards,
-    SegmentedControl,
-    SpaceBetween,
-} from "@cloudscape-design/components";
+import {Alert, Box, Button, SegmentedControl, SpaceBetween, Spinner} from "../../ui";
 import {AppContext} from "../../common";
 import {
     Project,
-    SocaUserInputChoice, VirtualDesktopBaseOS,
+    SocaUserInputChoice,
     VirtualDesktopSession, VirtualDesktopSessionPermission, VirtualDesktopSessionScreenshot,
     VirtualDesktopSoftwareStack
 } from '../../client/data-model'
@@ -35,17 +28,16 @@ import Utils from "../../common/utils";
 import IdeaConfirm from "../../components/modals";
 import {withRouter} from "../../navigation/navigation-utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import 'moment-timezone';
 import VirtualDesktopScheduleModal from "./components/virtual-desktop-schedule-modal";
 import VirtualDesktopSessionCard from "./components/virtual-desktop-session-card";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {DcvClientHelpModal} from "./components/dcv-client-help-modal";
-import moment from "moment";
 import UpdateSessionPermissionModal from "./forms/virtual-desktop-update-session-permissions-form";
-import dot from "dot-object";
 import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-session-form";
 import VirtualDesktopUtilsClient from "../../client/virtual-desktop-utils-client";
 import {IdeaFormValidate} from "../../components/form-field/form-field";
+import {DesktopCosts, formatMoney, readDesktopCosts, windowLabel} from "./desktop-costs";
+import "./desktops.css";
 import {downloadDcvFile, getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
 
 
@@ -75,7 +67,8 @@ export interface MyVirtualDesktopConfirmModalActionProps {
 
 interface ScreenShotState {
     data: string
-    time: moment.Moment
+    // when it was taken, epoch ms
+    time: number
 }
 
 export interface MyVirtualDesktopSessionsState {
@@ -87,6 +80,7 @@ export interface MyVirtualDesktopSessionsState {
     // desktops whose last preview request came back with nothing, by remote session id
     previewFailed: { [k: string]: boolean | string }
     selectedSession: VirtualDesktopSession | undefined
+    costs?: DesktopCosts
     selectedSessionApplicableInstanceTypes: SocaUserInputChoice[]
     osFilter: string,
     // the last listing request failed: the rows on screen, if any, are the last known state
@@ -184,7 +178,7 @@ export function screenshotOrder(seen: {[dcvSessionId: string]: ScreenShotState})
             }
 
             if (seen[a.dcv_session_id] === undefined && seen[b.dcv_session_id] === undefined) {
-                return moment(a.create_time).diff(b.create_time)
+                return new Date(a.create_time ?? 0).getTime() - new Date(b.create_time ?? 0).getTime()
             }
 
             if (seen[a.dcv_session_id] === undefined) {
@@ -195,8 +189,30 @@ export function screenshotOrder(seen: {[dcvSessionId: string]: ScreenShotState})
                 return -1
             }
 
-            return seen[a.dcv_session_id].time.diff(seen[b.dcv_session_id].time)
+            return seen[a.dcv_session_id].time - seen[b.dcv_session_id].time
         }
+}
+
+// one listing call returns at most a page; a person with more desktops than that still sees all of them
+const LIST_PAGE_SIZE = 100
+const LIST_MAX_PAGES = 50
+
+/** Every desktop the listing has for this filter, page by page (the index pages with start + page_size). */
+export async function listAllSessions(client: VirtualDesktopClient, osFilter: string): Promise<VirtualDesktopSession[]> {
+    const listing: VirtualDesktopSession[] = []
+    for (let page = 0; page < LIST_MAX_PAGES; page++) {
+        const result = await client.listSessions({
+            filters: [{key: 'base_os', value: osFilter}],
+            paginator: {page_size: LIST_PAGE_SIZE, start: listing.length}
+        })
+        const batch = result?.listing ?? []
+        listing.push(...batch)
+        const total = result?.paginator?.total
+        if (batch.length < LIST_PAGE_SIZE || (total !== undefined && listing.length >= total)) {
+            break
+        }
+    }
+    return listing
 }
 
 class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, MyVirtualDesktopSessionsState> {
@@ -261,7 +277,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
 
         AppContext.get().getClusterSettingsService().getDirectoryServiceSettings().then(settings => {
             this.setState({
-                directoryServiceProvider: dot.pick('provider', settings)
+                directoryServiceProvider: settings?.provider
             })
         })
 
@@ -270,6 +286,10 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
         })
 
         this.loadUserProjects().finally()
+        // costs are extra on this page: no figure is shown when they don't load, never a zero
+        AppContext.get().client().myCosts().getSummary({}).then(summary => {
+            if (this.componentMounted) this.setState({costs: readDesktopCosts(summary)})
+        }).catch(() => undefined)
 
         const refresh = () => {
             if (!this.componentMounted) {
@@ -385,21 +405,13 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
 
     fetchSessions(): Promise<boolean> {
         const request = ++this.listRequest
-        return AppContext.get().client().virtualDesktop().listSessions({
-            filters: [{
-                key: 'base_os',
-                value: this.state.osFilter
-            }],
-            paginator: {
-                page_size: 100
-            }
-        }).then(result => {
+        return listAllSessions(this.getVirtualDesktopClient(), this.state.osFilter).then(listing => {
             // an answer for an older filter or an earlier poll must not replace a newer one
             if (request !== this.listRequest) {
                 return false
             }
             this.setState({listError: false})
-            return this.setSessions(result?.listing, true)
+            return this.setSessions(listing, true)
         }).catch(() => {
             if (request === this.listRequest) {
                 this.setState({listError: true})
@@ -427,7 +439,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             } else if (session.state !== 'READY') {
                 // no screenshots required unless the session is ready.
                 return true
-            } else if (this.state.screenshots[session.dcv_session_id] !== undefined && moment().subtract(5, 'minutes').isBefore(this.state.screenshots[session.dcv_session_id].time)) {
+            } else if (this.state.screenshots[session.dcv_session_id] !== undefined && Date.now() - this.state.screenshots[session.dcv_session_id].time < 5 * 60 * 1000) {
                 // do not ask for screenshots if we already have a screenshot that is less than 5 minutes old
                 return true
             }
@@ -468,7 +480,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             result?.success?.forEach((screenshot => {
                 screenshotState[screenshot.dcv_session_id!] = {
                     data: screenshot.image_data!,
-                    time: moment()
+                    time: Date.now()
                 }
             }))
             const previewFailed = {...this.state.previewFailed}
@@ -957,6 +969,8 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                 maxRootVolumeMemory={this.virtualDesktopSettings?.dcv_session.max_root_volume_memory}
                 projects={this.state.userProjects}
                 projectsLoadFailed={this.state.userProjectsFailed}
+                deniedInstanceTypes={this.virtualDesktopSettings?.dcv_session?.instance_types?.deny}
+                costs={this.state.costs}
                 onSubmit={(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id) => {
                     return this.getVirtualDesktopClient().createSession({
                         session: {
@@ -983,6 +997,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                     }).then(result => {
                         this.getCreateSessionForm().hideForm()
                         this.setSession(result.session!).finally()
+                        this.setFlashMessage(`${session_name} is being set up. This takes a few minutes, and you can leave this page.`, 'info')
                         return Promise.resolve(true)
                     }).catch(error => {
                         this.getCreateSessionForm()?.setError(error.errorCode, error.message)
@@ -1074,7 +1089,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             message = `No ${this.state.osFilter === OS_FILTER_WINDOWS_ID ? 'Windows' : 'Linux'} desktops.`
             action = <Button onClick={() => this.setState({osFilter: OS_FILTER_ALL_ID}, this.retryList)}>Show all desktops</Button>
         }
-        return <Box textAlign="center" color="inherit" padding={{top: 'xxxl', bottom: "s"}}>
+        return <Box textAlign="center" color="inherit" padding={{top: 'xxl', bottom: "s"}}>
             <SpaceBetween size="m">
                 <Box variant="strong">{message}</Box>
                 {action}
@@ -1109,123 +1124,101 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             return sessions
         }
 
-        return <Cards
-            stickyHeader={true}
-            // the page header already says "My desktops" and the tabs say Owned, so this bar only carries actions
-            header={
-                <div style={{display: 'flex', justifyContent: 'flex-end'}}>
-                    <SpaceBetween direction="horizontal" size="l">
-                        <Button variant="normal" iconName="refresh" ariaLabel="Refresh desktops" onClick={this.retryList}/>
-                        <SegmentedControl
-                            selectedId={this.state.osFilter}
-                            onChange={({detail}) => {
-                                this.setState({
-                                    osFilter: detail.selectedId
-                                }, () => this.fetchSessions())
-                            }}
-                            options={[
-                                {text: "All", id: OS_FILTER_ALL_ID},
-                                {text: "Windows", id: OS_FILTER_WINDOWS_ID},
-                                {text: "Linux", id: OS_FILTER_LINUX_ID}
-                            ]}/>
-                        <Button key="launch-new-virtual-desktop" variant="primary" onClick={() => {
-                            this.showCreateSessionForm()
-                        }}>
-                            Launch desktop
-                        </Button>
-                    </SpaceBetween>
-                </div>
-            }
-            trackBy="idea_session_id"
-            ariaLabels={{
-                itemSelectionLabel: (e, t) => `select ${t.name}`,
-                selectionGroupLabel: "Item selection"
-            }}
-            loading={this.state.loading}
-            loadingText="Loading your desktops"
-            variant="full-page"
-            cardDefinition={{
-                sections: [
-                    {
-                        id: "card",
-                        content: (session: VirtualDesktopSession) => {
-                            return <VirtualDesktopSessionCard
-                                isActiveDirectory={this.isActiveDirectory()}
-                                virtualDesktopClient={this.getVirtualDesktopClient()}
-                                session={session}
-                                projectAiAccessPending={this.isProjectAiAccessPending(session)}
-                                idleAutoStopDelayMax={this.virtualDesktopSettings?.dcv_session.idle_autostop_delay_max}
-                                workingHours={this.virtualDesktopSettings?.dcv_session.working_hours}
-                                onDeleteSession={this.onDeleteSession}
-                                onStartSession={this.onStartSession}
-                                onStopSession={this.onStopSession}
-                                onRebootSession={this.onRebootSession}
-                                onDownloadDcvSessionFile={this.onDownloadDcvSessionFile}
-                                onLaunchSession={this.onLaunchSession}
-                                onShowSchedule={this.onShowSchedule}
-                                onUpdateSessionPermission={this.onShareSession}
-                                onUpdateSession={(session) => {
-                                    return this.getVirtualDesktopUtilsClient().listAllowedInstanceTypesForSession({
-                                        session: session
-                                    }).then(result => new Promise<boolean>((resolve) => {
-                                        this.setState({
-                                            selectedSession: session,
-                                            selectedSessionApplicableInstanceTypes: Utils.generateInstanceTypeListing(result.listing)
-                                        }, () => {
-                                            this.showUpdateSessionForm()
-                                            resolve(true)
-                                        })
-                                    })).catch(error => {
-                                        this.displayActionError(error, 'update')
-                                        return false
-                                    })
-                                }}
-                                onConnectHelp={(session) => {
-                                    return new Promise<boolean>((resolve) => {
-                                        this.setState({
-                                            showDcvClientHelpModal: true,
-                                            selectedSession: session
-                                        }, () => {
-                                            resolve(true)
-                                        })
-                                    })
-                                }}
-                                screenshot={this.state.screenshots[session?.dcv_session_id!]?.data}
-                                previewFailed={this.state.previewFailed[session?.dcv_session_id!]}
-                            />
-                        }
-                    }
-                ]
-            }}
-            cardsPerRow={[
-                {
-                    cards: 1
-                },
-                {
-                    minWidth: 800,
-                    cards: 2
-                },
-                {
-                    minWidth: 1400,
-                    cards: 3
-                },
-                {
-                    minWidth: 1920,
-                    cards: 4
-                }
-            ]}
-            empty={this.buildEmpty()}
-            items={getSessions()}
-        />
+        const sessions = getSessions()
+        return <section aria-label="Your desktops">
+            {/* the page header already says "My desktops" and the tabs say Owned, so this bar only carries actions */}
+            <div className="vd-toolbar">
+                <SegmentedControl
+                    label="Operating system"
+                    selectedId={this.state.osFilter}
+                    onChange={({detail}) => {
+                        this.setState({
+                            osFilter: detail.selectedId
+                        }, () => this.fetchSessions())
+                    }}
+                    options={[
+                        {text: "All", id: OS_FILTER_ALL_ID},
+                        {text: "Windows", id: OS_FILTER_WINDOWS_ID},
+                        {text: "Linux", id: OS_FILTER_LINUX_ID}
+                    ]}/>
+                {/* refresh sits after the filter and before Launch at every width */}
+                {this.state.loading && sessions.length > 0 && <Spinner ariaLabel="Refreshing your desktops"/>}
+                <Button variant="normal" iconName="refresh" ariaLabel="Refresh desktops" onClick={this.retryList}/>
+                {/* one copper button per page: while a desktop is ready, copper means Connect */}
+                <Button variant={sessions.some(session => session.state === 'READY') ? 'normal' : 'primary'} iconName="add-plus" ariaLabel="Launch desktop"
+                    onClick={() => this.showCreateSessionForm()}>Launch<span className="vd-toolbar__long"> desktop</span></Button>
+            </div>
+            {sessions.length === 0
+                ? (this.state.loading ? <Box textAlign="center" padding={{top: 'xxl'}}><Spinner size="large" ariaLabel="Loading your desktops"/></Box> : this.buildEmpty())
+                : <ul className="vd-grid" aria-busy={this.state.loading || undefined}>
+                    {sessions.map(session => <li key={session.idea_session_id}>
+                        <VirtualDesktopSessionCard
+                    isActiveDirectory={this.isActiveDirectory()}
+                    virtualDesktopClient={this.getVirtualDesktopClient()}
+                    session={session}
+                    projectAiAccessPending={this.isProjectAiAccessPending(session)}
+                    idleAutoStopDelayMax={this.virtualDesktopSettings?.dcv_session.idle_autostop_delay_max}
+                    workingHours={this.virtualDesktopSettings?.dcv_session.working_hours}
+                    onDeleteSession={this.onDeleteSession}
+                    onStartSession={this.onStartSession}
+                    onStopSession={this.onStopSession}
+                    onRebootSession={this.onRebootSession}
+                    onDownloadDcvSessionFile={this.onDownloadDcvSessionFile}
+                    onLaunchSession={this.onLaunchSession}
+                    onShowSchedule={this.onShowSchedule}
+                    onUpdateSessionPermission={this.onShareSession}
+                    onUpdateSession={(session) => {
+                        return this.getVirtualDesktopUtilsClient().listAllowedInstanceTypesForSession({
+                            session: session
+                        }).then(result => new Promise<boolean>((resolve) => {
+                            this.setState({
+                                selectedSession: session,
+                                selectedSessionApplicableInstanceTypes: Utils.generateInstanceTypeListing(result.listing)
+                            }, () => {
+                                this.showUpdateSessionForm()
+                                resolve(true)
+                            })
+                        })).catch(error => {
+                            this.displayActionError(error, 'update')
+                            return false
+                        })
+                    }}
+                    onConnectHelp={(session) => {
+                        return new Promise<boolean>((resolve) => {
+                            this.setState({
+                                showDcvClientHelpModal: true,
+                                selectedSession: session
+                            }, () => {
+                                resolve(true)
+                            })
+                        })
+                    }}
+                    screenshot={this.state.screenshots[session?.dcv_session_id!]?.data}
+                    previewFailed={this.state.previewFailed[session?.dcv_session_id!]}
+                    cost={this.cardCost(session)}
+                />
+                    </li>)}
+                </ul>}
+        </section>
+    }
+
+    // what this desktop costs, from My costs; undefined until (unless) the summary loads
+    cardCost(session: VirtualDesktopSession) {
+        const costs = this.state.costs
+        if (!costs) return undefined
+        const rate = costs.rates.get(session.server?.instance_type ?? '')
+        const spent = costs.bySession.get(session.idea_session_id ?? '')
+        return {
+            rate: rate !== undefined ? formatMoney(rate, costs.currency) : undefined,
+            window: spent ? `${spent.partial ? 'at least ' : ''}${formatMoney(spent.cost, costs.currency)}` : undefined,
+            windowLabel: windowLabel(costs.window)
+        }
     }
 
     render() {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -1242,13 +1235,15 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                         href: ''
                     }
                 ]}
-                contentType={"cards"}
+                contentType={"default"}
                 content={
                     <div>
                         {this.state.listError && this.state.sessions.size > 0 &&
                             <Alert type="warning" action={<Button onClick={this.retryList}>Try again</Button>}>Could not refresh. Showing the last known state.</Alert>}
-                        {this.buildListing()}
-                        {this.state.showCreateSessionForm && this.buildCreateSessionForm()}
+                        <div className="vd-launch-layout">
+                            {this.buildListing()}
+                            {this.state.showCreateSessionForm && this.buildCreateSessionForm()}
+                        </div>
                         {this.state.showUpdateSessionForm && this.buildUpdateSessionForm()}
                         {this.state.showUpdateSessionPermissionForm && this.buildUpdateSessionPermissionForm()}
                         {this.buildSessionActionConfirmModal()}

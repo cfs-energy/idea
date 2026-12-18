@@ -12,7 +12,39 @@
 from ideasdk.utils import Utils
 from ideadatamodel import exceptions, errorcodes, constants
 
-import validators
+import re
+
+# validators 0.36's email(), ported so the addresses accepted do not move: a dot-atom or
+# quoted local part (Latin-1 and Latin Extended letters allowed) and a dotted IDNA domain
+# whose last label ends in a letter. no IP literal or single-label host.
+_LATIN = '\u0100-\u017f\u0180-\u024f\u00a0-\u00ff'
+_ATOM = _LATIN + "0-9a-z!#$%&'*+/=?^_`{}|~\\-"
+EMAIL_LOCAL_PART = re.compile(
+    f'(^[{_LATIN}]|[{_ATOM}]+(\\.[{_ATOM}]+)*$'
+    f'|^"([{_LATIN}\001-\010\013\014\016-\037!#-\\[\\]-\177]|\\\\[\011.])*")$',
+    re.IGNORECASE,
+)
+EMAIL_DOMAIN = re.compile(
+    r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z]$',
+    re.IGNORECASE,
+)
+
+
+def is_valid_email(value: str) -> bool:
+    if not value or value.count('@') != 1:
+        return False
+    local, domain = value.rsplit('@', 1)
+    if len(local) > 64 or len(domain) > 253 or not EMAIL_LOCAL_PART.match(local):
+        return False
+    try:
+        encoded = domain.encode('idna').decode('utf-8')
+    except UnicodeError:
+        return False
+    return (
+        len(encoded.rstrip('.')) <= 253
+        and not re.search(r'\s|__+', domain)
+        and EMAIL_DOMAIN.match(encoded) is not None
+    )
 
 
 class AuthUtils:
@@ -29,22 +61,10 @@ class AuthUtils:
 
         email = email.strip().lower()
 
-        if not validators.email(email):
+        if not is_valid_email(email):
             raise exceptions.invalid_params(f'invalid email: {email}')
 
         return email
-
-    @staticmethod
-    def sanitize_sub(sub: str) -> str:
-        if Utils.is_empty(sub):
-            raise exceptions.invalid_params('sub is required')
-
-        sub = sub.strip().lower()
-
-        if not validators.uuid(sub):
-            raise exceptions.invalid_params(f'invalid sub(expected UUID): {sub}')
-
-        return sub
 
     @staticmethod
     def invalid_operation(message: str) -> exceptions.SocaException:

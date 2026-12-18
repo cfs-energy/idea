@@ -36,10 +36,10 @@ jobs:
           fi
           echo "Version consistency check passed (${EXPECTED})"
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
+          version: 2026.12.8
       - name: Scan checkout for secrets
         run: bash scripts/trufflehog-scan.sh
       - name: Lint
@@ -54,8 +54,7 @@ jobs:
       - name: Verify Python locks by recompiling
         run: |
           node --test scripts/tooling/*.test.mjs
-          # Resolve the pinned identify executable, not mise-action's PATH shim.
-          mise exec pypi:identify -- "$VIRTUAL_ENV/bin/python" -m unittest discover -s scripts -p 'test_*.py'
+          "$VIRTUAL_ENV/bin/python" -m unittest discover -s scripts -p 'test_*.py'
           mise run req:update --check
       - name: Exercise runtime installer
         if: steps.inputs.outputs.runtimes == 'true'

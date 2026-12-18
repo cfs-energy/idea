@@ -12,8 +12,8 @@
  */
 
 import React, {Component, RefObject} from "react";
-import {Box, Button, Container, Form, Grid, Header, Modal, SpaceBetween} from "@cloudscape-design/components";
-import {ModalProps} from "@cloudscape-design/components/modal";
+import {Box, Button, Container, Form, Grid, Header, Modal, SpaceBetween} from "../../../ui";
+import {ModalProps} from "../../../ui";
 import {SocaUserInputChoice, SocaUserInputParamMetadata, User, VirtualDesktopPermissionProfile, VirtualDesktopSession, VirtualDesktopSessionPermission} from "../../../client/data-model";
 import {listAllSessionPermissions, listAllUsersInGroups} from "../../../common/paging";
 import {AuthClient, ProjectsClient, VirtualDesktopClient} from "../../../client";
@@ -21,9 +21,7 @@ import {AppContext} from "../../../common";
 import {IdeaFormField, IdeaFormFieldLifecycleEvent, IdeaFormFieldStateChangeEvent, IdeaFormFieldStateChangeEventHandler} from "../../../components/form-field";
 import Utils from "../../../common/utils";
 import {Constants} from "../../../common/constants";
-import {faTrash, faUndo} from "@fortawesome/free-solid-svg-icons";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {IconDefinition} from "@fortawesome/fontawesome-svg-core";
+import {IconName} from "../../../ui";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
 
 // a group share is keyed group:<name> by the controller; names cannot hold ':', so it never meets a username
@@ -163,11 +161,11 @@ class PermissionRow extends Component<PermissionRowProps, PermissionRowState> {
         this.props.onDeleteButtonClicked(this.props.row?.row_id!, 'delete')
     }
 
-    getDeleteButtonIcon(): IconDefinition {
+    getDeleteButtonIcon(): IconName {
         if (this.state.isDeleted) {
-            return faUndo
+            return 'undo'
         }
-        return faTrash
+        return 'trash'
     }
 
     buildDatePickerParams(): SocaUserInputParamMetadata {
@@ -273,7 +271,7 @@ class PermissionRow extends Component<PermissionRowProps, PermissionRowState> {
                     }}
                     param={this.buildDatePickerParams()}
                 />
-                <Button variant={"link"} iconSvg={<FontAwesomeIcon icon={this.getDeleteButtonIcon()} size="xs"/>} onClick={() => this.onDeleteButtonClicked()}></Button>
+                <Button variant="icon" iconName={this.getDeleteButtonIcon()} ariaLabel={this.getDeleteButtonIcon() === 'undo' ? 'Keep this person' : 'Remove this person'} onClick={() => this.onDeleteButtonClicked()}/>
             </Grid>
         )
     }
@@ -628,7 +626,7 @@ class UpdateSessionPermissionModal extends Component<UpdateSessionPermissionModa
                 }}
                 header={
                     <div>
-                        <Header variant="h2">{"Update Permission for " + this.props.session.name}</Header>
+                        <Header variant="h2">{"Permissions for " + this.props.session.name}</Header>
                     </div>
                 }
                 footer={

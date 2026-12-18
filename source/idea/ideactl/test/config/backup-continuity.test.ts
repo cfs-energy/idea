@@ -1,16 +1,15 @@
 /**
  * Backup-continuity assertions for the container cutover.
  *
- * Synthetic cases pin the two supported tag selectors. Fixture assertions
- * inspect local template captures without copying their identifiers here.
+ * Synthetic cases pin the two supported tag selectors; the sample cluster's shared storage
+ * stack shows the file systems carry the cluster plan's tag.
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 
 import { App, Stack } from "aws-cdk-lib";
 import * as backup from "aws-cdk-lib/aws-backup";
@@ -26,6 +25,8 @@ import {
 } from "../../src/cdk/constructs/base.ts";
 import { ClusterConfig } from "../../src/config/cluster-config.ts";
 import type { SynthReads } from "../../src/cdk/synth-reads.ts";
+import { buildStack as buildSharedStorageStack } from "../../src/cdk/stacks/shared-storage.ts";
+import { cleanupWorkdirs, FIXTURE_CLUSTER, synthModuleStack } from "../support/ecs-harness.ts";
 
 type Json = boolean | number | string | Json[] | JsonObject | null;
 interface JsonObject {
@@ -33,7 +34,6 @@ interface JsonObject {
 }
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const liveTemplateDirectory = join(packageRoot, "tools", "parity", "live");
 const configTemplates = join(packageRoot, "resources", "config", "templates");
 const clusterSettingsTemplate = join(configTemplates, "cluster", "settings.yml");
 const vdcSettingsTemplate = join(configTemplates, "virtual-desktop-controller", "settings.yml");
@@ -48,27 +48,9 @@ const UNUSED_SYNTH_READS: SynthReads = {
   listServiceLinkedRoles: async () => [],
 };
 
-/** Validates that an arbitrary parsed value belongs to the JSON domain. */
-function isJson(value: unknown): value is Json {
-  if (value === null) return true;
-  if (typeof value === "boolean" || typeof value === "number" || typeof value === "string") return true;
-  if (Array.isArray(value)) return value.every(isJson);
-  if (typeof value !== "object") return false;
-  return Object.values(value).every(isJson);
-}
-
 /** Narrows a validated JSON value to a non-array object. */
 function isJsonObject(value: Json): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Parses a CloudFormation template and rejects non-object JSON input. */
-function parseTemplate(path: string): JsonObject {
-  const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-  if (!isJson(parsed) || !isJsonObject(parsed)) {
-    throw new Error(`Template must be a JSON object: ${path}`);
-  }
-  return parsed;
 }
 
 /**
@@ -163,90 +145,7 @@ function tagValue(resource: JsonObject, tagKey: string): string | undefined {
   return undefined;
 }
 
-/** Extracts the cluster name from a stack description. */
-function clusterNameFromTemplate(template: JsonObject): string {
-  const description = template["Description"];
-  if (typeof description !== "string") throw new Error("Template description is required");
-  const match = /Cluster:\s*([^,]+)/.exec(description);
-  if (match === null) throw new Error("Template description does not name a cluster");
-  return match[1].trim();
-}
-
-/** Confirms one existing resource carries the exact cluster plan tag. */
-function assertLiveResourceSelector(templateName: string, resourceId: string): void {
-  const template = parseTemplate(join(liveTemplateDirectory, templateName));
-  const resources = template["Resources"];
-  if (!isJsonObject(resources)) throw new Error(`${templateName} has no Resources object`);
-  const resource = resources[resourceId];
-  if (!isJsonObject(resource)) throw new Error(`${templateName} has no ${resourceId} resource`);
-
-  assert.equal(tagValue(resource, IDEA_TAG_BACKUP_PLAN), `${clusterNameFromTemplate(template)}-cluster`);
-}
-
-/** Recursively lists locally captured CloudFormation templates. */
-function walkJsonFiles(root: string): string[] {
-  if (!existsSync(root)) return [];
-  const files: string[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...walkJsonFiles(path));
-    } else if (entry.isFile() && entry.name.endsWith(".template.json")) {
-      files.push(path);
-    }
-  }
-  return files;
-}
-
-/** Confirms each captured selection has the tag expression for its plan. */
-function assertCapturedSelection(templatePath: string): boolean {
-  const template = parseTemplate(templatePath);
-  const resources = template["Resources"];
-  if (!isJsonObject(resources)) return false;
-
-  let inspected = false;
-  for (const resource of Object.values(resources)) {
-    if (!isJsonObject(resource) || resource["Type"] !== "AWS::Backup::BackupSelection") continue;
-    const properties = resource["Properties"];
-    if (!isJsonObject(properties)) throw new Error(`${templatePath}: selection has no properties`);
-    const selection = properties["BackupSelection"];
-    if (!isJsonObject(selection)) throw new Error(`${templatePath}: selection details are missing`);
-    const selectionName = selection["SelectionName"];
-    const tags = selection["ListOfTags"];
-    if (typeof selectionName !== "string" || !Array.isArray(tags)) {
-      throw new Error(`${templatePath}: selection is incomplete`);
-    }
-
-    const planReference = properties["BackupPlanId"];
-    if (!isJsonObject(planReference) || !Array.isArray(planReference["Fn::GetAtt"])) {
-      throw new Error(`${templatePath}: selection does not reference its plan`);
-    }
-    const [planId] = planReference["Fn::GetAtt"];
-    if (typeof planId !== "string") throw new Error(`${templatePath}: selection plan id is invalid`);
-    const plan: Json | undefined = resources[planId];
-    if (!isJsonObject(plan)) {
-      throw new Error(`${templatePath}: selected plan is missing`);
-    }
-    const planProperties: Json | undefined = plan["Properties"];
-    if (!isJsonObject(planProperties)) throw new Error(`${templatePath}: selected plan has no properties`);
-    const backupPlan: Json | undefined = planProperties["BackupPlan"];
-    if (!isJsonObject(backupPlan) || typeof backupPlan["BackupPlanName"] !== "string") {
-      throw new Error(`${templatePath}: selected plan has no name`);
-    }
-    const planName: string = backupPlan["BackupPlanName"];
-
-    assert.equal(selectionName, `${planName}-selection`);
-    assert.deepEqual(tags, [
-      {
-        ConditionKey: IDEA_TAG_BACKUP_PLAN,
-        ConditionType: "STRINGEQUALS",
-        ConditionValue: planName,
-      },
-    ]);
-    inspected = true;
-  }
-  return inspected;
-}
+after(cleanupWorkdirs);
 
 describe("backup continuity", () => {
   test("the cluster plan selects only the cluster infrastructure tag", () => {
@@ -292,30 +191,20 @@ describe("backup continuity", () => {
     assert.ok(found, "tagged role");
   });
 
-  for (const [templateName, resourceId] of [
-    ["idea-demo1-shared-storage.json", "appsstorageefs"],
-    ["idea-demo1-shared-storage.json", "datastorageefs"],
-    ["idea-demo1-scheduler.json", "schedulerinstance"],
-    ["idea-demo1-bastion-host.json", "bastionhostinstance"],
-  ]) {
-    const path = join(liveTemplateDirectory, templateName);
-    test(`${templateName}/${resourceId} carries the cluster selector`, { skip: !existsSync(path) }, () => {
-      assertLiveResourceSelector(templateName, resourceId);
-    });
-  }
-
-  const fixtureRoots = [
-    join(packageRoot, "tools", "parity", "fixtures"),
-    join(homedir(), ".idea", "clusters"),
-  ];
-  const capturedTemplates = fixtureRoots.flatMap(walkJsonFiles);
-
-  test(
-    "every captured backup selection matches its plan name by value",
-    { skip: capturedTemplates.length === 0 },
-    () => {
-      const inspected = capturedTemplates.filter(assertCapturedSelection).length;
-      assert.ok(inspected > 0, "No backup selections found in the local template captures");
-    },
-  );
+  test("the shared file systems carry the cluster plan selector", async () => {
+    const template = (await synthModuleStack({
+      moduleId: "shared-storage",
+      moduleName: "shared-storage",
+      stackBuilder: buildSharedStorageStack,
+    })) as JsonObject;
+    const resources = template["Resources"];
+    if (!isJsonObject(resources)) throw new Error("shared storage stack has no Resources");
+    const fileSystems = Object.values(resources).filter(
+      (resource): resource is JsonObject => isJsonObject(resource) && resource["Type"] === "AWS::EFS::FileSystem",
+    );
+    assert.equal(fileSystems.length, 2);
+    for (const fileSystem of fileSystems) {
+      assert.equal(tagValue(fileSystem, IDEA_TAG_BACKUP_PLAN), `${FIXTURE_CLUSTER}-cluster`);
+    }
+  });
 });

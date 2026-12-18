@@ -111,19 +111,24 @@ class ProjectsService:
         project_id: str,
         username: str = None,
         project_name: str = None,
+        start_date: str = None,
+        end_date: str = None,
     ) -> Optional[ProjectBedrockUsage]:
         """
         trailing window usage for a project, or for one caller within it, summed from
         the day rows; None when nothing is recorded in the window. the calendar month
         rollups are left alone, so budgets are unaffected. project_name is the cost
-        allocation tag value the spend figure is read for.
+        allocation tag value the spend figure is read for. start_date and end_date, both
+        or neither, replace the trailing window with those inclusive days.
         """
         if not self.bedrock_provisioner.is_enabled():
             return None
         if self.bedrock_usage_dao.table is None:
             return None
 
-        start_date, end_date = usage_window_dates()
+        dated = start_date is not None and end_date is not None
+        if not dated:
+            start_date, end_date = usage_window_dates()
         usage = get_project_window_usage(
             self.bedrock_usage_dao,
             project_id,
@@ -136,10 +141,19 @@ class ProjectsService:
         )
         if usage is None or Utils.is_not_empty(username):
             return usage
-        self.apply_bedrock_spend(usage, project_name)
+        if dated:
+            self.apply_bedrock_spend(usage, project_name, start_date, end_date)
+        else:
+            self.apply_bedrock_spend(usage, project_name)
         return usage
 
-    def apply_bedrock_spend(self, usage: ProjectBedrockUsage, project_name: str):
+    def apply_bedrock_spend(
+        self,
+        usage: ProjectBedrockUsage,
+        project_name: str,
+        start_date: str = None,
+        end_date: str = None,
+    ):
         """
         bedrock cost for the project cost allocation tag over the same window the tokens
         cover, so the two figures beside each other mean the same thing. no answer is
@@ -148,10 +162,13 @@ class ProjectsService:
         spend = None
         if Utils.is_not_empty(project_name):
             try:
+                dates = (
+                    dict(start_date=start_date, end_date=end_date)
+                    if start_date is not None and end_date is not None
+                    else dict(days=USAGE_WINDOW_DAYS)
+                )
                 spend = self.context.aws_util().cost_explorer_get_tagged_service_spend(
-                    constants.IDEA_TAG_PROJECT,
-                    project_name,
-                    days=USAGE_WINDOW_DAYS,
+                    constants.IDEA_TAG_PROJECT, project_name, **dates
                 )
             except Exception as e:
                 self.logger.warning(

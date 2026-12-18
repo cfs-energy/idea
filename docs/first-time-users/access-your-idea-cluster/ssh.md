@@ -8,6 +8,10 @@ IDEA will offers you two ways to establish an SSH connection. Follow the instruc
 
 <figure><img src="../../.gitbook/assets/ftu_access_ssh_example.webp" alt=""><figcaption><p>Follow the instructions to configure your SSH client</p></figcaption></figure>
 
+## Session Manager
+
+AWS Systems Manager Session Manager is enabled on the cluster. A user with access to the AWS console can open a shell on any cluster EC2 instance over SSM: in the EC2 console, select the instance, choose **Connect**, then the **Session Manager** tab. SSH over TCP/22 needs port 22 open on the corporate firewall.
+
 ## Who can SSH to a host
 
 Everyone can SSH to the bastion. A Linux desktop accepts SSH only from its owner, cluster administrators and the image's local accounts. A compute node launched for one job accepts SSH only from that job's owner, cluster administrators and local accounts, so the owner's multi-node jobs still reach each node over SSH. Cluster administrators are the users sudo admits on the host: members of the directory's sudoers group (`directoryservice.sudoers.group_name`) on Active Directory, or users with an LDAP sudo rule on OpenLDAP. Local accounts (root, the image's default user such as `ec2-user`, `rocky` or `ubuntu`, and `ssm-user`) keep the access they had. Session Manager, DCV sessions, desktop sharing and the browser terminal for the owner are unaffected.

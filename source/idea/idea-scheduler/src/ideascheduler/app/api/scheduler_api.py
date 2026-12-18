@@ -53,7 +53,7 @@ from ideascheduler.app.scheduler.job_param_builder import (
 
 from datetime import datetime, timezone
 
-from cacheout import Cache
+from ideasdk.ttl_cache import Cache
 from threading import BoundedSemaphore, Event, RLock, Thread
 from typing import Optional
 

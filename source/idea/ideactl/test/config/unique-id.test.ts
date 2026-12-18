@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { App, CfnResource, Stack } from 'aws-cdk-lib';
+import { Template } from 'aws-cdk-lib/assertions';
+import { Construct } from 'constructs';
 import { makeUniqueId } from '../../src/util/unique-id.ts';
-import { requireCapture } from '../support/fixtures.ts';
-
-const LIVE_DIR = fileURLToPath(new URL('../../tools/parity/live', import.meta.url));
-requireCapture([LIVE_DIR], "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2");
 
 test('makeUniqueId: rules that do not need fixtures', () => {
   // single component: no hash
-  assert.equal(makeUniqueId(['idea-demo1-cluster-external-cert', 'Default']), 'ideademo1clusterexternalcert');
+  assert.equal(makeUniqueId(['sample-one-cluster-external-cert', 'Default']), 'sampleoneclusterexternalcert');
   // `Resource` dropped from the human part but kept in the hash
   assert.equal(makeUniqueId(['log-retention', 'Resource']), 'logretentionB69DFB48');
   // A component ending with the next component is deduplicated.
@@ -26,36 +22,17 @@ test('makeUniqueId: 240-char truncation, hash still appended', () => {
   assert.equal(id.slice(0, 240), 'a'.repeat(240));
 });
 
-test('makeUniqueId reproduces every live logical id from aws:cdk:path', () => {
-  const files = readdirSync(LIVE_DIR).filter((f) => f.endsWith('.json')).sort();
-  assert.ok(files.length > 0, `Required fixture directory has no templates: ${LIVE_DIR}`);
-
-  let checked = 0;
-  let noPath = 0;
-  const failures: string[] = [];
-  for (const file of files) {
-    const template = JSON.parse(readFileSync(join(LIVE_DIR, file), 'utf8')) as {
-      Resources?: Record<string, { Metadata?: Record<string, unknown> }>;
-    };
-    for (const [logicalId, resource] of Object.entries(template.Resources ?? {})) {
-      if (logicalId === 'CDKMetadata') continue;
-      const path = resource.Metadata?.['aws:cdk:path'];
-      if (typeof path !== 'string') {
-        noPath += 1;
-        continue;
-      }
-      // strip the leading stack-name component
-      const components = path.split('/').slice(1);
-      const actual = makeUniqueId(components);
-      if (actual !== logicalId) {
-        failures.push(`${file} ${path}: expected ${logicalId}, got ${actual}`);
-      }
-      checked += 1;
-    }
+test('makeUniqueId reproduces the logical ids CDK assigns from aws:cdk:path', () => {
+  const app = new App({ context: { 'aws:cdk:enable-path-metadata': true } });
+  const stack = new Stack(app, 'sample-one-cluster');
+  new CfnResource(stack, 'sample-one-cluster-external-cert', { type: 'Sample::Resource' });
+  const group = new Construct(stack, 'log-retention');
+  new CfnResource(group, 'Resource', { type: 'Sample::Resource' });
+  new CfnResource(new Construct(group, 'nested'), 'x'.repeat(300), { type: 'Sample::Resource' });
+  const resources = Template.fromStack(stack).toJSON().Resources as Record<string, { Metadata: Record<string, string> }>;
+  assert.equal(Object.keys(resources).length, 3);
+  for (const [logicalId, resource] of Object.entries(resources)) {
+    // strip the leading stack-name component
+    assert.equal(makeUniqueId(resource.Metadata['aws:cdk:path']!.split('/').slice(1)), logicalId);
   }
-
-  assert.deepEqual(failures, []);
-  // 312 logical ids across the eleven Python-deployed templates, plus the 25 of the container
-  // capacity stack's template, which joined the reference when that stack was first deployed.
-  assert.equal(checked, 337);
 });

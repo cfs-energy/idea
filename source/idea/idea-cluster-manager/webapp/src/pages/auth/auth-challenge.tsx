@@ -13,8 +13,8 @@
 
 import React, {Component, RefObject} from "react";
 
-import {AUTH_PARAM_NEW_PASSWORD, IdeaAuthProps, IdeaAuthState} from "./auth-interfaces";
-import {Box, Button, ColumnLayout, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
+import {AUTH_PARAM_CONFIRM_PASSWORD, AUTH_PARAM_NEW_PASSWORD, IdeaAuthProps, IdeaAuthState, PASSWORD_MISMATCH} from "./auth-interfaces";
+import {Button} from "../../ui";
 import AuthLayout from "./auth-layout";
 import IdeaAuthContext from "./auth-context";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -50,7 +50,15 @@ class IdeaAuthChallenge extends Component<IdeaAuthProps, IdeaAuthState> {
             if (this.getForm().validate()) {
                 this.getForm().clearError()
                 const values = this.getForm().getValues()
+                // Enter submits even while the button is disabled; a weak password must hand the
+                // form back, not leave the spinner up with nothing in flight.
                 if (!this.passwordStrengthCheck.current!.checkPassword(values.password)){
+                    this.setState({loading: false, canSubmit: false})
+                    return
+                }
+                if (values.password !== values.confirmPassword) {
+                    this.getForm().setError('PASSWORD_MISMATCH', PASSWORD_MISMATCH)
+                    this.setState({loading: false})
                     return
                 }
                 AppContext.get().auth().respondToAuthChallenge(values.password).catch(error => {
@@ -78,9 +86,9 @@ class IdeaAuthChallenge extends Component<IdeaAuthProps, IdeaAuthState> {
     render() {
         return <AuthLayout
             content={
-                <ColumnLayout columns={1} className="auth-content">
-                    <h3 className="title">Change Password</h3>
-                    <p className="description">To prevent unauthorized access to your account, please change your password.</p>
+                <div className="auth-content">
+                    <h1 className="title">Choose a new password</h1>
+                    <p className="description">Your account needs a new password before you can sign in.</p>
                     <IdeaForm name="login-form"
                               ref={this.form}
                               showHeader={false}
@@ -89,7 +97,7 @@ class IdeaAuthChallenge extends Component<IdeaAuthProps, IdeaAuthState> {
                               onStateChange={(event) => {
                                   if(event.param.name === 'password') {
                                       this.setState({
-                                          canSubmit: this.passwordStrengthCheck.current!.checkPassword(event.value)
+                                          canSubmit: this.passwordStrengthCheck.current!.checkPassword(event.value ?? '')
                                       })
                                   }
                               }}
@@ -97,17 +105,16 @@ class IdeaAuthChallenge extends Component<IdeaAuthProps, IdeaAuthState> {
                                   this.onSubmit()
                               }}
                               params={[
-                                  AUTH_PARAM_NEW_PASSWORD
+                                  AUTH_PARAM_NEW_PASSWORD,
+                                  AUTH_PARAM_CONFIRM_PASSWORD
                               ]}/>
-
                     <PasswordStrengthCheck ref={this.passwordStrengthCheck}/>
-                    <SpaceBetween size={"xs"} direction={"vertical"} className="actions">
-                        {!this.state.loading && <Button variant="primary" onClick={() => {
+                    <div className="actions">
+                        <Button variant="primary" loading={this.state.loading} loadingText="Changing your password" onClick={() => {
                             this.onSubmit()
-                        }} disabled={!this.state.canSubmit}>Change Password</Button>}
-                        {this.state.loading && <Box textAlign={"center"}><StatusIndicator type="loading"/></Box>}
-                    </SpaceBetween>
-                </ColumnLayout>
+                        }} disabled={!this.state.canSubmit}>Change password</Button>
+                    </div>
+                </div>
             }
         />
     }

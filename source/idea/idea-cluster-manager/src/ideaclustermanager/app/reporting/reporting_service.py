@@ -25,6 +25,13 @@ from ideaclustermanager.app.costs.my_costs_service import (
     MyCostsService,
 )
 
+from ideaclustermanager.app.costs.cost_explorer_bill import (
+    UNKNOWN,
+    fallback_multiplier,
+    owned_rows,
+    tag_value,
+)
+
 from .reporting_sources import user_label, ReportingSources, number, timestamp, subject
 from .snapshot_store import (
     SnapshotStore,
@@ -291,6 +298,44 @@ def selected_money(projection, facet, period, currency, timezone_name):
     )
 
 
+def billed_project_jobs(data, projects, project_for, period, currency):
+    """
+    with the Cost Explorer bill kept, a project's job spend is its billed spend: the
+    scheduler's owned resources tagged with the project over the period's billed days.
+    """
+    bills = data.get('bills') or {}
+    module = (bills.get('modules') or {}).get('jobs')
+    if not bills.get('compute') or module is None or currency != 'USD':
+        # ponytail: the bill is USD; other currencies keep the job estimates
+        return
+    spend = {}
+    for bill in bills['compute'].values():
+        for project, _, value in owned_rows(bill, module):
+            spend[project] = spend.get(project, 0.0) + value
+    by_tag = {tag_value(name): key for name, key in data['project_names'].items()}
+    billed = {}
+    for project, value in spend.items():
+        if project == UNKNOWN:
+            row = project_for({})
+        elif project in by_tag:
+            row = project_for({'project_id': by_tag[project]})
+        else:
+            row = project_for({'project': project})
+        billed[row['key']] = billed.get(row['key'], Decimal(0)) + Decimal(str(value))
+    through = bills.get('billed_through')
+    pending = not through or through < period.end_date
+    reason = (
+        'Cost Explorer amortized spend of job resources tagged with the project.'
+        + (f' Days after {through} are not billed yet.' if pending else '')
+    )
+    for key, row in projects.items():
+        row['spend_by_facet']['jobs'] = row['spend_total'] = billed.get(
+            key, Decimal(0)
+        ).quantize(Decimal('0.0001'))
+        row['coverage']['jobs'] = coverage('partial' if pending else 'ready', reason)
+        row['coverage']['spend_total'] = combine([row['coverage']['jobs']])
+
+
 class ReportingService:
     def __init__(self, context, store=None, sources=None):
         self.context = context
@@ -333,6 +378,7 @@ class ReportingService:
         now = datetime.now(timezone.utc)
         period = resolve_period(request, timezone_name, now)
         data = self.sources.read(period, deadline, include_storage=True)
+        data['fallback_rate'] = fallback_multiplier(self.context)
         tables, tiles, covers, warnings = self.build(
             data,
             period,
@@ -551,6 +597,17 @@ class ReportingService:
                     # never split by project, so they say nothing about this number
                     row['spend_total'] = row['spend_by_facet']['jobs']
                     row['coverage']['spend_total'] = combine([row['coverage']['jobs']])
+        billed_project_jobs(data, projects, project_for, period, currency)
+        if not (data.get('bills') or {}).get('compute'):
+            # no bill for the period: job estimates at list rate take the effective rate
+            rate = data.get('fallback_rate', 1.0)
+            if rate != 1.0:
+                for row in projects.values():
+                    value = row['spend_by_facet']['jobs']
+                    if value is not None:
+                        row['spend_by_facet']['jobs'] = row['spend_total'] = (
+                            value * Decimal(str(rate))
+                        ).quantize(Decimal('0.0001'))
         sessions = {}
         for hit in data['desktops']:
             source = hit.get('_source', {})
@@ -817,6 +874,10 @@ class ReportingService:
         metadata = self.store.lookup(request.snapshot_id, actor, authorize)
         if request.username is not None and request.table != 'user':
             raise exceptions.invalid_params('User-filtered rows require the user table')
+        if request.project is not None and request.table != 'project':
+            raise exceptions.invalid_params(
+                'Project-filtered rows require the project table'
+            )
         rows = sort_rows(
             self.store.rows(request.snapshot_id, metadata, request.table),
             request.sort_by,
@@ -824,6 +885,8 @@ class ReportingService:
         )
         if request.username is not None:
             rows = [row for row in rows if row['key'] == request.username]
+        if request.project is not None:
+            rows = [row for row in rows if row['key'] == request.project]
         binding = dict(
             username=request.username,
             actor=actor,
@@ -832,6 +895,9 @@ class ReportingService:
             sort_by=request.sort_by,
             descending=request.descending,
         )
+        if request.project is not None:
+            # only when set, so cursors issued before the filter existed still hold
+            binding['project'] = request.project
         offset = self.store.offset(metadata, binding, request.paginator.cursor)
         if offset > len(rows):
             raise exceptions.invalid_params('Invalid reporting cursor offset')
@@ -853,6 +919,10 @@ class ReportingService:
             raise exceptions.invalid_params(
                 'User-filtered exports require the user table'
             )
+        if request.project is not None and request.table != 'project':
+            raise exceptions.invalid_params(
+                'Project-filtered exports require the project table'
+            )
         rows = sort_rows(
             self.store.rows(request.snapshot_id, metadata, request.table),
             request.sort_by,
@@ -860,10 +930,15 @@ class ReportingService:
         )
         if request.username is not None:
             rows = [row for row in rows if row['key'] == request.username]
+        if request.project is not None:
+            rows = [row for row in rows if row['key'] == request.project]
         result = export_csv(metadata['summary'], rows, request.table, request.columns)
         if request.username is not None:
             result.filename = (
                 result.filename.removesuffix('.csv') + f'-{request.username}.csv'
             )
+        suffix = re.sub(r'[^A-Za-z0-9_-]', '', request.project or '')[:64]
+        if suffix:
+            result.filename = result.filename.removesuffix('.csv') + f'-{suffix}.csv'
         self.store.check_expiry(metadata)
         return result

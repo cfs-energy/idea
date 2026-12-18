@@ -1,49 +1,32 @@
 /**
- * The shared-storage stack, synthesized through `app.ts` with the captured replay fixtures.
+ * The shared-storage stack, synthesized through `app.ts` on the committed sample cluster.
  *
- * The template-for-template comparison is the parity harness's job. What lives here is what a
- * template diff cannot see: the CloudFormation assembly manifest (stack tags, termination
- * protection), the deletion/update-replace policy of every resource (the EFS file systems carry a
- * `DeletionPolicy` and no `UpdateReplacePolicy`, which is what keeps an in-place upgrade from
- * replacing them), and the storage branches demo1 does not exercise: an existing file system,
- * FSx for Lustre, and a provider that provisions nothing.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored, and this whole file requires them.
+ * Covers the CloudFormation assembly manifest (stack tags, termination protection), the logical
+ * ids and the deletion/update-replace policy of every resource, and the other storage branches:
+ * an existing file system, FSx for Lustre, and a provider that provisions nothing.
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack } from '../../src/cdk/stacks/shared-storage.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-shared-storage.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.shared-storage', 'manifest.json');
-
-const CLUSTER = 'idea-demo1';
 const MODULE_ID = 'shared-storage';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
 
 const workdirs: string[] = [];
 
@@ -52,7 +35,7 @@ after(() => {
 });
 
 /**
- * Copies the demo1 settings scan, replacing (or adding) each named key with the given typed
+ * Copies the sample settings scan, replacing (or adding) each named key with the given typed
  * DynamoDB attribute value, and deleting the ones mapped to `null`.
  */
 function configWith(overrides: Record<string, Json | null>): string {
@@ -192,14 +175,76 @@ function settingsOf(template: Json): Json {
 
 const typesOf = (template: Json): string[] => deployed(template).map(([, r]) => r.Type as string).sort();
 
-// --- the branch demo1 deployed: two provisioned EFS file systems -------------------------------
+/** The two-EFS stack on the sample cluster, as `inventory` and `policies` read it. */
+function efsInventory(): { inventory: Record<string, Json>; policies: Record<string, [unknown, unknown]> } {
+  const inventory: Record<string, Json> = {};
+  const policies: Record<string, [unknown, unknown]> = {};
+  const add = (id: string, Type: string, path: string, pair: [unknown, unknown], properties: Json = {}): void => {
+    inventory[id] = {
+      Type,
+      Path: `${CLUSTER}-${MODULE_ID}/${path}`,
+      Encrypted: properties.Encrypted,
+      PerformanceMode: properties.PerformanceMode,
+      ThroughputMode: properties.ThroughputMode,
+      FileSystemPolicy: properties.FileSystemPolicy,
+      FileSystemTags: properties.FileSystemTags,
+      LifecyclePolicies: properties.LifecyclePolicies,
+    };
+    policies[id] = pair;
+  };
+  // no anonymous access: every client must come through a mount target
+  const fileSystemPolicy = {
+    Version: '2012-10-17',
+    Id: 'efs-prevent-anonymous-access-policy',
+    Statement: [
+      {
+        Sid: 'efs-statement',
+        Effect: 'Allow',
+        Principal: { AWS: '*' },
+        Action: ['elasticfilesystem:ClientRootAccess', 'elasticfilesystem:ClientWrite', 'elasticfilesystem:ClientMount'],
+        Condition: { Bool: { 'elasticfilesystem:AccessedViaMountTarget': 'true' } },
+      },
+    ],
+  };
+  const efs = (name: string, lifecycle?: Json[]): Json => ({
+    Encrypted: true,
+    PerformanceMode: 'generalPurpose',
+    ThroughputMode: 'bursting',
+    FileSystemPolicy: fileSystemPolicy,
+    FileSystemTags: [
+      { Key: 'idea:BackupPlan', Value: `${CLUSTER}-cluster` },
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-${name}-storage-efs` },
+    ],
+    LifecyclePolicies: lifecycle,
+  });
+  add('sharedstoragesecuritygroup68537F4D', 'AWS::EC2::SecurityGroup', 'shared-storage-security-group/Resource', [undefined, undefined]);
+  const mountTargets: Record<string, string[]> = {
+    apps: ['1C84B9898', '28A944E76', '33B69C4FB'],
+    data: ['1FD7BFB76', '298D72046', '3E03986E1'],
+  };
+  for (const name of ['apps', 'data']) {
+    add(`${name}storageefs`, 'AWS::EFS::FileSystem', `${name}-storage-efs`, ['Delete', 'Retain'],
+      efs(name, name === 'data' ? [{ TransitionToIA: 'AFTER_30_DAYS' }] : undefined));
+    for (const [index, suffix] of (mountTargets[name] as string[]).entries()) {
+      add(
+        `${name}storageefs${name}storageefsmounttarget${suffix}`,
+        'AWS::EFS::MountTarget',
+        `${name}-storage-efs/${name}-storage-efs-mount-target-${index + 1}`,
+        [undefined, 'Retain'],
+      );
+    }
+  }
+  add(`sampleonesharedstoragesettings`, 'Custom::ClusterSettings', `${CLUSTER}-${MODULE_ID}-settings/Default`, ['Delete', 'Delete']);
+  return { inventory, policies };
+}
+
+// --- the sample cluster's branch: two provisioned EFS file systems -----------------------------
 
 describe('shared-storage stack, two EFS file systems', () => {
-  test('every resource carries exactly the live deletion policies', async () => {
+  test('every resource carries exactly these deletion and update-replace policies', async () => {
     const { template } = await synth();
-    // The deployed side carries this branch's retain policy on its stateful resources, the one
-    // change to these attributes, itemised in tools/parity/intended-drift.ts.
-    assert.deepEqual(policies(template), policies(withRetainedStateful(readJson(LIVE_TEMPLATE))));
+    assert.deepEqual(policies(template), efsInventory().policies);
   });
 
   test('both file systems delete with the stack and survive a replacement', async () => {
@@ -230,13 +275,13 @@ describe('shared-storage stack, two EFS file systems', () => {
 
   test('the cluster settings resource is Delete/Delete', async () => {
     const { template } = await synth();
-    const resource = (template.Resources as Json).ideademo1sharedstoragesettings as Json;
+    const resource = (template.Resources as Json).sampleonesharedstoragesettings as Json;
     assert.deepEqual([resource.DeletionPolicy, resource.UpdateReplacePolicy], ['Delete', 'Delete']);
   });
 
-  test('the logical ids and construct paths match the live template', async () => {
+  test('the logical ids, construct paths and file system properties are these', async () => {
     const { template } = await synth();
-    assert.deepEqual(inventory(template), inventory(readJson(LIVE_TEMPLATE)));
+    assert.deepEqual(inventory(template), efsInventory().inventory);
   });
 
   test('the mount targets follow the configured private subnet order', async () => {
@@ -303,25 +348,35 @@ describe('shared-storage stack, two EFS file systems', () => {
 // --- assembly manifest --------------------------------------------------------------------------
 
 describe('shared-storage stack manifest', () => {
-  test('stack properties equal the ones the python app wrote', async () => {
+  test('stack properties carry the cluster qualifier, bucket and cdk/ prefix', async () => {
     const { manifest } = await synth();
     const ours = (manifest.artifacts as Json)[`${CLUSTER}-${MODULE_ID}`].properties as Json;
-    const theirs = (readJson(PYTHON_MANIFEST).artifacts as Json)[`${CLUSTER}-${MODULE_ID}`]
-      .properties as Json;
+    // shake_256('sample-one').hexdigest(5): the qualifier every bootstrap role name embeds
+    const qualifier = 'dab4a722a1';
+    const role = (name: string): string =>
+      `arn:\${AWS::Partition}:iam::123456789012:role/cdk-${qualifier}-${name}-role-123456789012-${REGION}`;
     assert.equal(ours.terminationProtection, true);
-    assert.equal(ours.terminationProtection, theirs.terminationProtection);
-    assert.deepEqual(ours.tags, theirs.tags);
-    assert.equal(ours.validateOnSynth, theirs.validateOnSynth);
-    assert.equal(ours.assumeRoleArn, theirs.assumeRoleArn);
-    assert.equal(ours.cloudFormationExecutionRoleArn, theirs.cloudFormationExecutionRoleArn);
-    assert.equal(ours.requiresBootstrapStackVersion, theirs.requiresBootstrapStackVersion);
-    assert.equal(ours.bootstrapStackVersionSsmParameter, theirs.bootstrapStackVersionSsmParameter);
-    assert.deepEqual(ours.lookupRole, theirs.lookupRole);
+    assert.deepEqual(ours.tags, {
+      'idea:ClusterName': CLUSTER,
+      'idea:ModuleId': MODULE_ID,
+      'idea:ModuleName': MODULE_ID,
+      'idea:ModuleVersion': ours.tags['idea:ModuleVersion'],
+    });
+    assert.match(ours.tags['idea:ModuleVersion'], /^\d+\.\d+\.\d+/);
+    assert.equal(ours.validateOnSynth, false);
+    assert.equal(ours.assumeRoleArn, role('deploy'));
+    assert.equal(ours.cloudFormationExecutionRoleArn, role('cfn-exec'));
+    assert.equal(ours.requiresBootstrapStackVersion, 6);
+    assert.equal(ours.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${qualifier}/version`);
+    assert.deepEqual(ours.lookupRole, {
+      arn: role('lookup'),
+      requiresBootstrapStackVersion: 8,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${qualifier}/version`,
+    });
     // The template asset digest moves with the template body; the bucket and prefix must not.
-    const bucketPrefix = (url: string): string => url.slice(0, url.lastIndexOf('/') + 1);
-    assert.equal(
-      bucketPrefix(ours.stackTemplateAssetObjectUrl as string),
-      bucketPrefix(theirs.stackTemplateAssetObjectUrl as string),
+    assert.match(
+      ours.stackTemplateAssetObjectUrl as string,
+      new RegExp(`^s3://${CLUSTER}-cluster-${REGION}-123456789012/cdk/[0-9a-f]{64}\\.json$`),
     );
   });
 
@@ -347,7 +402,7 @@ describe('shared-storage stack manifest', () => {
   });
 });
 
-// --- branches the demo1 capture does not cover -------------------------------------------------
+// --- other providers -----------------------------------------------------------------------------
 
 describe('shared-storage stack, other providers', () => {
   test('an existing file system writes only its dns and provisions nothing', async () => {
@@ -403,7 +458,7 @@ describe('shared-storage stack, other providers', () => {
       DeploymentType: 'PERSISTENT_1',
       PerUnitStorageThroughput: 125,
     });
-    // Python never writes StorageType onto the resource; the config key only picks the Lustre branch.
+    // StorageType is never written onto the resource; the config key only picks the Lustre branch.
     assert.equal(resource.Properties.StorageType, undefined);
     const configured = (readJson(CONFIG_FILE).Items as Json[])
       .find((item) => item.key?.S === 'cluster.network.private_subnets')

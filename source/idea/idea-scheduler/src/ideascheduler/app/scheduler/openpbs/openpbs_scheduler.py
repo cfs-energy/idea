@@ -34,7 +34,7 @@ from threading import Lock
 import re
 import os
 import arrow
-import orjson
+import json
 
 JOB_COMMENT_MAX_LENGTH = 128
 # qalter -W parses "name=value[,...]" splitting on '=' and ','; drop chars outside this
@@ -185,7 +185,7 @@ class OpenPBSScheduler(SocaSchedulerProtocol):
                     continue
                 response.append(soca_node)
             return response
-        except orjson.JSONDecodeError as e:
+        except json.JSONDecodeError as e:
             self._logger.error(
                 f'failed to parse json data during pbs list nodes: {json_data}'
             )
@@ -245,7 +245,6 @@ class OpenPBSScheduler(SocaSchedulerProtocol):
             'efa_support': node.enable_efa_support,
             'force_ri': node.force_reserved_instances,
             'system_metrics': node.enable_system_metrics,
-            'anonymous_metrics': node.enable_anonymous_metrics,
             'compute_node': node.compute_stack,
             'stack_id': node.stack_id,
             'provisioning_time': Utils.current_time_ms(),
@@ -417,7 +416,7 @@ class OpenPBSScheduler(SocaSchedulerProtocol):
                 response.append(soca_queue)
 
             return response
-        except orjson.JSONDecodeError as e:
+        except json.JSONDecodeError as e:
             self._logger.error(
                 f'failed to parse json data during pbs list queues: {json_data}'
             )

@@ -11,7 +11,11 @@
 
 from ideadatamodel import constants, exceptions, errorcodes
 from typing import Optional, Union, Any, List, Tuple, Set, Dict, TypeVar, Mapping
-import orjson
+import dataclasses
+import datetime
+import enum
+import json
+import json.encoder
 import hashlib
 import re
 from decimal import Decimal
@@ -23,6 +27,15 @@ FALSE_VALUES = ('false', 'no', 'n', '0')
 
 
 def json_serializer(obj):
+    # the types orjson wrote natively, written the same way
+    if isinstance(obj, (datetime.datetime, datetime.date, datetime.time)):
+        return obj.isoformat()
+    if isinstance(obj, enum.Enum):
+        return obj.value
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return {
+            field.name: getattr(obj, field.name) for field in dataclasses.fields(obj)
+        }
     if isinstance(obj, Decimal):
         s = str(obj)
         if '.' in s:
@@ -31,6 +44,49 @@ def json_serializer(obj):
             return int(s)
     else:
         return str(obj)
+
+
+# json writes NaN, Infinity, 1e-05 and 1e-07 where orjson wrote null, null, 0.00001 and 1e-7
+_FLOAT_DIFFERENCE = re.compile(r'NaN|Infinity|e-0\d')
+
+
+def _orjson_float(value: float) -> str:
+    if value != value or value in (float('inf'), float('-inf')):
+        return 'null'
+    text = float.__repr__(value)
+    fifth = re.fullmatch(r'(-?)(\d)(?:\.(\d+))?e-05', text)
+    if fifth:
+        sign, lead, fraction = fifth.groups()
+        return f'{sign}0.0000{lead}{fraction or ""}'
+    return re.sub(r'e-0(?=\d)', 'e-', text)
+
+
+def dumps(payload: Any, indent: bool = False) -> str:
+    """json text of a payload, written as orjson wrote it: UTF-8 kept, compact unless indented"""
+    key_separator = ': ' if indent else ':'
+    text = json.dumps(
+        payload,
+        default=json_serializer,
+        ensure_ascii=False,
+        indent=2 if indent else None,
+        separators=(',', key_separator),
+    )
+    if not _FLOAT_DIFFERENCE.search(text):
+        return text
+    # the pure Python encoder is the one that takes a float formatter
+    iterencode = json.encoder._make_iterencode(
+        {},
+        json_serializer,
+        json.encoder.encode_basestring,
+        '  ' if indent else None,
+        _orjson_float,
+        key_separator,
+        ',',
+        False,
+        False,
+        True,
+    )
+    return ''.join(iterencode(payload, 0))
 
 
 _ARRAY_JOB_SUFFIX = '-array'
@@ -462,20 +518,11 @@ class ModelUtils:
             else:
                 return payload.model_dump_json(exclude_none=True, by_alias=True)
         else:
-            if indent:
-                return ModelUtils.from_bytes(
-                    orjson.dumps(
-                        payload, option=orjson.OPT_INDENT_2, default=json_serializer
-                    )
-                )
-            else:
-                return ModelUtils.from_bytes(
-                    orjson.dumps(payload, default=json_serializer)
-                )
+            return dumps(payload, indent)
 
     @staticmethod
     def from_json(data: str) -> Union[Dict, List]:
-        return orjson.loads(data)
+        return json.loads(data)
 
     @staticmethod
     def shake_256(data: str, num_bytes: int = 5) -> str:

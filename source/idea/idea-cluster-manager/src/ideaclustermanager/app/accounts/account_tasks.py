@@ -37,9 +37,6 @@ from ideaclustermanager.app.accounts.user_home_directory import UserHomeDirector
 
 from typing import Dict
 import ldap
-import os
-import pathlib
-import shutil
 import time
 
 
@@ -428,17 +425,10 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
             # the newer one's outcome stands, a recorded failure included
             return NOTHING_DONE
 
-        if 'password_secret' in payload:
-            password = self._read_password_secret(
-                payload['password_secret'],
-                finished=sent_at is not None and sent_at <= applied,
-            )
-        else:
-            # ponytail: messages 26.11.1 and the 26.11.2 release candidates queued
-            # carry a file on the apps file system. Remove this branch, the file
-            # half of _forget_password and remove_stranded_password_files in the
-            # release after 26.11.2: no queue holds a message that long.
-            password = self._read_password_file(payload['password_file'])
+        password = self._read_password_secret(
+            payload['password_secret'],
+            finished=sent_at is not None and sent_at <= applied,
+        )
         if password is None:
             # A redelivery of a message that was finished with, which is when its
             # password goes: nothing is left to do, and no retry finds it.
@@ -491,17 +481,6 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
                 f'did not return it ({code}). Set it again if this does not clear.'
             ) from None
 
-    @staticmethod
-    def _read_password_file(password_file: str):
-        try:
-            with open(password_file, 'r') as f:
-                return f.read()
-        except FileNotFoundError:
-            if not os.path.isdir(os.path.dirname(os.path.dirname(password_file))):
-                # the shared file system is away, not the file
-                raise
-            return None
-
     def _change_password(self, user: Dict, username: str, password: str):
         # The directory service chooses the domain controller it asks, and an account
         # reaches the others some seconds after sync-user added it. One recorded as
@@ -538,8 +517,6 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
     def on_terminal_failure(self, payload: Dict):
         try:
             self._forget_password(payload)
-        except FileNotFoundError:
-            pass
         finally:
             # An older password still queued behind this one must not become the
             # directory's password once this one is given up on.
@@ -547,8 +524,6 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
                 self._record_applied(payload['username'], payload['sent_at'])
 
     def _forget_password(self, payload: Dict):
-        if 'password_secret' not in payload:
-            return self._remove_password_file(payload['password_file'])
         try:
             self.context.aws().secretsmanager().delete_secret(
                 SecretId=payload['password_secret'], ForceDeleteWithoutRecovery=True
@@ -565,16 +540,6 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
             # No retry changes a denial, and the password is applied already. The
             # sweep removes what this leaves.
             self.logger.warning('password secret not deleted: gone already, or denied')
-
-    def _remove_password_file(self, password_file: str):
-        password_file_path = pathlib.Path(password_file)
-        ds_automation_dir = self.context.config().get_string(
-            'directoryservice.automation_dir', required=True
-        )
-        if str(password_file_path.parent.parent) == ds_automation_dir:
-            shutil.rmtree(password_file_path.parent)
-        else:
-            os.remove(password_file)
 
 
 class CreateUserHomeDirectoryTask(BaseTask):

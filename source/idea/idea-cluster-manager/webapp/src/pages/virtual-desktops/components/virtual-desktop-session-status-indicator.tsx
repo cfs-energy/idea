@@ -11,9 +11,10 @@
  * and limitations under the License.
  */
 
-import {StatusIndicator} from "@cloudscape-design/components";
+import {StatusIndicator} from "../../../ui";
 import React from "react";
 import {VirtualDesktopSessionState} from "../../../client/data-model";
+import {StatusTone} from "../../../components/stacked-status-bar";
 
 export interface VirtualDesktopSessionStatusIndicatorProps {
     state: VirtualDesktopSessionState
@@ -26,7 +27,8 @@ export interface VirtualDesktopSessionStatusIndicatorProps {
 
 const WAITING_STATES: VirtualDesktopSessionState[] = ['PROVISIONING', 'INITIALIZING', 'CREATING', 'RESUMING']
 
-export function waitedFor(props: VirtualDesktopSessionStatusIndicatorProps): string {
+/** How long a desktop on its way up has waited ("7 h 56 min"), or '' when it is not waiting or under a minute. */
+export function elapsedText(props: VirtualDesktopSessionStatusIndicatorProps): string {
     if (!props.updated_on || WAITING_STATES.indexOf(props.state) < 0) {
         return ''
     }
@@ -38,11 +40,29 @@ export function waitedFor(props: VirtualDesktopSessionStatusIndicatorProps): str
     if (minutes < 1) {
         return ''
     }
-    return ` - ${minutes} min so far`
+    const hours = Math.floor(minutes / 60)
+    return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`
 }
 
-/** One word per state, shared by the status line, the card button and the preview. */
-export function desktopStateLabel(state: VirtualDesktopSessionState | undefined, hibernation_enabled?: boolean): string {
+export function waitedFor(props: VirtualDesktopSessionStatusIndicatorProps): string {
+    const elapsed = elapsedText(props)
+    return elapsed ? ` · ${elapsed}` : ''
+}
+
+// a launch or start past this is stuck more often than slow
+export const SLOW_START_MINUTES = 30
+
+export function startIsSlow(props: VirtualDesktopSessionStatusIndicatorProps): boolean {
+    if (!props.updated_on || WAITING_STATES.indexOf(props.state) < 0) return false
+    const since = new Date(props.updated_on).getTime()
+    return !isNaN(since) && Date.now() - since > SLOW_START_MINUTES * 60000
+}
+
+/**
+ * One word per state, the same on cards, the admin table, the list summary and the dashboard, so
+ * every count of a state matches the rows that show it. Hibernation is a detail after the word.
+ */
+export function desktopStateLabel(state: VirtualDesktopSessionState | string | undefined): string {
     switch (state) {
         case 'PROVISIONING':
         case 'INITIALIZING':
@@ -51,9 +71,9 @@ export function desktopStateLabel(state: VirtualDesktopSessionState | undefined,
         case 'READY':
             return 'Ready'
         case 'STOPPING':
-            return hibernation_enabled ? 'Hibernating' : 'Stopping'
+            return 'Stopping'
         case 'STOPPED':
-            return hibernation_enabled ? 'Hibernated' : 'Stopped'
+            return 'Stopped'
         case 'RESUMING':
             return 'Starting'
         case 'DELETING':
@@ -65,11 +85,29 @@ export function desktopStateLabel(state: VirtualDesktopSessionState | undefined,
     return 'Unknown'
 }
 
+/** The states counted together, in the order the dashboard bar shows them; lists put failures first. */
+// a group that shares its neighbour's tone is hatched, so Setting up and Starting never read as one segment
+export const STATE_GROUPS: {label: string, tone: StatusTone, hatch?: boolean, states: string[]}[] = [
+    {tone: 'ok' as StatusTone, states: ['READY']},
+    {tone: 'info' as StatusTone, states: ['PROVISIONING', 'CREATING', 'INITIALIZING']},
+    {tone: 'info' as StatusTone, hatch: true, states: ['RESUMING']},
+    {tone: 'warn' as StatusTone, states: ['STOPPING']},
+    {tone: 'muted' as StatusTone, states: ['STOPPED']},
+    {tone: 'warn' as StatusTone, hatch: true, states: ['DELETING', 'DELETED']},
+    {tone: 'danger' as StatusTone, states: ['ERROR']},
+].map(group => ({...group, label: desktopStateLabel(group.states[0])}))
+
+// the states whose instance is running, so billed by the hour
+export const RUNNING_STATES = ['READY', 'PROVISIONING', 'CREATING', 'INITIALIZING', 'RESUMING', 'STOPPING']
+
+const hibernation = (props: VirtualDesktopSessionStatusIndicatorProps) => !props.hibernation_enabled ? ''
+    : props.state === 'STOPPED' ? ' · hibernated' : props.state === 'STOPPING' ? ' · hibernating' : ''
+
 function VirtualDesktopSessionStatusIndicator(props: VirtualDesktopSessionStatusIndicatorProps) {
     if (props.recovering) {
         return <StatusIndicator type="in-progress" colorOverride="blue">Restarting</StatusIndicator>
     }
-    const label = desktopStateLabel(props.state, props.hibernation_enabled)
+    const label = `${desktopStateLabel(props.state)}${hibernation(props)}`
     switch (props.state) {
         case 'READY':
             return <StatusIndicator type="success">{label}</StatusIndicator>
@@ -79,7 +117,9 @@ function VirtualDesktopSessionStatusIndicator(props: VirtualDesktopSessionStatus
         case 'INITIALIZING':
         case 'CREATING':
         case 'RESUMING':
-            return <StatusIndicator type="in-progress" colorOverride="blue">{label}{waitedFor(props)}</StatusIndicator>
+            return startIsSlow(props)
+                ? <StatusIndicator type="warning">{label}{waitedFor(props)} · taking longer than usual</StatusIndicator>
+                : <StatusIndicator type="in-progress" colorOverride="blue">{label}{waitedFor(props)}</StatusIndicator>
         case 'STOPPING':
         case 'DELETING':
         case 'DELETED':

@@ -97,7 +97,7 @@ class IdeaClients {
             apiContextPath: Utils.getApiContextPath(Constants.MODULE_SCHEDULER),
             serviceWorkerRegistration: props.serviceWorkerRegistration
         })
-        this.clients.push(this.authClient)
+        this.clients.push(this.schedulerClient)
 
         this.clientErrorsClient = new ClientErrorsClient({
             name: 'client-errors-client',
@@ -126,7 +126,7 @@ class IdeaClients {
             apiContextPath: Utils.getApiContextPath(Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER),
             serviceWorkerRegistration: props.serviceWorkerRegistration
         })
-        this.clients.push(this.authClient)
+        this.clients.push(this.virtualDesktopAdminClient)
 
         this.virtualDesktopClient = new VirtualDesktopClient({
             name: 'virtual-desktop-client',

@@ -31,6 +31,33 @@ import re
 
 from pydantic import ValidationError
 
+# payload tracing writes whole requests and responses, so a field named for a credential is
+# masked wherever it is nested; *_id fields (token_id) are identifiers and stay readable
+_TRACE_MASKED_WORDS = ('password', 'secret', 'token', 'credential')
+
+
+def _trace_masked(value):
+    if isinstance(value, dict):
+        return {
+            key: (
+                '***'
+                if isinstance(key, str)
+                and not key.endswith('_id')
+                and any(word in key.lower() for word in _TRACE_MASKED_WORDS)
+                else _trace_masked(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_trace_masked(item) for item in value]
+    return value
+
+
+def _traceable(payload) -> str:
+    # through JSON first, so models nested in a payload are masked as plain dicts
+    return Utils.to_json(_trace_masked(Utils.from_json(Utils.to_json(payload))))
+
+
 T = TypeVar('T')
 
 # Checked before any authorization, on text anyone can send: bounded runs and a literal dot,
@@ -111,14 +138,6 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
         if token_type != 'Bearer':
             return None
         return Utils.get_value_as_string('token', self._token)
-
-    def is_access_token_expired(self) -> bool:
-        access_token = self.access_token
-        if Utils.is_empty(access_token):
-            return True
-        if self._token_service is None:
-            return True
-        return self._token_service.is_token_expired(token=access_token)
 
     def is_scope_authorized(self, scope: str) -> bool:
         access_token = self.access_token
@@ -207,14 +226,6 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
             or self._group_name_helper.get_cluster_operations_leads_group()
             in (authorization.groups or [])
         )
-
-    def is_authenticated_app(self) -> bool:
-        """
-        allow any request as long as the token is issued to a valid app
-        verify the token, but don't check for any scope access
-        """
-        authorization = self.get_authorization()
-        return authorization.type == ApiAuthorizationType.APP
 
     def is_authenticated(self) -> bool:
         """
@@ -589,7 +600,7 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
         if self.is_payload_tracing_enabled():
             if request is None:
                 request = self.request
-            self._logger.info(f'(req) [{self.get_log_tag()}] {Utils.to_json(request)}')
+            self._logger.info(f'(req) [{self.get_log_tag()}] {_traceable(request)}')
         else:
             self._logger.info(f'(req) [{self.get_log_tag()}] {self.loggable_namespace}')
 
@@ -601,7 +612,7 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
         if success:
             if self.is_payload_tracing_enabled():
                 self._logger.info(
-                    f'(res) [{self.get_log_tag()}] {Utils.to_json(response)} ({self.get_total_time_ms()} ms)'
+                    f'(res) [{self.get_log_tag()}] {_traceable(response)} ({self.get_total_time_ms()} ms)'
                 )
             else:
                 self._logger.info(
@@ -610,7 +621,7 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
         else:
             if self.is_payload_tracing_enabled():
                 self._logger.info(
-                    f'(res) [{self.get_log_tag()}] {Utils.to_json(response)} ({self.get_total_time_ms()} ms)'
+                    f'(res) [{self.get_log_tag()}] {_traceable(response)} ({self.get_total_time_ms()} ms)'
                 )
             else:
                 error_code = Utils.get_value_as_string('error_code', response)

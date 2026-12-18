@@ -186,7 +186,16 @@ def test_wire_contract_money_nulls_dates_and_strict_request():
         'budgets',
         'notes',
         'unavailable',
+        'billed_through',
+        'fallback_estimate',
+        'daily_by_facet',
     }
+    assert wire['billed_through'] is None
+    assert wire['daily_by_facet'] == []
+    assert wire['storage']['orphaned'] is None
+    assert wire['fallback_estimate'] is False
+    assert wire['storage']['by_category'] == []
+    assert wire['storage']['daily_by_category'] == []
     assert set(wire['period']) == {'start', 'end', 'label'}
     assert wire['jobs']['cost'] == '12.3400'
     assert wire['jobs']['wasted_cost'] is None

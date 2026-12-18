@@ -135,11 +135,17 @@ class MyCostsDesktops(SocaBaseModel):
     is_unavailable: Optional[bool] = Field(default=None)
 
 
+CostsPeriod = Literal['this_month', 'last_month', 'last_30_days', 'custom']
+
+
 # MyCosts.GetSummary
 class GetMyCostsSummaryRequest(SocaPayload):
-    # deliberately empty: the summary is always the caller's own, and a username
-    # parameter would be a way to ask for someone else's.
-    pass
+    # no username: the summary is always the caller's own, and a username parameter
+    # would be a way to ask for someone else's. without a period the window is the
+    # trailing 30 days; start_date and end_date (YYYY-MM-DD) go with custom only.
+    period: Optional[CostsPeriod] = Field(default=None)
+    start_date: Optional[str] = Field(default=None)
+    end_date: Optional[str] = Field(default=None)
 
 
 class GetMyCostsSummaryResult(SocaPayload):
@@ -151,6 +157,9 @@ class GetMyCostsSummaryResult(SocaPayload):
     ai: Optional[MyCostsAi] = Field(default=None)
     jobs: Optional[MyCostsJobs] = Field(default=None)
     desktops: Optional[MyCostsDesktops] = Field(default=None)
+    # Cost Explorer had no bill for the window (or the cluster keeps none): jobs and
+    # desktops are list-price estimates
+    fallback_estimate: Optional[bool] = Field(default=None)
 
 
 class UserCosts(SocaBaseModel):
@@ -174,13 +183,18 @@ class UserCosts(SocaBaseModel):
     storage_cost_period: Optional[str] = Field(default=None)
     total_cost: Optional[float] = Field(default=None)
     total_cost_excludes_storage: bool = Field(default=False)
+    # the basis of the job and desktop costs, as on the summary: false when they are
+    # scaled to the bill, true when any of them is a list-price estimate
+    fallback_estimate: Optional[bool] = Field(default=None)
 
 
 # Costs.ListUserCosts
 class ListUserCostsRequest(SocaPayload):
-    # no filters: the window is fixed, the listing is every user with a measured cost in
-    # it, and the result is not paged.
-    pass
+    # the listing is every user with a measured cost in the window, not paged. without a
+    # period the window is the trailing 30 days.
+    period: Optional[CostsPeriod] = Field(default=None)
+    start_date: Optional[str] = Field(default=None)
+    end_date: Optional[str] = Field(default=None)
 
 
 class ListUserCostsResult(SocaPayload):
@@ -192,6 +206,8 @@ class ListUserCostsResult(SocaPayload):
     ai_unavailable: Optional[bool] = Field(default=None)
     jobs_unavailable: Optional[bool] = Field(default=None)
     desktops_unavailable: Optional[bool] = Field(default=None)
+    # true when any row's costs are list-price estimates
+    fallback_estimate: Optional[bool] = Field(default=None)
     storage_unavailable: Optional[bool] = Field(default=None)
     storage_disabled: bool = Field(default=False)
     storage_configuration_status: Optional[
@@ -205,9 +221,13 @@ class ListUserCostsResult(SocaPayload):
 
 # Costs.GetUserSummary
 class GetUserCostsSummaryRequest(SocaPayload):
-    # admin only, and the one place a username is accepted. the self scoped
-    # MyCosts.GetSummary still takes none.
+    # administrators and reporting readers only, and the one place a username is
+    # accepted. the self scoped MyCosts.GetSummary still takes none.
     username: Optional[str] = Field(default=None)
+    # as GetMyCostsSummaryRequest; Costs.GetUserCosts ignores them
+    period: Optional[CostsPeriod] = Field(default=None)
+    start_date: Optional[str] = Field(default=None)
+    end_date: Optional[str] = Field(default=None)
 
 
 class MyCostsDaily(SocaBaseModel):
@@ -270,6 +290,9 @@ class MyCostsMonth(SocaBaseModel):
     ai: MyCostsAmount
     disks: List[MyCostsDisk] = Field(default_factory=list)
     storage: List[MyCostsStorageShare] = Field(default_factory=list)
+    # Cost Explorer had no bill for this month (or the cluster keeps none): jobs, desktops
+    # and shared storage are list-price estimates
+    fallback_estimate: Optional[bool] = Field(default=None)
     details: Optional[GetMyCostsSummaryResult] = Field(default=None)
 
 

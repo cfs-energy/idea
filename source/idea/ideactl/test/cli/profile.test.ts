@@ -124,7 +124,7 @@ test("an unusable profile fails by name instead of using ambient credentials", a
   }
 });
 
-test("capture surfaces account and identity before its first account data read", () => {
+test("the identity line names the account, the identity and the profile", () => {
   const identity = formatAwsIdentity(
     {
       account: "123456789012",
@@ -136,17 +136,6 @@ test("capture surfaces account and identity before its first account data read",
     identity,
     "AWS identity: account 123456789012, identity arn:aws:sts::123456789012:assumed-role/sample-role/sample-session, profile profile-one",
   );
-
-  const source = readFileSync(
-    new URL("../../tools/parity/capture.ts", import.meta.url),
-    "utf8",
-  );
-  const identityRead = source.indexOf("const identity = await live.callerIdentity();");
-  const firstAccountDataRead = source.indexOf("const items = await scan(");
-  assert.notEqual(identityRead, -1);
-  assert.notEqual(firstAccountDataRead, -1);
-  assert.ok(identityRead < firstAccountDataRead);
-  assert.match(source, /console\.log\(formatAwsIdentity\(identity, profile\)\)/);
 });
 
 test("an account command reports its resolved identity before the action runs", async () => {
@@ -237,7 +226,6 @@ test("an unusable command profile stops before the action and is reported", asyn
 
 test("every profile-aware client construction uses supported credentials or environment selection", () => {
   const root = new URL("../../", import.meta.url);
-  const capture = readFileSync(new URL("tools/parity/capture.ts", root), "utf8");
   const synthReads = readFileSync(new URL("src/cdk/synth-reads.ts", root), "utf8");
   const main = readFileSync(new URL("src/cli/main.ts", root), "utf8");
   const adapters = readFileSync(new URL("src/cli/live-operator-adapters.ts", root), "utf8");
@@ -245,9 +233,7 @@ test("every profile-aware client construction uses supported credentials or envi
   const upgrade = readFileSync(new URL("src/cli/commands/upgrade.ts", root), "utf8");
   const invoker = readFileSync(new URL("src/cli/cdk-invoker.ts", root), "utf8");
 
-  assert.doesNotMatch(capture, /\bconfig\.profile\b/);
   assert.doesNotMatch(synthReads, /\bconfig\.profile\b/);
-  assert.match(capture, /awsClientOptions\(region, profile\)/);
   assert.match(synthReads, /awsClientOptions\(region, profile\)/);
   assert.match(main, /awsClientOptions\(options\.awsRegion, options\.awsProfile\)/);
   assert.match(adapters, /awsClientOptions\(requiredRegion\(options\), options\.awsProfile\)/);

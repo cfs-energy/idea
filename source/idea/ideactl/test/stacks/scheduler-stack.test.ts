@@ -1,46 +1,30 @@
-/**
- * The scheduler stack, synthesized through `app.ts` with the captured replay fixtures.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored; every test that needs them skips
- * when they are absent so the suite still runs without them.
- *
- */
+/** The scheduler stack, synthesized through `app.ts` on the committed sample cluster. */
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack } from '../../src/cdk/stacks/scheduler.ts';
 import { ECS_SHARED_CAPACITY_VALUES, TARGET_GROUP_HASH } from '../support/ecs-harness.ts';
-import { requireCapture } from '../support/fixtures.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 import { cacheSetup } from '../support/setup-cache.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-scheduler.json');
-
-const CLUSTER = 'idea-demo1';
 const MODULE_ID = 'scheduler';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-/** `shake_256('idea-demo1').hexdigest(5)`, the bootstrap qualifier the synthesizer is built with. */
-const QUALIFIER = 'd98389644e';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
+/** `shake_256('sample-one').hexdigest(5)`, the bootstrap qualifier the synthesizer is built with. */
+const QUALIFIER = 'dab4a722a1';
 
 const workdirs: string[] = [];
 
@@ -48,7 +32,7 @@ after(() => {
   for (const workdir of workdirs) rmSync(workdir, { recursive: true, force: true });
 });
 
-/** Copies the demo1 settings scan, replacing the value of each named key (adding it if absent). */
+/** Copies the sample settings scan, replacing the value of each named key (adding it if absent). */
 function configWith(overrides: Record<string, string | number | boolean | string[]>): string {
   const attribute = (value: string | number | boolean | string[]): Json => {
     if (Array.isArray(value)) return { L: value.map((entry) => ({ S: entry })) };
@@ -126,7 +110,7 @@ async function synthSchedulerUncached(
   }
 }
 
-/** Everything but `AWS::CDK::Metadata`, whose Analytics blob differs between the two runtimes. */
+/** Everything but `AWS::CDK::Metadata`. */
 function deployedResources(template: Json): Json {
   return Object.fromEntries(
     Object.entries(template.Resources as Json).filter(([, r]) => (r as Json).Type !== 'AWS::CDK::Metadata'),
@@ -146,7 +130,7 @@ function retentionPolicies(template: Json): Record<string, Json> {
   );
 }
 
-/** The immutable settings the deployed template was built from. */
+/** The sample settings with the shared container capacity rows, built once. */
 let deployedConfigFile: string | undefined;
 const deployedConfig = (): string => {
   deployedConfigFile ??= configWith({});
@@ -171,47 +155,36 @@ async function synthScheduler(
   return synthSchedulerUncached(configFile, context);
 }
 
-/** One row out of the demo1 settings scan, so no live identifier is written into this file. */
-function settingValue(key: string): Json {
-  const item = (readJson(CONFIG_FILE).Items as Json[]).find((row) => row.key?.S === key);
-  assert.ok(item !== undefined, `demo1 settings have no ${key}`);
-  return item.value as Json;
-}
-
-const readSetting = (key: string): string => settingValue(key).S as string;
-
-const readList = (key: string): string[] => (settingValue(key).L as Json[]).map((entry) => entry.S as string);
-
 describe('scheduler stack', () => {
 
-  test('every resource carries the deletion policies the deployed template has', async () => {
+  test('every stateful resource carries the deletion policies the upgrade path depends on', async () => {
     const { template } = await synthScheduler(deployedConfig());
-    const live = retentionPolicies(template);
+    const policies = retentionPolicies(template);
 
     // Nothing in this stack is retained on a deliberate teardown: a stack delete still takes the
     // queues, the secrets and the Cognito groups with it. Spelled out so a RemovalPolicy.RETAIN
     // cannot land unnoticed. The update-replace side is the one this branch moves.
     for (const id of [
-      'schedulerrole9B80A9F3',
+      'schedulertaskrole97EFDFE5',
       'schedulercomputenoderoleB0A20C8B',
       'schedulerspotfleetrequestroleB0E009D7',
     ]) {
-      assert.deepEqual(live[id], { DeletionPolicy: null, UpdateReplacePolicy: null }, id);
+      assert.deepEqual(policies[id], { DeletionPolicy: null, UpdateReplacePolicy: null }, id);
     }
     // No teardown policy, and never lost to a replacement.
     for (const id of [
-      'ideademo1userpoolschedulerclient2A26EA5A',
+      'sampleoneuserpoolschedulerclient32ECCB58',
       'scheduleradministratorsgroup',
       'schedulerusersgroup',
     ]) {
-      assert.deepEqual(live[id], { DeletionPolicy: null, UpdateReplacePolicy: 'Retain' }, id);
+      assert.deepEqual(policies[id], { DeletionPolicy: null, UpdateReplacePolicy: 'Retain' }, id);
     }
     // Custom resources hold nothing of their own and still delete in both directions.
-    for (const id of ['externalendpoint', 'internalendpoint', 'ideademo1schedulersettings']) {
-      assert.deepEqual(live[id], { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Delete' }, id);
+    for (const id of ['externalendpoint', 'internalendpoint', 'sampleoneschedulersettings']) {
+      assert.deepEqual(policies[id], { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Delete' }, id);
     }
     for (const id of ['schedulerclientid', 'schedulerclientsecret', 'jobstatusevents0A7392AC', 'jobstatuseventsdlqF3F9DBF4']) {
-      assert.deepEqual(live[id], { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Retain' }, id);
+      assert.deepEqual(policies[id], { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Retain' }, id);
     }
   });
 
@@ -229,7 +202,7 @@ describe('scheduler stack', () => {
       'idea:ModuleVersion': template.Description.split('Version: ')[1],
       'idea:ClusterName': CLUSTER,
     });
-    assert.equal(template.Description, readJson(LIVE_TEMPLATE).Description);
+    assert.equal(template.Description, `ModuleId: ${MODULE_ID}, Cluster: ${CLUSTER}, Version: ${artifact.properties.tags['idea:ModuleVersion']}`);
 
     // The synthesizer's qualifier decides which bootstrap stack the deploy reads its roles and
     // asset bucket from. It appears in the template only as the parameter default.
@@ -246,16 +219,16 @@ describe('scheduler stack', () => {
     // The template asset goes to the cluster bucket under `cdk/`, not to a CDK-owned bucket.
     assert.match(
       artifact.properties.stackTemplateAssetObjectUrl as string,
-      /^s3:\/\/idea-demo1-cluster-us-east-2-\d{12}\/cdk\//,
+      /^s3:\/\/sample-one-cluster-us-east-2-\d{12}\/cdk\//,
     );
   });
 
   test('the user pool client is ordered after the resource server', async () => {
     const { template } = await synthScheduler(deployedConfig());
-    // The dependency exists only because Python adds it by hand: CDK infers no edge between them,
-    // and without it the client can be created before the scopes it references.
-    assert.deepEqual(template.Resources.ideademo1userpoolschedulerclient2A26EA5A.DependsOn, [
-      'ideademo1userpoolresourceserverF2A5DA79',
+    // The dependency is added by hand: CDK infers no edge between them, and without it the client
+    // can be created before the scopes it references.
+    assert.deepEqual(template.Resources.sampleoneuserpoolschedulerclient32ECCB58.DependsOn, [
+      'sampleoneuserpoolresourceserver618884B4',
     ]);
   });
 });
@@ -276,7 +249,7 @@ describe('scheduler stack branches', () => {
   });
 
   test('the configured hostname agrees across the task and published settings', async () => {
-    const hostname = 'batch.idea-demo1.us-east-2.local';
+    const hostname = 'batch.sample-one.us-east-2.local';
     const { template } = await synthScheduler(configWith({
       ...ECS_SHARED_CAPACITY_VALUES,
       'scheduler.hostname': hostname,
@@ -289,7 +262,7 @@ describe('scheduler stack branches', () => {
       container.Environment?.some((entry: Json) => entry.Name === 'IDEA_SCHEDULER_DNS_NAME'),
     );
     assert.equal(scheduler?.Environment.find((entry: Json) => entry.Name === 'IDEA_SCHEDULER_DNS_NAME').Value, hostname);
-    assert.equal(template.Resources.ideademo1schedulersettings.Properties.settings.private_dns_name, hostname);
+    assert.equal(template.Resources.sampleoneschedulersettings.Properties.settings.private_dns_name, hostname);
 
     const sidecar = containers.find((container) => container.Name === 'scheduler-openpbs-logs');
     assert.ok(sidecar);
@@ -318,12 +291,12 @@ describe('scheduler stack branches', () => {
       ['AlwaysEncrypted', 'ProjectRoleJobStatusEvents'],
     );
     const projectRoleArn = queuePolicy[1]!.Condition.ArnLike['aws:PrincipalArn'] as string;
-    assert.match(projectRoleArn, /:role\/idea\/idea-demo1\/projects\/\*$/);
+    assert.match(projectRoleArn, /:role\/idea\/sample-one\/projects\/\*$/);
 
-    const settings = template.Resources.ideademo1schedulersettings.Properties.settings;
+    const settings = template.Resources.sampleoneschedulersettings.Properties.settings;
     assert.equal(settings['bedrock.project_pass_role_arn'], projectRoleArn);
 
-    const statements = template.Resources.schedulerpolicyFF65A604.Properties.PolicyDocument
+    const statements = template.Resources.schedulertaskpolicy47589ABF.Properties.PolicyDocument
       .Statement as Json[];
     assert.ok(statements.some((statement) => statement.Sid === 'PassProjectRoles'));
   });
@@ -348,14 +321,14 @@ describe('scheduler stack branches', () => {
     const { template } = await synthScheduler(
       configWith({ ...ECS_SHARED_CAPACITY_VALUES, 'scheduler.use_stable_server_name': false }),
     );
-    const statements = template.Resources.schedulerpolicyFF65A604.Properties.PolicyDocument
+    const statements = template.Resources.schedulertaskpolicy47589ABF.Properties.PolicyDocument
       .Statement as Json[];
     assert.ok(
       statements.some((statement) => statement.Sid === 'SchedulerDnsRecord'),
       'the task can update its own record on the deploy that turns the flag on',
     );
     assert.equal(
-      template.Resources.ideademo1schedulersettings.Properties.settings.use_stable_server_name,
+      template.Resources.sampleoneschedulersettings.Properties.settings.use_stable_server_name,
       true,
     );
   });
@@ -384,10 +357,14 @@ describe('scheduler stack branches', () => {
       "schedulerdnsrecord4F3D9346",
       "schedulerexternaltargetgroup",
       "schedulerinternaltargetgroup",
-      "schedulersecuritygroupfromideademo1schedulerbastionhostsecuritygroup5BD8E476220CA81B06",
+      // the host role and its policy: the task runs as an identity this stack creates
+      "schedulerrole9B80A9F3",
+      "schedulerpolicyFF65A604",
     ]) {
       assert.equal(resources[id], undefined, id);
     }
+    // nor the host's SSH ingress from the bastion
+    assert.deepEqual(Object.keys(resources).filter((id) => id.includes("bastionhostsecuritygroup")), []);
 
     assert.equal(forwardedTargetGroupName(resources, "externalendpoint"), `${CLUSTER}-sched-ecs-e-${TARGET_GROUP_HASH["scheduler"]}`);
     assert.equal(forwardedTargetGroupName(resources, "internalendpoint"), `${CLUSTER}-sched-ecs-i-${TARGET_GROUP_HASH["scheduler"]}`);
@@ -401,14 +378,12 @@ describe('scheduler stack branches', () => {
       (resources.internalendpoint.Properties.actions as Json[])[0]?.TargetGroupArn,
     );
 
-    // The task runs as an identity this stack creates, so the host role never trusts the task
-    // service. Two sets of roles coexist through the transition.
-    assert.doesNotMatch(
-      JSON.stringify(resources.schedulerrole9B80A9F3.Properties.AssumeRolePolicyDocument),
+    assert.match(
+      JSON.stringify(resources.schedulertaskrole97EFDFE5.Properties.AssumeRolePolicyDocument),
       /ecs-tasks\./,
     );
-    const settings = resources.ideademo1schedulersettings.Properties.settings as Json;
-    assert.equal(settings.private_dns_name, "scheduler.idea-demo1.us-east-2.local");
+    const settings = resources.sampleoneschedulersettings.Properties.settings as Json;
+    assert.equal(settings.private_dns_name, "scheduler.sample-one.us-east-2.local");
     // Written, not inherited: the task reads this row to update the record, and the compute node
     // template reads it to resolve the scheduler through the private zone instead of an address pin.
     assert.equal(settings.use_stable_server_name, true);
@@ -417,11 +392,10 @@ describe('scheduler stack branches', () => {
     assert.equal(settings.public_ip, undefined);
 
     for (const id of [
-      "ideademo1userpoolschedulerclient2A26EA5A",
+      "sampleoneuserpoolschedulerclient32ECCB58",
       "scheduleradministratorsgroup",
       "schedulerusersgroup",
-      "schedulerrole9B80A9F3",
-      "schedulerpolicyFF65A604",
+      "schedulertaskpolicy47589ABF",
       "schedulersecuritygroupFC4F1A4A",
       "schedulercomputenodesecuritygroup98545405",
       "schedulercomputenoderoleB0A20C8B",
@@ -430,7 +404,7 @@ describe('scheduler stack branches', () => {
       "jobstatusevents0A7392AC",
       "externalendpoint",
       "internalendpoint",
-      "ideademo1schedulersettings",
+      "sampleoneschedulersettings",
     ]) {
       assert.ok(resources[id] !== undefined, id);
     }
@@ -446,5 +420,3 @@ describe('scheduler stack branches', () => {
     assert.equal(ofType("AWS::EFS::AccessPoint").length, 1, "the PBS access point");
   });
 });
-
-// The only part of the stack that needs no fixture, so the one thing in this file that runs in CI.

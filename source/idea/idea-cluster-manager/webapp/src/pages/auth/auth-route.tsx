@@ -1,8 +1,3 @@
-import {Button} from '@cloudscape-design/components';
-import PortalMessage from '../../components/portal-message';
-import {clearSessionReturn, peekReturnPath, rememberReturnPath} from '../../common/session-return';
-import {AppContext} from '../../common';
-import {hasAccess, permittedViews, resolveTask} from '../../navigation/task-navigation';
 /*
  * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
  *
@@ -18,8 +13,30 @@ import {hasAccess, permittedViews, resolveTask} from '../../navigation/task-navi
 
 import React, {Component} from "react";
 import {Navigate} from "react-router-dom";
-import {IdeaAppNavigationProps} from "../../navigation/navigation-utils";
-import {withRouter} from "../../navigation/navigation-utils";
+import {IdeaAppNavigationProps, withRouter} from "../../navigation/navigation-utils";
+import {Button} from "../../ui";
+import PortalMessage from '../../components/portal-message';
+import {clearSessionReturn, peekReturnPath, rememberReturnPath} from '../../common/session-return';
+import {AppContext} from '../../common';
+import {hasAccess, permittedViews, resolveTask} from '../../navigation/task-navigation';
+import {terminalEnabled} from '../home/terminal/shell-store';
+
+// Pages outside the task map get the same check the task pages get; before, anyone signed in reached them.
+const UNLISTED_PAGES: Record<string, () => boolean> = {
+    '/home/account-settings': () => hasAccess(AppContext.get(), 'cluster'),
+    '/home/terminal': () => hasAccess(AppContext.get(), 'cluster') && terminalEnabled()
+}
+
+/** False when the signed-in person may not open this path. */
+export function mayOpen(pathname: string, search: string): boolean {
+    const resolved = resolveTask(pathname, search)
+    if (!resolved) return UNLISTED_PAGES[pathname]?.() ?? true
+    // All costs tells checking, check failed and denied apart itself
+    if (resolved.view.path === '/costs/all') return true
+    if (resolved.task.id === 'settings') return permittedViews(resolved.task, AppContext.get()).length > 0
+    const viewAccess = Array.isArray(resolved.view.access) ? resolved.view.access : [resolved.view.access]
+    return viewAccess.some(access => hasAccess(AppContext.get(), access))
+}
 
 export interface IdeaAuthRouteProps extends IdeaAppNavigationProps {
     isLoggedIn: boolean
@@ -104,17 +121,15 @@ class IdeaAuthenticatedRoute extends Component<IdeaAuthRouteProps, {sessionExpir
             if (isAuthRoute) {
                 return <Navigate to='/'/>
             } else {
-                const resolved = resolveTask(this.props.location.pathname, this.props.location.search)
-                const viewAccess = resolved && (Array.isArray(resolved.view.access) ? resolved.view.access : [resolved.view.access]);
-                if (!loading && resolved && !(resolved.task.id === 'settings' ? permittedViews(resolved.task, AppContext.get()).length : viewAccess?.some(access => hasAccess(AppContext.get(), access)))) {
+                if (!loading && !mayOpen(this.props.location.pathname, this.props.location.search)) {
                     this.authorizedPath = undefined
-                    return <PortalMessage type="warning" header="You do not have access to this page" action={<Button href="#/">Go to Home</Button>}>Ask your administrator if you need it.</PortalMessage>
+                    return <PortalMessage type="warning" header="You do not have access to this page" action={<Button href="#/">Go to home</Button>}>Ask your administrator if you need it.</PortalMessage>
                 }
                 if (!loading) this.authorizedPath = path
                 // Keep the same tree during retries so form state and uploads survive.
                 return <div style={{position: 'relative'}} aria-busy={loading}>
                     <div inert={loading ? true : undefined}>{this.props.children}</div>
-                    {loading && <div role="status" aria-label="Reloading session" style={{position: 'absolute', inset: 0, zIndex: 1, display: 'grid', placeItems: 'center', background: 'rgba(255, 255, 255, 0.6)'}}>{spinner}</div>}
+                    {loading && <div role="status" aria-label="Reloading session" style={{position: 'absolute', inset: 0, zIndex: 1, display: 'grid', placeItems: 'center', background: 'color-mix(in srgb, var(--bg) 60%, transparent)'}}>{spinner}</div>}
                 </div>
             }
         } else {

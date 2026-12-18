@@ -126,6 +126,8 @@ class MetricsHistoryBackfill:
             errors=0,
             started_at=None,
             finished_at=None,
+            range_start=None,
+            range_end=None,
             dry_run=True,
             last_error=None,
             owner=None,
@@ -170,10 +172,23 @@ class MetricsHistoryBackfill:
                 )
             try:
                 self._status = self.empty_status()
+                # the days covered, inclusive (end is exclusive), so a finished run says what it backfilled
+                first_day = (
+                    options['start'].format('YYYY-MM-DD')
+                    if 'start' in options
+                    else None
+                )
+                last_day = (
+                    options['end'].shift(days=-1).format('YYYY-MM-DD')
+                    if 'end' in options
+                    else None
+                )
                 self._status.update(
                     state='running',
                     dry_run=dry_run,
                     started_at=arrow.utcnow().isoformat(),
+                    range_start=first_day,
+                    range_end=last_day,
                     owner=str(uuid.uuid4()),
                     heartbeat_at=int(time.time()),
                     lease_expires_at=int(time.time()) + self.LEASE_SECONDS,

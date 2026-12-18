@@ -1,0 +1,69 @@
+/* Manage desktops overview. Colors come only from the kit tokens (src/ui/tokens.css). */
+.vd-overview { display: grid; gap: var(--space-4); min-width: 0; }
+.vd-overview[aria-busy="true"] .vd-overview__breakdowns { opacity: 0.7; }
+
+/* the hero: how many desktops, what they cost now and this month, and the state bar under it */
+.vd-hero { display: grid; gap: var(--space-5); padding: var(--space-6); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); min-width: 0; }
+.vd-hero__top { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); align-items: start; gap: var(--space-6) 48px; }
+/* the money follows the count; only refresh sits at the far end */
+.vd-hero__refresh { justify-self: end; }
+.vd-hero__title { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); margin: 0; font-size: 15px; font-weight: 400; }
+.vd-hero__total { font-size: 40px; line-height: 1; font-weight: 300; color: var(--text); text-decoration: none; font-variant-numeric: tabular-nums; }
+.vd-hero__total:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px; }
+.vd-hero__total:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 4px; }
+.vd-hero__unit { color: var(--text-2); }
+.vd-hero__money { display: flex; gap: var(--space-7); margin: 0; }
+.vd-hero__money > div { display: grid; gap: var(--space-1); align-content: start; min-width: 0; }
+.vd-hero__money dt { font-size: 12px; color: var(--text-3); }
+.vd-hero__money dd { margin: 0; }
+.vd-hero__figure { font-size: 24px; line-height: 1.15; font-weight: 400; color: var(--accent-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vd-hero__pending { font-size: 24px; line-height: 1.15; color: var(--text-3); }
+.vd-hero__money-link { color: inherit; text-decoration: none; }
+.vd-hero__money-link:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.vd-hero__money-link:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 4px; }
+.vd-hero__note { font-size: 12px; color: var(--text-3); max-width: 32ch; }
+.vd-hero__refresh { margin-top: -4px; }
+/* one label width on every panel, so the bars of every breakdown start at the same x; a long label ends in an
+   ellipsis with its full text in the title. The bar stops at 480px so a full-width panel is not one long stripe */
+.vd-overview .bar-list { grid-template-columns: minmax(12ch, 26ch) minmax(64px, 1fr) auto; }
+.vd-hero .status-bar { gap: var(--space-4); }
+.vd-hero .status-bar__track { height: 24px; border-radius: 6px; }
+.vd-hero .status-bar__legend { gap: var(--space-2) var(--space-5); font-size: 14px; }
+.vd-hero__track-placeholder { height: 24px; border-radius: 6px; background: var(--surface-2); }
+
+/* breakdowns: peers in a row share its height (DESIGN.md), lists start at the top. The two long
+   lists sit side by side over the short ones; zones, the widest labels, take a full row */
+.vd-overview__breakdowns { display: grid; gap: var(--space-4); align-items: start; grid-template-columns: minmax(0, 1fr); }
+.vd-overview__panel { min-width: 0; }
+.vd-overview__loading { margin: 0; color: var(--text-3); }
+@media (min-width: 641px) {
+    .vd-overview__breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "types stacks" "os project" "az az"; }
+    .vd-overview__panel--instance_type { grid-area: types; }
+    .vd-overview__panel--software_stack { grid-area: stacks; }
+    .vd-overview__panel--base_os { grid-area: os; }
+    .vd-overview__panel--project { grid-area: project; }
+    .vd-overview__panel--availability_zone { grid-area: az; }
+}
+@media (min-width: 1200px) {
+    /* the long list spans both rows; stacks and OS over projects and zones, so the three columns end near each other */
+    .vd-overview__breakdowns { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "types stacks os" "types project az"; grid-template-rows: auto 1fr; }
+}
+
+/* below 1200 the three figures do not fit one row: count and refresh, then the money under them */
+@media (max-width: 1199px) {
+    .vd-hero__top { grid-template-columns: minmax(0, 1fr) auto; }
+    .vd-hero__money { grid-column: 1 / -1; grid-row: 2; }
+    .vd-hero__refresh { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 640px) {
+    .vd-hero { padding: var(--space-4); gap: var(--space-4); }
+    .vd-hero__top { gap: var(--space-4); }
+    .vd-hero__total { font-size: 34px; }
+    .vd-hero__money { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+    .vd-hero__figure, .vd-hero__pending { font-size: 20px; }
+    .vd-hero .status-bar__track { height: 20px; }
+    .vd-hero .status-bar__legend { gap: 0 var(--space-4); }
+    .vd-hero .status-bar__item { min-height: 44px; }
+    /* touch has no hover: the count and the month figure read as links at rest, with a 44px hit area that moves nothing */
+    .vd-hero__total, .vd-hero__money-link { display: inline-block; padding: 12px 8px; margin: -12px -8px; text-decoration: underline 1px; text-decoration-color: var(--text-3); text-underline-offset: 6px; }
+}

@@ -162,7 +162,7 @@ function mergeNagRules(existing: unknown, rules: readonly NagRule[]): { rules_to
 
 /**
  * Records a rule for the scan only, with no `cdk_nag` metadata in the template. For a finding the
- * deployed template carries no suppression for, so parity keeps it that way, while the reason
+ * deployed template carries no suppression for, so the template stays as it is, while the reason
  * still lives in code and the scan stops reporting it.
  */
 export function acknowledgeForScan(construct: IConstruct, suppressions: IdeaNagSuppression[]): void {
@@ -173,7 +173,7 @@ export function acknowledgeForScan(construct: IConstruct, suppressions: IdeaNagS
  * `SocaBaseConstruct.add_nag_suppression`.
  *
  * cdk-nag 3 is a validation plugin that reads CDK acknowledgments and, if asked, writes them into
- * every descendant resource's metadata. The parity gate compares `Metadata.cdk_nag` with the
+ * every descendant resource's metadata. `Metadata.cdk_nag` has to stay as it is in the
  * deployed templates, which cdk-nag 2 wrote onto exactly the construct's own L1 (or every
  * descendant's, or the template when given a stack). So this records the acknowledgment for the
  * plugin and writes the metadata itself, where cdk-nag 2 put it.
@@ -183,7 +183,7 @@ export function addNagSuppression(
   suppressions: IdeaNagSuppression[],
   applyToChildren = false,
 ): void {
-  // `reason` before `id`: cdk-nag 2 wrote the rule that way and the parity gate compares strings.
+  // `reason` before `id`: cdk-nag 2 wrote the rule that way and deployed templates keep that order.
   const rules: NagRule[] = suppressions.map((suppression) => ({ reason: suppression.reason, id: suppression.rule_id }));
   Validations.of(construct).acknowledge(...rules);
   if (Stack.isStack(construct)) {

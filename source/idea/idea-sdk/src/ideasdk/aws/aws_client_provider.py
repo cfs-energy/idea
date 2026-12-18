@@ -10,7 +10,6 @@
 #  and limitations under the License.
 
 from ideasdk.protocols import AwsClientProviderProtocol
-from ideasdk.aws.aws_endpoints import AwsEndpoints
 from ideasdk.aws.instance_metadata_util import InstanceMetadataUtil
 from ideadatamodel import SocaBaseModel, exceptions
 from ideasdk.utils import Utils
@@ -134,7 +133,6 @@ class AwsClientProvider(AwsClientProviderProtocol):
         self._clients: Dict[str, Any] = {}
         self._aws_client_lock = RLock()
 
-        self._aws_endpoints = AwsEndpoints()
         self._instance_metadata = InstanceMetadataUtil()
 
         if options is None:
@@ -232,9 +230,6 @@ class AwsClientProvider(AwsClientProviderProtocol):
         finally:
             self._aws_client_lock.release()
 
-    def aws_endpoints(self) -> AwsEndpoints:
-        return self._aws_endpoints
-
     def aws_partition(self) -> str:
         return self._session.get_partition_for_region(self.aws_region())
 
@@ -244,10 +239,6 @@ class AwsClientProvider(AwsClientProviderProtocol):
     def aws_account_id(self) -> str:
         result = self.sts().get_caller_identity()
         return Utils.get_value_as_string('Account', result)
-
-    def aws_dns_suffix(self) -> str:
-        partition = self.aws_endpoints().get_partition(self.aws_partition())
-        return partition.dns_suffix
 
     def aws_profile(self) -> str:
         return self.options.profile
@@ -399,9 +390,6 @@ class AwsClientProvider(AwsClientProviderProtocol):
 
     def kinesis(self):
         return self.get_client(service_name=AWS_CLIENT_KINESIS_STREAM)
-
-    def resource_groups_tagging_api(self):
-        return self.get_client(service_name=AWS_CLIENT_RESOURCE_GROUPS_TAGGING_API)
 
     def backup(self):
         return self.get_client(service_name=AWS_CLIENT_BACKUP)

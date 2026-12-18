@@ -20,7 +20,7 @@ describe('account reconciliation settings', () => {
         });
         const run = vi.spyOn(context.client().accounts(), 'reconcileUsers').mockResolvedValue(report);
         const view = render(<AccountReconcileSettings active identityProvider={identityProvider} mode={mode}/>);
-        await screen.findByRole('switch', {name: 'Account synchronization'});
+        await screen.findByRole('switch', {name: 'Scheduled runs'});
         return {context, read, save, run, ...view};
     };
     const advanced = () => userEvent.click(screen.getByRole('button', {name: 'Advanced'}));
@@ -49,14 +49,14 @@ describe('account reconciliation settings', () => {
 
     it('shows saved state, schedule and two run buttons with advanced collapsed', async () => {
         await setup({last_run: {at: 1700000000, report: {...report, refused: 0}}});
-        expect(screen.getByRole('switch', {name: 'Account synchronization'})).toBeChecked();
+        expect(screen.getByRole('switch', {name: 'Scheduled runs'})).toBeChecked();
         expect(screen.getAllByRole('switch')).toHaveLength(1);
         expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
         expect(screen.getByRole('button', {name: 'Preview changes'})).toBeEnabled();
         expect(screen.getByRole('button', {name: 'Run reconciliation'})).toBeEnabled();
-        expect(screen.getByText(/Last saved:.*Saved values loaded/)).toBeInTheDocument();
-        expect(screen.getByText(`Scheduled runs: ${new Date(1700000900 * 1000).toLocaleString()}`)).toBeInTheDocument();
-        expect(screen.getByText(/Last run at \/ result:.*Completed \(dry run\)/)).toBeInTheDocument();
+        expect(screen.getAllByText(new Date(1700000900 * 1000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/Saved values loaded|Unsaved advanced changes/)).not.toBeInTheDocument();
+        expect(screen.getByText('Completed (dry run)')).toBeInTheDocument();
         expect(screen.queryByRole('textbox', {name: 'Interval (minutes)'})).not.toBeInTheDocument();
         await advanced();
         expect(screen.getByRole('textbox', {name: 'Interval (minutes)'})).toHaveValue('15');
@@ -69,11 +69,10 @@ describe('account reconciliation settings', () => {
 
     it('saves the main switch immediately without submitting hidden fields', async () => {
         const {save} = await setup();
-        await userEvent.click(screen.getByRole('switch', {name: 'Account synchronization'}));
+        await userEvent.click(screen.getByRole('switch', {name: 'Scheduled runs'}));
         expect(save).toHaveBeenCalledWith({module_id: 'cluster-manager', settings: {accounts: {reconcile: {enabled: false}}}});
         expect(await screen.findByText(/Reconciliation settings saved/)).toBeInTheDocument();
-        expect(screen.getByText('Scheduled runs: Off')).toBeInTheDocument();
-        expect(screen.getByText('Scheduled reconciliation is off. You can still preview or run reconciliation using the saved policy.')).toBeInTheDocument();
+        expect(screen.getByText(/^Off\. You can still preview changes or run reconciliation by hand\./)).toBeInTheDocument();
     });
 
     it('keeps both manual actions available while scheduling is off and confirms apply', async () => {
@@ -114,7 +113,7 @@ describe('account reconciliation settings', () => {
         const fresh = {at: 1700000200, report: {...report, dry_run: true}};
         await setup({last_saved: 1700000100, last_run: fresh});
         await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
-        expect(screen.getByText('The latest dry run would disable 2 and re-enable 1 accounts.')).toBeInTheDocument();
+        expect(screen.getByText('The latest dry run would disable 2 accounts and re-enable 1 account.')).toBeInTheDocument();
         expect(screen.queryByText('Run a dry run first to see the changes')).not.toBeInTheDocument();
     });
 
@@ -134,7 +133,7 @@ describe('account reconciliation settings', () => {
         read.mockResolvedValueOnce({settings: {accounts: {reconcile: {...savedValues, enabled: false, interval_minutes: 120}}}});
         rerender(<AccountReconcileSettings active={false} identityProvider={{}}/>);
         rerender(<AccountReconcileSettings active identityProvider={{}}/>);
-        expect(await screen.findByRole('switch', {name: 'Account synchronization'})).not.toBeChecked();
+        expect(await screen.findByRole('switch', {name: 'Scheduled runs'})).not.toBeChecked();
         await advanced();
         expect(screen.getByRole('textbox', {name: 'Interval (minutes)'})).toHaveValue('120');
         read.mockRejectedValueOnce(new Error('Settings unavailable'));
@@ -142,7 +141,7 @@ describe('account reconciliation settings', () => {
         rerender(<AccountReconcileSettings active identityProvider={{}}/>);
         expect(await screen.findByText('Settings unavailable')).toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'Run reconciliation'})).not.toBeInTheDocument();
-        expect(screen.queryByRole('switch', {name: 'Account synchronization'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('switch', {name: 'Scheduled runs'})).not.toBeInTheDocument();
     });
 
     it('saves advanced values without sending checkpoint rows', async () => {
@@ -211,7 +210,7 @@ describe('account reconciliation settings', () => {
             : {accounts: {reconcile: savedValues}}}));
         rerender(<AccountReconcileSettings active={false} identityProvider={{}}/>);
         rerender(<AccountReconcileSettings active identityProvider={{}}/>);
-        await screen.findByRole('switch', {name: 'Account synchronization'});
+        await screen.findByRole('switch', {name: 'Scheduled runs'});
         await advanced();
         expect(screen.getByRole('textbox', {name: 'Okta org URL'})).toBeInTheDocument();
         expect(read).toHaveBeenCalledWith({module_id: 'identity-provider'});
@@ -296,7 +295,7 @@ describe('account reconciliation settings', () => {
         read.mockResolvedValue({settings: {accounts: {reconcile: {...savedValues, last_run: {at: 1700000100, report: {...report, refused: 0}}}}}});
         await poll();
         expect(read).toHaveBeenCalledTimes(2);
-        expect(screen.getByText(/Last run at \/ result:.*Completed/)).toBeInTheDocument();
+        expect(screen.getByText(/^Completed/)).toBeInTheDocument();
         expect(screen.getByRole('textbox', {name: 'Interval (minutes)'})).toHaveValue('40');
     });
 
@@ -315,9 +314,9 @@ describe('account reconciliation settings', () => {
     it('shows save and run failures', async () => {
         const {save, run} = await setup();
         save.mockResolvedValue({success: false});
-        await userEvent.click(screen.getByRole('switch', {name: 'Account synchronization'}));
+        await userEvent.click(screen.getByRole('switch', {name: 'Scheduled runs'}));
         expect(await screen.findByText('Failed to update reconciliation settings.')).toBeInTheDocument();
-        expect(screen.getByRole('switch', {name: 'Account synchronization'})).toBeChecked();
+        expect(screen.getByRole('switch', {name: 'Scheduled runs'})).toBeChecked();
         run.mockRejectedValue(new Error('Run unavailable'));
         await userEvent.click(screen.getByRole('button', {name: 'Preview changes'}));
         expect(await screen.findByText('Run unavailable')).toBeInTheDocument();
@@ -331,7 +330,7 @@ it('keeps advanced field order and cancels drafts without writing', async () => 
     const save = vi.spyOn(context.client().clusterSettings(), 'updateModuleSettings');
     const editing = vi.fn();
     render(<AccountReconcileSettings active identityProvider={{}} mode="policy" onEditingChange={editing}/>);
-    await screen.findByRole('switch', {name: 'Account synchronization'});
+    await screen.findByRole('switch', {name: 'Scheduled runs'});
     await userEvent.click(screen.getByRole('button', {name: 'Advanced'}));
     expect(screen.getByRole('checkbox', {name: 'Periodic dry run'}).compareDocumentPosition(screen.getByRole('textbox', {name: 'Interval (minutes)'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.clear(screen.getByRole('textbox', {name: 'Interval (minutes)'}));
@@ -341,4 +340,30 @@ it('keeps advanced field order and cancels drafts without writing', async () => 
     expect(save).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', {name: 'Advanced'}));
     expect(screen.getByRole('textbox', {name: 'Interval (minutes)'})).toHaveValue('15');
+});
+
+it('says there are no runs yet instead of an empty result line', async () => {
+    const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'getModuleId').mockImplementation(name => name === 'cluster-manager' ? 'cluster-manager' : null);
+    vi.spyOn(context.client().clusterSettings(), 'getModuleSettings').mockResolvedValue({settings: {accounts: {reconcile: {...savedValues, last_completed: undefined}}}});
+    render(<AccountReconcileSettings active identityProvider={{}} mode="runs"/>);
+    expect(await screen.findByRole('heading', {name: 'No runs yet'})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: 'Reconciliation'})).toBeInTheDocument();
+    expect(screen.queryByText(/Last run at/)).not.toBeInTheDocument();
+});
+
+it('renders a report that has no change rows instead of failing the page', async () => {
+    const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'getModuleId').mockImplementation(name => name === 'cluster-manager' ? 'cluster-manager' : null);
+    vi.spyOn(context.client().clusterSettings(), 'getModuleSettings').mockResolvedValue({settings: {accounts: {reconcile: savedValues}}});
+    const {changes: _, ...withoutChanges} = report;
+    vi.spyOn(context.client().accounts(), 'reconcileUsers').mockResolvedValue({...withoutChanges, refused: 0} as any);
+    render(<AccountReconcileSettings active identityProvider={{}} mode="runs"/>);
+    await userEvent.click(await screen.findByRole('button', {name: 'Preview changes'}));
+    expect(await screen.findByRole('heading', {name: 'Dry-run report'})).toBeInTheDocument();
+    expect(screen.getByText('No proposed changes')).toBeInTheDocument();
+    // a dry run applies nothing: no always-zero Disabled count and no Applied column
+    expect(screen.queryByText('Re-enabled')).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', {name: /Applied/})).not.toBeInTheDocument();
+    vi.restoreAllMocks();
 });

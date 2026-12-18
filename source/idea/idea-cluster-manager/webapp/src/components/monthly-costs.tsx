@@ -1,8 +1,8 @@
 import React from 'react';
-import {Badge, Box, Button, Container, Header, Popover, SpaceBetween} from '@cloudscape-design/components';
+import {Badge, Box, Button, Container, Header, Popover, SpaceBetween} from "../ui"
 import {GetMyCostsResult, MyCostsAmount} from '../client/data-model';
 import {FACETS, facetAmount, money} from './cost-charts';
-import './monthly-costs.scss';
+import '../pages/reporting/costs.css';
 import {updated} from '../pages/reporting/reporting-format';
 
 export const collectingLabel = (costs: GetMyCostsResult | null) => {
@@ -46,14 +46,14 @@ export const CostsBillboard: React.FC<{costs: GetMyCostsResult | null}> = ({cost
     const details = (line?: MyCostsAmount) => facetAmount(line) == null ? 'No data yet.' : costCaveat(costGaps(line, today)) ?? 'Uses the available daily costs.';
     return <Container header={<Header variant="h2">Your costs</Header>}>
         <SpaceBetween size="s">
-            <div className="personal-costs-headline">
+            <div className="costs-billboard__headline">
                 {(['previous', 'current'] as const).map((period, index) => <div key={period}>
-                    <Box variant="small">{index === 0 ? 'Last month' : 'This month'}</Box>
-                    <Box variant="h2">{collecting ? collectingLabel(costs) : money(costs?.[period]?.total, currency)}</Box>
+                    <div className="costs-kpi__label">{index === 0 ? 'Last month' : 'This month'}</div>
+                    <div className="costs-kpi__value mono">{collecting ? collectingLabel(costs) : money(costs?.[period]?.total, currency)}</div>
                 </div>)}
-                {costs?.refreshed_at && costs.timezone && <Box variant="small">{updated(costs.refreshed_at, costs.timezone)}</Box>}
+                {costs?.refreshed_at && costs.timezone && <span className="costs-caption">{updated(costs.refreshed_at, costs.timezone)}</span>}
             </div>
-            <div className="personal-costs-tiles">
+            <div className="costs-billboard__tiles">
                 {FACETS.filter(({key}) => facetAmount(costs?.current?.[key]) != null || facetAmount(costs?.previous?.[key]) != null).map(({key, label, target}) => {
                     const line = costs?.current?.[key];
                     const previous = costs?.previous?.[key];
@@ -65,7 +65,7 @@ export const CostsBillboard: React.FC<{costs: GetMyCostsResult | null}> = ({cost
                                 element?.scrollIntoView?.({behavior: 'smooth', block: 'start'});
                                 element?.focus({preventScroll: true});
                             }}>{label}</Button>
-                        <Box variant="h3">{money(facetAmount(line), currency)}</Box>
+                        <div className="costs-legend__amount">{money(facetAmount(line), currency)}</div>
                         <Box variant="small" color="text-body-secondary">Last month {money(facetAmount(previous), currency)}</Box>
                         {badge && <Popover header={`${label} details`} triggerType="custom"
                             content={<SpaceBetween size="s"><Box>This month: {details(line)}</Box><Box>Last month: {details(previous)}</Box></SpaceBetween>}>

@@ -169,10 +169,6 @@ class ProvisionJobs:
         self._provisioning_status = self.provisioning_util.check_status()
         return self._provisioning_status
 
-    @property
-    def stack_creation_time(self) -> Optional[arrow.Arrow]:
-        return self.provisioning_util.stack.creation_time
-
     def provision_job_in_scheduler(self, job: SocaJob, stack_id: str):
         provisioning_time = self._context.scheduler.provision_job(
             job=job, stack_id=stack_id

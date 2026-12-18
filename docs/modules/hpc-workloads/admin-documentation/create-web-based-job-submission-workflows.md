@@ -381,6 +381,15 @@ Now let's create a new "Text" field called `bucket_to_archive`. However, we want
 {% endtab %}
 {% endtabs %}
 
+## Reserved parameter names
+
+Any parameter name works. These names are also read by the portal:
+
+* `job_name`: filled with the input file name.
+* `input_name`: filled with the input file path.
+* `instance_type` and `cpus`: when both are set, the number of nodes is calculated; without them the script must request `nodes` itself.
+* `instance_type`, `cpus`, `scratch_size`, `root_size`, `fsx_size` and `wall_time`: used for the job cost estimate.
+
 ## Configure the job script <a href="#configure-the-job-script" id="configure-the-job-script"></a>
 
 Once your HTML form is done, simply click "**Next**" and copy/paste [#build-the-job-script](create-web-based-job-submission-workflows.md#build-the-job-script "mention") within the "**Job Script**" section. Select "Jinja2" as template.
@@ -484,16 +493,7 @@ For example, let's say you have a dropdown menu named "dropdown1" and you want t
 }
 ```
 
-Supported operators are:
-
-* empty
-* not\_empty
-* eq
-* not\_eq
-* in
-* not\_in
-
-Additional comparators will be added in the future.
+The `when` block works for every `param_type`. Supported comparators are `eq`, `not_eq`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `min`, `max`, `range`, `not_in_range`, `regex`, `not_regex`, `exact`, `starts_with`, `ends_with`, `empty`, `not_empty`, `contains` and `not_contains`. For example, `"when": {"param": "ncpus", "lt": 5}` shows the field only when `ncpus` is lower than 5.
 
 ## What if I want to run a Linux script/command <a href="#what-if-i-want-to-run-a-linux-scriptcommand" id="what-if-i-want-to-run-a-linux-scriptcommand"></a>
 

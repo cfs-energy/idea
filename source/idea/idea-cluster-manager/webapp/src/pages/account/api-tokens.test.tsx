@@ -31,7 +31,9 @@ it('creates a token, shows it once, copies it and revokes it', async () => {
     await user.click(screen.getByRole('button', {name: 'Revoke automation'}))
     expect(client.deleteApiToken).not.toHaveBeenCalled()
     expect(screen.getByText(/Revoke automation\? Anything using this token stops working within 60 seconds\./)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', {name: 'Revoke'}))
+    // destructive, so red like Files' delete, and named for what it does
+    expect(screen.getByRole('button', {name: 'Revoke token'})).toHaveClass('ui-btn--danger')
+    await user.click(screen.getByRole('button', {name: 'Revoke token'}))
     await waitFor(() => expect(screen.queryByText('automation')).not.toBeInTheDocument())
     expect(client.deleteApiToken).toHaveBeenCalledWith({token_id: 'public-id'})
 })
@@ -56,7 +58,9 @@ it('offers Retry only when the list failed to load, because it only reloads the 
     const user = userEvent.setup()
     render(<ApiTokens/>)
     await user.click(await screen.findByRole('button', {name: 'Revoke automation'}))
-    await user.click(screen.getByRole('button', {name: 'Revoke'}))
+    // destructive, so red like Files' delete, and named for what it does
+    expect(screen.getByRole('button', {name: 'Revoke token'})).toHaveClass('ui-btn--danger')
+    await user.click(screen.getByRole('button', {name: 'Revoke token'}))
     expect((await screen.findAllByText('Revoke failed')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', {name: 'Retry'})).toBeNull()
 })

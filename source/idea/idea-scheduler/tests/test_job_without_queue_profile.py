@@ -127,7 +127,7 @@ def test_a_job_that_cannot_be_built_is_left_out_of_the_listing():
 
 def test_a_page_that_cannot_be_parsed_is_not_written_to_the_log(caplog):
     # SJ-37: the raw qstat page, every job's environment in it, went to the log
-    import orjson
+    import json
     import pytest
 
     shell = SimpleNamespace(
@@ -146,7 +146,7 @@ def test_a_page_that_cannot_be_parsed_is_not_written_to_the_log(caplog):
         job_state=SocaJobState.FINISHED,
     )
     with caplog.at_level(logging.ERROR):
-        with pytest.raises(orjson.JSONDecodeError):
+        with pytest.raises(json.JSONDecodeError):
             listing.list_jobs()
     assert 'SECRET_MARKER' not in caplog.text
     assert 'characters' in caplog.text

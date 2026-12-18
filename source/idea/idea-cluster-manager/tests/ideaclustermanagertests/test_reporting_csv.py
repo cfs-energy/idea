@@ -239,3 +239,73 @@ def test_csv_says_in_words_whether_a_row_is_complete():
         )
         == 'Complete'
     )
+
+
+def test_rows_and_export_filter_to_one_project():
+    cache = store()
+    published = cache.publish(
+        'reader',
+        summary(),
+        dict(
+            user=[new_row('user-a', 'user-a')],
+            project=[
+                new_row('project-a', 'Project A', 'project-a'),
+                new_row('project-b', 'Project B', 'project-b'),
+                new_row('!unassigned', 'Unassigned'),
+            ],
+            facet=[],
+        ),
+        time.monotonic() + 30,
+    )
+    service = ReportingService(SimpleNamespace(), store=cache)
+    request = dict(snapshot_id=published['snapshot_id'], table='project')
+    page = service.list_rows(
+        'reader', ListReportingRowsRequest(**request, project='project-b'), lambda: True
+    )
+    assert [row.key for row in page.listing] == ['project-b']
+    assert page.total_rows == 1
+    unfiltered = service.list_rows(
+        'reader',
+        ListReportingRowsRequest(**request, paginator=dict(page_size=1)),
+        lambda: True,
+    )
+    # an unfiltered cursor does not page a filtered listing
+    with pytest.raises(exceptions.SocaException):
+        service.list_rows(
+            'reader',
+            ListReportingRowsRequest(
+                **request,
+                project='project-b',
+                paginator=dict(page_size=1, cursor=unfiltered.paginator.cursor),
+            ),
+            lambda: True,
+        )
+    # and the cursor of an unfiltered listing still pages it
+    second = service.list_rows(
+        'reader',
+        ListReportingRowsRequest(
+            **request, paginator=dict(page_size=1, cursor=unfiltered.paginator.cursor)
+        ),
+        lambda: True,
+    )
+    assert second.listing
+    exported = service.export(
+        'reader',
+        ExportReportingCsvRequest(**request, columns=['label'], project='!unassigned'),
+        lambda: True,
+    )
+    content = list(csv.DictReader(io.StringIO(exported.content.lstrip('﻿'))))
+    assert [row['Name'] for row in content] == ['Unassigned']
+    assert exported.filename == 'reporting-project-2024-01-01-2024-01-31-unassigned.csv'
+    for call, model in (
+        (service.list_rows, ListReportingRowsRequest),
+        (service.export, ExportReportingCsvRequest),
+    ):
+        extra = dict(columns=['label']) if model is ExportReportingCsvRequest else {}
+        with pytest.raises(exceptions.SocaException) as error:
+            call(
+                'reader',
+                model(**dict(request, table='user'), project='project-a', **extra),
+                lambda: True,
+            )
+        assert error.value.error_code == 'INVALID_PARAMS'

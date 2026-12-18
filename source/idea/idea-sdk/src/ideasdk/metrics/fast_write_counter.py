@@ -9,7 +9,8 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-from fastcounter import FastWriteCounter as Counter
+import itertools
+from threading import Lock
 from typing import Optional
 
 
@@ -31,21 +32,28 @@ class FastWriteCounter:
     def __init__(self, name: str):
         self._name = name
         self._prev_count = 0
-        self._count = Counter()
+        # next() on itertools.count is atomic under the GIL; the read takes one step itself,
+        # so reads are counted and subtracted (the fastcounter package's FastWriteCounter)
+        self._count = itertools.count()
+        self._reads = 0
+        self._read_lock = Lock()
 
     @property
     def name(self):
         return self._name
 
     def increment(self, num_steps=1):
-        self._count.increment(num_steps)
+        for _ in range(num_steps):
+            next(self._count)
 
     def get(self) -> Optional[int]:
         """
         get has a read penalty. should not be call get at a high velocity
         :return: returns None if the count has not changed, otherwise returns the counter value.
         """
-        count = self._count.value
+        with self._read_lock:
+            count = next(self._count) - self._reads
+            self._reads += 1
 
         if count == self._prev_count:
             return None

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import VirtualDesktopSessionDetail from './virtual-desktop-session-detail';
@@ -7,9 +7,9 @@ import VirtualDesktopPermissionProfileDetail from './virtual-desktop-permission-
 import { initTestAppContext } from '../../test-support';
 
 const PAGE_PROPS = {
-    toolsOpen: false,
-    tools: null,
-    onToolsChange: () => {},
+
+
+
     onPageChange: () => {},
     sideNavHeader: { text: 'IDEA', href: '#/' },
     sideNavItems: [],
@@ -54,6 +54,37 @@ describe('session detail page', () => {
         expect(getSessionInfo).toHaveBeenCalledTimes(2);
     });
 
+    it('leads with the name, its state, its size and what it costs, and connects when ready', async () => {
+        const clients = setup();
+        vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: { ...READY_SESSION, server: { instance_type: 'g6.2xlarge' } } } as any);
+        vi.spyOn(clients.virtualDesktopDCV(), 'describeSessions').mockResolvedValue({ response: { sessions: {} } } as any);
+        const summary = vi.spyOn(clients.myCosts(), 'getUserSummary').mockResolvedValue({ currency: 'USD', window: 'last_30_days', desktops: { sessions: [
+            { idea_session_id: 'session-1', instance_type: 'g6.2xlarge', hours: 10, cost: 12.5 },
+        ] } } as any);
+        renderSession();
+        expect(await screen.findByRole('heading', { name: 'beamline' }, { timeout: 10000 })).toBeInTheDocument();
+        expect(await screen.findByText('$1.25/h')).toBeInTheDocument();
+        expect(screen.getByText('g6.2xlarge')).toBeInTheDocument();
+        expect(summary).toHaveBeenCalledWith({ username: 'someowner' });
+        expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+        expect(screen.queryByText(/^Session:/)).toBeNull();
+    });
+
+    it('terminates this one desktop only after a confirm', async () => {
+        const clients = setup();
+        vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: READY_SESSION } as any);
+        vi.spyOn(clients.virtualDesktopDCV(), 'describeSessions').mockResolvedValue({ response: { sessions: {} } } as any);
+        const remove = vi.spyOn(clients.virtualDesktopAdmin(), 'deleteSessions').mockResolvedValue({ success: [READY_SESSION], failed: [] } as any);
+        renderSession();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Actions' }, { timeout: 10000 }));
+        await user.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+        expect(remove).not.toHaveBeenCalled();
+        await user.click(await screen.findByRole('button', { name: 'Terminate' }));
+        await waitFor(() => expect(remove).toHaveBeenCalledWith({ sessions: [{ idea_session_id: 'session-1', dcv_session_id: 'dcv-1', owner: 'someowner' }] }));
+        expect(await screen.findByText('Terminating beamline.')).toBeInTheDocument();
+    });
+
     it('offers no tab for what does not exist yet, and names the session, not its id', async () => {
         const clients = setup();
         vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: FAILED_SESSION } as any);
@@ -74,6 +105,25 @@ describe('session detail page', () => {
         expect(list.mock.calls[0][0].paginator?.page_size).toBe(100);
         await userEvent.setup().click(screen.getByRole('tab', { name: 'Permissions' }));
         expect(await screen.findByText('Could not load who has access.')).toBeInTheDocument();
+    });
+
+    it('lists who has access as one row each, naming the permission profile by its title', async () => {
+        const clients = setup();
+        vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: FAILED_SESSION } as any);
+        vi.spyOn(clients.virtualDesktopAdmin(), 'listSessionPermissions').mockResolvedValue({ listing: [
+            { actor_type: 'USER', actor_name: 'ada', permission_profile: { profile_id: 'view_only' }, expiry_date: '2026-12-20T17:00:00Z' },
+            { actor_type: 'USER', actor_name: 'lin', permission_profile: { profile_id: 'custom' }, expiry_date: '2026-12-21T17:00:00Z' }
+        ] } as any);
+        vi.spyOn(clients.virtualDesktopUtils(), 'listPermissionProfiles').mockResolvedValue({ listing: [{ profile_id: 'view_only', title: 'View only' }] } as any);
+        renderSession();
+        await screen.findByText('The host never started.', {}, { timeout: 10000 });
+        await userEvent.setup().click(screen.getByRole('tab', { name: 'Permissions' }));
+        const table = await screen.findByRole('table');
+        expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Shared with', 'Permission profile', 'Access ends']);
+        await waitFor(() => expect(within(table).getByRole('row', { name: /ada/ })).toHaveTextContent('View only'));
+        expect(within(table).queryByText('view_only')).toBeNull();
+        // a profile the list doesn't hold still shows, by its id
+        expect(within(table).getByRole('row', { name: /lin/ })).toHaveTextContent('custom');
     });
 
     it.each([
@@ -102,7 +152,7 @@ describe('software stack detail page', () => {
                 </Routes>
             </MemoryRouter>
         );
-        expect(await screen.findByText('This desktop image could not be loaded.', {}, { timeout: 10000 })).toBeInTheDocument();
+        expect(await screen.findByText('This software stack could not be loaded.', {}, { timeout: 10000 })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     });
 });

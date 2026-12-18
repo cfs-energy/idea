@@ -11,7 +11,7 @@
 from ideadatamodel.constants import SERVICE_ID_DISTRIBUTED_LOCK
 from ideasdk.protocols import SocaContextProtocol, DistributedLockProtocol
 from ideasdk.service import SocaService
-from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockClient
+from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockClient
 
 import datetime
 import time
@@ -23,8 +23,8 @@ class DistributedLock(SocaService, DistributedLockProtocol):
     """
     Distributed Lock based on DynamoDB
 
-    Refer to: https://python-dynamodb-lock.readthedocs.io/en/latest/index.html for more information.
-    Python Library is based on the Java Implementation https://github.com/awslabs/amazon-dynamodb-lock-client from awslabs
+    Leases are kept by ideasdk.distributed_lock.dynamodb_lock, which writes the items
+    python-dynamodb-lock 0.9.1 wrote.
 
     Primary use-case for Distributed Locks in IDEA is Leader Election.
     Individual Modules may use the DistributedLock functionality as deem fit.
@@ -39,7 +39,6 @@ class DistributedLock(SocaService, DistributedLockProtocol):
         safe_period=20,
         lease_duration=30,
         expiry_period=60 * 60,
-        heartbeat_tps=-1,
     ):
         """
         :param SocaContext context: Application Context
@@ -55,11 +54,6 @@ class DistributedLock(SocaService, DistributedLockProtocol):
                 to cleanup old locks after a server crash. This value should be significantly larger
                 than the _lease_duration to ensure that clock-skew etc. are not an issue. Defaults
                 to 1 hour.
-        :param int heartbeat_tps: The number of heartbeats to execute per second (per node) - this
-                will have direct correlation to DynamoDB provisioned throughput for writes. If set
-                to -1, the client will distribute the heartbeat calls evenly over the _heartbeat_period
-                - which uses lower throughput for smaller number of locks. However, if you want a more
-                deterministic heartbeat-call-rate, then specify an explicit TPS value. Defaults to -1.
         """
         super().__init__(context)
         self.context = context
@@ -70,14 +64,10 @@ class DistributedLock(SocaService, DistributedLockProtocol):
         self._lock_client = DynamoDBLockClient(
             dynamodb_resource=context.aws().dynamodb_table(),
             table_name=self._get_table_name(),
-            partition_key_name='lock_key',
-            sort_key_name='sort_key',
-            ttl_attribute_name='expiry_time',
             heartbeat_period=datetime.timedelta(seconds=heartbeat_period),
             safe_period=datetime.timedelta(seconds=safe_period),
             lease_duration=datetime.timedelta(seconds=lease_duration),
             expiry_period=datetime.timedelta(seconds=expiry_period),
-            heartbeat_tps=heartbeat_tps,
         )
 
         self._lock = RLock()
@@ -152,7 +142,7 @@ class DistributedLock(SocaService, DistributedLockProtocol):
             ):
                 raise RuntimeError('Distributed lock lease is no longer safe')
             version = lock.record_version_number
-            # The library heartbeat conditionally updates the owned version in DynamoDB.
+            # The heartbeat conditionally updates the owned version in DynamoDB.
             self._lock_client._send_heartbeat(lock)
             if lock.status != lock.LOCKED or version == lock.record_version_number:
                 raise RuntimeError('Distributed lock ownership could not be verified')

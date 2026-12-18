@@ -9,6 +9,9 @@ export interface ShellState {
     targets?: TerminalTarget[]; targetsFailed: boolean;
 }
 
+/** The one name for the login-node terminal, on every button, menu and tab. */
+export const SHELL_LABEL = 'Shell';
+
 export const terminalEnabled = () => (window as any).idea?.app?.web_terminal_enabled !== false;
 
 const initial: ShellState = {tabs: [], active: '', expanded: true, targetsFailed: false};

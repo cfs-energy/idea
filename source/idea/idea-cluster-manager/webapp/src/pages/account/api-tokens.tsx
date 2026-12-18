@@ -1,10 +1,17 @@
 import React, {useEffect, useState} from 'react'
-import {Alert, Box, Button, Container, CopyToClipboard, FormField, Header, Input, Modal, Select, SpaceBetween, Table} from '@cloudscape-design/components'
+import {Alert, Box, Button, Container, CopyToClipboard, FormField, Header, Input, Modal, Select, SpaceBetween, Table} from "../../ui";
 import AppContext from '../../common/app-context'
 import {ApiToken, CreateApiTokenResult} from '../../client/data-model'
+import {formatDateTime} from '../../common/dates'
 
 const EXPIRIES = [30, 90, 180, 365].map(days => ({label: `${days} days`, value: `${days}`}))
-const date = (seconds?: number | null) => seconds ? new Date(seconds * 1000).toLocaleString() : 'Never'
+const day = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium'})
+// token times are epoch seconds; the day fits the column, the time is in the tooltip
+const date = (seconds?: number | null) => {
+    if (!seconds) return 'Never'
+    const when = new Date(seconds * 1000)
+    return <span className="mono" title={formatDateTime(when)}>{day.format(when)}</span>
+}
 
 export default function ApiTokens() {
     const [tokens, setTokens] = useState<ApiToken[]>([])
@@ -68,21 +75,21 @@ export default function ApiTokens() {
 
     return <Container header={<Header variant="h2" actions={<Button disabled={loading || busy} onClick={() => {setError(''); setVisible(true)}}>Create token</Button>}>API tokens</Header>}>
         <SpaceBetween size="m">
-            <Box>Tokens use your current permissions for automation. Revocation takes effect across services within 60 seconds.</Box>
+            <Box color="text-body-secondary">Tokens use your current permissions for automation. Revocation takes effect across services within 60 seconds.</Box>
             {error && !visible && <Alert type="error" action={loadFailed ? <Button onClick={load}>Retry</Button> : undefined}>{error}</Alert>}
-            <Table variant="embedded" items={tokens} loading={loading} loadingText="Loading API tokens" trackBy="token_id"
-                empty={<Box>No API tokens</Box>}
+            <Table variant="embedded" items={tokens} loading={loading} loadingText="Loading API tokens" trackBy="token_id" stickyColumns={{first: 0, last: 1}}
+                empty={<Box color="text-body-secondary">No API tokens yet. Create one to call the API from scripts.</Box>}
                 columnDefinitions={[
-                    {id: 'name', header: 'Name', cell: item => item.name},
+                    {id: 'name', header: 'Name', isRowHeader: true, cell: item => item.name},
                     {id: 'created', header: 'Created', cell: item => date(item.created_on)},
                     {id: 'expires', header: 'Expires', cell: item => date(item.expires_on)},
                     {id: 'last-used', header: 'Last used', cell: item => date(item.last_used_on)},
-                    {id: 'revoke', header: 'Actions', cell: item => <Button disabled={busy} ariaLabel={`Revoke ${item.name}`} onClick={() => setToRevoke(item)}>Revoke</Button>}
+                    {id: 'revoke', header: <span className="ui-sr-only">Actions</span>, width: 120, cell: item => <Button disabled={busy} ariaLabel={`Revoke ${item.name}`} onClick={() => setToRevoke(item)}>Revoke</Button>}
                 ]}/>
             <Modal visible={toRevoke != null} onDismiss={() => setToRevoke(null)} header="Revoke token"
                 footer={<SpaceBetween direction="horizontal" size="s">
                     <Button onClick={() => setToRevoke(null)}>Cancel</Button>
-                    <Button variant="primary" onClick={() => revoke(toRevoke!)}>Revoke</Button>
+                    <Button variant="primary" className="ui-btn--danger" onClick={() => revoke(toRevoke!)}>Revoke token</Button>
                 </SpaceBetween>}>
                 Revoke {toRevoke?.name}? Anything using this token stops working within 60 seconds.
             </Modal>
@@ -93,8 +100,11 @@ export default function ApiTokens() {
                 </SpaceBetween>}>
                 {created ? <SpaceBetween size="m">
                     <Alert type="warning">Copy this token now. It will not be shown again.</Alert>
-                    <CopyToClipboard copyButtonText="Copy token" copySuccessText="Token copied" copyErrorText="Could not copy token" textToCopy={created.token}/>
-                    <Box>{created.token}</Box>
+                    {/* the one thing to copy: a mono well, the copy button at its edge */}
+                    <div className="acct-token">
+                        <code className="acct-token__value mono">{created.token}</code>
+                        <CopyToClipboard copyButtonText="Copy token" copySuccessText="Token copied" copyErrorText="Could not copy token" textToCopy={created.token}/>
+                    </div>
                 </SpaceBetween> : <SpaceBetween size="m">
                     {error && <Alert type="error">{error}</Alert>}
                     <FormField label="Token name"><Input value={name} onChange={event => setName(event.detail.value)} disabled={busy}/></FormField>

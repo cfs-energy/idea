@@ -1,48 +1,33 @@
 /**
- * The directoryservice stack, synthesized through `app.ts` with the captured replay fixtures.
+ * The directoryservice stack, synthesized through `app.ts` on the committed sample cluster.
  *
- * The template-for-template comparison is the parity harness's job. What lives here is what a
- * template diff cannot see: the CloudFormation assembly manifest (stack tags, termination
- * protection, the bootstrap qualifier the synthesizer derives from the cluster name), the
- * deletion/update-replace policy of every stateful resource, and the three provider branches the
- * demo1 capture does not cover.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored, and this whole file requires them.
+ * Covers the CloudFormation assembly manifest (stack tags, termination protection, the bootstrap
+ * qualifier the synthesizer derives from the cluster name), the logical ids and the
+ * deletion/update-replace policy of every resource, and the other provider branches.
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack, ec2BlockDeviceName } from '../../src/cdk/stacks/directoryservice.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  settingsLookup,
+  type Json,
+} from '../support/construct-harness.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-directoryservice.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.directoryservice', 'manifest.json');
-
-const CLUSTER = 'idea-demo1';
 const MODULE_ID = 'directoryservice';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
 
 const workdirs: string[] = [];
 
@@ -51,7 +36,7 @@ after(() => {
 });
 
 /**
- * Copies the demo1 settings scan, replacing (or adding) each named key with the given typed
+ * Copies the sample settings scan, replacing (or adding) each named key with the given typed
  * DynamoDB attribute value, and deleting the ones mapped to `null`.
  */
 function configWith(overrides: Record<string, Json | null>): string {
@@ -171,11 +156,11 @@ function policies(template: Json): Record<string, [unknown, unknown]> {
   );
 }
 
-/** One `S` value from the gitignored demo1 settings scan, so no live identifier is committed. */
+/** One `S` value from the sample settings scan. */
 function fixtureSetting(key: string): string {
-  const item = (readJson(CONFIG_FILE).Items as Json[]).find((i) => i.key?.S === key);
-  assert.ok(item, `${key} missing from the settings fixture`);
-  return (item as Json).value.S as string;
+  const value = settingsLookup(CONFIG_FILE)(key);
+  assert.ok(value !== undefined, `${key} missing from the settings fixture`);
+  return value;
 }
 
 /** `{rule_id: reason}` in template order for one resource's cdk_nag suppressions. */
@@ -232,27 +217,50 @@ function stackArtifactProperties(manifest: Json): Json {
   return (manifest.artifacts as Json)[`${CLUSTER}-${MODULE_ID}`].properties as Json;
 }
 
-const TLS_CERTIFICATE_ARN = 'arn:aws:secretsmanager:us-east-2:123456789012:secret:idea-demo1-directoryservice-certificate-AAAAAA';
-const TLS_PRIVATE_KEY_ARN = 'arn:aws:secretsmanager:us-east-2:123456789012:secret:idea-demo1-directoryservice-private-key-BBBBBB';
+const TLS_CERTIFICATE_ARN = 'arn:aws:secretsmanager:us-east-2:123456789012:secret:sample-one-directoryservice-certificate-AAAAAA';
+const TLS_PRIVATE_KEY_ARN = 'arn:aws:secretsmanager:us-east-2:123456789012:secret:sample-one-directoryservice-private-key-BBBBBB';
 
 const OPENLDAP_CONFIG: Record<string, Json | null> = {
   'directoryservice.provider': { S: 'openldap' },
   'directoryservice.hostname': { S: 'openldap.idea.local' },
   'directoryservice.instance_type': { S: 'm7i-flex.large' },
+  // the sample cluster runs managed AD, so it has no openldap host rows
+  'directoryservice.base_os': { S: 'amazonlinux2023' },
+  'directoryservice.instance_ami': { S: 'ami-0123456789abcdef0' },
   'directoryservice.ec2.metadata_http_tokens': { S: 'required' },
   // Published by the deploy tool before this stack synthesizes; a real openldap cluster has them.
   'directoryservice.tls_certificate_secret_arn': { S: TLS_CERTIFICATE_ARN },
   'directoryservice.tls_private_key_secret_arn': { S: TLS_PRIVATE_KEY_ARN },
 };
 
-// --- AWS Managed Active Directory (the branch demo1 deployed) ----------------------------------
+/**
+ * The managed AD stack on the sample cluster: logical id, type, construct path (under the stack)
+ * and `[DeletionPolicy, UpdateReplacePolicy]`. A changed logical id replaces the resource.
+ */
+const MANAGED_AD: [string, string, string, [unknown, unknown]][] = [
+  ['awsmanagedactivedirectoryadminusername', 'AWS::SecretsManager::Secret', 'aws_managed_activedirectory-admin-username', [undefined, 'Retain']],
+  ['awsmanagedactivedirectoryadminpassword', 'AWS::SecretsManager::Secret', 'aws_managed_activedirectory-admin-password', [undefined, 'Retain']],
+  ['activedirectory', 'AWS::DirectoryService::MicrosoftAD', 'active-directory', [undefined, 'Retain']],
+  ['getadsecuritygroupidlambdapolicyC8292AF8', 'AWS::IAM::Policy', 'get-ad-security-group-id-lambda-policy/Resource', [undefined, undefined]],
+  ['getadsecuritygroupidrole415A19EA', 'AWS::IAM::Role', 'get-ad-security-group-id-role/Resource', [undefined, undefined]],
+  ['getadsecuritygroupidlambdaA343A275', 'AWS::Lambda::Function', 'get-ad-security-group-id-lambda/Resource', [undefined, undefined]],
+  ['sampleoneactivedirectory', 'Custom::ADSecurityGroupId', 'sample-one-active-directory/Default', ['Delete', 'Delete']],
+  ['sampleonednsresolverendpoint', 'AWS::Route53Resolver::ResolverEndpoint', 'sample-one-dns-resolver-endpoint', [undefined, undefined]],
+  ['activedirectorydnsresolverrule', 'AWS::Route53Resolver::ResolverRule', 'active-directory-dns-resolver-rule', [undefined, undefined]],
+  ['activedirectorydnsresolverruleassociation', 'AWS::Route53Resolver::ResolverRuleAssociation', 'active-directory-dns-resolver-rule-association', [undefined, undefined]],
+  ['adautomationsqsqueuedlqC8003D97', 'AWS::SQS::Queue', 'ad-automation-sqs-queue-dlq/Resource', ['Delete', 'Retain']],
+  ['adautomationsqsqueuedlqPolicyBBD7A9B3', 'AWS::SQS::QueuePolicy', 'ad-automation-sqs-queue-dlq/Policy/Resource', [undefined, 'Retain']],
+  ['adautomationsqsqueue6E223C51', 'AWS::SQS::Queue', 'ad-automation-sqs-queue/Resource', ['Delete', 'Retain']],
+  ['adautomationsqsqueuePolicyE8E50A77', 'AWS::SQS::QueuePolicy', 'ad-automation-sqs-queue/Policy/Resource', [undefined, 'Retain']],
+  ['sampleonedirectoryservicesettings', 'Custom::ClusterSettings', 'sample-one-directoryservice-settings/Default', ['Delete', 'Delete']],
+];
+
+// --- AWS Managed Active Directory (the sample cluster's provider) ------------------------------
 
 describe('directoryservice stack, aws_managed_activedirectory', () => {
-  test('the stateful resources carry exactly the live deletion policies', async () => {
+  test('every resource carries exactly these deletion and update-replace policies', async () => {
     const { template } = await synth();
-    // The deployed side carries this branch's retain policy on its stateful resources, the one
-    // change to these attributes, itemised in tools/parity/intended-drift.ts.
-    assert.deepEqual(policies(template), policies(withRetainedStateful(readJson(LIVE_TEMPLATE))));
+    assert.deepEqual(policies(template), Object.fromEntries(MANAGED_AD.map(([id, , , pair]) => [id, pair])));
   });
 
   test('both admin secrets and the MicrosoftAD have no deletion policy, and survive a replacement', async () => {
@@ -281,14 +289,19 @@ describe('directoryservice stack, aws_managed_activedirectory', () => {
     for (const id of ['adautomationsqsqueue6E223C51', 'adautomationsqsqueuedlqC8003D97']) {
       assert.deepEqual(pair(id), ['Delete', 'Retain'], id);
     }
-    for (const id of ['ideademo1activedirectory', 'ideademo1directoryservicesettings']) {
+    for (const id of ['sampleoneactivedirectory', 'sampleonedirectoryservicesettings']) {
       assert.deepEqual(pair(id), ['Delete', 'Delete'], id);
     }
   });
 
-  test('the logical ids and construct paths match the live template', async () => {
+  test('the logical ids and construct paths are these', async () => {
     const { template } = await synth();
-    assert.deepEqual(inventory(template), inventory(readJson(LIVE_TEMPLATE)));
+    assert.deepEqual(
+      inventory(template),
+      Object.fromEntries(
+        MANAGED_AD.map(([id, Type, path]) => [id, { Type, Path: `${CLUSTER}-${MODULE_ID}/${path}` }]),
+      ),
+    );
   });
 
   test('both queues end up tagged with the stack resource name, not the construct id', async () => {
@@ -317,25 +330,36 @@ describe('directoryservice stack, aws_managed_activedirectory', () => {
 // --- assembly manifest ------------------------------------------------------------------------
 
 describe('directoryservice stack manifest', () => {
-  test('stack properties equal the ones the python app wrote', async () => {
+  test('stack properties carry the cluster qualifier, bucket and cdk/ prefix', async () => {
     const { manifest } = await synth();
-    const ours = (manifest.artifacts as Json)[`${CLUSTER}-${MODULE_ID}`].properties as Json;
-    const theirs = (readJson(PYTHON_MANIFEST).artifacts as Json)[`${CLUSTER}-${MODULE_ID}`].properties as Json;
+    const ours = stackArtifactProperties(manifest);
+    // shake_256('sample-one').hexdigest(5): the qualifier every bootstrap role name embeds
+    const qualifier = 'dab4a722a1';
+    const role = (name: string): string =>
+      `arn:\${AWS::Partition}:iam::123456789012:role/cdk-${qualifier}-${name}-role-123456789012-${REGION}`;
 
     assert.equal(ours.terminationProtection, true);
-    assert.equal(ours.terminationProtection, theirs.terminationProtection);
-    assert.deepEqual(ours.tags, theirs.tags);
-    assert.equal(ours.validateOnSynth, theirs.validateOnSynth);
-    assert.equal(ours.assumeRoleArn, theirs.assumeRoleArn);
-    assert.equal(ours.cloudFormationExecutionRoleArn, theirs.cloudFormationExecutionRoleArn);
-    assert.equal(ours.requiresBootstrapStackVersion, theirs.requiresBootstrapStackVersion);
-    assert.equal(ours.bootstrapStackVersionSsmParameter, theirs.bootstrapStackVersionSsmParameter);
-    assert.deepEqual(ours.lookupRole, theirs.lookupRole);
+    assert.deepEqual(ours.tags, {
+      'idea:ClusterName': CLUSTER,
+      'idea:ModuleId': MODULE_ID,
+      'idea:ModuleName': MODULE_ID,
+      'idea:ModuleVersion': ours.tags['idea:ModuleVersion'],
+    });
+    assert.match(ours.tags['idea:ModuleVersion'], /^\d+\.\d+\.\d+/);
+    assert.equal(ours.validateOnSynth, false);
+    assert.equal(ours.assumeRoleArn, role('deploy'));
+    assert.equal(ours.cloudFormationExecutionRoleArn, role('cfn-exec'));
+    assert.equal(ours.requiresBootstrapStackVersion, 6);
+    assert.equal(ours.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${qualifier}/version`);
+    assert.deepEqual(ours.lookupRole, {
+      arn: role('lookup'),
+      requiresBootstrapStackVersion: 8,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${qualifier}/version`,
+    });
     // The template asset digest moves with the template body; the bucket and prefix must not.
-    const bucketPrefix = (url: string): string => url.slice(0, url.lastIndexOf('/') + 1);
-    assert.equal(
-      bucketPrefix(ours.stackTemplateAssetObjectUrl as string),
-      bucketPrefix(theirs.stackTemplateAssetObjectUrl as string),
+    assert.match(
+      ours.stackTemplateAssetObjectUrl as string,
+      new RegExp(`^s3://${CLUSTER}-cluster-${REGION}-123456789012/cdk/[0-9a-f]{64}\\.json$`),
     );
   });
 
@@ -367,9 +391,7 @@ describe('directoryservice stack manifest', () => {
     assert.equal(stackArtifactProperties(on.manifest).terminationProtection, true);
   });
   test('root_credentials_provided skips both secrets and takes the arns from config', async () => {
-    // Unlike openldap, this branch goes through `get_username_secret_arn()`
-    // (directoryservice_stack.py:545-550), which reads the config keys when the credentials are
-    // provided. The expected values come out of the gitignored fixture, never a literal.
+    // Provided credentials are read from the config keys, not built.
     const { template } = await synth(configWith({ 'directoryservice.root_credentials_provided': { BOOL: true } }));
     assert.deepEqual(
       Object.values(inventory(template)).filter((r) => r.Type === 'AWS::SecretsManager::Secret'),
@@ -474,7 +496,7 @@ describe('directoryservice stack, openldap', () => {
       `AWS::EC2::LaunchTemplate ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-lt/Resource`,
       `AWS::EC2::SecurityGroup ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-security-group/Resource`,
       // the bastion ingress rule is a separate resource: the peer is an imported security group
-      `AWS::EC2::SecurityGroupIngress ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-security-group/from ideademo1directoryservicebastionhostsecuritygroup2731BE6E:22`,
+      `AWS::EC2::SecurityGroupIngress ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-security-group/from sampleonedirectoryservicebastionhostsecuritygroup6F5D1F30:22`,
       `AWS::IAM::InstanceProfile ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-openldap-instance-profile`,
       `AWS::IAM::Policy ${CLUSTER}-${MODULE_ID}/openldap-server-policy/Resource`,
       `AWS::IAM::Role ${CLUSTER}-${MODULE_ID}/${MODULE_ID}-openldap-role/Resource`,
@@ -535,7 +557,7 @@ describe('directoryservice stack, openldap', () => {
       Key: 'idea:BackupPlan',
       Value: `${CLUSTER}-cluster`,
     });
-    // amazonlinux2023 in the demo1 fixture
+    // amazonlinux2023 in OPENLDAP_CONFIG
     assert.equal((instance.Properties.BlockDeviceMappings as Json[])[0]?.DeviceName, '/dev/xvda');
     assert.equal(instance.Properties.Monitoring, false);
     assert.equal(instance.Properties.DisableApiTermination, false);
@@ -601,12 +623,12 @@ describe('directoryservice stack, openldap', () => {
     assert.equal(settingsOf(template).root_password_secret_arn, passwordArn);
   });
 
-  test('the cdk_nag suppressions match Python, in Python order', async () => {
+  test('the cdk_nag suppressions are these, in this order', async () => {
     const { template } = await synth(configWith(OPENLDAP_CONFIG));
     const byType = (type: string): string[] =>
       Object.keys(inventory(template)).filter((id) => ((template.Resources as Json)[id] as Json).Type === type);
     const [instanceId] = byType('AWS::EC2::Instance');
-    // add_nag_suppression is called three times in this order: EC26 always, EC28 when detailed
+    // Three suppressions, in this order: EC26 always, EC28 when detailed
     // monitoring is off, EC29 when termination protection is off. Both default to false.
     assert.deepEqual(nagSuppressions(template, instanceId as string), [
       'AwsSolutions-EC26',

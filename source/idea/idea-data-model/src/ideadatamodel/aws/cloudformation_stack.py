@@ -77,13 +77,3 @@ class CloudFormationStack:
     @property
     def outputs(self) -> Optional[List[Dict]]:
         return ModelUtils.get_value_as_list('Outputs', self._entry)
-
-    def get_output(self, key: str) -> Optional[Dict]:
-        outputs = self.outputs
-        if ModelUtils.is_empty(outputs):
-            return None
-        for output in outputs:
-            output_key = ModelUtils.get_value_as_string('OutputKey', output)
-            if output_key == key:
-                return output
-        return None

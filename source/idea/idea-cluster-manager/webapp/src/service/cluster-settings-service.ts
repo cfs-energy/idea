@@ -16,8 +16,8 @@ import {ClusterSettingsClient} from "../client";
 import {Constants, ErrorCodes} from "../common/constants";
 import IdeaException from "../common/exceptions";
 import Utils from "../common/utils";
-import moment from "moment";
-import {FlashbarProps} from "@cloudscape-design/components/flashbar";
+import {formatDateTime, parseIsoUtc} from "../common/dates";
+import type {FlashbarProps} from "../ui/toasts";
 
 export interface ClusterSettingsServiceProps {
     clusterSettings: ClusterSettingsClient
@@ -64,11 +64,11 @@ export function maintenanceBannerText(maintenance: MaintenanceSettings): string 
     if (Utils.isEmpty(endsAt)) {
         return text
     }
-    const parsed = moment.utc(endsAt, moment.ISO_8601)
-    if (!parsed.isValid()) {
+    const parsed = parseIsoUtc(endsAt)
+    if (parsed == null) {
         return text
     }
-    return `${text}${/[.!?]$/.test(text) ? '' : '.'} Expected to end ${parsed.local().format('lll')}.`
+    return `${text}${/[.!?]$/.test(text) ? '' : '.'} Expected to end ${formatDateTime(parsed)}.`
 }
 
 /**
@@ -115,13 +115,6 @@ export function parseDashboardUrl(url?: string): URL | null {
     return parsed
 }
 
-// cluster.costs.compute_rate_multiplier scales on-demand compute to what the account pays. the
-// server ignores a value outside 0 < x <= 1.5 and prices at list rate, so the label does too.
-export function parseComputeRate(value: unknown): number {
-    const rate = typeof value === 'string' && value.trim() !== '' ? Number(value) : typeof value === 'number' ? value : NaN
-    return Number.isFinite(rate) && rate > 0 && rate <= 1.5 ? rate : 1
-}
-
 class ClusterSettingsService {
 
     private props: ClusterSettingsServiceProps
@@ -133,7 +126,6 @@ class ClusterSettingsService {
     clusterLocale: string
     clusterTimezone: string
     clusterHomeDir: string
-    computeRate: number
     customDashboard: CustomDashboardSettings
     maintenance: MaintenanceSettings
 
@@ -146,7 +138,6 @@ class ClusterSettingsService {
         this.clusterLocale = 'en-US'
         this.clusterTimezone = 'UTC'
         this.clusterHomeDir = ''
-        this.computeRate = 1
         this.customDashboard = CUSTOM_DASHBOARD_DISABLED
         this.maintenance = readBootstrapMaintenance()
     }
@@ -200,7 +191,6 @@ class ClusterSettingsService {
             this.clusterLocale = clusterSettings.locale.replace('_', '-')
             this.clusterTimezone = clusterSettings.timezone
             this.clusterName = clusterSettings.cluster_name
-            this.computeRate = parseComputeRate(clusterSettings.costs?.compute_rate_multiplier)
             return this.getModuleSettings(Constants.MODULE_SHARED_STORAGE)
         }).then(sharedStorageSettings => {
             this.clusterHomeDir = `${sharedStorageSettings.apps.mount_dir}/${this.clusterName}`
@@ -308,11 +298,6 @@ class ClusterSettingsService {
             errorCode: 'MODULE_NOT_FOUND',
             message: `ModuleId not found for module name: ${name}`
         }))
-    }
-
-    /** the effective compute rate as a share of on-demand list price; 1 when unset or invalid */
-    getComputeRate(): number {
-        return this.computeRate
     }
 
     getClusterTimeZone(): string {
@@ -436,14 +421,6 @@ class ClusterSettingsService {
 
     getSharedStorageSettings(): Promise<any> {
         return this.getModuleSettings(Constants.MODULE_SHARED_STORAGE)
-    }
-
-    getAnalyticsSettings(): Promise<any> {
-        return this.getModuleSettings(Constants.MODULE_ANALYTICS)
-    }
-
-    getMetricsSettings(): Promise<any> {
-        return this.getModuleSettings(Constants.MODULE_METRICS)
     }
 
     getClusterHomeDir(): string {

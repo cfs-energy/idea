@@ -515,7 +515,7 @@ test('the build job holds no credential, and only the release environment can pu
   }
   // every other job is without an OIDC token, and ECR_ROLE appears only in the two release jobs
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    if (name === 'checks' || name === 'publish_image' || name === 'promote_release') continue;
+    if (name === 'publish_image' || name === 'promote_release') continue;
     assert.notEqual(job.permissions?.['id-token'], 'write', name);
     assert.doesNotMatch(JSON.stringify(job), /ECR_ROLE/, name);
   }

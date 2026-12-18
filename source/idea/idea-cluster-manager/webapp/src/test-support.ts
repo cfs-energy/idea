@@ -41,3 +41,16 @@ export function initTestAppContext(): AppContext {
     window.idea.context = context;
     return context;
 }
+
+/** Make window.matchMedia answer min-width and max-width queries as a viewport `width` pixels wide.
+ * Returns a function that puts the previous matchMedia back. */
+export function mockViewport(width: number): () => void {
+    const previous = window.matchMedia;
+    const matches = (media: string) => [...media.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)]
+        .every(([, bound, px]) => bound === 'min' ? width >= Number(px) : width <= Number(px));
+    window.matchMedia = ((media: string) => ({
+        matches: matches(media), media, onchange: null,
+        addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false
+    })) as typeof window.matchMedia;
+    return () => { window.matchMedia = previous; };
+}

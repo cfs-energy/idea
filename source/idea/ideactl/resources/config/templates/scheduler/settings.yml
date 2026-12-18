@@ -216,13 +216,6 @@ efa:
   # duplicate device indexes past the first network card - p4d/p5 (more than 2 cards) aren't supported.
   max_interfaces: 2
 
-fair_share:
-  start_score: 100
-  running_job_penalty: -60
-  score_type: linear
-  c1: 1
-  c2: 0
-
 notifications:
   enabled: true
   job_started:

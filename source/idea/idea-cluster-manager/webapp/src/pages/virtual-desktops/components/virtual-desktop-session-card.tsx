@@ -15,29 +15,21 @@ import {VirtualDesktopClient} from "../../../client";
 import {VirtualDesktopSchedule, VirtualDesktopSession, VirtualDesktopWeekSchedule} from "../../../client/data-model";
 import React, {Component} from "react";
 import Utils from "../../../common/utils";
-import 'moment-timezone';
-import moment from 'moment';
 import {AppContext} from "../../../common";
-import {Badge, Box, Button, ButtonDropdown, CopyToClipboard, ExpandableSection, KeyValuePairs, Link, Popover, SpaceBetween, Spinner, StatusIndicator} from "@cloudscape-design/components";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {
-    faClock,
-    faDesktop,
-    faGear,
-    faImage,
-    faInfo,
-    faPlay,
-    faStop,
-    faStopCircle,
-    faTrash,
-    faPowerOff,
-    faShareFromSquare
-} from "@fortawesome/free-solid-svg-icons";
-import VirtualDesktopSessionStatusIndicator, {desktopStateLabel} from "./virtual-desktop-session-status-indicator";
+import {Box, Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, ExpandableSection, Icon, KeyValuePairs, Link, Popover, SpaceBetween, Spinner, StatusIndicator} from "../../../ui";
+import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
 import ScarceSizeNotice from "./scarce-size-notice";
-import {ButtonDropdownProps} from "@cloudscape-design/components/button-dropdown";
 import {desktopTerminalReason, shellStore, terminalEnabled} from "../../home/terminal/shell-store";
 import {hasAccess} from "../../../navigation/task-navigation";
+import {clusterMinutes, clusterWeekday, clusterZoneAbbr, hhmm, spanText} from "../cluster-time";
+import "../desktops.css";
+
+/** What the desktop costs, already formatted; absent when not known (never shown as zero). */
+export interface DesktopCardCost {
+    rate?: string
+    window?: string
+    windowLabel: string
+}
 
 interface VirtualDesktopSessionCardProps {
     virtualDesktopClient: VirtualDesktopClient
@@ -50,6 +42,9 @@ interface VirtualDesktopSessionCardProps {
     screenshot?: string
     // true, or the controller's reason when it gave one (the owner left the desktop's project)
     previewFailed?: boolean | string
+    cost?: DesktopCardCost
+    // a line in the cost's place where there is no cost to show: when a shared desktop's access ends
+    note?: React.ReactNode
     onDeleteSession?: (session: VirtualDesktopSession) => Promise<boolean>
     onStartSession?: (session: VirtualDesktopSession) => Promise<boolean>
     onStopSession?: (session: VirtualDesktopSession) => Promise<boolean>
@@ -69,11 +64,10 @@ interface VirtualDesktopSessionCardState {
     pending?: 'primary' | 'download'
 }
 
-const DAYS: (keyof VirtualDesktopWeekSchedule)[] = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+const clusterTimeZone = () => AppContext.get().getClusterSettingsService().getClusterTimeZone()
 
-function todaySchedule(session: VirtualDesktopSession): VirtualDesktopSchedule | undefined {
-    const day = moment().tz(AppContext.get().getClusterSettingsService().getClusterTimeZone()).day()
-    return session.schedule?.[DAYS[day]]
+function todaySchedule(session: VirtualDesktopSession, timezone?: string): VirtualDesktopSchedule | undefined {
+    return session.schedule?.[clusterWeekday(timezone)]
 }
 
 export interface WorkingHours {
@@ -81,15 +75,23 @@ export interface WorkingHours {
     shut_down_time?: string
 }
 
+/** the cluster's timezone abbreviation: schedules run on cluster time, not the viewer's */
+function clusterZone(timezone?: string): string {
+    const abbr = clusterZoneAbbr(timezone)
+    return abbr ? ` ${abbr}` : ''
+}
+
+// the hours today's schedule keeps the desktop up, on the cluster clock
+function scheduledHours(schedule: VirtualDesktopSchedule | undefined, workingHours?: WorkingHours): WorkingHours | undefined {
+    if (schedule?.schedule_type === 'WORKING_HOURS' && workingHours?.start_up_time) return workingHours
+    if (schedule?.schedule_type === 'WORKING_HOURS' || schedule?.schedule_type === 'CUSTOM_SCHEDULE') return schedule
+    return undefined
+}
+
 /**
  * What today's schedule will do to the desktop, in plain words. A scheduled stop only happens once
  * the desktop is idle, so it is never described as a fixed stop time.
  */
-/** the cluster's timezone abbreviation: schedules run on cluster time, not the viewer's */
-function clusterZone(timezone?: string): string {
-    return timezone ? ` ${moment.tz(timezone).format('z')}` : ''
-}
-
 export function describeSchedule(schedule: VirtualDesktopSchedule | undefined, idleMinutes: number, workingHours?: WorkingHours, timezone?: string): string {
     const whenIdle = idleMinutes > 0 ? `after ${idleMinutes} min idle` : 'when idle'
     switch (schedule?.schedule_type) {
@@ -99,7 +101,7 @@ export function describeSchedule(schedule: VirtualDesktopSchedule | undefined, i
             return `Stops ${whenIdle}`
         case 'WORKING_HOURS':
         case 'CUSTOM_SCHEDULE': {
-            const hours = schedule.schedule_type === 'WORKING_HOURS' && workingHours?.start_up_time ? workingHours : schedule
+            const hours = scheduledHours(schedule, workingHours)!
             if (!hours.start_up_time || !hours.shut_down_time) {
                 return `Stops ${whenIdle} outside working hours`
             }
@@ -107,6 +109,17 @@ export function describeSchedule(schedule: VirtualDesktopSchedule | undefined, i
         }
     }
     return 'No schedule today'
+}
+
+/**
+ * Minutes until today's scheduled hours end and an idle stop can happen, on the cluster clock.
+ * Undefined when today's schedule has no end, or it has already passed.
+ */
+export function idleStopIn(schedule: VirtualDesktopSchedule | undefined, workingHours: WorkingHours | undefined, timezone: string | undefined, now: Date = new Date()): number | undefined {
+    const end = hhmm(scheduledHours(schedule, workingHours)?.shut_down_time)
+    if (end === undefined) return undefined
+    const left = end - clusterMinutes(timezone, now)
+    return left > 0 ? left : undefined
 }
 
 function describeDay(schedule: VirtualDesktopSchedule | undefined, workingHours?: WorkingHours): string {
@@ -130,22 +143,29 @@ export function reasonForOwner(reason?: string): string {
 
 export interface PrimaryAction {
     label: string
-    action?: 'connect' | 'start' | 'info'
+    action?: 'connect' | 'start' | 'reboot' | 'info'
 }
 
-/** The one button a card leads with: what the user can do next, or what is happening right now. */
-export function primaryAction(session: VirtualDesktopSession, canStart: boolean, infoShown: boolean): PrimaryAction {
-    if (session.recovering) return {label: 'Restarting'}
+/**
+ * The one button a card leads with: the next thing the user can do. While a desktop is on its way
+ * there the button already names that action, disabled, so the row keeps its shape when it is ready.
+ */
+export function primaryAction(session: VirtualDesktopSession, canStart: boolean, infoShown: boolean, canReboot = false): PrimaryAction {
+    if (session.recovering) return {label: 'Connect'}
     switch (session.state) {
         case 'READY':
             return {label: 'Connect', action: 'connect'}
         case 'STOPPED':
-            return canStart ? {label: 'Start', action: 'start'} : {label: desktopStateLabel(session.state, session.hibernation_enabled)}
+            return canStart ? {label: 'Start', action: 'start'} : {label: 'Connect'}
+        case 'STOPPING':
+            return {label: canStart ? 'Start' : 'Connect'}
         case 'ERROR':
-            return {label: infoShown ? 'Show preview' : 'Show info', action: 'info'}
+            return canReboot ? {label: 'Reboot', action: 'reboot'} : {label: infoShown ? 'Show preview' : 'Show info', action: 'info'}
     }
-    return {label: session.state ? desktopStateLabel(session.state, session.hibernation_enabled) : 'Unavailable'}
+    return {label: 'Connect'}
 }
+
+const TRANSITION_STATES = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING', 'STOPPING', 'DELETING', 'DELETED']
 
 class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps, VirtualDesktopSessionCardState> {
 
@@ -204,6 +224,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
     connectDisabledReason = () => {
         if (this.isTerminating()) return 'This desktop is being terminated.'
         if (this.getSession().recovering) return 'Restarting. Try again in a few minutes.'
+        if (this.getSession().state === 'STOPPING') return 'You can start it again once it has stopped.'
         return 'You can connect when the desktop is ready.'
     }
 
@@ -247,18 +268,24 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
 
     buildScheduleLine() {
         const session = this.props.session
+        const timezone = clusterTimeZone()
         const days: [string, keyof VirtualDesktopWeekSchedule][] = [['Monday', 'monday'], ['Tuesday', 'tuesday'], ['Wednesday', 'wednesday'], ['Thursday', 'thursday'], ['Friday', 'friday'], ['Saturday', 'saturday'], ['Sunday', 'sunday']]
-        return <Box variant="small" color="text-body-secondary">
+        const today = todaySchedule(session, timezone)
+        // the countdown only means something while the desktop runs
+        const left = session.state === 'READY' ? idleStopIn(today, this.props.workingHours, timezone) : undefined
+        return <div className="vd-card__schedule">
             <Popover
                 dismissAriaLabel="Close"
                 header="Weekly schedule"
+                triggerType="text-inline"
                 content={
                     <KeyValuePairs columns={2} items={days.map(([label, key]) => ({label, value: describeDay(session.schedule?.[key], this.props.workingHours)}))}/>
                 }
             >
-                {describeSchedule(todaySchedule(session), this.getIdleAutoStopOverride(), this.props.workingHours, AppContext.get().getClusterSettingsService().getClusterTimeZone())}
+                <Icon name="calendar" size={12}/>{describeSchedule(today, this.getIdleAutoStopOverride(), this.props.workingHours, timezone)}
             </Popover>
-        </Box>
+            {left !== undefined && <span className="vd-card__countdown">{/* shortcut: a local clock glyph, the icon set has none; add 'clock' to ui/icons.tsx and use <Icon> */}<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>Schedule ends in <span className="mono">{spanText(left)}</span></span>}
+        </div>
     }
 
     // A second click while the request is out does nothing. The flag is not state, which would only
@@ -286,6 +313,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
             this.connect()
         } else if (action === 'start') {
             this.start()
+        } else if (action === 'reboot') {
+            this.props.onRebootSession?.(this.getSession()).finally()
         } else if (action === 'info') {
             this.toggleInfo()
         }
@@ -293,51 +322,49 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
 
     toggleInfo = () => this.setState({view: this.state.view === 'info' ? 'preview' : 'info'})
 
+    // what is happening on the status line, after the state word
+    statusExtra(): string | undefined {
+        const session = this.getSession()
+        if (session.state === 'READY' && !session.recovering && (session.connection_count ?? 0) > 0) {
+            return session.connection_count === 1 ? '1 connected' : `${session.connection_count} connected`
+        }
+        return undefined
+    }
+
     buildHeader() {
         const session = this.props.session
-        const primary = primaryAction(session, !this.props.isSharedSession && !!this.props.onStartSession, this.state.view === 'info')
-        const details = [Utils.getOsTitle(session.software_stack?.base_os), session.server?.instance_type].filter(Utils.isNotEmpty).join(' · ')
-        return <SpaceBetween size="xs" direction="vertical">
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px'}}>
-                {/* a long name wraps inside its own column; the buttons never move to a new line */}
-                <div style={{minWidth: 0, overflowWrap: 'anywhere'}}>
-                    <Box variant="h3">
-                        {session.name}{this.props.isSharedSession && `: ${session.owner}`}
-                    </Box>
-                </div>
-                <div style={{display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, whiteSpace: 'nowrap'}}>
-                    {/* always rendered while Terminal applies, so the card does not shift once access is known */}
-                    {this.showTerminal() && <Button variant="icon" iconName="command-prompt"
-                            ariaLabel={`Open a shell on ${session.name || 'My desktop'}`}
-                            disabled={!!this.terminalReason()}
-                            disabledReason={this.terminalReason()}
-                            onClick={this.openTerminal}/>}
-                    <Button
-                        variant={primary.action === 'info' ? 'normal' : 'primary'}
-                        disabled={primary.action === undefined}
-                        loading={this.state.pending === 'primary'}
-                        onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>
-                </div>
+        // the OS is a name, set in the sans; only the instance type is data, in the mono face
+        const os = Utils.getOsTitle(session.software_stack?.base_os)
+        const type = session.server?.instance_type
+        const details = Utils.isNotEmpty(os) || Utils.isNotEmpty(type) ? <>
+            {Utils.isNotEmpty(os) && os}{Utils.isNotEmpty(os) && Utils.isNotEmpty(type) && ' · '}{Utils.isNotEmpty(type) && <span className="mono">{type}</span>}
+        </> : null
+        // every state with a running instance bills by the hour, setting up included
+        const running = RUNNING_STATES.includes(session.state ?? '')
+        const extra = this.statusExtra()
+        return <div className="vd-card__head">
+            <div className="vd-card__title-row">
+                <h3 className="vd-card__name">{session.name}{this.props.isSharedSession && `: ${session.owner}`}</h3>
+                {/* a stopped desktop costs nothing per hour; its preview already says it is not running */}
+                {this.props.cost && running && <span className="vd-card__rate mono" title="Hourly rate from this size's recorded cost">
+                    {this.props.cost.rate ? `${this.props.cost.rate}/h` : <span className="vd-card__muted">No rate yet</span>}
+                    {this.props.cost.rate && <span className="ui-sr-only"> per hour</span>}
+                </span>}
             </div>
-            <SpaceBetween size="s" direction="horizontal" alignItems="center">
+            {details && <div className="vd-card__spec">{details}</div>}
+            <div className="vd-card__status">
                 <VirtualDesktopSessionStatusIndicator state={session.state!} hibernation_enabled={session.hibernation_enabled!} updated_on={session.updated_on} recovering={session.recovering}/>
-                {details && <Box variant="small" color="text-body-secondary">{details}</Box>}
-                {Utils.isNotEmpty(session.project?.title) && <Badge>{session.project?.title}</Badge>}
-            </SpaceBetween>
+                {extra && <span className="vd-card__muted">· {extra}</span>}
+                {/* one tag style for projects: the stack detail's chips */}
+                {Utils.isNotEmpty(session.project?.title) && <span className="vd-tag">{session.project?.title}</span>}
+            </div>
             {this.hasSchedule() && this.buildScheduleLine()}
             {!this.props.isSharedSession && <ScarceSizeNotice session={session} client={this.props.virtualDesktopClient} onStart={this.props.onStartSession}/>}
             {this.props.projectAiAccessPending &&
                 <StatusIndicator type="warning">This desktop cannot use the project's AI models yet. {this.canStart()
                     ? 'Start it and it will come up with them.'
                     : 'It is moved onto them automatically, usually within 30 minutes.'}</StatusIndicator>}
-            {/* the state alone is not enough to act on, and many failures come with no reason at all */}
-            {session.state === 'ERROR' && <SpaceBetween size="xxs">
-                <StatusIndicator type="error">This desktop failed. {this.props.isSharedSession
-                    ? `Ask ${session.owner} to reboot it.`
-                    : 'Reboot it, or terminate it and launch a new one. Your shared storage is not affected.'}</StatusIndicator>
-                {Utils.isNotEmpty(reasonForOwner(session.failure_reason)) && <Box variant="small" color="text-body-secondary">{reasonForOwner(session.failure_reason)}</Box>}
-            </SpaceBetween>}
-        </SpaceBetween>
+        </div>
     }
 
     getScreenshotImageUrl(): string {
@@ -348,69 +375,72 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return `data:image/jpeg;base64,${this.props.screenshot}`
     }
 
+    // the preview and placeholder connect on click; while connecting is possible they are buttons
+    private connectTarget(children: React.ReactNode) {
+        if (!this.canConnect()) return children
+        return <button type="button" className="vd-card__connect" aria-label={`Connect to ${this.getSession().name || 'My desktop'}`} onClick={() => this.connect()}>{children}</button>
+    }
+
+    private placeholder(children: React.ReactNode) {
+        return this.connectTarget(<div className="virtual-desktop-placeholder-image">{children}</div>)
+    }
+
     buildScreenShotImage() {
         const imageUrl = this.getScreenshotImageUrl()
         if (imageUrl && this.state.blackScreenshot === imageUrl) {
-            return <div className="virtual-desktop-placeholder-image" onClick={() => {
-                if (this.canConnect()) {
-                    this.connect()
-                }
-            }} style={{cursor: this.canConnect() ? 'pointer' : 'default'}}>
-                <Box textAlign="center" padding="m" color="inherit">
-                    <div>Desktop locked for security.</div>
-                    <div>Preview unavailable. Connect to unlock.</div>
-                </Box>
-            </div>
+            return this.placeholder(<div className="virtual-desktop-placeholder-status">
+                <div>Desktop locked for security.</div>
+                <div>Preview unavailable. Connect to unlock.</div>
+            </div>)
         }
         if (Utils.isEmpty(imageUrl)) {
             const session = this.getSession()
-            // In-between states get a spinner; settled states only text. Both stay centered and padded.
-            const changing = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING', 'STOPPING', 'DELETING', 'DELETED'].includes(session.state ?? '')
-            const settled: { [state: string]: string } = {
-                READY: typeof this.props.previewFailed === 'string' ? this.props.previewFailed
-                    : this.props.previewFailed ? 'Preview unavailable. You can still connect.' : 'Preview not captured yet',
-                STOPPED: desktopStateLabel(session.state, session.hibernation_enabled)
-            }
-            const transition = session.recovering ? 'Restarting…' : changing ? `${desktopStateLabel(session.state, session.hibernation_enabled)}…` : undefined
-            return <div className="virtual-desktop-placeholder-image" onClick={() => {
-                if (this.canConnect()) {
-                    this.connect()
-                }
-            }} style={{cursor: this.canConnect() ? 'pointer' : 'default'}}>
-                <div className="virtual-desktop-placeholder-status">
-                    {transition && <Spinner size="large"/>}
-                    <div>{transition ?? settled[session.state ?? ''] ?? 'No preview'}</div>
-                    {transition && <div>{session.recovering ? 'Try again in a few minutes.' : 'You can leave this page.'}</div>}
+            // No screenshot: the same slot says what the status line cannot. In-between states get a
+            // spinner and how long it has been (the state word is on the status line); a failed
+            // desktop gets its reason; a stopped one says it is not running.
+            if (session.state === 'ERROR') {
+                const reason = reasonForOwner(session.failure_reason)
+                return <div className="vd-card__failure">
+                    <StatusIndicator type="error">This desktop failed. {this.props.isSharedSession
+                        ? `Ask ${session.owner} to reboot it.`
+                        : 'Your shared storage is not affected.'}</StatusIndicator>
+                    {Utils.isNotEmpty(reason) && <p className="vd-card__reason" title={reason}>{reason}</p>}
                 </div>
-            </div>
+            }
+            if (session.recovering || TRANSITION_STATES.includes(session.state ?? '')) {
+                const elapsed = elapsedText({state: session.state!, hibernation_enabled: !!session.hibernation_enabled, updated_on: session.updated_on})
+                return this.placeholder(<div className="virtual-desktop-placeholder-status">
+                    <Spinner/>
+                    {session.recovering ? <div>Try again in a few minutes.</div> : elapsed && <div className="mono">{elapsed}</div>}
+                </div>)
+            }
+            if (session.state !== 'READY') {
+                return <div className="vd-card__idle"><Icon name="desktop"/><span>{this.props.isSharedSession ? `Not running. Ask ${session.owner} to start it.` : 'Not running'}</span></div>
+            }
+            const ready = typeof this.props.previewFailed === 'string' ? this.props.previewFailed
+                : this.props.previewFailed ? 'Preview unavailable. You can still connect.' : 'Preview not captured yet'
+            return this.placeholder(<div className="virtual-desktop-placeholder-status"><div>{ready}</div></div>)
         }
-        return <img alt="Desktop preview" src={imageUrl} onLoad={(event) => {
-            try {
-                const canvas = document.createElement('canvas')
-                canvas.width = canvas.height = 32
-                const context = canvas.getContext('2d')
-                if (!context) return
-                context.drawImage(event.currentTarget, 0, 0, 32, 32)
-                const pixels = context.getImageData(0, 0, 32, 32).data
-                // Allow JPEG noise, but require every sampled RGB channel to be near black.
-                const black = pixels.length > 0 && pixels.every((value, index) => index % 4 === 3 || value <= 8)
-                if (black && imageUrl === this.getScreenshotImageUrl()) {
-                    this.setState({blackScreenshot: imageUrl})
+        return <div className="vd-card__shot">
+            {this.connectTarget(<img alt="Desktop preview" src={imageUrl} onLoad={(event) => {
+                try {
+                    const canvas = document.createElement('canvas')
+                    canvas.width = canvas.height = 32
+                    const context = canvas.getContext('2d')
+                    if (!context) return
+                    context.drawImage(event.currentTarget, 0, 0, 32, 32)
+                    const pixels = context.getImageData(0, 0, 32, 32).data
+                    // Allow JPEG noise, but require every sampled RGB channel to be near black.
+                    const black = pixels.length > 0 && pixels.every((value, index) => index % 4 === 3 || value <= 8)
+                    if (black && imageUrl === this.getScreenshotImageUrl()) {
+                        this.setState({blackScreenshot: imageUrl})
+                    }
+                } catch {
+                    // Canvas/decode failures must leave the preview and Connect action usable.
                 }
-            } catch {
-                // Canvas/decode failures must leave the preview and Connect action usable.
-            }
-        }} onClick={() => {
-            if (this.canConnect()) {
-                this.connect()
-            }
-        }} style={{
-            cursor: 'pointer',
-            objectFit: 'cover',
-            display: 'block',
-            width: '100%',
-            height: '300px'
-        }}/>
+            }}/>)}
+            <span className="vd-card__live mono" aria-hidden="true">live</span>
+        </div>
     }
 
     buildSessionInfo() {
@@ -422,11 +452,11 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         const text = (label: string, value?: string) => ({label, value: Utils.isEmpty(value) ? '-' : value})
         const created = session.created_on ? new Date(session.created_on) : undefined
         return (
-            <Box padding={{vertical: 'm'}}>
+            <div className="vd-card__info">
                 <SpaceBetween size="m">
                     <KeyValuePairs columns={2} items={[
                         text('Project', session.project?.title),
-                        text('State', session.recovering ? 'Restarting' : desktopStateLabel(session.state, session.hibernation_enabled)),
+                        text('State', session.recovering ? 'Restarting' : desktopStateLabel(session.state)),
                         text('Operating system', Utils.getOsTitle(session.software_stack?.base_os)),
                         text('Size', session.server?.instance_type),
                         text('Created', created && !isNaN(created.getTime()) ? created.toLocaleString() : undefined)
@@ -441,19 +471,20 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
                         ]}/>
                     </ExpandableSection>
                 </SpaceBetween>
-            </Box>
+            </div>
         )
     }
 
+    stopLabel = () => this.getSession().state === 'STOPPING' ? 'Force stop' : this.getSession().hibernation_enabled ? 'Hibernate' : 'Stop'
+
     buildActionDropDownItems(): ButtonDropdownProps.ItemOrGroup[] {
-        let dropDownItems: ButtonDropdownProps.ItemOrGroup[] = [
-            {
-                id: "connect",
-                text: "Connect",
-                disabled: !this.canConnect(),
-                disabledReason: this.connectDisabledReason(),
-                iconSvg: <FontAwesomeIcon icon={faDesktop} size="xs"/>
-            }]
+        const dropDownItems: ButtonDropdownProps.ItemOrGroup[] = [{
+            id: "connect",
+            text: "Connect",
+            disabled: !this.canConnect(),
+            disabledReason: this.connectDisabledReason(),
+            iconName: "desktop"
+        }]
 
         if (this.showTerminal()) {
             dropDownItems.push({
@@ -466,142 +497,146 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         }
 
         if (!this.props.isSharedSession) {
-            dropDownItems.push(
-                {
-                    id: "session-permissions",
-                    text: "Share desktop",
-                    disabled: !this.canUpdateSessionPermission(),
-                    disabledReason: this.sharingDisabledReason(),
-                    iconSvg: <FontAwesomeIcon icon={faShareFromSquare} size="xs"/>
-                })
+            dropDownItems.push({
+                id: "session-permissions",
+                text: "Share desktop",
+                disabled: !this.canUpdateSessionPermission(),
+                disabledReason: this.sharingDisabledReason(),
+                iconName: "share"
+            })
         }
 
         dropDownItems.push({
             id: "toggle-info",
             text: (this.state.view === 'info') ? 'Show preview' : 'Show info',
-            iconSvg: <FontAwesomeIcon icon={(this.state.view === 'info') ? faImage : faInfo} size="xs"/>
+            iconName: (this.state.view === 'info') ? 'image' : 'info'
+        }, {
+            id: "connect-help",
+            text: "Use the DCV client app",
+            description: "Download it and this desktop's connection file",
+            iconName: "download"
         })
 
         if (!this.props.isSharedSession) {
             dropDownItems.push({
                 id: "schedule",
                 text: 'Schedule',
-                iconSvg: <FontAwesomeIcon icon={faClock} size="xs"/>
-            })
-            dropDownItems.push({
+                iconName: 'status-pending'
+            }, {
                 id: "update-session",
                 text: "Rename or resize",
                 disabled: !this.canUpdateSession(),
                 disabledReason: this.updateDisabledReason(),
-                iconSvg: <FontAwesomeIcon icon={faGear} size="xs"/>
-            })
-            dropDownItems.push({
+                iconName: 'settings'
+            }, {
                 id: "states",
                 text: "Desktop state",
                 items: [
-                    {
-                        id: "start",
-                        text: "Start",
-                        disabled: !this.canStart(),
-                        iconSvg: <FontAwesomeIcon icon={faPlay} size="xs"/>
-                    },
-                    {
-                        id: "stop",
-                        text: this.getSession().state === 'STOPPING' ? 'Force stop' : (this.getSession().hibernation_enabled) ? 'Hibernate' : 'Stop',
-                        disabled: !this.canStop(),
-                        iconSvg: (this.getSession().hibernation_enabled) ? <FontAwesomeIcon icon={faStopCircle} size="xs"/> : <FontAwesomeIcon icon={faStop} size="xs"/>
-                    },
-                    {
-                        id: "reboot",
-                        text: "Reboot",
-                        disabled: !this.canReboot(),
-                        iconSvg: <FontAwesomeIcon icon={faPowerOff} size="xs"/>
-                    },
-                    {
-                        id: "terminate",
-                        text: "Terminate",
-                        disabled: !this.canDelete(),
-                        iconSvg: <FontAwesomeIcon icon={faTrash} size="xs"/>
-                    }
+                    {id: "start", text: "Start", disabled: !this.canStart(), iconName: 'play'},
+                    {id: "stop", text: this.stopLabel(), disabled: !this.canStop(), iconName: this.getSession().hibernation_enabled ? 'stop-circle' : 'stop'},
+                    {id: "reboot", text: "Reboot", disabled: !this.canReboot(), iconName: 'power'},
+                    {id: "terminate", text: "Terminate", disabled: !this.canDelete(), iconName: 'trash'}
                 ]
             })
         }
         return dropDownItems
     }
 
-    buildActions() {
+    onMenuItem = (id: string) => {
+        const session = this.getSession()
+        switch (id) {
+            case 'terminate': this.props.onDeleteSession?.(session).finally(); break
+            case 'terminal': this.openTerminal(); break
+            case 'connect': this.connect(); break
+            case 'stop': this.props.onStopSession?.(session).finally(); break
+            case 'start': this.start(); break
+            case 'reboot': this.props.onRebootSession?.(session).finally(); break
+            case 'toggle-info': this.toggleInfo(); break
+            case 'connect-help': this.props.onConnectHelp(session).finally(); break
+            case 'schedule': this.props.onShowSchedule?.(session).finally(); break
+            case 'update-session': this.props.onUpdateSession?.(session).finally(); break
+            case 'session-permissions': this.props.onUpdateSessionPermission?.(session).finally(); break
+        }
+    }
 
-        return <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px'}}>
-            <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+    // the second button: the state change a person reaches for most from here
+    buildSecondary() {
+        if (this.props.isSharedSession) return null
+        if (this.canStop() && this.props.onStopSession) {
+            return <Button onClick={() => this.onMenuItem('stop')}>{this.stopLabel()}</Button>
+        }
+        // Terminate stays in the Actions menu: a destructive action never sits beside Start
+        return null
+    }
+
+    buildActions() {
+        const session = this.getSession()
+        const primary = primaryAction(session, !this.props.isSharedSession && !!this.props.onStartSession, this.state.view === 'info',
+            !this.props.isSharedSession && !!this.props.onRebootSession && this.canReboot())
+        return <div className="vd-card__actions">
+            <div className="vd-card__row">
+                {/* the shell sits right before the primary button, always rendered while Terminal applies so nothing shifts */}
+                <div className="vd-card__primary">
+                    {this.showTerminal() && <span className="vd-inline" title={`Open a shell on ${session.name || 'My desktop'}`}>
+                        <Button variant="icon" iconName="command-prompt"
+                            ariaLabel={`Open a shell on ${session.name || 'My desktop'}`}
+                            disabled={!!this.terminalReason()}
+                            disabledReason={this.terminalReason()}
+                            onClick={this.openTerminal}/>
+                    </span>}
+                    <Button
+                        // copper only for Connect: the one action that opens a running desktop
+                        variant={primary.action === 'connect' ? 'primary' : 'normal'}
+                        fullWidth
+                        disabled={primary.action === undefined}
+                        disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}
+                        loading={this.state.pending === 'primary'}
+                        onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>
+                </div>
+                {this.buildSecondary()}
+                {/* a shared desktop is the owner's to manage: no menu, and the client help is under Info */}
+                {!this.props.isSharedSession && <ButtonDropdown variant="icon" ariaLabel="Actions" expandableGroups
+                                onItemClick={(event) => this.onMenuItem(event.detail.id)}
+                                items={this.buildActionDropDownItems()}/>}
+            </div>
+            <div className="vd-card__dcv">
                 <Button iconName="download"
                         disabled={!this.canDownloadDcvSessionFile()}
+                        disabledReason={this.connectDisabledReason()}
                         loading={this.state.pending === 'download'}
-                        onClick={() => this.runOnce('download', () => this.props.onDownloadDcvSessionFile(this.getSession()))}>
-                    DCV client file</Button>
+                        onClick={() => this.runOnce('download', () => this.props.onDownloadDcvSessionFile(this.getSession()))}>DCV client file</Button>
                 <Popover
                     dismissAriaLabel="Close"
                     header="DCV client file"
+                    triggerType="custom"
                     content={<SpaceBetween size="xs">
                         <Box>Opens this desktop in the Amazon DCV client app instead of the browser. Download the file, then open it with the client.</Box>
-                        <Link onFollow={() => this.props.onConnectHelp(this.getSession())}>Get the client and setup steps</Link>
+                        <Link onFollow={() => this.props.onConnectHelp(this.getSession()).finally()}>Get the client and setup steps</Link>
                     </SpaceBetween>}
                 >
-                    <Link variant="info" ariaLabel="About the DCV client file">Info</Link>
+                    <Button variant="inline-link" ariaLabel="About the DCV client file">Info</Button>
                 </Popover>
-            </SpaceBetween>
-            <Box>
-                    <ButtonDropdown
-                        onItemClick={(event) => {
-                            if (event.detail.id === 'terminate') {
-                                if (this.props.onDeleteSession) {
-                                    this.props.onDeleteSession(this.getSession()).finally()
-                                }
-                            } else if (event.detail.id === 'terminal') {
-                                this.openTerminal()
-                            } else if (event.detail.id === 'connect') {
-                                this.connect()
-                            } else if (event.detail.id === 'stop') {
-                                if (this.props.onStopSession) {
-                                    this.props.onStopSession(this.getSession()).finally()
-                                }
-                            } else if (event.detail.id === 'start') {
-                                this.start()
-                            } else if (event.detail.id === 'reboot') {
-                                if (this.props.onRebootSession) {
-                                    this.props.onRebootSession(this.getSession()).finally()
-                                }
-                            } else if (event.detail.id === 'toggle-info') {
-                                this.toggleInfo()
-                            } else if (event.detail.id === 'schedule') {
-                                if (this.props.onShowSchedule) {
-                                    this.props.onShowSchedule(this.getSession()).finally()
-                                }
-                            } else if (event.detail.id === 'update-session') {
-                                if (this.props.onUpdateSession) {
-                                    this.props.onUpdateSession(this.getSession()).finally()
-                                }
-                            } else if (event.detail.id === 'session-permissions') {
-                                if (this.props.onUpdateSessionPermission) {
-                                    this.props.onUpdateSessionPermission(this.getSession()).finally()
-                                }
-                            }
-                        }}
-                        items={this.buildActionDropDownItems()}
-                        expandableGroups
-                    >
-                        Actions
-                    </ButtonDropdown>
-            </Box>
+            </div>
         </div>
     }
 
     render() {
-        return <SpaceBetween direction="vertical" size="xs">
-            {this.buildHeader()}
-            {this.state.view === 'preview' && this.buildScreenShotImage()}
-            {this.state.view === 'info' && this.buildSessionInfo()}
-            {this.buildActions()}
-        </SpaceBetween>
+        const session = this.getSession()
+        const info = this.state.view === 'info'
+        // every card has the same 132px slot on top, so titles in a row line up whatever the state; on a phone a
+        // desktop that is not ready gets a 40px strip instead (a failed one keeps its reason), since cards stack there
+        const strip = !info && session.state !== 'READY'
+        return <article className="vd-card" aria-label={session.name || 'Desktop'}>
+            <div className={`vd-card__preview${strip ? ' vd-card__preview--strip' : ''}`}>{info ? this.buildSessionInfo() : this.buildScreenShotImage()}</div>
+            <div className="vd-card__body">
+                {this.buildHeader()}
+                {this.props.cost && <div className="vd-card__month">{this.props.cost.window
+                    ? <><span className="vd-card__money mono">{this.props.cost.window}</span> {this.props.cost.windowLabel}</>
+                    : <span className="vd-card__muted">No cost recorded, {this.props.cost.windowLabel}</span>}</div>}
+                {!this.props.cost && this.props.note && <div className="vd-card__month">{this.props.note}</div>}
+                {this.buildActions()}
+            </div>
+        </article>
     }
 }
 

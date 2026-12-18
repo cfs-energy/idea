@@ -96,10 +96,7 @@ def build_job(
 def test_host_job_cache_keeps_deploy_directory_default(tmp_path, monkeypatch):
     monkeypatch.setenv('PBS_HOME', str(tmp_path / 'pbs'))
     cache = JobCache(context=FakeSchedulerContext(str(tmp_path)))
-    assert (
-        Path(cache.get_connection().engine.url.database)
-        == tmp_path / 'db/job-cache-v3.db'
-    )
+    assert Path(cache.get_connection().path) == tmp_path / 'db/job-cache-v3.db'
     assert (
         list(cache.get_connection().query('PRAGMA journal_mode'))[0]['journal_mode']
         == 'wal'
@@ -290,7 +287,7 @@ def test_container_job_cache_survives_replacement(tmp_path, monkeypatch):
     )
     cache.sync([build_job('42')])
     cache.get_connection()['execution_hosts'].insert(
-        {'job_id': '42', 'instance_id': 'instance-42'}
+        {'job_id': '42', 'host': 'instance-42'}
     )
     # committed records are still in the live file's WAL when the task stops
     assert Path(f'{cache._jobs_db._db_file}-wal').stat().st_size > 0
@@ -300,7 +297,7 @@ def test_container_job_cache_survives_replacement(tmp_path, monkeypatch):
         context=FakeSchedulerContext(str(tmp_path / 'task-2'), ecs_enabled=True)
     )
     assert (
-        Path(replacement.get_connection().engine.url.database)
+        Path(replacement.get_connection().path)
         == tmp_path / 'task-2/db/job-cache-v3.db'
     )
     assert replacement.get_completed_job_by_uid('finished') is not None
@@ -309,9 +306,7 @@ def test_container_job_cache_survives_replacement(tmp_path, monkeypatch):
     ]
     assert replacement.get_job('42') is not None
     assert (
-        replacement.get_connection()['execution_hosts'].find_one(job_id='42')[
-            'instance_id'
-        ]
+        replacement.get_connection()['execution_hosts'].find_one(job_id='42')['host']
         == 'instance-42'
     )
     assert list(replacement.get_connection().query('PRAGMA integrity_check')) == [
@@ -362,9 +357,7 @@ def test_job_cache_directory_can_be_configured(tmp_path, ecs_enabled):
     cache = JobCache(
         context=FakeSchedulerContext(str(tmp_path), ecs_enabled, str(db_dir))
     )
-    assert (
-        Path(cache.get_connection().engine.url.database) == db_dir / 'job-cache-v3.db'
-    )
+    assert Path(cache.get_connection().path) == db_dir / 'job-cache-v3.db'
 
 
 def test_job_cache_round_trip_job_id_with_quote(job_cache):
@@ -777,7 +770,7 @@ def test_a_large_backlog_is_pruned_over_several_bounded_passes(job_cache, monkey
 def add_finished_job_undated(job_cache, job_id):
     add_finished_job_aged(job_cache, job_id, 1)
     db = job_cache._jobs_db
-    conn = db.db.engine.raw_connection()
+    conn = db.db.connect()
     try:
         conn.execute(
             f"UPDATE {job_cache_module.FINISHED_JOBS_TABLE} SET job_data = '{{}}' "

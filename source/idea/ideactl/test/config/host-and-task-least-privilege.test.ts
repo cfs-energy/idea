@@ -289,11 +289,9 @@ describe('service and host grants a host shell or service task does not need', (
     });
   }
 
-  it('the scheduler invokes only the solution metrics function and tags an instance only at launch or when it is the cluster\'s', () => {
+  it('the scheduler invokes no Lambda function and tags an instance only at launch or when it is the cluster\'s', () => {
     const statements = render('scheduler.yml', 'scheduler');
-    // old job stacks' SendAnonymousData custom resource is invoked with the scheduler's credentials on delete
-    assert.deepEqual(granting(statements, 'lambda:InvokeFunction').flatMap((statement) => asList(statement.Resource)),
-      [`arn:aws:lambda:us-east-2:${ACCOUNT}:function:${CLUSTER}-solution-metrics`]);
+    assert.deepEqual(granting(statements, 'lambda:InvokeFunction'), []);
     const onInstances = granting(statements, 'ec2:CreateTags').filter((statement) => asList(statement.Resource).some((arn) => arn.includes(':instance/')));
     assert.equal(onInstances.length, 2);
     for (const statement of onInstances) {

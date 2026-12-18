@@ -1,0 +1,64 @@
+/* Home cockpit. Tokens only; copper only on money and the primary action. */
+
+.idea-home {
+    display: flex; flex-direction: column; gap: var(--space-5);
+
+    .idea-home__quiet {margin: 0; color: var(--text-2);}
+    .idea-home__job {display: inline-flex; flex-direction: column; gap: 2px; min-width: 0;}
+    .idea-home__job-id {font-size: 11px; color: var(--text-3);}
+    .idea-home__cost {font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap;}
+    .idea-home__foot {font-size: 12px; color: var(--text-3);}
+}
+
+/* desktop cards: one anatomy at every width. Name and status, then size and OS on one line, then the action. */
+.idea-desks {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-3);
+}
+.idea-desk {
+    display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;
+    padding: var(--space-3) var(--space-4) var(--space-4);
+    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2);
+    .idea-desk__head {display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0;}
+    .idea-desk__head .ui-status {flex: none;}
+    .idea-desk__name {min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+    .idea-desk__meta {margin: 0; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+    .idea-desk__meta .mono {font-size: 12px;}
+    .idea-desk__foot {display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: auto; padding-top: var(--space-3);}
+    .idea-desk__up {font-size: 12px; color: var(--text-3);}
+}
+
+/* jobs on a phone: two lines each, so the estimated cost never drops off */
+.idea-joblist {
+    list-style: none; margin: 0; padding: 0;
+    .idea-joblist__item {display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) 0; border-bottom: 1px solid var(--line);}
+    .idea-joblist__item:first-child {padding-top: 0;}
+    .idea-joblist__item:last-child {border-bottom: 0; padding-bottom: 0;}
+    .idea-joblist__top, .idea-joblist__meta {display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-width: 0;}
+    .idea-joblist__top .ui-link {min-width: 0; overflow-wrap: anywhere;}
+    .idea-joblist__meta {font-size: 12px; color: var(--text-3);}
+}
+
+/* the line under the h1: a sentence in the sans, its figures in the mono; a narrow screen breaks between clauses */
+.idea-home__clause {white-space: nowrap;}
+
+/* the page's Shell toggle, in the header on a phone */
+.idea-home__shell--on {background: var(--selected); border-color: var(--line-strong);}
+
+/* the narrowest phones cannot hold Shell, Submit job and Launch desktop on one line: two share the first row, the primary takes the second */
+@media (max-width: 389px) {
+    .ui-header__actions:has(.idea-home__shell) {display: grid; grid-template-columns: 1fr 1fr; width: 100%;}
+    .ui-header__actions:has(.idea-home__shell) > .ui-btn--primary {grid-column: 1 / -1;}
+}
+
+.idea-home__clause .mono {font-size: 12px; color: var(--text);}
+
+/* the spend glance: on a phone the categories are one list, figures to the right, so none sits alone on a row */
+@media (max-width: 640px) {
+    .idea-home .costs-legend {grid-template-columns: 1fr; gap: var(--space-2);}
+    .idea-home .costs-legend > div {display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);}
+    .idea-home .costs-legend__amount {margin-top: 0; font-size: 14px;}
+}
+
+/* a list that failed to load: the reason, then Retry under it */
+.idea-home__failed {display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3);}

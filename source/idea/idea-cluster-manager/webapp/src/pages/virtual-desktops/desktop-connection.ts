@@ -15,7 +15,7 @@ import {VirtualDesktopClient} from "../../client";
 import {VirtualDesktopSessionConnectionInfo} from "../../client/data-model";
 import {AppContext} from "../../common";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import AppLogger from "../../common/app-logger";
 
 // created on use: a module-level logger reads window.idea before the page has set it

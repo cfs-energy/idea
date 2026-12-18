@@ -12,21 +12,13 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   synthContainerStacks,
   type ContainerTemplates,
   type Json,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 after(cleanupWorkdirs);
 
@@ -105,17 +97,24 @@ describe("container service ordering", () => {
             ? (taskDefinition.Properties.TaskRoleArn["Fn::GetAtt"] as string[] | undefined)?.[0]
             : undefined;
         assert.notEqual(taskRoleRef, undefined, `${stack}.${serviceId} names a task role`);
+        // Policies attached by the policy's own Roles list are separate resources the role does not
+        // wait for, so the service has to name each one.
         const attached = policies
           .filter(([, policy]) => {
             const roles = isRecord(policy.Properties) && Array.isArray(policy.Properties.Roles) ? policy.Properties.Roles : [];
             return roles.some((role) => isRecord(role) && role.Ref === taskRoleRef);
           })
           .map(([id]) => id);
+        // Every task role has the default policy CDK writes for command sessions, so finding it
+        // keeps this from passing on a role whose attachments it failed to read.
         assert.ok(
-          attached.length >= 2,
-          `${stack}.${serviceId}: inline and default policies on ${String(taskRoleRef)}, found ${attached.join(",")}`,
+          attached.some((id) => id.includes("DefaultPolicy")),
+          `${stack}.${serviceId}: default policy on ${String(taskRoleRef)}, found ${attached.join(",")}`,
         );
         const declared = dependsOn(service);
+        // A managed policy the role lists is attached when the role is created, so depending on the
+        // role orders those.
+        assert.ok(declared.includes(String(taskRoleRef)), `${stack}.${serviceId} must depend on ${String(taskRoleRef)}`);
         for (const policyId of attached) {
           assert.ok(
             declared.includes(policyId),
@@ -171,11 +170,11 @@ describe("container service ordering", () => {
       }
     }
     assert.deepEqual(names.sort(), [
-      "idea-demo1-cluster-manager",
-      "idea-demo1-scheduler",
-      "idea-demo1-vdc-broker",
-      "idea-demo1-vdc-controller",
-      "idea-demo1-vdc-gateway",
+      "sample-one-cluster-manager",
+      "sample-one-scheduler",
+      "sample-one-vdc-broker",
+      "sample-one-vdc-controller",
+      "sample-one-vdc-gateway",
     ]);
   });
 });

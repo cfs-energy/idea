@@ -211,10 +211,6 @@ def owner_project_refusal(
     return ADMIN_OWNER_LEFT_PROJECT_MESSAGE if for_admin else OWNER_LEFT_PROJECT_MESSAGE
 
 
-def owner_in_desktop_project(context, session: VirtualDesktopSession) -> bool:
-    return owner_project_refusal(context, session) is None
-
-
 def desktop_cleanup_table_name(context) -> str:
     """where the cluster manager records that a deletion notice was sent"""
     return f'{context.cluster_name()}.{context.module_id()}.desktop-cleanup'

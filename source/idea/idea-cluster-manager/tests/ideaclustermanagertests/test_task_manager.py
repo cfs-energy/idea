@@ -172,35 +172,6 @@ def test_a_task_that_cannot_succeed_is_recorded_and_stops_blocking_its_group():
     context.logger().exception.assert_not_called()
 
 
-def refused_password_task(tmp_path, side_effect):
-    automation = tmp_path / 'automation'
-    folder = automation / 'abc'
-    folder.mkdir(parents=True)
-    password = folder / 'password.txt'
-    password.write_text('secret-value')
-    context = Mock()
-    context.config.return_value = FakeConfig(
-        {'directoryservice.automation_dir': str(automation)}
-    )
-    context.ldap_client.change_password.side_effect = side_effect
-    return account_tasks.SyncPasswordInDirectoryServiceTask(context), password
-
-
-def test_a_password_the_directory_refuses_is_not_retried_and_leaves_no_file(tmp_path):
-    task, password = refused_password_task(tmp_path, PasswordRefused())
-    with pytest.raises(TaskCannotSucceed) as raised:
-        task.invoke({'username': 'user', 'password_file': str(password)})
-    assert 'secret-value' not in str(raised.value)
-    assert not password.exists()
-
-
-def test_any_other_directory_failure_keeps_the_file_for_the_retry(tmp_path):
-    task, password = refused_password_task(tmp_path, RuntimeError('directory busy'))
-    with pytest.raises(RuntimeError):
-        task.invoke({'username': 'user', 'password_file': str(password)})
-    assert password.exists()
-
-
 def secret_password_task(side_effect=None, applied=None):
     context = Mock()
     context.config.return_value = FakeConfig({})
@@ -366,20 +337,6 @@ def test_a_secret_that_could_not_be_deleted_is_deleted_by_the_retry():
     assert secrets.secrets == {}
 
 
-def test_a_password_file_an_earlier_release_queued_is_still_applied_and_removed(
-    tmp_path,
-):
-    task, password = refused_password_task(tmp_path, None)
-    secrets = task.context.aws.return_value.secretsmanager.return_value
-    task.invoke({'username': 'user', 'password_file': str(password)})
-    task.context.ldap_client.change_password.assert_called_once_with(
-        'user', 'secret-value'
-    )
-    assert not password.parent.exists()
-    secrets.get_secret_value.assert_not_called()
-    secrets.delete_secret.assert_not_called()
-
-
 def test_the_directory_client_says_when_a_password_is_refused():
     from ideaclustermanager.app.accounts.ldapclient.active_directory_client import (
         ActiveDirectoryClient,
@@ -474,10 +431,9 @@ def test_completed_task_cancels_deadline_and_releases_slot(monkeypatch):
 
 
 @pytest.fixture(scope='module')
-def entity_tables(ddb_local):
+def entity_tables(dynamodb):
     database = boto3.resource(
         'dynamodb',
-        endpoint_url=f'http://localhost:{ddb_local.port}/',
         region_name='us-east-1',
         aws_access_key_id='test',
         aws_secret_access_key='test',
@@ -688,13 +644,12 @@ def account_queue(tmp_path):
     from ideaclustermanager.app.tasks import task_manager as module
 
     context = Mock()
-    automation = tmp_path / 'automation'
-    context.config.return_value = FakeConfig(
-        {'directoryservice.automation_dir': str(automation)}
-    )
+    context.config.return_value = FakeConfig({})
     context.accounts.user_dao.get_user.return_value = {'username': 'user'}
     queue = FifoQueue()
     context.aws.return_value.sqs.return_value = queue
+    secrets = FakeSecretsManager()
+    context.aws.return_value.secretsmanager.return_value = secrets
     tasks = [
         account_tasks.SyncUserInDirectoryServiceTask(context),
         account_tasks.SyncPasswordInDirectoryServiceTask(context),
@@ -711,12 +666,10 @@ def account_queue(tmp_path):
     manager = TaskManager(context, tasks)
     by_name = {task.get_name(): task for task in tasks}
 
-    def password(n):
-        folder = automation / f'p{n}'
-        folder.mkdir(parents=True)
-        path = folder / 'password.txt'
-        path.write_text('secret')
-        return path
+    def password(n, value='secret'):
+        return secrets.add(f'idea-mock-password-sync-p{n}', value)
+
+    password.secrets = secrets.secrets
 
     def drain():
         # every message receivable now, as the listener would take them
@@ -744,12 +697,12 @@ def fail_first(task, times):
     task.invoke.side_effect = invoke
 
 
-def create_user_messages(manager, password_file):
+def create_user_messages(manager, password_secret):
     # the order create_user sends them, all under the account's group id
     manager.send('accounts.sync-user', {'username': 'user'}, 'user', 'u1')
     manager.send(
         'accounts.sync-password',
-        {'username': 'user', 'password_file': str(password_file)},
+        {'username': 'user', 'password_secret': password_secret},
         'user',
     )
     manager.send(
@@ -790,10 +743,10 @@ def test_a_retryable_failure_retries_with_backoff(tmp_path):
     module, manager, queue, tasks, ran, password, drain = account_queue(tmp_path)
     sync = tasks['accounts.sync-password']
     sync.invoke.side_effect = [RuntimeError('busy'), RuntimeError('busy'), None]
-    file = password(1)
+    secret = password(1)
     manager.send(
         'accounts.sync-password',
-        {'username': 'user', 'password_file': str(file)},
+        {'username': 'user', 'password_secret': secret},
         'user',
     )
     drain()
@@ -815,13 +768,13 @@ def test_a_task_that_keeps_failing_stops_and_releases_its_lane(tmp_path):
     first, second = password(1), password(2)
     sync.invoke.side_effect = lambda payload: (
         (_ for _ in ()).throw(RuntimeError('directory down'))
-        if payload['password_file'] == str(first)
+        if payload['password_secret'] == first
         else None
     )
-    for file in (first, second):
+    for secret in (first, second):
         manager.send(
             'accounts.sync-password',
-            {'username': 'user', 'password_file': str(file)},
+            {'username': 'user', 'password_secret': secret},
             'user',
         )
     for attempt in range(1, module.TASK_MAX_ATTEMPTS + 1):
@@ -829,9 +782,9 @@ def test_a_task_that_keeps_failing_stops_and_releases_its_lane(tmp_path):
         queue.now += module.retry_delay(attempt)
     drain()
     assert sync.invoke.call_count == module.TASK_MAX_ATTEMPTS + 1
-    assert sync.invoke.call_args.args[0]['password_file'] == str(second)
+    assert sync.invoke.call_args.args[0]['password_secret'] == second
     assert queue.messages == []
-    assert not first.exists()
+    assert first not in password.secrets
     failure = manager.context.accounts.user_dao.table.update_item.call_args_list[0]
     marker = failure.kwargs['ExpressionAttributeValues'][':failure']
     assert marker['task'] == 'accounts.sync-password'
@@ -850,7 +803,7 @@ def test_ordering_dependent_tasks_stay_ordered(tmp_path):
     for n in (1, 2):
         manager.send(
             'accounts.sync-password',
-            {'username': 'user', 'password_file': str(password(n)), 'n': n},
+            {'username': 'user', 'password_secret': password(n), 'n': n},
             'user',
         )
     drain()
@@ -872,12 +825,12 @@ def test_the_attempt_limit_ends_tasks_before_the_dead_letter_move():
 def test_a_message_past_its_attempts_is_ended_without_running(tmp_path):
     # left in the queue by an earlier release, which retried until the dead-letter move
     module, manager, queue, tasks, _, password, drain = account_queue(tmp_path)
-    file = password(1)
+    secret = password(1)
     queue.send_message(
         MessageBody=json.dumps(
             {
                 'name': 'accounts.sync-password',
-                'payload': {'username': 'user', 'password_file': str(file)},
+                'payload': {'username': 'user', 'password_secret': secret},
             }
         ),
         MessageGroupId='user',
@@ -886,21 +839,21 @@ def test_a_message_past_its_attempts_is_ended_without_running(tmp_path):
     drain()
     tasks['accounts.sync-password'].invoke.assert_not_called()
     assert queue.messages == []
-    assert not file.exists()
+    assert secret not in password.secrets
 
 
-def test_a_discarded_password_for_a_deleted_user_leaves_no_file(tmp_path):
+def test_a_discarded_password_for_a_deleted_user_leaves_no_secret(tmp_path):
     _, manager, queue, _, _, password, drain = account_queue(tmp_path)
     manager.context.accounts.user_dao.get_user.return_value = None
-    file = password(1)
+    secret = password(1)
     manager.send(
         'accounts.sync-password',
-        {'username': 'user', 'password_file': str(file)},
+        {'username': 'user', 'password_secret': secret},
         'user',
     )
     drain()
     assert queue.messages == []
-    assert not file.exists()
+    assert secret not in password.secrets
 
 
 def password_sync(tmp_path, entity_tables):
@@ -925,9 +878,8 @@ def password_sync(tmp_path, entity_tables):
     manager.context.ldap_client.change_password.side_effect = change_password
 
     def queue_password(value, group=None):
-        file = password(value)
-        file.write_text(value)
-        payload = {'username': 'user', 'password_file': str(file)}
+        secret = password(value, value)
+        payload = {'username': 'user', 'password_secret': secret}
         if group is None:
             manager.send('accounts.sync-password', payload, 'user')
         else:
@@ -938,8 +890,9 @@ def password_sync(tmp_path, entity_tables):
                 ),
                 MessageGroupId=group,
             )
-        return file
+        return secret
 
+    queue_password.secrets = password.secrets
     return module, queue, directory, queue_password, drain, table
 
 
@@ -962,7 +915,7 @@ def test_a_password_queued_before_the_upgrade_cannot_replace_a_newer_one(
         drain()
     assert directory['applied'] == ['new']
     assert queue.messages == []
-    assert not old.exists()
+    assert old not in queue_password.secrets
 
 
 def test_a_password_from_the_old_group_still_applies_in_send_order(
@@ -1039,7 +992,7 @@ def test_a_password_given_up_on_is_not_replaced_by_an_older_one_behind_it(
     drain()
     assert directory['applied'] == []
     assert queue.messages == []
-    assert not old.exists()
+    assert old not in queue_password.secrets
     # the user is still told the newest password did not sync
     record = table.get_item(Key={'username': 'user'})['Item']
     assert record['last_task_failure'] == failure
@@ -1058,8 +1011,14 @@ def test_a_redelivered_password_does_not_clear_a_recorded_failure(
             'last_task_failure': {'task': 'accounts.sync-password', 'message': 'no'},
         }
     )
-    file = queue_password('refused')
-    file.unlink()
+    secret = queue_password('refused')
+    # given up on: its secret deleted and its send time recorded
+    del queue_password.secrets[secret]
+    table.update_item(
+        Key={'username': 'user'},
+        UpdateExpression='SET password_sync_sent_at = :sent_at',
+        ExpressionAttributeValues={':sent_at': queue.messages[0]['sent_at']},
+    )
     drain()
     assert directory['applied'] == []
     assert queue.messages == []
@@ -1085,7 +1044,7 @@ def test_only_a_message_in_the_bare_group_of_its_user_is_moved_into_the_lane(
         MessageBody=json.dumps(
             {
                 'name': 'accounts.sync-password',
-                'payload': {'username': username, 'password_file': str(password(1))},
+                'payload': {'username': username, 'password_secret': password(1)},
             }
         ),
         MessageGroupId=group,
@@ -1097,24 +1056,6 @@ def test_only_a_message_in_the_bare_group_of_its_user_is_moved_into_the_lane(
     assert [m['group'] for m in queue.messages] == [
         f'{username}#password' if moved else group
     ]
-
-
-def test_a_redelivered_password_that_already_synced_is_done(tmp_path):
-    task, password = refused_password_task(tmp_path, None)
-    payload = {'username': 'user', 'password_file': str(password)}
-    task.invoke(payload)
-    assert not password.exists()
-    # acknowledged late: the same message comes back
-    task.invoke(payload)
-    task.context.ldap_client.change_password.assert_called_once()
-
-
-def test_a_password_file_on_an_absent_file_system_is_retried(tmp_path):
-    task, password = refused_password_task(tmp_path, None)
-    away = tmp_path / 'unmounted' / 'abc' / 'password.txt'
-    with pytest.raises(FileNotFoundError):
-        task.invoke({'username': 'user', 'password_file': str(away)})
-    task.context.ldap_client.change_password.assert_not_called()
 
 
 def membership_task(group):
@@ -1197,7 +1138,7 @@ def test_the_moved_line_names_the_message_it_was_and_the_message_it_became(tmp_p
         MessageBody=json.dumps(
             {
                 'name': 'accounts.sync-password',
-                'payload': {'username': 'user', 'password_file': str(password(1))},
+                'payload': {'username': 'user', 'password_secret': password(1)},
             }
         ),
         MessageGroupId='user',
@@ -1431,7 +1372,6 @@ def live_accounts(context, monkeypatch, tmp_path):
     monkeypatch.setattr(context, 'ldap_client', directory)
     monkeypatch.setattr(context.accounts, 'ldap_client', directory)
     monkeypatch.setattr(context.accounts, 'task_manager', manager)
-    monkeypatch.setattr(context.accounts, 'ds_automation_dir', str(tmp_path))
     # the wait for the directory to catch up runs on the directory's clock
     monkeypatch.setattr(account_tasks, 'time', directory, raising=False)
 
@@ -1506,10 +1446,9 @@ def test_a_new_users_password_waits_for_the_domain_controller_it_is_given(
 
 
 def password_attempt(context, directory, tmp_path, username):
-    file = tmp_path / 'password.txt'
-    file.write_text('next')
+    secret = context.aws().secretsmanager().add('idea-mock-password-sync-next', 'next')
     task = account_tasks.SyncPasswordInDirectoryServiceTask(context)
-    task.invoke({'username': username, 'password_file': str(file)})
+    task.invoke({'username': username, 'password_secret': secret})
 
 
 def test_a_password_stops_waiting_for_an_account_the_directory_never_shows(

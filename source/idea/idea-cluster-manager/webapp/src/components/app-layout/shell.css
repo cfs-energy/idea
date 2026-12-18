@@ -1,0 +1,230 @@
+/* App shell: header, side navigation, page column, help panel, split panel. Colors come from src/ui/tokens.css. */
+/* the header's full height, its second (search) row included on a tablet: toasts and other fixed layers sit under it */
+:root { --idea-header-total: 57px; }
+@media (min-width: 641px) and (max-width: 900px) { :root { --idea-header-total: 106px; } }
+.idea-shell { --idea-header-h: 57px; min-height: 100dvh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+
+.idea-skip { position: absolute; left: -9999px; top: 8px; z-index: 1300; padding: 8px 14px; border-radius: var(--radius-control); border: 1px solid var(--line-strong); background: var(--surface-raised); color: var(--text); cursor: pointer; }
+.idea-skip:focus { left: 8px; }
+
+/* ---------- header ---------- */
+.idea-header { position: sticky; top: 0; z-index: 900; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--idea-header-h); padding: 10px var(--space-5); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.idea-header__menu { display: none; }
+.idea-header__identity { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; font-size: 15px; letter-spacing: 0.02em; border-radius: 4px; }
+.idea-header__identity:hover { text-decoration: none; color: var(--text); }
+.idea-header__logo { width: 28px; height: 28px; object-fit: contain; border-radius: 4px; }
+.idea-header__utilities { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+.idea-header__bell { position: relative; display: inline-flex; }
+.idea-header__user { position: relative; display: inline-flex; }
+.idea-header__badge { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--info); pointer-events: none; }
+.idea-header__user .ui-btn__label { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
+/* Sign out is always the account menu's last item: a rule above it sets it apart from the rest */
+.idea-header__user .ui-menu > li:last-child { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+
+.idea-cost { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-h); padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--text); white-space: nowrap; }
+.idea-cost:hover { border-color: var(--line-hover); text-decoration: none; }
+.idea-cost__amount { font-size: 14px; font-weight: 500; line-height: 20px; }
+.idea-cost__period { font-size: 12px; line-height: 20px; color: var(--text-2); }
+
+.idea-jump { position: relative; flex: 1 1 280px; max-width: 520px; min-width: 0; }
+.idea-jump__field { display: flex; align-items: center; gap: 10px; min-height: var(--control-h); padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg); color: var(--text-3); cursor: text; }
+.idea-jump__field:focus-within { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.idea-jump__input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; }
+.idea-jump__input::placeholder { color: var(--text-3); opacity: 1; }
+.idea-jump__hint { font-size: 11px; border: 1px solid var(--line-strong); border-radius: 4px; padding: 2px 6px; white-space: nowrap; }
+/* tall enough for the twelve results and their group headings, so the list ends on a whole row and its footer */
+.idea-jump__list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 1000; max-height: min(calc(100dvh - 96px), 620px); list-style: none; margin: 0; padding: 4px 4px 0; }
+.idea-jump__option { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: 8px 10px; min-height: 36px; border-radius: 4px; cursor: pointer; }
+.idea-jump__option--active { background: var(--selected); }
+.idea-jump__detail { font-size: 12px; color: var(--text-2); text-align: end; overflow-wrap: anywhere; }
+.idea-jump__empty { padding: 10px; color: var(--text-2); font-size: 13px; }
+/* the footer stays in view at the list's foot: how many more match, then the keys */
+.idea-jump__more { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px var(--space-3); padding: 8px 10px; margin: 4px -4px 0; border-top: 1px solid var(--line); background: var(--surface); color: var(--text-3); font-size: 12px; }
+.idea-jump__keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; white-space: nowrap; }
+.idea-jump__keys kbd { min-width: 20px; padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--surface-2); font-family: var(--font-mono); font-size: 11px; color: var(--text-2); text-align: center; }
+
+/* one row on a laptop: the shortcut hint gives way before anything wraps */
+@media (min-width: 901px) {
+    .idea-header { flex-wrap: nowrap; }
+    .idea-header__identity { flex: none; }
+    .idea-header__utilities { flex: none; }
+}
+@media (min-width: 901px) and (max-width: 1279px) {
+    .idea-jump__hint { display: none; }
+    .idea-jump { flex: 1 1 160px; }
+    .idea-header__user .ui-btn__label { max-width: 12ch; }
+}
+
+/* ---------- body ---------- */
+.idea-shell__body { flex: 1; display: flex; align-items: stretch; min-height: 0; }
+.idea-shell__nav { flex: 0 0 232px; border-inline-end: 1px solid var(--line); }
+.idea-shell__column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.idea-shell__page { flex: 1; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4) var(--space-7) var(--space-5); }
+.idea-shell__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--control-h); }
+.idea-shell__help { margin-inline-start: auto; font-size: 13px; }
+/* Help is quieter than the page's buttons */
+.idea-shell__help .ui-link { color: var(--text-2); }
+.idea-shell__help .ui-link:hover { color: var(--text); }
+.idea-shell__content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); outline: none; }
+/* wide screens: list and dashboard pages stop at 1440px of content (DESIGN.md "Layout rules"); past that a table's
+   few columns spread into gaps wider than the values in them */
+.idea-shell__page { max-width: calc(1440px + 2 * var(--space-7)); }
+/* no breadcrumb: Help sits at the end of the page title row instead of on a row of its own */
+.idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); align-content: start; }
+.idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > * { grid-column: 1 / -1; }
+.idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > .idea-shell__header { grid-column: 1; grid-row: 1; }
+/* Help sits on the line of the title row's buttons (they hang from the row's foot), not up at the h1's cap height */
+.idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > .idea-shell__bar { grid-column: 2; grid-row: 1; align-self: end; }
+.idea-shell[data-content-type="form"] .idea-shell__content { max-width: 1200px; }
+/* a form or wizard page stops at its column: the breadcrumb and Help row, the tab rule and the footer end where the fields do */
+.idea-shell[data-content-type="form"] :is(.idea-shell__page, .idea-shell__foot) { max-width: calc(1200px + 2 * var(--space-7)); }
+.idea-shell[data-content-type="wizard"] :is(.idea-shell__page, .idea-shell__foot) { max-width: calc(960px + 2 * var(--space-7)); }
+/* a settings group page is its 232px group nav and a 960px column: the bar with Help and the footer stop there too */
+.idea-shell__page:has(.portal-settings--group) { max-width: calc(232px + var(--space-6) + 960px + 2 * var(--space-7)); }
+/* a wizard is a step rail and one column of fields: past 960px its panels are mostly empty */
+.idea-shell[data-content-type="wizard"] .idea-shell__content { max-width: 960px; }
+
+.idea-shell__notice { margin-bottom: var(--space-4); }
+/* a tab's own h2 (and description) stands 16px clear of the first panel under it */
+.idea-shell__tab-header { margin-bottom: var(--space-4); }
+/* the footer closes the column: under the split panel, at the page's width and inset */
+.idea-shell__foot { max-width: calc(1440px + 2 * var(--space-7)); padding: 0 var(--space-7) var(--space-5); }
+.idea-shell__column:has(.portal-settings--group) > .idea-shell__foot { max-width: calc(232px + var(--space-6) + 960px + 2 * var(--space-7)); }
+.idea-shell__page:has(+ .idea-shell__foot) { padding-bottom: 0; }
+
+/* the 404 sits in the middle of the content area, a little above centre, not in its top corner */
+.idea-notfound { flex: 1; display: grid; place-items: center; min-height: calc(70dvh - var(--idea-header-h)); padding-bottom: 8vh; }
+
+.idea-crumbs ol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; list-style: none; margin: 0; padding: 0; font-size: 13px; color: var(--text-2); }
+.idea-crumbs li + li::before { content: "/"; margin-inline-end: 6px; color: var(--text-3); }
+/* phone: only the parent crumb, as a way back, so the trail stays on one line beside Help */
+@media (max-width: 640px) {
+    .idea-crumbs li { display: none; }
+    .idea-crumbs li:nth-last-child(2) { display: block; }
+    .idea-crumbs li:nth-last-child(2)::before { content: "‹"; margin-inline-end: 6px; color: var(--text-2); }
+    /* under a page's tabs the back crumb would lead to the page the title already names */
+    .idea-crumbs--tabbed { display: none; }
+}
+
+.idea-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); }
+
+/* ---------- side navigation ---------- */
+.idea-nav { position: sticky; top: var(--idea-header-h); max-height: calc(100dvh - var(--idea-header-h)); overflow-y: auto; padding: var(--space-4) var(--space-3); }
+.idea-nav__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.idea-nav__header { display: flex; align-items: center; min-height: 36px; padding: 0 10px; margin-bottom: var(--space-2); font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.idea-nav__link { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: var(--radius-control); color: var(--text-2); font-size: 14px; outline-offset: -2px; }
+.idea-nav__link:hover { background: var(--hover); color: var(--text); text-decoration: none; }
+.idea-nav__link--current { background: var(--surface-raised); color: var(--text); }
+.idea-nav__mark { width: 3px; height: 16px; border-radius: 2px; flex: none; }
+.idea-nav__link--current .idea-nav__mark { background: var(--text); }
+.idea-nav__text { flex: 1; min-width: 0; }
+.idea-nav__caption { font-size: 12px; font-weight: 500; color: var(--text-3); padding: var(--space-6) 10px var(--space-2); }
+.idea-nav__toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; border-radius: var(--radius-control); background: none; cursor: pointer; text-align: start; outline-offset: -2px; }
+.idea-nav__toggle:hover { color: var(--text); }
+.idea-nav__divider { height: 1px; margin: var(--space-2) 10px; background: var(--line); }
+
+/* ---------- field help (form-field) ---------- */
+.idea-help__title { font-size: 18px; font-weight: 500; margin-bottom: var(--space-3); }
+.idea-help__title > * { font: inherit; margin: 0; }
+
+/* ---------- split panel ---------- */
+.idea-shell__split { position: sticky; bottom: 0; z-index: 5; border-top: 1px solid var(--line-strong); background: var(--surface); box-shadow: 0 -8px 24px rgb(0 0 0 / 18%); }
+.idea-split { position: relative; }
+.idea-split__resize { position: absolute; top: -4px; left: 0; right: 0; height: 9px; cursor: ns-resize; touch-action: none; }
+.idea-split__resize::after { content: ""; position: absolute; top: 5px; left: 50%; width: 36px; height: 3px; margin-left: -18px; border-radius: 2px; background: var(--line-strong); }
+.idea-split__resize:hover::after, .idea-split__resize:focus-visible::after { background: var(--text-2); }
+.idea-split__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-7) var(--space-2); }
+.idea-split__heading { min-width: 0; }
+.idea-split__title { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.idea-split__description { font-size: 13px; color: var(--text-2); }
+.idea-split__body { overflow: auto; max-height: 40vh; padding: var(--space-2) var(--space-7) var(--space-5); }
+/* a panel the user dragged keeps their height, up to most of the screen */
+.idea-split__body--sized { max-height: 80dvh; }
+/* a phone has no room for a list above a detail: the open panel is a full-height sheet under the app header */
+@media (max-width: 640px) {
+    /* under a page's fixed selection bar (z 800), so the bar's actions stay reachable over the sheet */
+    .idea-shell__split--open { position: fixed; inset: var(--idea-header-h, 56px) 0 0 0; z-index: 790; display: flex; flex-direction: column; box-shadow: none; }
+    .idea-shell__split--open .idea-split { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .idea-shell__split--open .idea-split__resize { display: none; }
+    body:has(.hpc-selection-bar) .idea-shell__split--open { bottom: 72px; }
+    /* a list whose title the sheet header already shows: its actions (Export) join the sheet's header row, before Close */
+    .idea-shell__split--open .idea-split { position: relative; }
+    .idea-shell__split--open .idea-split__header { padding-inline-end: calc(var(--space-4) + 128px); }
+    .idea-shell__split--open .idea-split__header > :last-child { position: absolute; top: var(--space-3); right: var(--space-4); }
+    .idea-shell__split--open .idea-split__body > .ui-table--cards:first-child > .ui-table__header:has(.ui-header__title > .ui-sr-only:only-child) .ui-header__actions,
+    .idea-shell__split--open .idea-split__body > * > .ui-table--cards:first-child > .ui-table__header:has(.ui-header__title > .ui-sr-only:only-child) .ui-header__actions { position: absolute; top: var(--space-3); right: calc(var(--space-4) + 76px); padding: 0; }
+    .idea-shell__split--open .idea-split__body { flex: 1; height: auto !important; max-height: none; padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)); }
+}
+.idea-split__body[hidden] { display: none; }
+
+/* ---------- phone: navigation stacks above content, help covers the page ---------- */
+@media (max-width: 900px) {
+    .idea-header { padding: var(--space-2) var(--space-4); gap: var(--space-2); }
+    .idea-header__menu { display: inline-flex; }
+    .idea-header__title { display: none; }
+    .idea-jump { order: 5; flex: 1 0 100%; max-width: none; }
+    .idea-jump__hint { display: none; }
+    .idea-header__user .ui-btn__label { display: none; }
+    .idea-cost__period { font-size: 11px; color: var(--text-3); }
+    .idea-shell__body { flex-direction: column; }
+    .idea-shell__nav { flex: none; display: none; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+    .idea-shell--nav-open .idea-shell__nav { display: block; }
+    .idea-nav { position: static; max-height: none; }
+    .idea-nav__link, .idea-nav__header { min-height: 44px; }
+    .idea-shell__page { padding: var(--space-3) var(--space-4) var(--space-5); }
+    .idea-shell__foot { padding: 0 var(--space-4) var(--space-5); }
+    .idea-split__header, .idea-split__body { padding-inline: var(--space-4); }
+}
+
+/* ---------- phone: one header row (menu, logo, search, cost, account); search opens as a sheet ---------- */
+@media (max-width: 640px) {
+    .idea-header { flex-wrap: nowrap; padding: 6px var(--space-3); gap: var(--space-1); min-height: 56px; }
+    /* the logo is a 44px tap target on a phone */
+    .idea-header__identity { flex: none; justify-content: center; min-width: 44px; min-height: 44px; }
+    .idea-header__search { margin-inline-start: auto; display: inline-flex; }
+    .idea-header__utilities { margin-inline-start: 0; gap: var(--space-1); min-width: 0; }
+    .idea-header__badge { top: 6px; right: 6px; }
+    .idea-cost { padding: 0 var(--space-2); }
+    /* the sheet is as tall as its results; the page behind it is dimmed, not covered by an empty band */
+    .idea-jump--sheet { position: fixed; inset: 0 0 auto; z-index: 1000; max-width: none; max-height: 100dvh; display: flex; flex-direction: column; gap: var(--space-2); padding: 6px var(--space-3) var(--space-3); background: var(--surface-2); border-bottom: 1px solid var(--line); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 45%); }
+    .idea-jump--sheet .idea-jump__field { padding-inline-end: 0; }
+    .idea-jump--sheet .idea-jump__input { font-size: 16px; }
+    .idea-jump--sheet .idea-jump__list { position: static; max-height: none; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+    .idea-jump__option { min-height: 44px; align-items: center; }
+    .idea-jump--sheet .idea-jump__more { position: static; margin: 4px 0 0; padding-inline: 10px; background: none; }
+    .idea-jump__keys { display: none; }
+    /* Help is an item in the account menu on a phone */
+    .idea-shell__help { display: none; }
+    .idea-shell__bar:not(:has(.idea-crumbs:not(.idea-crumbs--tabbed))) { display: none; }
+}
+
+/* list date range: presets, then the custom dates beside them when there is room */
+/* a page message or load error stands apart from the list under it */
+.idea-list-view { display: flex; flex-direction: column; gap: var(--space-4); }
+/* a search that found nothing says so and offers the way back */
+.idea-list-view__status { display: inline-flex; align-items: center; gap: var(--space-2); }
+.idea-list-view__auto { display: inline-flex; align-items: center; min-height: var(--control-h); }
+.idea-list-view__empty-search { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); }
+.idea-list-view__range { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); max-width: 100%; }
+
+/* list toolbar: search, then each filter at its own width, then the date range, on one row */
+.idea-table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.idea-table-toolbar > .ui-textfilter { flex: 0 1 320px; min-width: 200px; }
+.idea-table-toolbar .ui-select { width: auto; flex: none; max-width: 260px; }
+.idea-table-toolbar .ui-select__value { min-width: max-content; }
+.idea-list-view__range .ui-daterange { flex-wrap: nowrap; }
+/* the Actions menu reads "Actions ▾" at every width: no dots */
+.idea-list-view__more .ui-btn > .ui-icon:first-child { display: none; }
+@media (max-width: 640px) {
+    /* list actions fit one row beside the primary: Export folds to a 44px icon, its name kept for screen readers;
+       Actions keeps its word, since it only shows once a row is picked */
+    .idea-list-view__export { padding: 0; min-width: 44px; }
+    .idea-list-view__export .ui-btn__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    /* a filter's value can shrink, so its chevron stays inside the box at 375 */
+    .idea-table-toolbar .ui-select__value { min-width: 0; }
+    .idea-table-toolbar > .ui-textfilter { flex: 1 0 100%; }
+    /* filters share the row and grow to fill it; the date range takes a row of its own */
+    .idea-table-toolbar .ui-select { flex: 1 1 140px; max-width: none; }
+    .idea-list-view__range { flex: 1 0 100%; }
+    .idea-list-view__range .ui-daterange { flex-wrap: wrap; }
+}

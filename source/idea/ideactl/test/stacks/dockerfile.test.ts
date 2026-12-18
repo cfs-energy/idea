@@ -48,7 +48,9 @@ test('the release bundle is mounted and removed in the install layer', () => {
 
 test('module archives resolve nothing outside the lock and the build checks what is installed', () => {
   const install = text.split('target=/tmp/release.tar.gz')[1]?.split('\n\n')[0] ?? '';
-  const pips = install.match(/python3\.13 -m pip install [^;]+/g) ?? [];
+  const [wheel, ...pips] = install.match(/python3\.13 -m pip install [^;]+/g) ?? [];
+  // the python-ldap wheel built in the ldap-wheel stage, from the same lock, offline
+  assert.match(wheel!, /--no-deps --no-index \/tmp\/wheels\/python_ldap-\*\.whl$/);
   assert.equal(pips.length, 3);
   // the lock's own setuptools, hashed, before anything is built
   assert.match(pips[0]!, /--require-hashes --no-deps -r \/tmp\/setuptools\.txt$/);
@@ -86,7 +88,7 @@ test('the image has the service account the scheduler runs license checks as', (
 
 test('base images and both Node archives are integrity pinned', () => {
   const bases = text.match(/^FROM public\.ecr\.aws\/amazonlinux\/amazonlinux:[^\n]+/gm) ?? [];
-  assert.equal(bases.length, 2);
+  assert.equal(bases.length, 3);
   for (const base of bases) assert.match(base, /:2023@sha256:[a-f0-9]{64} AS /);
   const node = text.split('ARG NODE_VERSION=')[1]!.split('\nENV PATH=')[0]!;
   for (const arch of ['amd64', 'arm64']) assert.match(node, new RegExp(`${arch}\\) N=\\w+; SUM=[a-f0-9]{64}`));
@@ -138,14 +140,14 @@ test('the image, the host installer and the toolchain pin the same Node, each se
   assert.equal(mise.match(/^node = "([^"]+)"$/m)?.[1], image);
 });
 
-
-test('U-27: mise Java and java-jdk platform major and minor updates stay manual', () => {
-  const renovate = JSON.parse(readFileSync(new URL('../../../../../.github/renovate.json', import.meta.url), 'utf8'));
-  for (const depName of ['java', 'java-jdk']) {
-    for (const update of ['major', 'minor']) {
-      const effective = Object.assign({}, ...renovate.packageRules.filter((rule: any) =>
-        rule.matchDepNames?.includes(depName) && (!rule.matchUpdateTypes || rule.matchUpdateTypes.includes(update))));
-      assert.equal(effective.enabled, false, `${depName} ${update}`);
-    }
-  }
+test('python-ldap is built in its own stage, so the runtime image carries no compiler', () => {
+  const wheel = text.match(/ AS ldap-wheel\n([\s\S]*?)(?=^FROM )/m)?.[1];
+  assert.ok(wheel, 'no ldap-wheel stage');
+  assert.match(wheel, /pip wheel --no-cache-dir --require-hashes --no-deps --no-build-isolation --check-build-dependencies/);
+  assert.doesNotMatch(wheel, /IDEA_VERSION/, 'release inputs must not invalidate the wheel cache');
+  const runtime = text.match(/ AS dcv-runtime\n([\s\S]*?)(?=^FROM )/m)![1]!;
+  assert.doesNotMatch(runtime, /\b(gcc|openldap-devel|cyrus-sasl-devel|python3\.13-devel|nmap-ncat|vim-minimal)\b/);
+  assert.match(runtime, /ln -s vim \/usr\/bin\/vi/);
+  const wheelInstall = text.indexOf('pip install --no-cache-dir --no-deps --no-index /tmp/wheels/python_ldap-');
+  assert.ok(wheelInstall > 0 && wheelInstall < text.indexOf('-r "${PKG}/requirements.txt"'));
 });

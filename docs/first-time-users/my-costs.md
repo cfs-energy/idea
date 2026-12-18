@@ -1,6 +1,6 @@
 # My costs
 
-The portal opens **My costs** by default. A valid personal landing-page preference takes priority over the cluster default. Without either preference, the portal opens My costs. A stored `home` preference also opens My costs. The portal title returns to the selected landing page. You can open **My costs** from the navigation bar or the header cost ticker when it is shown.
+A valid personal landing-page preference takes priority over the cluster default. Without either, the portal opens **Home**. The portal title returns to the selected landing page. You can open **My costs** from the navigation bar or the header cost ticker when it is shown.
 
 My costs always shows the signed-in user's costs and activity. It has no user filter. Use **Overview**, **Jobs**, **Desktops**, and **Storage**, the same tabs as Reporting without Breakdown.
 
@@ -26,7 +26,7 @@ Memory efficiency compares peak memory use with requested memory. Without a memo
 
 Job hints can suggest fewer requested cores when less than half were used. For multi-node jobs, the suggestion is per node. Low memory use without a memory request can suggest a smaller instance type.
 
-**Desktops** shows desktop spend, estimated hours, daily costs, and costs by project. **Storage** shows shared-storage spend and measured storage use. Open **Storage usage: folders and quotas** on the Storage tab for your storage quota, folder sizes largest first with file counts, **Last changed**, and bytes unchanged for 90 days (3 months or more when analytics is on). Select a folder to look inside it. **Refresh** rereads storage and shows its progress. This view loads only when opened.
+**Desktops** shows desktop spend, estimated hours, daily costs, and costs by project, and idle desktop time with its cost. Idle hours count the time a desktop ran with nobody connected and CPU under the idle stop threshold, using the same rules as the idle stop. They come from the checks the idle stop makes every 30 minutes, so desktops without an idle stop in their schedule, and hours outside a schedule's stop window, are left out rather than counted as in use. Idle cost is idle hours multiplied by each desktop's on-demand hourly price. The **Idle desktops** table hints at a shorter idle time before stopping when a desktop was idle for at least half of 2 or more checked hours. **Storage** shows shared-storage spend and measured storage use. Open **Storage usage: folders and quotas** on the Storage tab for your storage quota, folder sizes largest first with file counts, **Last changed**, and bytes unchanged for 90 days (3 months or more when analytics is on). Select a folder to look inside it. **Refresh** rereads storage and shows its progress. This view loads only when opened.
 
 | Tile | Calculation |
 | --- | --- |

@@ -17,109 +17,130 @@ import IdeaListView from "../../components/list-view";
 import {SchedulerAdminClient} from "../../client";
 import {AppContext} from "../../common";
 import {HpcQueueProfile} from '../../client/data-model'
-import {queueLimitLabel} from "./hpc-utils";
+import {clusterNodesPerJob, listAllProjects, nodesPerJobLimit, queueLimitLabel} from "./hpc-utils";
 import IdeaSplitPanel from "../../components/split-panel";
-import {TableProps} from "@cloudscape-design/components/table";
+import {TableProps} from "../../ui";
 import Utils from "../../common/utils";
-import {Box, ColumnLayout, SpaceBetween, StatusIndicator, Tabs} from "@cloudscape-design/components";
+import {ColumnLayout, StatusIndicator, Tabs, usePhone} from "../../ui";
 import {KeyValue, KeyValueGroup} from "../../components/key-value";
 import {InstanceTypeLevels} from "../../components/availability/availability";
-import {QueueUtils} from "./hpc-utils";
+import {queueParams as queueDefaults} from "./hpc-utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
+import {ProjectSummary} from "./hpc-cells";
 
-export const HPC_QUEUE_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<HpcQueueProfile>[] = [
-    {
-        id: 'queue-profile',
-        header: 'Queue Profile',
-        cell: queue => queue.name,
-        sortingField: 'name'
-    },
-    {
-        id: 'queues',
-        header: 'Queues',
-        cell: queue => {
-            if (Utils.isEmpty(queue.queues)) {
-                return '-'
-            }
-            return queue.queues!.join(', ')
-        },
-        sortingComparator: (a, b) => {
-            const queuesA = a.queues || [];
-            const queuesB = b.queues || [];
-            return queuesA.length - queuesB.length;
-        }
-    },
-    {
-        id: 'projects',
-        header: 'Projects',
-        cell: queue => {
-            if (Utils.isEmpty(queue.projects)) {
-                return '-'
-            }
-            return (
-                <div>
-                    {
-                        queue.projects?.map((project, index) => {
-                            return <li key={index}>{project.title} ({project.name})</li>
-                        })
-                    }
-                </div>
-            )
-        },
-        sortingComparator: (a, b) => {
-            const projectsA = a.projects || [];
-            const projectsB = b.projects || [];
-            return projectsA.length - projectsB.length;
-        }
-    },
-    {
-        id: 'is-enabled',
-        header: 'Enabled',
-        cell: queue => {
-            return (queue.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-                <StatusIndicator type="stopped">Disabled</StatusIndicator>
-        },
-        sortingComparator: (a, b) => {
-            const valueA = a.enabled ? 1 : 0;
-            const valueB = b.enabled ? 1 : 0;
-            return valueA - valueB;
-        }
-    },
-    {
-        id: 'status',
-        header: 'Status',
-        cell: queue => {
-            if (!queue.enabled) {
-                return '-'
-            }
-            const status = queue.status!
-            if (status === 'active') return <StatusIndicator type="success">Active</StatusIndicator>
-            if (status === 'idle') return <StatusIndicator type="pending">Idle</StatusIndicator>
-            return <SpaceBetween size="xxs">
-                <StatusIndicator type="error">Blocked</StatusIndicator>
-                <Box>Queued jobs: {queue.queue_size ?? '-'}</Box>
-                <Box>At its limit for: {queueLimitLabel(queue.limit_info?.limit_type) ?? '-'}</Box>
-                <Box>Queue limit / in use: {queue.limit_info?.queue_threshold ?? '-'} / {queue.limit_info?.queue_current ?? '-'}</Box>
-                {queue.limit_info?.group_threshold != null && <Box>Group limit / in use: {queue.limit_info.group_threshold} / {queue.limit_info.group_current ?? '-'}</Box>}
-            </SpaceBetween>
-        },
-        sortingComparator: (a, b) => {
-            // Status priority: active (highest), idle, blocked (lowest)
-            const getStatusValue = (status: string | undefined) => {
-                if (!status) return 0;
-                if (status === 'active') return 3;
-                if (status === 'idle') return 2;
-                return 1; // blocked or other
-            };
-            return getStatusValue(a.status) - getStatusValue(b.status);
-        }
+/** A queue profile at its limit, in one mono line: what is waiting and how much of the limit is in use. */
+export function queueLimitLine(queue: HpcQueueProfile): string {
+    const info = queue.limit_info
+    const what = queueLimitLabel(info?.limit_type) ?? 'in use'
+    const usage = (current?: number, threshold?: number) => `${current ?? '\u2013'} of ${threshold ?? '\u2013'}`
+    return [
+        `${queue.queue_size ?? '\u2013'} queued`,
+        `${usage(info?.queue_current, info?.queue_threshold)} ${what}`,
+        info?.group_threshold != null ? `group ${usage(info.group_current, info.group_threshold)}` : ''
+    ].filter(Boolean).join(' \u00b7 ')
+}
+
+/** A limit of 0 is "no limit" in a queue profile; shown as a bare 0 it reads as "nothing allowed". */
+export const noLimitIfZero = (value?: number) => value === 0 ? 'No limit' : value
+
+/** The limit a blocked queue hit, by name: "At limit" alone left the reader guessing which. */
+const LIMIT_NAMES: {[limitType: string]: string} = {
+    max_running_jobs: 'running-jobs limit',
+    max_provisioned_instances: 'instance limit'
+}
+
+/** Whether the numbers the scheduler sent show the limit reached, for the queue or its group. */
+export function limitReached(queue: HpcQueueProfile): boolean {
+    const info = queue.limit_info
+    const full = (current?: number, threshold?: number) => current != null && threshold != null && current >= threshold
+    return full(info?.queue_current, info?.queue_threshold) || full(info?.group_current, info?.group_threshold)
+}
+
+/** A queue profile's one state: off, waiting on a limit, provisioning, nothing waiting, or on but not yet reported. */
+export function QueueStatus({queue}: {queue: HpcQueueProfile}) {
+    if (!queue.enabled) {
+        return <StatusIndicator type="stopped">Disabled</StatusIndicator>
     }
-]
+    // the scheduler's active and idle say whether jobs wait for machines, not whether jobs run:
+    // "Idle" beside a profile with running jobs read as nothing happening
+    if (queue.status === 'active') return <StatusIndicator type="info">Provisioning</StatusIndicator>
+    if (queue.status === 'idle') return <StatusIndicator type="success">Nothing waiting</StatusIndicator>
+    if (queue.status !== 'blocked') {
+        // the scheduler sends no status for a queue it has not started provisioning for
+        return <span title="The scheduler has not reported this queue yet"><StatusIndicator type="info">Enabled</StatusIndicator></span>
+    }
+    // a queue at its limit is working as configured: jobs wait their turn, nothing is broken.
+    // amber only when the numbers show the limit reached; otherwise the figures below say why not
+    const name = LIMIT_NAMES[queue.limit_info?.limit_type ?? '']
+    return <div className="hpc-status">
+        <StatusIndicator type={limitReached(queue) ? 'warning' : 'pending'}>{name ? `At ${name}` : 'At a queue limit'}</StatusIndicator>
+        <div className="hpc-state-line mono">{queueLimitLine(queue)}</div>
+    </div>
+}
+
+const instanceTypesOf = (queue: HpcQueueProfile): string[] => queue.default_job_params?.instance_types ?? []
+
+/** The columns of the queue table. total: how many projects there are, so a profile open to every one says so. */
+export function queueColumns(totalProjects?: number): TableProps.ColumnDefinition<HpcQueueProfile>[] {
+    return [
+        {
+            id: 'queue-profile',
+            header: <span className="hpc-nowrap">Queue profile</span>,
+            isRowHeader: true,
+            cell: queue => queue.title || queue.name,
+            sortingField: 'name'
+        },
+        {
+            id: 'queues',
+            header: 'Queues',
+            cell: queue => Utils.isEmpty(queue.queues) ? '\u2013' : <span className="mono">{queue.queues!.join(', ')}</span>,
+            sortingComparator: (a, b) => (a.queues || []).length - (b.queues || []).length
+        },
+        {
+            id: 'status',
+            header: 'State',
+            cardSpan: 'full',
+            cardLabel: false,
+            cell: queue => <QueueStatus queue={queue}/>,
+            sortingComparator: (a, b) => {
+                // active, then idle, then at limit, then not reported, then off
+                const rank = (queue: HpcQueueProfile) => !queue.enabled ? -1 : !queue.status ? 0 : queue.status === 'active' ? 3 : queue.status === 'idle' ? 2 : 1
+                return rank(a) - rank(b)
+            }
+        },
+        {
+            // jobs the profile has yet to provision machines for (the scheduler's provisioning queue)
+            id: 'waiting',
+            header: 'Waiting',
+            align: 'end',
+            // a disabled profile still shows what waits on it: those jobs sit until it is enabled again
+            cell: queue => queue.queue_size != null ? <span className="mono">{queue.queue_size}</span> : <span className="mono hpc-cost-none">{'\u2013'}</span>,
+            sortingComparator: (a, b) => (a.queue_size ?? -1) - (b.queue_size ?? -1)
+        },
+        {
+            id: 'instance-types',
+            header: 'Instance types',
+            cell: queue => instanceTypesOf(queue).length ? <span className="mono hpc-wrap">{instanceTypesOf(queue).join(', ')}</span> : <span className="hpc-cost-none">{'\u2013'}</span>
+        },
+        {
+            id: 'projects',
+            header: 'Projects',
+            cell: queue => <ProjectSummary projects={queue.projects} total={totalProjects}/>,
+            sortingComparator: (a, b) => (a.projects || []).length - (b.projects || []).length
+        }
+    ]
+}
+
+export const HPC_QUEUE_TABLE_COLUMN_DEFINITIONS = queueColumns()
+
+/** A queue profile on a phone: its title over its queues, then its state across the card (no label: it names
+ * itself), what waits and its instance types. */
+export const QUEUE_CARD_COLUMNS = ['queue-profile', 'queues', 'status', 'waiting', 'instance-types']
 
 export interface QueuesProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
-
+    phone?: boolean
 }
 
 export interface QueuesState {
@@ -127,6 +148,12 @@ export interface QueuesState {
     queueSelected: boolean
     // capacity readings for the queues' instance types (Scheduler.ListInstanceAvailability)
     availability?: { [key: string]: any }
+    // the Projects column shows once any profile is limited to projects: a column of dashes says nothing
+    anyProjects: boolean
+    // how many enabled projects there are: a profile open to all of them says "All projects"
+    totalProjects?: number
+    // scheduler.job_provisioning.max_nodes_per_job: what a profile's 0 nodes-per-job limit falls back to
+    clusterNodeLimit?: number
 }
 
 class Queues extends Component<QueuesProps, QueuesState> {
@@ -137,7 +164,8 @@ class Queues extends Component<QueuesProps, QueuesState> {
         this.listing = React.createRef()
         this.state = {
             splitPanelOpen: false,
-            queueSelected: false
+            queueSelected: false,
+            anyProjects: false
         }
     }
 
@@ -145,6 +173,12 @@ class Queues extends Component<QueuesProps, QueuesState> {
         // a hint only: no readings, no badges
         AppContext.get().client().scheduler().listInstanceAvailability()
             .then(result => this.setState({availability: result.readings ?? {}}))
+            .catch(() => undefined)
+        AppContext.get().getClusterSettingsService().getSchedulerSettings()
+            .then(settings => this.setState({clusterNodeLimit: clusterNodesPerJob(settings)}))
+            .catch(() => undefined)
+        listAllProjects(AppContext.get().client().projects())
+            .then(projects => this.setState({totalProjects: projects.filter(project => project.enabled !== false).length}))
             .catch(() => undefined)
     }
 
@@ -184,27 +218,29 @@ class Queues extends Component<QueuesProps, QueuesState> {
                 preferencesKey={'queues'}
                 showPreferences={false}
                 title="Queues"
-                description="Scale-Out Queue Management"
+                description="Each profile sets the defaults, limits and projects of one or more scheduler queues."
+                cardColumns={QUEUE_CARD_COLUMNS}
                 selectionType="single"
                 primaryAction={{
                     id: 'submit-queue',
-                    text: 'Create Queue Profile',
+                    text: 'Create queue profile',
                     onClick: () => {
                         this.props.navigate('/soca/queues/create')
                     }
                 }}
                 secondaryActionsDisabled={!this.isSelected()}
-                secondaryActions={[
+                // a phone shows the menu once a profile is picked: disabled, it is a blank square
+                secondaryActions={this.props.phone && !this.isSelected() ? [] : [
                     {
                         id: 'edit-queue-profile',
-                        text: 'Edit Queue Profile',
+                        text: 'Edit queue profile',
                         onClick: () => {
                             this.props.navigate(`/soca/queues/update?id=${this.getSelected()?.queue_profile_id}`)
                         }
                     },
                     {
                         id: 'enable-queue-profile',
-                        text: (this.isSelectedQueueProfileEnabled()) ? 'Disable Queue Profile' : 'Enable Queue Profile',
+                        text: (this.isSelectedQueueProfileEnabled()) ? 'Disable queue profile' : 'Enable queue profile',
                         onClick: () => {
                             if (this.isSelectedQueueProfileEnabled()) {
                                 this.schedulerAdmin().disableQueueProfile({
@@ -217,7 +253,7 @@ class Queues extends Component<QueuesProps, QueuesState> {
                                             items: [
                                                 {
                                                     type: 'success',
-                                                    content: `Queue Profile: ${this.getSelected()?.name} disabled successfully`,
+                                                    content: `Queue profile ${this.getSelected()?.name} disabled.`,
                                                     dismissible: true
                                                 }
                                             ]
@@ -246,7 +282,7 @@ class Queues extends Component<QueuesProps, QueuesState> {
                                             items: [
                                                 {
                                                     type: 'success',
-                                                    content: `Queue Profile: ${this.getSelected()?.name} enabled successfully`,
+                                                    content: `Queue profile ${this.getSelected()?.name} enabled.`,
                                                     dismissible: true
                                                 }
                                             ]
@@ -288,7 +324,11 @@ class Queues extends Component<QueuesProps, QueuesState> {
                         paginator: this.getListing().getPaginator()
                     })
                 }}
-                columnDefinitions={HPC_QUEUE_TABLE_COLUMN_DEFINITIONS}
+                onRecordsFetched={(listing: HpcQueueProfile[]) => {
+                    const anyProjects = listing.some(queue => !Utils.isEmpty(queue.projects))
+                    if (anyProjects !== this.state.anyProjects) this.setState({anyProjects})
+                }}
+                columnDefinitions={queueColumns(this.state.totalProjects).filter(column => this.state.anyProjects || column.id !== 'projects')}
                 defaultSortingColumn="queue-profile"
                 defaultSortingDescending={false}
             />
@@ -299,31 +339,31 @@ class Queues extends Component<QueuesProps, QueuesState> {
         const selected = () => this.getSelected()!
         const jobParams = () => selected().default_job_params!
         const queueParams = () => selected().queue_management_params!
-        const queueUtils = () => new QueueUtils(selected())
+        const queueUtils = () => queueDefaults(selected())
         return (
             this.isSelected() &&
             <IdeaSplitPanel
-                title={`Queue Profile: ${this.getSelected()?.name}`}
+                title={this.getSelected()?.title || this.getSelected()?.name || 'Queue profile'}
             >
                 <Tabs
                     tabs={[
                         {
-                            label: 'Queue Info',
+                            label: 'Queue info',
                             id: 'queue-info',
                             content: (
                                 <ColumnLayout columns={3}>
                                     <KeyValue title="Queue Profile" value={selected().name}/>
                                     <KeyValue title="Queues" value={selected().queues}/>
-                                    <KeyValue title="Is Enabled?" value={selected().enabled}/>
+                                    <KeyValue title="Enabled" value={selected().enabled}/>
                                     <KeyValue title="Queue Mode" value={selected().queue_mode}/>
                                     {!Utils.asBoolean(selected().keep_forever) && <KeyValue title="Scaling Mode" value={selected().scaling_mode}/>}
                                     <KeyValue title="Terminate When Idle" value={selected().terminate_when_idle} suffix="minutes"/>
-                                    <KeyValue title="Keep Forever?" value={selected().keep_forever} type="boolean"/>
+                                    <KeyValue title="Keep nodes running" value={selected().keep_forever} type="boolean"/>
                                 </ColumnLayout>
                             )
                         },
                         {
-                            label: 'ACLs',
+                            label: 'What jobs may ask for',
                             id: 'queue-acl',
                             content: (
                                 <ColumnLayout columns={3}>
@@ -332,7 +372,7 @@ class Queues extends Component<QueuesProps, QueuesState> {
                                     </KeyValue>
                                     <KeyValue title="Excluded Instance Types"
                                               value={queueParams().excluded_instance_types}/>
-                                    <KeyValue title="Restricted Parameters"
+                                    <KeyValue title="Locked parameters"
                                               value={queueParams().restricted_parameters}/>
                                     <KeyValue title="Allowed Instance Profiles"
                                               value={queueParams().allowed_instance_profiles}/>
@@ -348,18 +388,18 @@ class Queues extends Component<QueuesProps, QueuesState> {
                             id: 'queue-limits',
                             content: (
                                 <ColumnLayout columns={3}>
-                                    <KeyValue title="Max Running Jobs" value={queueParams().max_running_jobs}/>
-                                    <KeyValue title="Max Provisioned Instances" value={queueParams().max_provisioned_instances}/>
-                                    <KeyValue title="Max Provisioned Capacity" value={queueParams().max_provisioned_capacity}/>
-                                    <KeyValue title="Max Nodes Per Job" value={queueParams().max_nodes_per_job}/>
-                                    <KeyValue title="Block on any job with Licenses" value={queueParams().wait_on_any_job_with_license}
+                                    <KeyValue title="Running jobs limit" value={noLimitIfZero(queueParams().max_running_jobs)}/>
+                                    <KeyValue title="Running instances limit" value={noLimitIfZero(queueParams().max_provisioned_instances)}/>
+                                    <KeyValue title="Provisioned capacity limit" value={noLimitIfZero(queueParams().max_provisioned_capacity)}/>
+                                    <KeyValue title="Nodes per job limit" value={nodesPerJobLimit(queueParams().max_nodes_per_job, this.state.clusterNodeLimit)}/>
+                                    <KeyValue title="Wait on any job with licenses" value={queueParams().wait_on_any_job_with_license}
                                               type="boolean"/>
 
                                 </ColumnLayout>
                             )
                         },
                         {
-                            label: 'Compute Stack Parameters',
+                            label: 'Job defaults',
                             id: 'compute-stack-parameters',
                             content: (
                                 <ColumnLayout columns={2}>
@@ -424,7 +464,6 @@ class Queues extends Component<QueuesProps, QueuesState> {
 
                                     <KeyValueGroup title="Metrics">
                                         <KeyValue title="Enable System Metrics" value={jobParams().enable_system_metrics}/>
-                                        <KeyValue title="Enable Anonymous Metrics" value={jobParams().enable_anonymous_metrics}/>
                                     </KeyValueGroup>
                                 </ColumnLayout>
                             )
@@ -439,9 +478,6 @@ class Queues extends Component<QueuesProps, QueuesState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -479,4 +515,8 @@ class Queues extends Component<QueuesProps, QueuesState> {
     }
 }
 
-export default withRouter(Queues)
+function PhoneAwareQueues(props: QueuesProps) {
+    return <Queues {...props} phone={usePhone()}/>
+}
+
+export default withRouter(PhoneAwareQueues)

@@ -49,6 +49,8 @@ export class TerminalConnection {
             if (code === 'TERMINAL_TARGET_STOPPED') this.finish('ended', 'target-stopped');
             else if (code === 'TERMINAL_TARGET_ERROR') this.finish('ended', 'target-error');
             else if (code === 'TERMINAL_TARGET_MISCONFIGURED') this.finish('denied', 'target-misconfigured');
+            // the server has no terminal service: retrying cannot help
+            else if (code === 'NOT_SUPPORTED') this.finish('denied', 'unsupported');
             else if (/UNAUTHORIZED|AUTH_|FORBIDDEN|INVALID_PARAM/.test(code)) this.finish('denied', 'access-denied');
             else this.retry(code === 'TERMINAL_UNAVAILABLE' ? 'unavailable' : undefined);
             return;

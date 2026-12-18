@@ -27,7 +27,7 @@ function setup(admin = true) {
 function Card() {
     const [editing, setEditing] = useState(false);
     const [values, setValues] = useState(defaults);
-    return <CostEstimationSettings title="Cost estimation" settings={settings} values={{scheduler: {cost_estimation: values}, cluster: {aws: {region: 'us-west-2', pricing_region: 'us-east-1'}}}}
+    return <CostEstimationSettings title="Cost estimation" settings={settings} values={{scheduler: {cost_estimation: values}, cluster: {aws: {region: 'us-west-2'}}}}
         moduleId={module => module} editing={editing} editDisabled={false} onEdit={() => setEditing(true)} onEditingEnd={() => setEditing(false)}
         onSaved={(_, patch) => setValues(current => ({...current, ...Object.fromEntries(Object.entries(patch).map(([path, value]) => [path.split('.')[1], value]))}))}/>;
 }
@@ -44,8 +44,8 @@ it('fetches only in Edit and saves fractional rates without persisting the draft
     await fetchRates();
     expect(client.fetchPricingRates).toHaveBeenCalledWith({region: 'us-west-2'});
     expect(client.updateModuleSettings).not.toHaveBeenCalled();
-    expect(screen.getByText(/Fetched 2026-09-25T12:00:00Z/)).toBeVisible();
-    expect(screen.getByText('Rates shown for us-west-2')).toBeVisible();
+    expect(screen.getByText('2026-09-25T12:00:00Z')).toBeVisible();
+    expect(screen.getByText(/^Rates for/)).toHaveTextContent('Rates for us-west-2, the cluster Region.');
     await userEvent.click(screen.getByRole('button', {name: 'Save'}));
     expect(client.updateModuleSettings).toHaveBeenCalledExactlyOnceWith({module_id: 'scheduler', settings: {cost_estimation: rates}});
 });
@@ -86,8 +86,8 @@ it.each(['Cancel', 'region', 'rate', 'unmount'])('discards an in-flight response
 it('keeps response provenance tied to its region and marks it stale after edits', async () => {
     setup(); render(<Card/>); await edit(); await fetchRates();
     await userEvent.clear(screen.getByRole('textbox', {name: 'Fetch region'})); await userEvent.type(screen.getByRole('textbox', {name: 'Fetch region'}), 'eu-west-1');
-    expect(screen.getByText(/Rates shown for us-west-2.*stale/)).toBeVisible();
-    expect(screen.getByText(/Fetched 2026-09-25T12:00:00Z/)).toBeVisible();
+    expect(screen.getByText(/^Rates for/)).toHaveTextContent(/us-west-2.*changed after the fetch/);
+    expect(screen.getByText('2026-09-25T12:00:00Z')).toBeVisible();
 });
 
 it('preserves drafts after Save failure and retries only when explicitly saved', async () => {
@@ -131,5 +131,5 @@ it('lets a newer fetch win after a region change invalidates the earlier request
     await fetchRates();
     await act(async () => first.resolve({...response, rates: {ebs_gp3_storage: 9}}));
     expect(gp3()).toHaveValue(0.1);
-    expect(screen.getByText('Rates shown for eu-west-1')).toBeVisible();
+    expect(screen.getByText(/^Rates for/)).toHaveTextContent('Rates for eu-west-1.');
 });

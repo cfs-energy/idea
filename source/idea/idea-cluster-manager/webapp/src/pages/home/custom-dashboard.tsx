@@ -1,6 +1,6 @@
 import {Component} from "react";
 
-import {Box, Container, Header, Link, StatusIndicator} from "@cloudscape-design/components";
+import {Container, EmptyState, Header, Link} from "../../ui";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {AppContext} from "../../common";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -26,32 +26,33 @@ class CustomDashboard extends Component<CustomDashboardProps, CustomDashboardSta
 
         const buildContent = () => {
             if (!enabled || dashboardUrl == null) {
-                return (
-                    <Container variant="default">
-                        <Box textAlign="center" padding="xxl">
-                            <StatusIndicator type="info">
-                                No reports dashboard has been set up. Ask your administrator.
-                            </StatusIndicator>
-                        </Box>
-                    </Container>
-                )
+                return <EmptyState title="No reports dashboard yet">
+                    Your administrator can link one here, such as a shared Grafana or QuickSight dashboard. Ask them if you need it.
+                </EmptyState>
             }
             // sandbox drops form submission, popups, downloads and top-level navigation.
             // allow-same-origin lets a cross-origin dashboard use its own storage and grants nothing
             // against the portal; on the portal's own origin it would void the sandbox, so it is dropped.
             const sameOrigin = dashboardUrl.origin === window.location.origin
+            // Grafana and most dashboards take ?theme=light|dark; one the administrator pinned in the URL stays
+            const src = new URL(dashboardUrl.href)
+            if (!src.searchParams.has('theme')) src.searchParams.set('theme', AppContext.get().isDarkMode() ? 'dark' : 'light')
             return (
                 <Container variant="default" disableContentPaddings={true}>
                     <iframe
-                        src={dashboardUrl.href}
+                        src={src.href}
                         title={title}
                         sandbox={sameOrigin ? 'allow-scripts' : 'allow-scripts allow-same-origin'}
                         referrerPolicy="no-referrer"
                         style={{
                             border: 'none',
                             display: 'block',
+                            // the frame's own colour shows while the dashboard loads
+                            background: 'var(--surface-2)',
+                            borderRadius: 'var(--radius-panel)',
                             width: '100%',
-                            height: 'calc(100vh - 220px)',
+                            // the page's height under the header and the page title, so the frame ends with the screen
+                            height: 'calc(100dvh - var(--idea-header-h, 57px) - 170px)',
                             minHeight: '400px'
                         }}
                     />
@@ -77,25 +78,13 @@ class CustomDashboard extends Component<CustomDashboardProps, CustomDashboardSta
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
                 onSideNavChange={this.props.onSideNavChange}
                 onFlashbarChange={this.props.onFlashbarChange}
                 flashbarItems={this.props.flashbarItems}
-                breadcrumbItems={[
-                    {
-                        text: 'IDEA',
-                        href: '#/'
-                    },
-                    {
-                        text: title,
-                        href: ''
-                    }
-                ]}
+                breadcrumbItems={[{text: title, href: ''}]}
                 header={buildHeader()}
                 contentType={"default"}
                 content={buildContent()}/>

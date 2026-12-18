@@ -1,16 +1,12 @@
 /**
  * Tests for the ClusterConfigDb write side, run against a real DynamoDB Local.
  *
- * Endpoint resolution, in order: $DDB_LOCAL_ENDPOINT, a `java -jar` of
- * ~/.idea/lib/dynamodb-local/DynamoDBLocal.jar on a free port, or `docker run amazon/dynamodb-local`
+ * Endpoint resolution, in order: $DDB_LOCAL_ENDPOINT, or `docker run amazon/dynamodb-local`
  * on a free port. A missing emulator fails before a client is configured.
  */
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import net from 'node:net';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test, { after, before, beforeEach, describe } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -28,283 +24,12 @@ import {
 
 import { ClusterConfigDb, ClusterConfigDbError, type ConfigEntry } from '../../src/config/cluster-config-db.ts';
 import { compareUpgradeDrift, type CurrentConfigRow } from '../../src/config/upgrade-drift.ts';
-import { resolveJava, startDynamoDbLocal as startJavaDynamoDbLocal, waitForDynamoDb } from "./drift-local-db.ts";
-import { optionalFixtures, requiredService } from '../support/fixtures.ts';
-
-const JAR = path.join(os.homedir(), '.idea/lib/dynamodb-local/DynamoDBLocal.jar');
-const ORACLE_FILE = path.resolve(
-  import.meta.dirname,
-  '../../tools/parity/fixtures/w19-oracle/oracle.json',
-);
-const oracleAvailable = optionalFixtures(
-  [ORACLE_FILE],
-  'recapture the reference oracle from a live cluster',
-);
-
-interface OracleModule {
-  id: string;
-  name: string;
-  type: string;
-  [key: string]: unknown;
-}
-
-interface OracleTables {
-  clusterSettings: Array<Record<string, unknown>>;
-  modules: Array<Record<string, unknown>>;
-}
-
-interface OracleStep {
-  name: string;
-  action: 'sync' | 'replace-prefix';
-  modules?: OracleModule[];
-  entries: ConfigEntry[];
-  overwrite?: boolean;
-  prefix?: string;
-  tables: OracleTables;
-}
-
-interface OracleInterruption {
-  prefix: string;
-  modules: OracleModule[];
-  seed: ConfigEntry[];
-  replacement: ConfigEntry[];
-  fullAddOnly: ConfigEntry[];
-  exitCode: number;
-  partialTables: OracleTables;
-  recoveredTables: OracleTables;
-}
-
-interface Oracle {
-  formatVersion: number;
-  reference: {
-    clusterName: string;
-    region: string;
-    writerSourceSha256: string;
-  };
-  main: { steps: OracleStep[] };
-  interruption: OracleInterruption;
-}
-
-/** Require a plain JSON object before reading its fields. */
-function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
-/** Require a JSON string. */
-function asString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new TypeError(`${label} must be a string`);
-  return value;
-}
-
-/** Require a JSON boolean. */
-function asBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') throw new TypeError(`${label} must be a boolean`);
-  return value;
-}
-
-/** Require a finite JSON number. */
-function asNumber(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new TypeError(`${label} must be a finite number`);
-  }
-  return value;
-}
-
-/** Require a JSON array. */
-function asArray(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
-  return value;
-}
-
-/** Validate captured configuration entries, including required null values. */
-function parseEntries(value: unknown, label: string): ConfigEntry[] {
-  return asArray(value, label).map((rawEntry, index) => {
-    const entry = asRecord(rawEntry, `${label}[${index}]`);
-    if (!Object.hasOwn(entry, 'value')) {
-      throw new TypeError(`${label}[${index}].value is required`);
-    }
-    return {
-      key: asString(entry['key'], `${label}[${index}].key`),
-      value: entry['value'],
-    };
-  });
-}
-
-/** Validate captured module inputs. */
-function parseModules(value: unknown, label: string): OracleModule[] {
-  return asArray(value, label).map((rawModule, index) => {
-    const module = asRecord(rawModule, `${label}[${index}]`);
-    return {
-      id: asString(module['id'], `${label}[${index}].id`),
-      name: asString(module['name'], `${label}[${index}].name`),
-      type: asString(module['type'], `${label}[${index}].type`),
-    };
-  });
-}
-
-/** Validate the two raw table snapshots. */
-function parseTables(value: unknown, label: string): OracleTables {
-  const tables = asRecord(value, label);
-  const parseRows = (rawRows: unknown, rowsLabel: string): Array<Record<string, unknown>> =>
-    asArray(rawRows, rowsLabel).map((row, index) =>
-      asRecord(row, `${rowsLabel}[${index}]`),
-    );
-  return {
-    clusterSettings: parseRows(
-      tables['clusterSettings'],
-      `${label}.clusterSettings`,
-    ),
-    modules: parseRows(tables['modules'], `${label}.modules`),
-  };
-}
-
-/** Read and validate the private reference capture. */
-function parseOracle(): Oracle {
-  const parsed: unknown = JSON.parse(fs.readFileSync(ORACLE_FILE, 'utf8'));
-  const root = asRecord(parsed, 'oracle');
-  const reference = asRecord(root['reference'], 'oracle.reference');
-  const main = asRecord(root['main'], 'oracle.main');
-  const interruption = asRecord(root['interruption'], 'oracle.interruption');
-
-  const steps = asArray(main['steps'], 'oracle.main.steps').map(
-    (rawStep, index): OracleStep => {
-      const label = `oracle.main.steps[${index}]`;
-      const step = asRecord(rawStep, label);
-      const action = asString(step['action'], `${label}.action`);
-      if (action !== 'sync' && action !== 'replace-prefix') {
-        throw new TypeError(`${label}.action is invalid`);
-      }
-      const modules =
-        step['modules'] === undefined
-          ? undefined
-          : parseModules(step['modules'], `${label}.modules`);
-      const overwrite =
-        step['overwrite'] === undefined
-          ? undefined
-          : asBoolean(step['overwrite'], `${label}.overwrite`);
-      const prefix =
-        step['prefix'] === undefined
-          ? undefined
-          : asString(step['prefix'], `${label}.prefix`);
-      return {
-        name: asString(step['name'], `${label}.name`),
-        action,
-        modules,
-        entries: parseEntries(step['entries'], `${label}.entries`),
-        overwrite,
-        prefix,
-        tables: parseTables(step['tables'], `${label}.tables`),
-      };
-    },
-  );
-
-  return {
-    formatVersion: asNumber(root['formatVersion'], 'oracle.formatVersion'),
-    reference: {
-      clusterName: asString(
-        reference['clusterName'],
-        'oracle.reference.clusterName',
-      ),
-      region: asString(reference['region'], 'oracle.reference.region'),
-      writerSourceSha256: asString(
-        reference['writerSourceSha256'],
-        'oracle.reference.writerSourceSha256',
-      ),
-    },
-    main: { steps },
-    interruption: {
-      prefix: asString(interruption['prefix'], 'oracle.interruption.prefix'),
-      modules: parseModules(
-        interruption['modules'],
-        'oracle.interruption.modules',
-      ),
-      seed: parseEntries(
-        interruption['seed'],
-        'oracle.interruption.seed',
-      ),
-      replacement: parseEntries(
-        interruption['replacement'],
-        'oracle.interruption.replacement',
-      ),
-      fullAddOnly: parseEntries(
-        interruption['fullAddOnly'],
-        'oracle.interruption.fullAddOnly',
-      ),
-      exitCode: asNumber(
-        interruption['exitCode'],
-        'oracle.interruption.exitCode',
-      ),
-      partialTables: parseTables(
-        interruption['partialTables'],
-        'oracle.interruption.partialTables',
-      ),
-      recoveredTables: parseTables(
-        interruption['recoveredTables'],
-        'oracle.interruption.recoveredTables',
-      ),
-    },
-  };
-}
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const port = (server.address() as net.AddressInfo).port;
-      server.close(() => resolve(port));
-    });
-  });
-}
+import { startDynamoDbLocal } from "./drift-local-db.ts";
 
 interface Local {
   endpoint: string;
   stop: () => void;
   how: string;
-}
-
-async function startDynamoDbLocal(): Promise<Local> {
-  if (process.env['DDB_LOCAL_ENDPOINT']) {
-    await waitForDynamoDb(process.env['DDB_LOCAL_ENDPOINT']);
-    return { endpoint: process.env['DDB_LOCAL_ENDPOINT'], stop: () => {}, how: 'DDB_LOCAL_ENDPOINT' };
-  }
-
-  let java: string | undefined;
-  try { java = resolveJava(); } catch { /* Docker remains a supported fallback. */ }
-  if (java !== undefined && fs.existsSync(JAR)) {
-    return await startJavaDynamoDbLocal();
-  }
-
-  const dockerOk = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], { stdio: 'ignore' }).status === 0;
-  if (dockerOk) {
-    const port = await freePort();
-    const name = `ideactl-ddb-${process.pid}-${port}`;
-    const run = spawnSync('docker', ['run', '-d', '--rm', '-p', `127.0.0.1:${port}:8000`, '--name', name, 'amazon/dynamodb-local'], {
-      encoding: 'utf8',
-    });
-    if (run.status !== 0) {
-      return requiredService("local database emulator", "docker run --rm -p 8000:8000 amazon/dynamodb-local");
-    }
-    try {
-      await waitForDynamoDb(`http://127.0.0.1:${port}`);
-    } catch (error) {
-      spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
-      throw error;
-    }
-    return {
-      endpoint: `http://127.0.0.1:${port}`,
-      stop: () => spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' }),
-      how: 'docker amazon/dynamodb-local',
-    };
-  }
-
-  return requiredService(
-    "local database emulator",
-    `java -jar ${JAR} -inMemory -port 8000, or docker run --rm -p 8000:8000 amazon/dynamodb-local`,
-  );
 }
 
 let local: Local | undefined;
@@ -390,7 +115,7 @@ beforeEach(async () => {
   await clearTables('idea-test1');
 });
 
-/** raw attribute-value dump of a table, sorted by hash key: the parity artefact */
+/** raw attribute-value dump of a table, sorted by hash key */
 async function dump(table: string, hashKey: string): Promise<Array<Record<string, AttributeValue>>> {
   const rows: Array<Record<string, AttributeValue>> = [];
   let startKey: Record<string, AttributeValue> | undefined;
@@ -422,104 +147,6 @@ function versionDeltas(before_: Record<string, number>, after_: Record<string, n
   const out: Record<string, number> = {};
   for (const key of Object.keys(after_)) out[key] = (after_[key] as number) - (before_[key] ?? 0);
   return out;
-}
-
-/** Read both port tables without document conversion. */
-async function rawTables(db: ClusterConfigDb): Promise<OracleTables> {
-  return {
-    clusterSettings: await dump(db.clusterSettingsTableName, 'key'),
-    modules: await dump(db.modulesTableName, 'module_id'),
-  };
-}
-
-/** Extract a raw string hash key for an item-level failure message. */
-function rowKey(row: Record<string, unknown>, hashKey: string, label: string): string {
-  const attribute = asRecord(row[hashKey], `${label}.${hashKey}`);
-  return asString(attribute['S'], `${label}.${hashKey}.S`);
-}
-
-/** Compare one table in stable hash-key order. */
-function compareRows(
-  scenario: string,
-  table: string,
-  hashKey: string,
-  actual: Array<Record<string, unknown>>,
-  expected: Array<Record<string, unknown>>,
-): void {
-  assert.equal(
-    actual.length,
-    expected.length,
-    `${scenario} ${table} row count`,
-  );
-  for (let index = 0; index < expected.length; index += 1) {
-    const expectedRow = expected[index];
-    const actualRow = actual[index];
-    assert.ok(expectedRow, `${scenario} ${table} expected row ${index}`);
-    assert.ok(actualRow, `${scenario} ${table} actual row ${index}`);
-    const expectedKey = rowKey(
-      expectedRow,
-      hashKey,
-      `${scenario}.${table}.expected[${index}]`,
-    );
-    assert.equal(
-      rowKey(
-        actualRow,
-        hashKey,
-        `${scenario}.${table}.actual[${index}]`,
-      ),
-      expectedKey,
-      `${scenario} ${table} item ${index} key`,
-    );
-    assert.deepEqual(
-      actualRow,
-      expectedRow,
-      `${scenario} ${table} item ${expectedKey}`,
-    );
-  }
-}
-
-/** Compare both table snapshots and print a compact evidence line. */
-function compareTables(
-  scenario: string,
-  actual: OracleTables,
-  expected: OracleTables,
-): void {
-  compareRows(
-    scenario,
-    'cluster-settings',
-    'key',
-    actual.clusterSettings,
-    expected.clusterSettings,
-  );
-  compareRows(
-    scenario,
-    'modules',
-    'module_id',
-    actual.modules,
-    expected.modules,
-  );
-  console.log(
-    `ORACLE ${scenario} cluster-settings=${actual.clusterSettings.length} modules=${actual.modules.length}`,
-  );
-}
-
-/** Replay one captured reference action through the port writer. */
-async function applyOracleStep(
-  db: ClusterConfigDb,
-  step: OracleStep,
-): Promise<void> {
-  if (step.action === 'replace-prefix') {
-    if (step.prefix === undefined) {
-      throw new TypeError(`${step.name}.prefix is required`);
-    }
-    await db.deleteConfigEntries(step.prefix);
-    await db.syncClusterSettingsInDb(step.entries, true);
-    return;
-  }
-  if (step.modules !== undefined) {
-    await db.syncModulesInDb(step.modules);
-  }
-  await db.syncClusterSettingsInDb(step.entries, step.overwrite ?? false);
 }
 
 describe('ClusterConfigDb write side', () => {
@@ -847,102 +474,86 @@ describe('ClusterConfigDb write side', () => {
     assert.deepEqual(await dump(db.modulesTableName, 'module_id'), []);
   });
 
-  test(
-    'reference oracle matches every synchronization scenario item by item',
-    { skip: !oracleAvailable },
-    async () => {
-      const oracle = parseOracle();
-      assert.equal(oracle.formatVersion, 1);
-      assert.match(oracle.reference.writerSourceSha256, /^[0-9a-f]{64}$/);
+  test('a run interrupted after one prefix write is repaired by the next run', async () => {
+    const clusterName = nextCluster();
+    const db = await open(clusterName);
+    const prefix = 'vdc.';
+    const modules = [
+      { id: 'cluster', name: 'cluster', type: 'stack' },
+      { id: 'vdc', name: 'virtual-desktop-controller', type: 'app' },
+    ];
+    const seed: ConfigEntry[] = [
+      { key: 'cluster.cluster_name', value: clusterName },
+      { key: 'vdc.dcv_session.idle_timeout', value: 1440 },
+      { key: 'vdc.dcv_session.quic_support', value: false },
+    ];
+    const replacement: ConfigEntry[] = [
+      { key: 'vdc.dcv_session.idle_timeout', value: 720 },
+      { key: 'vdc.dcv_session.quic_support', value: true },
+      { key: 'vdc.dcv_session.instance_types', value: ['m7i.large'] },
+    ];
+    const fullAddOnly: ConfigEntry[] = [...seed.slice(0, 1), ...replacement, { key: 'cluster.home_dir', value: '/home' }];
+    const exitCode = 7;
 
-      const db = await open(oracle.reference.clusterName);
-      for (const step of oracle.main.steps) {
-        await applyOracleStep(db, step);
-        compareTables(step.name, await rawTables(db), step.tables);
-      }
-    },
-  );
+    await db.syncModulesInDb(modules);
+    await db.syncClusterSettingsInDb(seed, false);
+    await db.deleteConfigEntries(prefix);
 
-  test(
-    'a run interrupted after one prefix write is repaired by the next run',
-    { skip: !oracleAvailable },
-    async () => {
-      const oracle = parseOracle();
-      const interruption = oracle.interruption;
-      const clusterName = 'idea-demo1';
-      const db = await open(clusterName);
+    const sourceUrl = pathToFileURL(
+      path.resolve(import.meta.dirname, '../../src/config/cluster-config-db.ts'),
+    ).href;
+    const childScript = [
+      `import { DynamoDBClient } from ${JSON.stringify('@aws-sdk/client-dynamodb')};`,
+      `import { ClusterConfigDb } from ${JSON.stringify(sourceUrl)};`,
+      'const entries = JSON.parse(process.env["SYNC_ENTRIES"] ?? "[]");',
+      'const client = new DynamoDBClient({',
+      '  region: "us-east-1",',
+      '  endpoint: process.env["SYNC_ENDPOINT"],',
+      '  credentials: { accessKeyId: "local", secretAccessKey: "local" },',
+      '});',
+      'const db = await ClusterConfigDb.open({ clusterName: process.env["SYNC_CLUSTER"], client, createDatabase: false });',
+      'const originalSet = db.setConfigEntry.bind(db);',
+      'let writes = 0;',
+      'db.setConfigEntry = async (key, value) => {',
+      '  await originalSet(key, value);',
+      '  writes += 1;',
+      '  if (writes === 1) process.exit(Number(process.env["SYNC_EXIT_CODE"]));',
+      '};',
+      'await db.syncClusterSettingsInDb(entries, true);',
+      'throw new Error("interruption did not occur");',
+    ].join('\n');
+    const interrupted = spawnSync(process.execPath, ['--input-type=module', '--eval', childScript], {
+      cwd: path.resolve(import.meta.dirname, '../..'),
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        SYNC_CLUSTER: clusterName,
+        SYNC_ENDPOINT: local?.endpoint ?? '',
+        SYNC_ENTRIES: JSON.stringify(replacement),
+        SYNC_EXIT_CODE: String(exitCode),
+      },
+    });
+    assert.equal(interrupted.status, exitCode, interrupted.stderr);
+    const partial = Object.keys((await settings(db)).values).filter((key) => key.startsWith(prefix));
+    assert.equal(partial.length, 1, 'the interrupted run wrote exactly one row under the prefix');
 
-      await db.syncModulesInDb(interruption.modules);
-      await db.syncClusterSettingsInDb(interruption.seed, false);
-      await db.deleteConfigEntries(interruption.prefix);
-
-      const sourceUrl = pathToFileURL(
-        path.resolve(
-          import.meta.dirname,
-          '../../src/config/cluster-config-db.ts',
-        ),
-      ).href;
-      const childScript = [
-        `import { DynamoDBClient } from ${JSON.stringify('@aws-sdk/client-dynamodb')};`,
-        `import { ClusterConfigDb } from ${JSON.stringify(sourceUrl)};`,
-        'const entries = JSON.parse(process.env["W19_ENTRIES"] ?? "[]");',
-        'const client = new DynamoDBClient({',
-        '  region: process.env["W19_REGION"],',
-        '  endpoint: process.env["W19_ENDPOINT"],',
-        '  credentials: { accessKeyId: "local", secretAccessKey: "local" },',
-        '});',
-        'const db = await ClusterConfigDb.open({',
-        '  clusterName: process.env["W19_CLUSTER"],',
-        '  client,',
-        '  createDatabase: false,',
-        '});',
-        'const originalSet = db.setConfigEntry.bind(db);',
-        'let writes = 0;',
-        'db.setConfigEntry = async (key, value) => {',
-        '  await originalSet(key, value);',
-        '  writes += 1;',
-        '  if (writes === 1) process.exit(Number(process.env["W19_EXIT_CODE"]));',
-        '};',
-        'await db.syncClusterSettingsInDb(entries, true);',
-        'throw new Error("interruption did not occur");',
-      ].join('\n');
-      const interrupted = spawnSync(
-        process.execPath,
-        ['--input-type=module', '--eval', childScript],
-        {
-          cwd: path.resolve(import.meta.dirname, '../..'),
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            W19_CLUSTER: clusterName,
-            W19_ENDPOINT: local?.endpoint ?? '',
-            W19_ENTRIES: JSON.stringify(interruption.replacement),
-            W19_EXIT_CODE: String(interruption.exitCode),
-            W19_REGION: oracle.reference.region,
-          },
-        },
-      );
-      assert.equal(
-        interrupted.status,
-        interruption.exitCode,
-        interrupted.stderr,
-      );
-      compareTables(
-        'interruption-partial',
-        await rawTables(db),
-        interruption.partialTables,
-      );
-
-      await db.deleteConfigEntries(interruption.prefix);
-      await db.syncClusterSettingsInDb(interruption.replacement, true);
-      await db.syncClusterSettingsInDb(interruption.fullAddOnly, false);
-      compareTables(
-        'interruption-recovered',
-        await rawTables(db),
-        interruption.recoveredTables,
-      );
-    },
-  );
+    await db.deleteConfigEntries(prefix);
+    await db.syncClusterSettingsInDb(replacement, true);
+    await db.syncClusterSettingsInDb(fullAddOnly, false);
+    // the same writes with no interruption
+    await clearTables('idea-test2');
+    const clean = await open('idea-test2');
+    await clean.syncModulesInDb(modules);
+    await clean.syncClusterSettingsInDb(seed, false);
+    await clean.deleteConfigEntries(prefix);
+    await clean.syncClusterSettingsInDb(replacement, true);
+    await clean.syncClusterSettingsInDb(fullAddOnly, false);
+    const recovered = (await settings(db)).values;
+    const expected = (await settings(clean)).values;
+    recovered['cluster.cluster_name'] = expected['cluster.cluster_name'];
+    assert.deepEqual(recovered, expected);
+    assert.deepEqual(recovered['vdc.dcv_session.idle_timeout'], { N: '720' });
+  });
 });
 
 describe('cost settings synchronization', () => {

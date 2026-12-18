@@ -32,6 +32,8 @@ Administrators can view and manage all desktop sessions across users and project
 
 Only cluster administrators can move a desktop to another project of its owner.
 
+**Session Health** retrieves the DCV information of the selected session. **Manage desktops > Diagnostics** returns the DCV server and session information as JSON.
+
 ## Launching Sessions on Behalf of Users
 
 As an administrator, you can launch virtual desktop sessions on behalf of users. This is particularly useful when users need specialized instance types that aren't defined in the standard allowed lists.

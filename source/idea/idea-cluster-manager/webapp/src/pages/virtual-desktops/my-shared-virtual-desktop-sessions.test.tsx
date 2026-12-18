@@ -24,9 +24,7 @@ async function renderPage(listing: any[]) {
         <MemoryRouter>
             <MySharedVirtualDesktopSessions
                 ideaPageId="my-shared-virtual-desktop-sessions"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
+
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -36,7 +34,7 @@ async function renderPage(listing: any[]) {
             />
         </MemoryRouter>
     );
-    await screen.findByText('beamline', {}, { timeout: 10000 });
+    await screen.findByText(/beamline/, {}, { timeout: 10000 });
     return { virtualDesktop, listSharedPermissions, flashbarItems };
 }
 
@@ -48,8 +46,17 @@ describe('desktops shared with me', () => {
         expect(listSharedPermissions.mock.calls[0][0].date_range).toBeUndefined();
     });
 
-    it('uses plain column titles', async () => {
+    it('shows a shared desktop as the same card as an owned one, with when access ends in place of cost', async () => {
         await renderPage([SHARE]);
+        expect(screen.getByRole('article', { name: 'beamline' })).toHaveTextContent('Access ends');
+        // the owner manages it: no actions menu on a shared card
+        expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the table, with plain column titles, as the list view', async () => {
+        await renderPage([SHARE]);
+        await userEvent.setup().click(screen.getByRole('button', { name: 'List' }));
+        await screen.findByRole('columnheader', { name: /Owner/ });
         for (const title of ['Owner', 'Operating system', 'Size', 'Access ends']) {
             expect(screen.getByRole('columnheader', { name: new RegExp(title) })).toBeInTheDocument();
         }
@@ -58,10 +65,11 @@ describe('desktops shared with me', () => {
     it('offers nothing to click on a desktop that is not running, and says who can start it', async () => {
         await renderPage([{ ...SHARE, idea_session_state: 'STOPPED' }]);
         expect(screen.getByText('Not running. Ask someowner to start it.')).toBeInTheDocument();
-        expect(screen.queryByText('Download')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'DCV client file' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('button', { name: 'Connect' })).toHaveAttribute('aria-disabled', 'true');
     });
 
-    it.each(['Connect', 'Download'])('%s reports a refused connection instead of failing silently', async (link) => {
+    it.each(['Connect', 'DCV client file'])('%s reports a refused connection instead of failing silently', async (link) => {
         const { virtualDesktop, flashbarItems } = await renderPage([SHARE]);
         vi.spyOn(virtualDesktop, 'getSessionConnectionInfo').mockRejectedValue(new Error('Permission expired'));
         await userEvent.setup().click(screen.getAllByText(link).pop()!);

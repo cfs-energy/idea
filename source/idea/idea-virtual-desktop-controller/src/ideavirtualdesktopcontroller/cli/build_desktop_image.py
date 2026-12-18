@@ -2,7 +2,7 @@
 ideactl build-desktop-image: the cli face of the dcv host image builder. The builder lives
 in app/software_stacks/dcv_host_image_builder.py so the controller can run it; this module
 adds what only an operator at a terminal needs (the confirmation table, the prompt, the
-raw-table stack repoint) and is the only place prettytable is imported.
+raw-table stack repoint).
 """
 
 from ideasdk.utils import Utils
@@ -22,16 +22,11 @@ from ideavirtualdesktopcontroller.app.software_stacks.dcv_host_image_builder imp
     DcvHostImageBuilder,
 )
 import click
-from prettytable import PrettyTable
 import os
 
 
-def plan_table(rows) -> PrettyTable:
-    table = PrettyTable(['Name', 'Value'])
-    table.align = 'l'
-    for name, value in rows:
-        table.add_row([name, value])
-    return table
+def plan_table(rows) -> str:
+    return Utils.ascii_table(['Name', 'Value'], [[name, value] for name, value in rows])
 
 
 def build_records_table(context) -> str:
@@ -136,7 +131,7 @@ def build_desktop_image(
         )
         if builder.get_image_by_name() is None and not builder.force:
             print(plan_table(builder.describe()))
-            if not context.prompt(
+            if not click.confirm(
                 'Are you sure you want to proceed with DCV Host AMI creation with above parameters?'
             ):
                 context.info('AMI Builder aborted.')

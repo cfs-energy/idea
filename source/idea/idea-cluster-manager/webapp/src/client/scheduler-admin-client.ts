@@ -39,10 +39,6 @@ import {
     UpdateHpcApplicationResult,
     DeleteHpcApplicationRequest,
     DeleteHpcApplicationResult,
-    GetModuleInfoRequest,
-    GetModuleInfoResult,
-    GetUserApplicationsRequest,
-    GetUserApplicationsResult,
     CreateHpcLicenseResourceRequest,
     CreateHpcLicenseResourceResult,
     GetHpcLicenseResourceRequest,
@@ -94,14 +90,6 @@ class SchedulerAdminClient extends IdeaBaseClient<SchedulerAdminClientProps> {
 
     getJobMetricsBackfill(): Promise<MetricsBackfillStatus> {
         return this.apiInvoker.invoke_alt('SchedulerAdmin.GetJobMetricsBackfill', {});
-    }
-
-
-    getModuleInfo(): Promise<GetModuleInfoRequest> {
-        return this.apiInvoker.invoke_alt<GetModuleInfoRequest, GetModuleInfoResult>(
-            'App.GetModuleInfo',
-            {}
-        )
     }
 
     listActiveJobs(req: ListJobsRequest): Promise<ListJobsResult> {
@@ -202,13 +190,6 @@ class SchedulerAdminClient extends IdeaBaseClient<SchedulerAdminClientProps> {
         )
     }
 
-    getUserApplications(req: GetUserApplicationsRequest): Promise<GetUserApplicationsResult> {
-        return this.apiInvoker.invoke_alt<GetUserApplicationsRequest, GetUserApplicationsResult>(
-            'SchedulerAdmin.GetUserApplications',
-            req
-        )
-    }
-
     createHpcLicenseResource(req: CreateHpcLicenseResourceRequest): Promise<CreateHpcLicenseResourceResult> {
         return this.apiInvoker.invoke_alt<CreateHpcLicenseResourceRequest, CreateHpcLicenseResourceResult>(
             'SchedulerAdmin.CreateHpcLicenseResource',
@@ -250,8 +231,6 @@ class SchedulerAdminClient extends IdeaBaseClient<SchedulerAdminClientProps> {
             req
         )
     }
-
-
 
     listComputeImages(req: ListComputeImagesRequest): Promise<ListComputeImagesResult> {
         return this.apiInvoker.invoke_alt<ListComputeImagesRequest, ListComputeImagesResult>(

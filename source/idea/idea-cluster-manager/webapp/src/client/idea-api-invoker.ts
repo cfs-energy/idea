@@ -11,7 +11,6 @@
  * and limitations under the License.
  */
 
-import {v4 as uuid} from "uuid"
 import IdeaException from "../common/exceptions";
 import {IdeaAuthenticationContext} from "../common/authentication-context";
 import {JwtTokenClaims} from "../common/token-utils";
@@ -19,6 +18,7 @@ import {Constants} from "../common/constants";
 import AppLogger from "../common/app-logger";
 import {AUTH_TOKEN_EXPIRED, REQUEST_TIMEOUT, REQUEST_TIMEOUT_MESSAGE} from "../common/error-codes";
 import {reportApiFailure} from "../common/client-error-reporter";
+import {uuid} from "../common/uuid";
 
 // the service worker owns the network timeout, so this only bounds the case where it never
 // replies at all. it stays above that timeout so it cannot pre-empt a real answer.
@@ -157,8 +157,11 @@ export class IdeaApiInvoker {
         if (result.success) {
             return result.payload!
         } else {
-            // the envelope can carry the request back: only what identifies the failure is logged
-            console.error(`${namespace} failed: ${result.error_code} (request ${envelope.header.request_id})`)
+            // the envelope can carry the request back: only what identifies the failure is logged.
+            // A refused password or code on a sign-in step is an answer, not a fault, so it is not logged as an error.
+            const expected = namespace.startsWith('Auth.') && result.error_code?.startsWith('AUTH_')
+            const log = expected ? console.info : console.error
+            log(`${namespace} failed: ${result.error_code} (request ${envelope.header.request_id})`)
             const error = new IdeaException({
                 errorCode: result.error_code!,
                 message: result.message,
@@ -223,26 +226,6 @@ export class IdeaApiInvoker {
         } else {
             try {
                 return this.props.authContext!.getClaims()
-            } catch (error) {
-                return Promise.reject(error)
-            }
-        }
-    }
-
-    async fetch(url: string, options: any, isPublic: boolean = false): Promise<Response> {
-        if(this.props.serviceWorkerRegistration) {
-            const result = await this.invoke_service_worker({
-                type: Constants.ServiceWorker.IDEA_HTTP_FETCH,
-                options: {
-                    url: url,
-                    options: options,
-                    isPublic: isPublic
-                }
-            })
-            return result.response
-        } else {
-            try {
-                return await this.props.authContext!.fetch(url, options, isPublic)
             } catch (error) {
                 return Promise.reject(error)
             }

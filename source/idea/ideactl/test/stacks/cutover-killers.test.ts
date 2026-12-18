@@ -8,7 +8,7 @@
  * the stack.
  *
  * The target groups and the broker task belong to the module stacks, which are synthesized from
- * the captured replay fixtures. The host image and the architecture the tasks follow belong to the
+ * the sample cluster's settings. The host image and the architecture the tasks follow belong to the
  * container stack, which is synthesized from synthetic settings under the worst-case cluster name.
  */
 
@@ -27,22 +27,16 @@ import { EcsStack } from "../../src/cdk/stacks/ecs.ts";
 import type { SynthReads } from "../../src/cdk/synth-reads.ts";
 import { ClusterConfig } from "../../src/config/cluster-config.ts";
 import { getTargetGroupName } from "../../src/util/names.ts";
-import { PUBLIC_CHECKOUT_ENV, requireCapture, requiredService } from "../support/fixtures.ts";
+import { PUBLIC_CHECKOUT_ENV, requiredService } from "../support/fixtures.ts";
 import { ideaVersion } from "../../src/version.ts";
 import { ECS_HOST_SETTINGS, ECS_TASK_SETTINGS } from "../support/ecs-settings.ts";
+import { DDB_IMAGE, dockerAvailable } from "./drift-local-db.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   synthBastion,
   synthVdcWithEcs,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 type JsonObject = Record<string, unknown>;
 
@@ -58,7 +52,7 @@ const IMAGE_ROLES = fileURLToPath(
 const workdirs: string[] = [];
 
 const JAVA_SETUP =
-  "brew install openjdk, or install any JDK and put its bin directory ahead of /usr/bin on PATH";
+  "start Docker (the JVM of the amazon/dynamodb-local image is used), or put a JDK on PATH";
 
 /**
  * Returns the first java on this machine that launches. The macOS wrapper at /usr/bin/java
@@ -82,10 +76,12 @@ function workingJava(): string | undefined {
 }
 
 const JAVA = workingJava();
+// Without a local JDK the JVM in the DynamoDB Local image answers, as the DynamoDB tests use it.
+const JAVA_IN_DOCKER = JAVA === undefined && dockerAvailable();
 // A missing runtime is a failure naming its setup command, not a quiet pass. Only a checkout
 // that declares it has no prerequisites skips.
 const javaSkip: string | false =
-  JAVA === undefined && process.env[PUBLIC_CHECKOUT_ENV] === "1"
+  JAVA === undefined && !JAVA_IN_DOCKER && process.env[PUBLIC_CHECKOUT_ENV] === "1"
     ? "no Java runtime, public checkout"
     : false;
 
@@ -345,7 +341,9 @@ test("the broker single address family option reaches the process that starts th
   stub(directory, "aws", "echo None");
   stub(directory, "getent", 'echo "192.0.2.10 $2"');
   stub(directory, "chown", "exit 0");
-  stub(directory, "dcv-session-manager-broker", "exit 0");
+  // The role script retries registration in the background until the vendor CLI reports it, and
+  // that loop holds the script's output open, so the stub answers as a registered broker would.
+  stub(directory, "dcv-session-manager-broker", 'echo "registered"');
   // Stands in for the privilege drop: records the command it would have run and the environment
   // that command would have started with.
   stub(
@@ -380,7 +378,7 @@ test("a virtual machine turns the broker option into the property it needs", { s
   // The one hop the stack cannot prove by itself: that the variable the task definition sets is
   // read by the runtime rather than by a script that may or may not pass it on. The value has to
   // come from the synthesized broker task, or this only proves that a local JVM reads a constant.
-  if (JAVA === undefined) requiredService("a Java runtime", JAVA_SETUP);
+  if (JAVA === undefined && !JAVA_IN_DOCKER) requiredService("a Java runtime", JAVA_SETUP);
   const brokerOption = roleEnvironment(await desktop, "dcv-broker")["JAVA_TOOL_OPTIONS"];
   const env = { ...process.env };
   if (brokerOption === undefined) {
@@ -388,12 +386,12 @@ test("a virtual machine turns the broker option into the property it needs", { s
   } else {
     env["JAVA_TOOL_OPTIONS"] = brokerOption;
   }
+  const args = ["-XshowSettings:properties", "-version"];
   // -XshowSettings and -version both write to standard error, so both streams are read.
-  const probe = spawnSync(JAVA, ["-XshowSettings:properties", "-version"], {
-    encoding: "utf8",
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const probe = JAVA !== undefined
+    ? spawnSync(JAVA, args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] })
+    : spawnSync("docker", ["run", "--rm", ...(brokerOption === undefined ? [] : ["-e", "JAVA_TOOL_OPTIONS"]),
+      "--entrypoint", "java", DDB_IMAGE, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(probe.status, 0, `${probe.stdout}${probe.stderr}`);
   assert.match(`${probe.stdout}${probe.stderr}`, /java\.net\.preferIPv4Stack = true/);
 });
@@ -490,8 +488,8 @@ test("a host instance family whose architecture cannot be resolved is refused", 
 
 test("every load balancer health check completes inside its interval", async () => {
   // ELB rejects a target group whose timeout is not shorter than its interval, and the NLB default
-  // timeout is 10 s, so a 5 s interval without an explicit timeout fails at deploy time (demo1,
-  // 2026-09-21: the gateway group rolled the whole desktop stack back).
+  // timeout is 10 s, so a 5 s interval without an explicit timeout fails at deploy time, and a
+  // failed gateway group rolls the whole desktop stack back.
   const templates: Record<string, JsonObject> = {
     vdc: record(await desktop, "vdc template"),
     bastion: record(synthBastion(), "bastion template"),

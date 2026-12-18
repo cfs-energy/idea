@@ -88,7 +88,6 @@ p-10-110-6-141
      pbs_version = unavailable
      ntype = PBS
      state = state-unknown,down
-     resources_available.anonymous_metrics = True
      resources_available.auto_scaling_group = idea-demo-compute-ondemand-103-AutoScalingComputeGroup-YXWJFA4XLGKQ
      resources_available.availability_zone = us-east-2c
      resources_available.base_os = rocky9
@@ -140,7 +139,6 @@ ip-10-110-6-141
      ntype = PBS
      state = free
      pcpus = 18
-     resources_available.anonymous_metrics = True
      resources_available.arch = linux
      resources_available.auto_scaling_group = idea-demo-compute-ondemand-103-AutoScalingComputeGroup-YXWJFA4XLGKQ
      resources_available.availability_zone = us-east-2c

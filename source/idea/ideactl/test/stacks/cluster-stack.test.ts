@@ -1,64 +1,86 @@
 /**
- * The cluster stack, synthesized through `app.ts` with the captured replay fixtures.
+ * The cluster stack, synthesized through `app.ts` on the committed sample cluster.
  *
- * The template itself is compared resource for resource by `tools/parity/synth.ts`; what is
- * asserted here is what a template diff cannot see:
+ * What is asserted here is what a template diff cannot see:
  *
  * - the manifest properties (stack name, termination protection, stack tags, the synthesizer's
  *   bootstrap parameter and asset bucket), none of which appear in the template but all of which
  *   change what CloudFormation does with it;
  * - `DeletionPolicy` / `UpdateReplacePolicy` on every resource that carries one, and their absence
  *   on every resource that does not;
- * - the external HTTPS listener's default action, which comes from a synth-time
- *   `elbv2:DescribeListeners`: synthesizing the fixed-response instead would reset the web portal's
- *   target group on the next deploy.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored; every test that needs them skips
- * when they are absent so the suite still runs without them.
+ * - the listeners' default actions, which come from a synth-time `elbv2:DescribeListeners`:
+ *   synthesizing the fixed-response instead would reset the web portal's target group on the
+ *   next deploy.
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack } from '../../src/cdk/stacks/cluster.ts';
 import { isStatefulType } from '../../src/cdk/stateful.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedCertificates } from '../support/retained-certificates.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
-import { withRetirements } from '../support/retirements.ts';
+import { listenerKey } from '../../src/cdk/synth-reads.ts';
+import { ideaVersion } from '../../src/version.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  fixtureAccount,
+  readJson,
+  settingsLookup,
+  type Json,
+} from '../support/construct-harness.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.cluster', 'manifest.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-cluster.json');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
 const STACK = `${CLUSTER}-cluster`;
+const ACCOUNT = '123456789012';
+const QUALIFIER = 'dab4a722a1'; // shake_256('sample-one')[:5]
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, PYTHON_MANIFEST, LIVE_TEMPLATE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
+/** The target group each listener forwards to when it is read back at synth. */
+const TARGET_GROUPS: Record<string, string> = {
+  'cluster.load_balancers.external_alb.https_listener_arn': 'web-portal',
+  'cluster.load_balancers.internal_alb.dcv_broker_client_listener_arn': 'dcv-broker-client',
+  'cluster.load_balancers.internal_alb.dcv_broker_agent_listener_arn': 'dcv-broker-agent',
+  'cluster.load_balancers.internal_alb.dcv_broker_gateway_listener_arn': 'dcv-broker-gateway',
+};
+const targetGroupArn = (name: string): string =>
+  `arn:aws:elasticloadbalancing:${REGION}:${ACCOUNT}:targetgroup/${CLUSTER}-${name}/0123456789abcdef`;
 
 const workdirs: string[] = [];
 
 after(() => {
   for (const workdir of workdirs) rmSync(workdir, { recursive: true, force: true });
 });
+
+/**
+ * The sample replay plus a `DescribeListeners` answer for each listener ARN in the settings,
+ * each forwarding to its target group: the deployed state the read-back must carry forward.
+ */
+function readsWithListeners(): Json {
+  const setting = settingsLookup(CONFIG_FILE);
+  const reads = readJson(SYNTH_READS);
+  for (const [key, name] of Object.entries(TARGET_GROUPS)) {
+    reads[listenerKey(setting(key) as string)] = {
+      ListenerArn: setting(key),
+      DefaultActions: [{ Type: 'forward', TargetGroupArn: targetGroupArn(name) }],
+    };
+  }
+  return reads;
+}
+
+function writeReads(reads: Json): string {
+  const workdir = mkdtempSync(join(tmpdir(), 'ideactl-cluster-reads-'));
+  workdirs.push(workdir);
+  const file = join(workdir, 'synth-reads.json');
+  writeFileSync(file, JSON.stringify(reads));
+  return file;
+}
 
 /** Synthesizes the cluster stack and returns the whole cloud assembly directory's contents. */
 async function synthCluster(options: {
@@ -91,7 +113,7 @@ async function synthCluster(options: {
         deploymentId: DEPLOYMENT_ID,
         terminationProtection: true,
         configFile: options.configFile ?? CONFIG_FILE,
-        synthReadsFile: SYNTH_READS,
+        synthReadsFile: writeReads(readsWithListeners()),
       },
       { cluster: async () => buildStack },
     );
@@ -107,11 +129,6 @@ async function synthCluster(options: {
     if (previousOutdir === undefined) delete process.env.CDK_OUTDIR;
     else process.env.CDK_OUTDIR = previousOutdir;
   }
-}
-
-function fixtureAccount(): string {
-  const reads = readJson(SYNTH_READS);
-  return (reads['sts:GetCallerIdentity:{}'] as { account: string }).account;
 }
 
 function configWith(overrides: Record<string, Json>): string {
@@ -132,123 +149,109 @@ function configWith(overrides: Record<string, Json>): string {
 
 describe('cluster stack', () => {
   let synthesized: { template: Json; manifest: Json; assets: Json };
-  let live: Json;
 
   before(async () => {
     synthesized = await synthCluster();
-    live = readJson(LIVE_TEMPLATE);
   });
 
-  test('the manifest matches the one the python administrator wrote', () => {
+  test('the manifest carries the stack name, tags and synthesizer settings', () => {
     const properties = synthesized.manifest.artifacts[STACK].properties as Json;
-    const expected = readJson(PYTHON_MANIFEST).artifacts[STACK].properties as Json;
 
-    assert.equal(synthesized.manifest.artifacts[STACK].environment, readJson(PYTHON_MANIFEST).artifacts[STACK].environment);
+    assert.equal(synthesized.manifest.artifacts[STACK].environment, `aws://${ACCOUNT}/${REGION}`);
     assert.equal(properties.templateFile, `${STACK}.template.json`);
     assert.equal(properties.terminationProtection, true);
-    assert.deepEqual(properties.tags, expected.tags);
     assert.deepEqual(properties.tags, {
       'idea:ClusterName': CLUSTER,
       'idea:ModuleId': 'cluster',
       'idea:ModuleName': 'cluster',
-      'idea:ModuleVersion': expected.tags['idea:ModuleVersion'],
+      'idea:ModuleVersion': ideaVersion(),
     });
     // the synthesizer: qualifier shake_256(cluster_name)[:5], deploy roles, bootstrap version
-    assert.equal(properties.bootstrapStackVersionSsmParameter, expected.bootstrapStackVersionSsmParameter);
-    assert.match(properties.bootstrapStackVersionSsmParameter, /^\/cdk-bootstrap\/d98389644e\/version$/);
-    assert.equal(properties.requiresBootstrapStackVersion, expected.requiresBootstrapStackVersion);
-    assert.equal(properties.assumeRoleArn, expected.assumeRoleArn);
-    assert.equal(properties.cloudFormationExecutionRoleArn, expected.cloudFormationExecutionRoleArn);
-    assert.deepEqual(properties.lookupRole, expected.lookupRole);
-    assert.equal(properties.validateOnSynth, expected.validateOnSynth);
+    const role = (name: string) => `arn:\${AWS::Partition}:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-${name}-${ACCOUNT}-${REGION}`;
+    assert.equal(properties.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${QUALIFIER}/version`);
+    assert.equal(properties.requiresBootstrapStackVersion, 6);
+    assert.equal(properties.assumeRoleArn, role('deploy-role'));
+    assert.equal(properties.cloudFormationExecutionRoleArn, role('cfn-exec-role'));
+    assert.deepEqual(properties.lookupRole, {
+      arn: role('lookup-role'),
+      requiresBootstrapStackVersion: 8,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${QUALIFIER}/version`,
+    });
+    assert.equal(properties.validateOnSynth, false);
   });
 
   test('lambda assets go to the cluster bucket under cdk/', () => {
     const destinations = Object.values(synthesized.assets.files as Json).flatMap((file: Json) =>
       Object.values(file.destinations as Json),
     ) as Json[];
-    assert.ok(destinations.length >= 6, `expected the five lambda assets and the template, got ${destinations.length}`);
-    const bucket = readJson(PYTHON_MANIFEST)
-      .artifacts[STACK].properties.stackTemplateAssetObjectUrl.replace('s3://', '')
-      .split('/')[0] as string;
+    assert.ok(destinations.length >= 5, `expected the four lambda assets and the template, got ${destinations.length}`);
     for (const destination of destinations) {
-      assert.equal(destination.bucketName, bucket);
+      assert.equal(destination.bucketName, `${CLUSTER}-cluster-${REGION}-${ACCOUNT}`);
       assert.match(destination.objectKey as string, /^cdk\//);
     }
   });
 
-  test('deletion policies match the deployed stack, resource for resource', () => {
+  test('deletion policies follow the stateful rule, with named exceptions', () => {
     const synthResources = synthesized.template.Resources as Json;
-    // The deployed side carries this branch's retain policy on its stateful resources, which is
-    // the one change to these attributes and is itemised in tools/parity/intended-drift.ts.
-    const liveResources = withRetainedCertificates(withRetirements('cluster', withRetainedStateful(live)))
-      .Resources as Json;
-    const policies = (resources: Json): Json =>
-      Object.fromEntries(
-        Object.entries(resources)
-          .filter(([, resource]) => (resource as Json).Type !== 'AWS::CDK::Metadata')
-          .map(([id, resource]) => [
-            id,
-            {
-              DeletionPolicy: (resource as Json).DeletionPolicy ?? null,
-              UpdateReplacePolicy: (resource as Json).UpdateReplacePolicy ?? null,
-            },
-          ]),
+    // Everything stateful survives a replacement and keeps its teardown behaviour; the
+    // exceptions below are the only resources that set a DeletionPolicy.
+    const exceptions: Json = {
+      sampleoneclustersettings: { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Delete' },
+      sampleoneclusterexternalcert: { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+      sampleoneclusterinternalcert: { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+      vpcflowlogsgroup4676BF4E: { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Retain' },
+      sampleoneexternalalbwafloggroupDC5EFA58: { DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Retain' },
+    };
+    for (const [id, resource] of Object.entries(synthResources)) {
+      const type = (resource as Json).Type as string;
+      if (type === 'AWS::CDK::Metadata') continue;
+      const expected = exceptions[id] ?? {
+        DeletionPolicy: null,
+        UpdateReplacePolicy: isStatefulType(type) ? 'Retain' : null,
+      };
+      assert.deepEqual(
+        {
+          DeletionPolicy: (resource as Json).DeletionPolicy ?? null,
+          UpdateReplacePolicy: (resource as Json).UpdateReplacePolicy ?? null,
+        },
+        expected,
+        `${id} (${type})`,
       );
-    assert.deepEqual(policies(synthResources), policies(liveResources));
+    }
 
-    // and by name, so the assertion above cannot pass on an empty set. The settings resource holds
+    // and by name, so the loop above cannot pass on an empty set. The settings resource holds
     // no state of its own and still deletes in both directions; the two certificate resources name
     // secrets a load balancer is serving, so both directions retain.
-    assert.equal(synthResources.ideademo1clustersettings.DeletionPolicy, 'Delete');
-    assert.equal(synthResources.ideademo1clustersettings.UpdateReplacePolicy, 'Delete');
-    for (const id of ['ideademo1clusterexternalcert', 'ideademo1clusterinternalcert']) {
-      assert.equal(synthResources[id].DeletionPolicy, 'Retain', id);
-      assert.equal(synthResources[id].UpdateReplacePolicy, 'Retain', id);
-    }
-    // The log groups keep the configured teardown behaviour and are never lost to a replacement.
-    for (const id of ['vpcflowlogsgroup4676BF4E', 'ideademo1externalalbwafloggroupB3C6BD0B']) {
-      assert.equal(synthResources[id].DeletionPolicy, 'Delete', id);
-      assert.equal(synthResources[id].UpdateReplacePolicy, 'Retain', id);
-    }
+    for (const id of Object.keys(exceptions)) assert.ok(synthResources[id] !== undefined, id);
     // The private hosted zone holds every record in it, so it is retained on a replacement while
     // its teardown behaviour is unchanged.
-    assert.equal(synthResources.ideademo1privatehostedzone9A5F7BB4.DeletionPolicy, undefined);
-    assert.equal(synthResources.ideademo1privatehostedzone9A5F7BB4.UpdateReplacePolicy, 'Retain');
-    // Network resources survive replacement, while the custom resource stays unchanged.
-    for (const id of ['vpcA2121C38', 'vpcpublicSubnet1EIP909BE2D3', 'clusterprefixlist']) {
-      assert.equal(synthResources[id].DeletionPolicy, undefined, id);
-      const retained = isStatefulType(synthResources[id].Type as string);
-      assert.equal(synthResources[id].UpdateReplacePolicy, retained ? 'Retain' : undefined, id);
-    }
+    assert.equal(synthResources.sampleoneprivatehostedzoneD0482FFE.DeletionPolicy, undefined);
+    assert.equal(synthResources.sampleoneprivatehostedzoneD0482FFE.UpdateReplacePolicy, 'Retain');
+    // Network resources survive replacement, while the prefix list stays unchanged.
     assert.equal(synthResources.vpcA2121C38.UpdateReplacePolicy, 'Retain');
+    assert.equal(synthResources.vpcpublicSubnet1EIP909BE2D3.UpdateReplacePolicy, 'Retain');
     assert.equal(synthResources.clusterprefixlist.UpdateReplacePolicy, undefined);
   });
 
-  test('the external https listener keeps the live default action', () => {
-    const listener = (synthesized.template.Resources as Json).ideademo1externalalbhttpslistener07300426;
+  test('the external https listener keeps the default action read back at synth', () => {
+    const listener = (synthesized.template.Resources as Json).sampleoneexternalalbhttpslistener1DA6440F;
     const action = listener.Properties.DefaultActions[0] as Json;
     assert.equal(action.Type, 'forward', 'a fixed-response here takes the web portal offline');
-    const targetGroupArn = action.ForwardConfig.TargetGroups[0].TargetGroupArn as string;
-    assert.match(targetGroupArn, /^arn:aws:elasticloadbalancing:/);
-    // the same target group the deployed listener points at, read back at synth
-    const liveListener = (live.Resources as Json).ideademo1externalalbhttpslistener07300426;
-    assert.equal(targetGroupArn, liveListener.Properties.DefaultActions[0].ForwardConfig.TargetGroups[0].TargetGroupArn);
+    assert.deepEqual(action.ForwardConfig.TargetGroups, [{ TargetGroupArn: targetGroupArn('web-portal') }]);
   });
 
-  test('the dcv broker listeners keep the live default action', () => {
+  test('the dcv broker listeners keep the default action read back at synth', () => {
     // The desktop controller stack points them at its target groups out of band. A fixed
     // response here is applied by CloudFormation whenever anything else on the listener changes
     // (26.12.1-rc.12's TLS policy did), which takes the DCV broker offline.
-    for (const id of [
-      'ideademo1internalalbdcvbrokerclientlistenerF5FE5211',
-      'ideademo1internalalbdcvbrokeragentlistenerCFDD93B0',
-      'ideademo1internalalbdcvbrokergatewaylistener4AACAFC3',
+    for (const [id, name] of [
+      ['sampleoneinternalalbdcvbrokerclientlistenerC7E3B7C7', 'dcv-broker-client'],
+      ['sampleoneinternalalbdcvbrokeragentlistener246583E4', 'dcv-broker-agent'],
+      ['sampleoneinternalalbdcvbrokergatewaylistener96910F4F', 'dcv-broker-gateway'],
     ]) {
       const action = (synthesized.template.Resources as Json)[id].Properties.DefaultActions[0] as Json;
       assert.equal(action.Type, 'forward', id);
-      const liveListener = (live.Resources as Json)[id];
-      assert.deepEqual(action.ForwardConfig.TargetGroups, liveListener.Properties.DefaultActions[0].ForwardConfig.TargetGroups, id);
+      assert.deepEqual(action.ForwardConfig.TargetGroups, [{ TargetGroupArn: targetGroupArn(name) }], id);
     }
   });
 
@@ -261,7 +264,7 @@ describe('cluster stack', () => {
     process.env.IDEA_SYNTH_READS = '/nonexistent-synth-reads.json';
     try {
       const again = await synthCluster();
-      const listener = (again.template.Resources as Json).ideademo1externalalbhttpslistener07300426;
+      const listener = (again.template.Resources as Json).sampleoneexternalalbhttpslistener1DA6440F;
       assert.equal(listener.Properties.DefaultActions[0].Type, 'forward');
     } finally {
       process.argv = previousArgv;
@@ -271,12 +274,9 @@ describe('cluster stack', () => {
   });
 
   test('a replay that does not carry the listener fails the build', async () => {
-    const reads = readJson(SYNTH_READS);
+    const reads = readsWithListeners();
     for (const key of Object.keys(reads)) if (key.startsWith('elbv2:DescribeListeners:')) delete reads[key];
-    const workdir = mkdtempSync(join(tmpdir(), 'ideactl-cluster-miss-'));
-    workdirs.push(workdir);
-    const file = join(workdir, 'synth-reads.json');
-    writeFileSync(file, JSON.stringify(reads));
+    const file = writeReads(reads);
     // No CDK_OUTDIR: the app must not auto-synth at exit into a deleted directory.
     await assert.rejects(
       () =>
@@ -297,10 +297,46 @@ describe('cluster stack', () => {
     );
   });
 
-  test('the settings map is written in the deployed order', () => {
-    const settings = (synthesized.template.Resources as Json).ideademo1clustersettings.Properties.settings as Json;
-    const liveSettings = (live.Resources as Json).ideademo1clustersettings.Properties.settings as Json;
-    assert.deepEqual(Object.keys(settings), Object.keys(liveSettings));
+  test('the settings map is written in a fixed order', () => {
+    const settings = (synthesized.template.Resources as Json).sampleoneclustersettings.Properties.settings as Json;
+    assert.deepEqual(Object.keys(settings), [
+      'deployment_id',
+      'network.vpc_id',
+      'network.cluster_prefix_list_id',
+      'network.public_subnets',
+      'network.private_subnets',
+      'network.nat_gateway_ips',
+      'network.security_groups.cluster',
+      'network.security_groups.bastion-host',
+      'network.security_groups.external-load-balancer',
+      'network.security_groups.internal-load-balancer',
+      'iam.roles.log-retention',
+      'iam.policies.amazon_ssm_managed_instance_core_arn',
+      'iam.policies.cloud_watch_agent_server_arn',
+      'cluster_settings_lambda_arn',
+      'self_signed_certificate_lambda_arn',
+      'route53.private_hosted_zone_id',
+      'route53.private_hosted_zone_arn',
+      'load_balancers.external_alb.certificates.certificate_secret_arn',
+      'load_balancers.external_alb.certificates.private_key_secret_arn',
+      'load_balancers.external_alb.certificates.acm_certificate_arn',
+      'load_balancers.internal_alb.certificates.certificate_secret_arn',
+      'load_balancers.internal_alb.certificates.private_key_secret_arn',
+      'load_balancers.internal_alb.certificates.acm_certificate_arn',
+      'load_balancers.internal_alb.certificates.custom_dns_name',
+      'cluster_endpoints_lambda_arn',
+      'load_balancers.external_alb.load_balancer_arn',
+      'load_balancers.external_alb.load_balancer_dns_name',
+      'load_balancers.external_alb.https_listener_arn',
+      'load_balancers.internal_alb.load_balancer_arn',
+      'load_balancers.internal_alb.load_balancer_dns_name',
+      'load_balancers.internal_alb.https_listener_arn',
+      'ec2.state_change_notifications_sns_topic_arn',
+      'ec2.state_change_notifications_sns_topic_name',
+      'load_balancers.internal_alb.dcv_broker_client_listener_arn',
+      'load_balancers.internal_alb.dcv_broker_agent_listener_arn',
+      'load_balancers.internal_alb.dcv_broker_gateway_listener_arn',
+    ]);
     assert.equal(settings.deployment_id, DEPLOYMENT_ID);
   });
 });

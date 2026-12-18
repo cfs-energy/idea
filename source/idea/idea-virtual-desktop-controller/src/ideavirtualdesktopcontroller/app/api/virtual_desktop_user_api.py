@@ -24,7 +24,7 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
     PROJECT_HOLD_MESSAGES,
     owner_project_refusal,
 )
-from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockError
+from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockError
 from ideadatamodel import GetUserRequest, VirtualDesktopSessionPermissionActorType
 from ideadatamodel import (
     CreateSessionRequest,

@@ -409,9 +409,9 @@ export function serviceLinkedRolePathPrefixes(dnsSuffix: string): string[] {
 export function domainNameFromEndpoint(endpoint: string): string {
   const hostname = new URL(`https://${endpoint}`).hostname;
   const domain = hostname.split(".")[0];
-  const components = domain.split("-");
-  const suffix = `-${components[components.length - 1]}`;
-  return domain.split(suffix)[0];
+  // the endpoint is <domain>-<generated id>; the domain name may itself contain hyphens
+  const cut = domain.lastIndexOf("-");
+  return cut < 0 ? domain : domain.slice(0, cut);
 }
 
 /** Reads the deployed service-linked role or existing domain before building the construct tree. */

@@ -1,0 +1,70 @@
+/* A settings card (CatalogSettingsSection): list editors, the phone edit footer, values that must not break. */
+
+/* a list setting: one row per item, the value and a 44px remove beside it, then one Add button */
+.settings-list-editor { display: flex; flex-direction: column; gap: var(--space-2); max-width: 520px; }
+/* "us-west-2.es.amazonaws.com" never breaks at a hyphen; one token wider than its column still wraps */
+.settings-token { white-space: nowrap; }
+@supports (overflow-wrap: anywhere) { .settings-list { overflow-wrap: anywhere; } }
+/* the edit field's own switch says its state in words */
+.settings-card .ui-toggle__state { font-size: 13px; }
+@media (max-width: 640px) {
+    /* the field in focus scrolls clear of the sticky Cancel and Save bar, not behind it */
+    html:has(.settings-card--editing) { scroll-padding-bottom: 88px; }
+    /* editing on a phone: Cancel and Save stick to the bottom of the screen while the card is in view */
+    .settings-card--editing > .ui-panel__footer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); border-radius: 0 0 var(--radius-panel) var(--radius-panel); padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
+    .settings-card__sticky-actions > * { display: flex; justify-content: flex-end; }
+    .settings-card__sticky-actions .ui-btn { min-height: 44px; flex: 1 1 0; }
+}
+/* a tag edits as Key and Value side by side, then its remove */
+.settings-tag-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+/* phone: Key over Value, each the card's full width, the remove beside both */
+@media (max-width: 640px) {
+    .settings-tag-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .settings-tag-row > :nth-child(2) { grid-column: 1; grid-row: 2; }
+    .settings-tag-row > :last-child { grid-column: 2; grid-row: 1 / span 2; }
+}
+/* the approved-models editor takes the card's width, not a form field's */
+.setting-editor--wide .ui-field__control { max-width: none; }
+/* ids in a list: chips that wrap between each other, never inside one */
+.settings-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.settings-chip { padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2); font-size: 12px; white-space: nowrap; }
+.settings-id { white-space: nowrap; }
+/* an effect tag ("Applies after restart") is one piece: it sits under the title whole, at every width */
+.settings-effect, .settings-state { white-space: nowrap; display: inline-block; }
+.settings-long textarea { font-family: var(--font-mono); font-size: 13px; field-sizing: content; min-height: 3lh; }
+.settings-help { display: block; }
+
+/* ---------- the settings landing and group pages (PortalSettings) ---------- */
+/* the breadcrumb (Settings / Network, "‹ Settings" on a phone) is the way back from a group */
+.portal-settings .portal-settings__all { display: none; }
+/* a group's title sits a step above its first card */
+.portal-settings section > .ui-header { margin: 0 0 var(--space-3); }
+/* anchors (?operation=email-templates, backfill, ?key=) land clear of the sticky app header */
+#email-templates, #backfill-history, [id^="setting-"] { scroll-margin-top: calc(var(--idea-header-h, 57px) + var(--space-4)); }
+/* a glance value stays on one line, ending in an ellipsis */
+/* the value stays whole on one line; a long label wraps instead */
+.portal-settings .portal-settings__glance dd { white-space: nowrap; overflow-wrap: normal; flex: none; max-width: 100%; }
+.portal-settings .portal-settings__glance dt { flex: 1 1 0; }
+/* the dependent-value note is its own full-width row under the pair, so it never squeezes the label */
+.portal-settings .portal-settings__glance > div { flex-wrap: wrap; }
+.portal-settings .portal-settings__glance dd.settings-state--warn { color: var(--warn); }
+.portal-settings .portal-settings__glance dd.portal-settings__glance-note { flex-basis: 100%; white-space: normal; text-align: end; margin-top: 0; }
+/* the landing is the cards: search above them, no group list repeating them beside */
+.portal-settings.portal-settings--landing { grid-template-columns: minmax(0, 1fr); }
+.portal-settings.portal-settings--landing .portal-settings__nav { position: static; max-width: 420px; }
+.portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__groups,
+.portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__caps { display: none; }
+/* landing cards: as many 300px columns as fit; a short last row keeps card-sized tiles (a tile stretched over the
+   leftover columns set each label a screen's width from its value) */
+.portal-settings.portal-settings--landing .portal-settings__cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+@media (max-width: 1000px) {
+    /* phones and tablets: the cards are the list (title, what it holds, its values), not a bare list of names */
+    .portal-settings.portal-settings--landing .portal-settings__overview { display: grid; }
+    .portal-settings.portal-settings--landing .portal-settings__nav { max-width: none; }
+}
+
+/* Account synchronization: below 1200px its two run buttons drop under the title instead of squeezing it onto two lines */
+@media (max-width: 1199px) {
+    .account-sync-card > .ui-panel__header .ui-header { flex-wrap: wrap; }
+    .account-sync-card > .ui-panel__header .ui-header__actions { flex-basis: 100%; }
+}

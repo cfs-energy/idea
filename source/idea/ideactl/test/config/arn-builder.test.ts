@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
 import { ArnBuilder } from '../../src/config/arn-builder.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
-import { requireCapture } from '../support/fixtures.ts';
 
-const RAW = fileURLToPath(new URL('../../tools/parity/fixtures/idea-demo1/raw/', import.meta.url));
-const LIVE = fileURLToPath(new URL('../../tools/parity/live/', import.meta.url));
-const SCAN = `${RAW}cluster-settings.scan.json`;
-const MODULES = `${RAW}modules.scan.json`;
-requireCapture(
-  [SCAN, MODULES, LIVE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
+const SCAN = fileURLToPath(new URL('../fixtures/sample-cluster/cluster-settings.json', import.meta.url));
 
 const PARTITION = 'aws';
 const REGION = 'us-east-2';
@@ -171,9 +163,9 @@ const scalarCases: Array<[string, () => string, string]> = [
   ['getRoute53HostedzoneArn()', () => arns.getRoute53HostedzoneArn(), `arn:${PARTITION}:route53:::hostedzone/*`],
   ['kmsSecretsmanagerKeyArn', () => arns.kmsSecretsmanagerKeyArn, `${KMS}:key/key-secretsmanager`],
   ['kmsSqsKeyArn', () => arns.kmsSqsKeyArn, `${KMS}:key/key-sqs`],
-  ['kmsSnsKeyArn (unset key id)', () => arns.kmsSnsKeyArn, `${KMS}:key/undefined`],
+  ['kmsSnsKeyArn (unset key id)', () => arns.kmsSnsKeyArn, `${KMS}:key/`],
   ['kmsDynamodbKeyArn', () => arns.kmsDynamodbKeyArn, `${KMS}:key/key-dynamodb`],
-  ['kmsEbsKeyArn (unset key id)', () => arns.kmsEbsKeyArn, `${KMS}:key/undefined`],
+  ['kmsEbsKeyArn (unset key id)', () => arns.kmsEbsKeyArn, `${KMS}:key/`],
   ['kmsBackupKeyArn', () => arns.kmsBackupKeyArn, `${KMS}:key/key-backup`],
   ['kmsOpensearchKeyArn', () => arns.kmsOpensearchKeyArn, `${KMS}:key/key-opensearch`],
   ['kmsKinesisKeyArn', () => arns.kmsKinesisKeyArn, `${KMS}:key/key-kinesis`],
@@ -241,7 +233,7 @@ const listCases: Array<[string, () => string[], string[]]> = [
       `${IAM}:role/aws-service-role/fsx.amazonaws.com/*`,
     ],
   ],
-  ['dcvLicenseS3BucketArns', () => arns.dcvLicenseS3BucketArns, [`${S3}:dcv-license.*/*`, `${S3}:dcv-license.*`]],
+  ['dcvLicenseS3BucketArns', () => arns.dcvLicenseS3BucketArns, [`${S3}:dcv-license.${REGION}/*`, `${S3}:dcv-license.${REGION}`]],
   ['s3BucketArns', () => arns.s3BucketArns, [`${S3}:${BUCKET}/*`, `${S3}:${BUCKET}`]],
   [
     'clusterConfigDdbArn',
@@ -324,25 +316,9 @@ describe('ArnBuilder against a synthetic cluster config', () => {
   });
 });
 
-/** Every literal arn that appears inside an IAM policy document in the live templates. */
-function liveIamPolicyArns(): Set<string> {
-  const found = new Set<string>();
-  for (const file of readdirSync(LIVE).filter((name) => name.endsWith('.json'))) {
-    const template = JSON.parse(readFileSync(`${LIVE}${file}`, 'utf-8')) as {
-      Resources?: Record<string, { Type: string }>;
-    };
-    for (const resource of Object.values(template.Resources ?? {})) {
-      if (!['AWS::IAM::Policy', 'AWS::IAM::Role', 'AWS::IAM::ManagedPolicy'].includes(resource.Type)) continue;
-      for (const match of JSON.stringify(resource).matchAll(/"(arn:aws:[^"]*)"/g)) found.add(match[1] as string);
-    }
-  }
-  return found;
-}
-
 /**
- * Build an ARN from live cluster-settings values and the static builder, not
- * from the instance method under test. A method that returns some other live
- * policy ARN must not pass.
+ * Build an ARN from cluster-settings values and the static builder, not from the instance method
+ * under test.
  */
 function arnFromSettings(
   settings: ClusterConfig,
@@ -360,10 +336,9 @@ function arnFromSettings(
   });
 }
 
-describe('ArnBuilder against the live demo1 IAM policy documents', () => {
-  const settings = ClusterConfig.fromFile(readFileSync(SCAN, 'utf-8'), readFileSync(MODULES, 'utf-8'));
-  const demo1 = new ArnBuilder(settings);
-  const live = liveIamPolicyArns();
+describe('ArnBuilder against the sample cluster settings', () => {
+  const settings = ClusterConfig.fromFile(readFileSync(SCAN, 'utf-8'));
+  const sample = new ArnBuilder(settings);
   const cluster = settings.getString('cluster.cluster_name') as string;
   const region = settings.getString('cluster.aws.region') as string;
   const dnsSuffix = settings.getString('cluster.aws.dns_suffix') as string;
@@ -376,37 +351,37 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
   const scalars: Array<[string, () => string, string]> = [
     [
       'getLambdaLogGroupArn()',
-      () => demo1.getLambdaLogGroupArn(),
+      () => sample.getLambdaLogGroupArn(),
       arnFromSettings(settings, 'logs', `log-group:/aws/lambda/${cluster}*`),
     ],
     [
       'lambdaLogStreamArn',
-      () => demo1.lambdaLogStreamArn,
+      () => sample.lambdaLogStreamArn,
       arnFromSettings(settings, 'logs', `log-group:/aws/lambda/${cluster}*:log-stream:*`),
     ],
     [
       'getAdAutomationSqsQueueArn()',
-      () => demo1.getAdAutomationSqsQueueArn(),
+      () => sample.getAdAutomationSqsQueueArn(),
       arnFromSettings(settings, 'sqs', `${cluster}-${directoryServiceId}-ad-automation.fifo`),
     ],
     [
       'getProjectRoleArn()',
-      () => demo1.getProjectRoleArn(),
+      () => sample.getProjectRoleArn(),
       arnFromSettings(settings, 'iam', `role/idea/${cluster}/projects/*`, undefined, ''),
     ],
     [
       'getProjectPolicyArn()',
-      () => demo1.getProjectPolicyArn(),
+      () => sample.getProjectPolicyArn(),
       arnFromSettings(settings, 'iam', `policy/idea/${cluster}/projects/*`, undefined, ''),
     ],
     [
       'getProjectInstanceProfileArn()',
-      () => demo1.getProjectInstanceProfileArn(),
+      () => sample.getProjectInstanceProfileArn(),
       arnFromSettings(settings, 'iam', `instance-profile/idea/${cluster}/projects/*`, undefined, ''),
     ],
     [
       'getProjectPermissionsBoundaryArn()',
-      () => demo1.getProjectPermissionsBoundaryArn(),
+      () => sample.getProjectPermissionsBoundaryArn(),
       arnFromSettings(
         settings,
         'iam',
@@ -417,7 +392,7 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       'getDdbApplicationAutoscalingServiceRoleArn()',
-      () => demo1.getDdbApplicationAutoscalingServiceRoleArn(),
+      () => sample.getDdbApplicationAutoscalingServiceRoleArn(),
       arnFromSettings(
         settings,
         'iam',
@@ -428,44 +403,44 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       'bedrockInvocationLogGroupArn',
-      () => demo1.bedrockInvocationLogGroupArn,
+      () => sample.bedrockInvocationLogGroupArn,
       arnFromSettings(settings, 'logs', `log-group:/${cluster}/${clusterManagerId}/bedrock-invocations`),
     ],
     [
       'bedrockApplicationInferenceProfileArn',
-      () => demo1.bedrockApplicationInferenceProfileArn,
+      () => sample.bedrockApplicationInferenceProfileArn,
       arnFromSettings(settings, 'bedrock', 'application-inference-profile/*'),
     ],
     [
       'bedrockSystemInferenceProfileArn',
-      () => demo1.bedrockSystemInferenceProfileArn,
+      () => sample.bedrockSystemInferenceProfileArn,
       arnFromSettings(settings, 'bedrock', 'inference-profile/*'),
     ],
     [
       'bedrockAnySystemInferenceProfileArn',
-      () => demo1.bedrockAnySystemInferenceProfileArn,
+      () => sample.bedrockAnySystemInferenceProfileArn,
       arnFromSettings(settings, 'bedrock', 'inference-profile/*', '*', '*'),
     ],
     [
       'bedrockFoundationModelArn',
-      () => demo1.bedrockFoundationModelArn,
+      () => sample.bedrockFoundationModelArn,
       arnFromSettings(settings, 'bedrock', 'foundation-model/*', '', '*'),
     ],
     [
       'userPoolArn',
-      () => demo1.userPoolArn,
+      () => sample.userPoolArn,
       arnFromSettings(settings, 'cognito-idp', `userpool/${userPool}`),
     ],
     [
       'getDirectoryServiceArn()',
-      () => demo1.getDirectoryServiceArn(),
+      () => sample.getDirectoryServiceArn(),
       arnFromSettings(settings, 'ds', `directory/${directory}`),
     ],
-    ['getKinesisArn()', () => demo1.getKinesisArn(), arnFromSettings(settings, 'kinesis', `stream/${cluster}-*`)],
-    ['sesArn', () => demo1.sesArn, arnFromSettings(settings, 'ses', 'identity/*', undefined, '*')],
+    ['getKinesisArn()', () => sample.getKinesisArn(), arnFromSettings(settings, 'kinesis', `stream/${cluster}-*`)],
+    ['sesArn', () => sample.sesArn, arnFromSettings(settings, 'ses', 'identity/*', undefined, '*')],
     [
       'getRoute53HostedzoneArn()',
-      () => demo1.getRoute53HostedzoneArn(),
+      () => sample.getRoute53HostedzoneArn(),
       arnFromSettings(settings, 'route53', 'hostedzone/*', '', ''),
     ],
   ];
@@ -473,7 +448,7 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
   const lists: Array<[string, () => string[], string[]]> = [
     [
       'ec2CommonArns',
-      () => demo1.ec2CommonArns,
+      () => sample.ec2CommonArns,
       [
         arnFromSettings(settings, 'ec2', 'subnet/*', '*', '*'),
         arnFromSettings(settings, 'ec2', 'key-pair/*', undefined, '*'),
@@ -490,7 +465,7 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       's3GlobalArns',
-      () => demo1.s3GlobalArns,
+      () => sample.s3GlobalArns,
       [
         arnFromSettings(settings, 's3', `dcv-license.${region}/*`, '', ''),
         arnFromSettings(settings, 's3', 'ec2-linux-nvidia-drivers/*', '', ''),
@@ -508,15 +483,15 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       'dcvLicenseS3BucketArns',
-      () => demo1.dcvLicenseS3BucketArns,
+      () => sample.dcvLicenseS3BucketArns,
       [
-        arnFromSettings(settings, 's3', 'dcv-license.*/*', '', ''),
-        arnFromSettings(settings, 's3', 'dcv-license.*', '', ''),
+        arnFromSettings(settings, 's3', `dcv-license.${region}/*`, '', ''),
+        arnFromSettings(settings, 's3', `dcv-license.${region}`, '', ''),
       ],
     ],
     [
       's3BucketArns',
-      () => demo1.s3BucketArns,
+      () => sample.s3BucketArns,
       [
         arnFromSettings(settings, 's3', `${bucket}/*`, '', ''),
         arnFromSettings(settings, 's3', `${bucket}`, '', ''),
@@ -524,7 +499,7 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       'clusterConfigDdbArn',
-      () => demo1.clusterConfigDdbArn,
+      () => sample.clusterConfigDdbArn,
       [
         arnFromSettings(settings, 'dynamodb', `table/${cluster}.cluster-settings`),
         arnFromSettings(settings, 'dynamodb', `table/${cluster}.cluster-settings/stream/*`),
@@ -533,7 +508,7 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
     ],
     [
       'serviceRoleArns',
-      () => demo1.serviceRoleArns,
+      () => sample.serviceRoleArns,
       [
         arnFromSettings(settings, 'iam', `role/aws-service-role/s3.data-source.lustre.fsx.${dnsSuffix}/*`, undefined, ''),
         arnFromSettings(settings, 'iam', `role/aws-service-role/autoscaling.${dnsSuffix}/*`, undefined, ''),
@@ -544,18 +519,14 @@ describe('ArnBuilder against the live demo1 IAM policy documents', () => {
   ];
 
   for (const [label, build, expected] of scalars) {
-    it(`${label} is a literal in a live IAM policy document`, () => {
-      const arn = build();
-      assert.equal(arn, expected);
-      assert.ok(live.has(arn), `${label} result is not among ${live.size} live policy arns`);
+    it(`${label} is built from the cluster settings`, () => {
+      assert.equal(build(), expected);
     });
   }
 
   for (const [label, build, expected] of lists) {
-    it(`${label}: all ${expected.length} arns are literals in a live IAM policy document`, () => {
-      const value = build();
-      assert.deepEqual(value, expected);
-      for (const arn of value) assert.ok(live.has(arn), `${arn} not found among ${live.size} live policy arns`);
+    it(`${label}: all ${expected.length} arns are built from the cluster settings`, () => {
+      assert.deepEqual(build(), expected);
     });
   }
 });

@@ -49,7 +49,7 @@ export type BooleanPreflightProbe = (
   context: Readonly<PreflightContext>,
 ) => Promise<boolean>;
 
-/** Target-template comparison evidence supplied by the parity adapter. */
+/** Target-template comparison evidence supplied by the caller. */
 export interface TemplateComparisonEvidence {
   matches: boolean;
   remedyCommand: string;

@@ -16,7 +16,6 @@ from ideasdk.client import SocaClient, SocaClientOptions
 from ideadatamodel import (
     exceptions,
     errorcodes,
-    SocaUserInputChoice,
 )
 from ideasdk.aws import (
     AwsClientProvider,
@@ -24,15 +23,13 @@ from ideasdk.aws import (
     AWSClientProviderOptions,
 )
 
-from typing import Any, Union, Optional, Dict, List
+from typing import Any, Union, Optional, Dict
 from pydantic import BaseModel
 import os
 from rich.console import Console
 from rich.text import Text
 from rich.markdown import Markdown
 from rich.markup import escape
-from rich.style import Style
-from questionary import unsafe_prompt, Choice
 from contextlib import contextmanager
 import arrow
 
@@ -110,14 +107,6 @@ class SocaCliContext(SocaContext):
         if new_line:
             self.new_line()
 
-    def print_title(self, message: str, new_line=False):
-        self.print(
-            Text(
-                text=message, style=Style(bold=True, italic=True, color='bright_white')
-            ),
-            new_line=new_line,
-        )
-
     def new_line(self, count: int = 1):
         self.console.line(count)
 
@@ -186,69 +175,6 @@ class SocaCliContext(SocaContext):
             return
         self.console.out(log_message.rstrip())
 
-    @staticmethod
-    def prompt(
-        message: str,
-        default: Union[bool, str, SocaUserInputChoice] = None,
-        auto_enter=True,
-        icon='?',
-        choices: List[Union[str, SocaUserInputChoice]] = None,
-    ) -> Union[bool, str]:
-        if Utils.is_empty(choices):
-            if default is None:
-                default = False
-            result = unsafe_prompt(
-                questions=[
-                    {
-                        'type': 'confirm',
-                        'name': 'result',
-                        'message': message,
-                        'default': default,
-                        'auto_enter': auto_enter,
-                        'qmark': icon,
-                    }
-                ]
-            )
-            return Utils.get_value_as_bool('result', result, default)
-        else:
-            choices_ = []
-            default_choice_ = None
-            for choice in choices:
-                if isinstance(choice, str):
-                    choice_ = Choice(title=choice, value=choice)
-                    choices_.append(choice_)
-                    if default is not None:
-                        if default == choice:
-                            default_choice_ = choice_
-                else:
-                    choice_ = Choice(
-                        title=choice.title,
-                        value=choice.value,
-                        disabled=choice.disabled,
-                        checked=choice.checked,
-                    )
-                    choices_.append(choice_)
-                    if default is not None:
-                        if default.value == choice.value:
-                            default_choice_ = choice_
-
-            if default_choice_ is None:
-                default_choice_ = choices_[0]
-
-            result = unsafe_prompt(
-                questions=[
-                    {
-                        'type': 'select',
-                        'name': 'result',
-                        'message': message,
-                        'choices': choices_,
-                        'default': default_choice_,
-                        'qmark': icon,
-                    }
-                ]
-            )
-            return Utils.get_value_as_string('result', result)
-
     @property
     def unix_socket_client(self) -> SocaClient:
         if Utils.is_empty(self._api_context_path):
@@ -280,11 +206,6 @@ class SocaCliContext(SocaContext):
                 # masking it with an AttributeError on None
                 raise
             self.aws_util().handle_aws_exception(e)
-
-    def refresh_aws_credentials(self):
-        if not self.aws().are_credentials_expired():
-            return
-        self.aws_init(self._aws.aws_profile(), self._aws.aws_region())
 
     def aws(self) -> AwsClientProvider:
         if self._aws.are_credentials_expired():

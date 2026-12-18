@@ -459,19 +459,15 @@ describe("role scripts and host bootstrap calls are allowed for their roles", ()
     assert.ok(allowed(scheduler, { action: "iam:PassRole", resource: `Fn::GetAtt:${JSON.stringify([roles[0]![0], "Arn"])}` }));
   });
 
-  // Lambda invocations made with a role's credentials: a job stack created before 26.09.1 holds a
-  // SendAnonymousData custom resource whose service token is the cluster's solution metrics
-  // function, and the scheduler deletes those stacks with its own role, which invokes it. No
-  // service or script calls lambda:Invoke directly (checked by the scan below).
-  it("every Lambda function invoked with a role's credentials is allowed for that role", () => {
+  // No service or script invokes a Lambda function with a role's credentials (checked by the scan
+  // below), so the scheduler role may invoke none of the cluster's functions.
+  it("no role's credentials invoke a Lambda function", () => {
     const functions = Object.values(templates.get("cluster")!.Resources as Record<string, Json>)
       .filter((resource) => resource.Type === "AWS::Lambda::Function").map((resource) => String(resolve(resource.Properties.FunctionName)));
-    const metrics = functions.find((name) => name.endsWith("-solution-metrics"));
-    assert.ok(metrics, functions.join(", "));
+    assert.ok(functions.length > 0);
     const scheduler = roleStatements(templates, "-scheduler-task-role-");
-    assert.equal(allowed(scheduler, { action: "lambda:InvokeFunction", resource: `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${metrics}` }), true);
-    for (const other of functions.filter((name) => name !== metrics)) {
-      assert.equal(allowed(scheduler, { action: "lambda:InvokeFunction", resource: `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${other}` }), false, other);
+    for (const name of functions) {
+      assert.equal(allowed(scheduler, { action: "lambda:InvokeFunction", resource: `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${name}` }), false, name);
     }
     const search = spawnSync("git", ["grep", "-nE", "lambda invoke|\\.invoke\\(FunctionName|InvokeCommand|lambda_client|client\\('lambda'\\)|\\.lambda_\\(\\)", "--",
       "deployment/ecr", "source/idea/idea-bootstrap", "source/idea/idea-sdk/src", "source/idea/idea-scheduler/src", "source/idea/idea-virtual-desktop-controller/src"],

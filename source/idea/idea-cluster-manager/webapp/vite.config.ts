@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { VitePWA } from 'vite-plugin-pwa'
+import { serviceWorkerBuild } from './build-support/service-worker-build'
 import { jinjaPlaceholderGuard } from './build-support/jinja-placeholder-guard'
 import { ghosttyWasm } from './build-support/ghostty-wasm'
 
@@ -39,23 +39,9 @@ export default defineConfig(({ mode }) => {
         plugins: [
             react(),
             ghosttyWasm(),
-            // replaces CRA's workbox-webpack-plugin InjectManifest build of
-            // src/service-worker.ts; registration stays manual (service-worker-registration.ts)
-            VitePWA({
-                strategies: 'injectManifest',
-                srcDir: 'src',
-                filename: 'service-worker.ts',
-                injectRegister: false,
-                manifest: false,
-                injectManifest: {
-                    // service-worker.ts disables precaching (self.__WB_MANIFEST is
-                    // intentionally unused), so skip the manifest injection step.
-                    injectionPoint: undefined
-                },
-                devOptions: {
-                    enabled: false
-                }
-            }),
+            // src/service-worker.ts as one classic script at build/service-worker.js;
+            // registration stays manual (service-worker-registration.ts)
+            serviceWorkerBuild(define),
             // fails the build if the emitted index.html stops being renderable by
             // cluster-manager's web_portal.py
             jinjaPlaceholderGuard()

@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Alert, Button, Checkbox, ColumnLayout, Container, ExpandableSection, FormField, Header, Input, Link, Modal, SpaceBetween, StatusIndicator, Table, Toggle} from '@cloudscape-design/components';
+import {Alert, Box, Button, Checkbox, ColumnLayout, Container, EmptyState, ExpandableSection, FormField, Header, Input, KeyValuePairs, Link, Modal, SpaceBetween, StatusIndicator, Table, Toggle} from '../../ui';
 import {AppContext} from '../../common';
 import {Constants} from '../../common/constants';
 import {ReconcileReport} from '../../client/accounts-client';
@@ -11,7 +11,11 @@ const REFUSAL_REASONS: Record<string, string> = {
     'upstream error fraction exceeded': 'Too many account checks failed',
     'account inventory or configuration read failed': 'Accounts or settings could not be read',
 };
-const timestamp = (value: number) => new Date(Number(value) * 1000).toLocaleString();
+// a run time to the minute, like the other admin lists ("Dec 16, 2026, 2:48 PM")
+const timestamp = (value: number) => new Date(Number(value) * 1000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+const accounts = (count: number) => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+const ACTIONS: Record<string, string> = {disable: 'Disable', enable: 'Re-enable', error: 'Could not check'};
+const SOURCES: Record<string, string> = {directory: 'Directory', okta: 'Okta', cognito: 'Cognito'};
 
 export default function AccountReconcileSettings({active, identityProvider, mode = 'all', editDisabled = false, onEditingChange, highlightedKey}: {highlightedKey?: string | null; editDisabled?: boolean; onEditingChange?: (editing: boolean) => void; active: boolean; identityProvider: any; mode?: 'policy' | 'runs' | 'all'}) {
     const [values, setValues] = useState(defaults);
@@ -148,8 +152,10 @@ export default function AccountReconcileSettings({active, identityProvider, mode
         || values.okta.org_url !== (stored.okta?.org_url ?? '') || values.okta.api_token_secret_arn !== (stored.okta?.api_token_secret_arn ?? '')
         || (!alsoOkta && !providerIsOkta && Boolean(stored.okta?.org_url || stored.okta?.api_token_secret_arn)));
     const manualActions = <SpaceBetween direction="horizontal" size="s">
-        <Button disabled={busy || editDisabled} loading={running} onClick={() => run(true)}>Preview changes</Button>
-        <Button disabled={busy || editDisabled} variant="primary" onClick={() => setApplyModalVisible(true)}>Run reconciliation</Button>
+        {/* a preview changes nothing, so another card's edit does not lock it */}
+        <Button disabled={busy} loading={running} onClick={() => run(true)}>Preview changes</Button>
+        {/* rare and consequential: a plain button behind a confirmation, never the page's copper primary */}
+        <Button disabled={busy || editDisabled} onClick={() => setApplyModalVisible(true)}>Run reconciliation</Button>
     </SpaceBetween>;
     return <>
     {applyModalVisible && <Modal
@@ -162,8 +168,8 @@ export default function AccountReconcileSettings({active, identityProvider, mode
         </SpaceBetween>}>
         <SpaceBetween size="s">
             {freshPreview
-                ? <div>The latest dry run would disable {freshPreview.would_disable ?? 0} and re-enable {freshPreview.would_reenable ?? 0} accounts.</div>
-                : <div><div>Run a dry run first to see the changes</div><Button disabled={busy || editDisabled} onClick={() => {setApplyModalVisible(false); run(true);}}>Preview changes</Button></div>}
+                ? <div>The latest dry run would disable {accounts(freshPreview.would_disable ?? 0)} and re-enable {accounts(freshPreview.would_reenable ?? 0)}.</div>
+                : <div><div>Run a dry run first to see the changes</div><Button disabled={busy} onClick={() => {setApplyModalVisible(false); run(true);}}>Preview changes</Button></div>}
             {dirty && <div>Pending changes are not included. This run uses the saved policy.</div>}
         </SpaceBetween>
     </Modal>}
@@ -179,11 +185,11 @@ export default function AccountReconcileSettings({active, identityProvider, mode
             ? <div>This previews past the limit. Nothing changes.</div>
             : <div>This disables {report.would_disable ?? 0} of {report.eligible_enabled ?? 0} accounts, more than the limit allows, and those people lose access.</div>}
     </Modal>}
-    <Container header={<Header
+    <Container className="account-sync-card" header={<Header
         variant="h2"
         description="Keep IDEA user state aligned with the directory. Protected accounts are excluded."
         actions={!loading && stored ? manualActions : undefined}>
-        {mode === 'policy' ? 'Account synchronization' : 'Reconciliation runs'}
+        {mode === 'policy' ? 'Account synchronization' : 'Reconciliation'}
     </Header>}>
         <SpaceBetween size="l">
             {error && <Alert type="error">{error}</Alert>}
@@ -193,15 +199,25 @@ export default function AccountReconcileSettings({active, identityProvider, mode
             {!loading && stored && <SpaceBetween size="l">
             {mode !== 'runs' && <SpaceBetween size="s">
             {saved && <Alert type="success">Reconciliation settings saved. The periodic worker has been notified.</Alert>}
-            <div>Last saved: {stored.last_saved ? timestamp(stored.last_saved) : 'Time unavailable for existing settings'}{dirty ? ' - Unsaved advanced changes' : ' - Saved values loaded'}</div>
-            <Toggle checked={Boolean(stored.enabled)} disabled={busy || editDisabled} onChange={e => write({enabled: e.detail.checked})}>Account synchronization</Toggle>
-            <div>Changes notify the periodic worker immediately.</div>
-            <div>Scheduled runs: {nextRun}</div>
-            {!stored.enabled && <div>Scheduled reconciliation is off. You can still preview or run reconciliation using the saved policy.</div>}
+            {/* an instant switch, unlike the Edit-then-Save sections: its description says so */}
+            <Toggle ariaLabel="Scheduled runs" checked={Boolean(stored.enabled)} disabled={busy || editDisabled} onChange={e => write({enabled: e.detail.checked})}
+                description="Applies as soon as you switch it.">Scheduled runs</Toggle>
+            <div className="admin-muted">
+                {stored.enabled ? <>Next run <span className="mono">{nextRun}</span>.</> : 'Off. You can still preview changes or run reconciliation by hand.'}
+                {stored.last_saved ? <> Policy last changed <span className="mono">{timestamp(stored.last_saved)}</span>.</> : null}
+                {dirty ? ' Unsaved advanced changes.' : ''}
+            </div>
             </SpaceBetween>}
             {mode !== 'policy' && <SpaceBetween size="s">
-            <Link href="#/cluster/settings?group=account-synchronization">Edit synchronization policy in Settings</Link>
-            <div>Last run at / result: {lastRun ? `${timestamp(lastRun.at)} / ${lastRun.report.refused ? 'Refused' : lastRun.report.errors ? 'Completed with errors' : 'Completed'} (${lastRun.report.dry_run ? 'dry run' : 'apply'})` : stored.last_completed ? `${timestamp(stored.last_completed)} / Result unavailable` : 'No runs recorded'}</div>
+            {lastRun || stored.last_completed ? <KeyValuePairs columns={3} items={[
+                {label: 'Last run', value: <span className="mono">{timestamp(lastRun?.at ?? stored.last_completed)}</span>},
+                {label: 'Result', value: !lastRun ? <Box variant="span" color="text-status-inactive">Unavailable</Box>
+                    : <StatusIndicator type={lastRun.report.refused ? 'warning' : lastRun.report.errors ? 'error' : 'success'}>
+                        {`${lastRun.report.refused ? 'Refused' : lastRun.report.errors ? 'Completed with errors' : 'Completed'} (${lastRun.report.dry_run ? 'dry run' : 'applied'})`}
+                    </StatusIndicator>},
+                {label: 'Next scheduled run', value: stored.enabled && stored.last_completed ? <span className="mono">{nextRun}</span> : nextRun},
+            ]}/> : <EmptyState level={3} title="No runs yet">Preview changes to see what a run would do. Nothing changes until you run reconciliation.{stored.enabled ? '' : ' Scheduled runs are off.'}</EmptyState>}
+            <Link href="#/cluster/settings?group=account-synchronization">Edit the synchronization policy in Settings</Link>
             {dirty && <div>Run now uses the saved settings. Save advanced changes to use them.</div>}
             </SpaceBetween>}
             {mode !== 'runs' && <ExpandableSection headerText="Advanced" expanded={expanded} onChange={e => {if (editDisabled) return; setExpanded(e.detail.expanded); onEditingChange?.(e.detail.expanded || Boolean(dirty));}}>
@@ -228,17 +244,22 @@ export default function AccountReconcileSettings({active, identityProvider, mode
                 {Boolean(report.refused) && <Alert type="warning" header="Reconciliation refused">{REFUSAL_REASONS[report.reason ?? ''] ?? report.reason}. Proposed disables: {report.would_disable ?? 0} of {report.eligible_enabled ?? 0} eligible enabled users; cap: {report.max_disable_fraction ?? 0}.
                     {report.reason === 'max_disable_fraction exceeded' && <Button disabled={busy || editDisabled} onClick={() => setOverrideModalVisible(true)}>Proceed anyway</Button>}
                 </Alert>}
-                <Table header={<Header variant="h3">{reportDryRun ? 'Dry-run report' : 'Applied-run report'}</Header>} items={[
+                {/* a dry run changes nothing, so its Disabled and Re-enabled counts are always 0: only an applied run shows them */}
+                <div className="admin-report-summary"><Table cardColumns={false} header={<Header variant="h3">{reportDryRun ? 'Dry-run report' : 'Applied-run report'}</Header>} items={[
                     {label: 'Checked', count: report.checked}, {label: 'Would disable', count: report.would_disable ?? 0},
                     {label: 'Would re-enable', count: report.would_reenable ?? 0}, {label: 'Missing', count: report.missing},
-                    {label: 'Errors', count: report.errors}, {label: 'Disabled', count: report.disabled}, {label: 'Re-enabled', count: report.reenabled},
-                ]} columnDefinitions={[{id: 'label', header: 'Result', cell: item => item.label}, {id: 'count', header: 'Count', cell: item => item.count}]}/>
+                    {label: 'Errors', count: report.errors},
+                    ...(reportDryRun ? [] : [{label: 'Disabled', count: report.disabled}, {label: 'Re-enabled', count: report.reenabled}]),
+                ]} columnDefinitions={[{id: 'label', header: 'Result', cell: item => item.label}, {id: 'count', header: 'Count', cell: item => <span className="mono">{item.count ?? '—'}</span>, align: 'end'}]}/></div>
                 {report.truncated && <div>The saved report shows the first 100 rows. Run again for a full report.</div>}
-                <Table items={report.changes} empty="No proposed changes" columnDefinitions={[
-                    {id: 'user', header: 'User', cell: item => item.username}, {id: 'action', header: 'Action', cell: item => item.action},
-                    {id: 'upstream', header: 'Upstream', cell: item => Object.entries(item.upstream).map(([key, value]) => `${key}: ${value}`).join(', ')},
-                    {id: 'error', header: 'Error', cell: item => item.error ?? ''},
-                    {id: 'applied', header: 'Applied', cell: item => item.applied === true ? 'Yes' : 'No'},
+                {/* a report without rows (an older or partial answer) still renders its counts */}
+                <Table items={report.changes ?? []} empty="No proposed changes" columnDefinitions={[
+                    {id: 'user', header: 'User', cell: item => <span className="mono">{item.username}</span>, isRowHeader: true},
+                    {id: 'action', header: 'Action', cell: item => ACTIONS[item.action] ?? item.action},
+                    {id: 'upstream', header: 'Upstream', cell: item => Object.entries(item.upstream ?? {}).map(([key, value]) => `${SOURCES[key] ?? key} ${value}`).join(' · ') || '—'},
+                    // an Error column only when a row has one; Applied only for a run that applied
+                    ...((report.changes ?? []).some(item => item.error) ? [{id: 'error', header: 'Error', cell: (item: ReconcileReport['changes'][number]) => item.error ?? ''}] : []),
+                    ...(reportDryRun ? [] : [{id: 'applied', header: 'Applied', cell: (item: ReconcileReport['changes'][number]) => item.applied === true ? 'Yes' : 'No'}]),
                 ]}/>
             </SpaceBetween>}
         </SpaceBetween>

@@ -24,7 +24,6 @@
 # A custom synchronization service is required to be implemented to sync Users, Groups and Memberships.
 
 provider: "{{directory_service_provider}}"
-automation_dir: "{{apps_mount_dir}}/{{cluster_name}}/{{module_id}}/automation"
 
 # Start UID and GID Configuration
 # modify these to start from max+1 of your existing cluster, if you are migrating from an existing SOCA 2.x cluster

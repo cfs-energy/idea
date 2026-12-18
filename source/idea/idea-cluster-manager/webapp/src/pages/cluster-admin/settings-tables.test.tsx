@@ -33,3 +33,18 @@ describe('desktop schedule save', () => {
         expect(desktopSchedulePatch(saved, draft).error).toMatch(/friday: custom hours/);
     });
 });
+
+describe('notification rows', () => {
+    it('orders events by a desktop lifecycle, jobs after', async () => {
+        const {lifecycleRank} = await import('./settings-tables');
+        const paths = ['dcv_session.notifications.error.email_template', 'dcv_session.notifications.ready.email_template', 'notifications.job_started.email_template', 'dcv_session.notifications.provisioning.email_template'];
+        expect([...paths].sort((a, b) => lifecycleRank(a) - lifecycleRank(b)).map(path => path.split('.').slice(-2, -1)[0])).toEqual(['provisioning', 'ready', 'error', 'job_started']);
+    });
+
+    it('shows the part of a template id that differs from its neighbours', async () => {
+        const {templateSuffix} = await import('./settings-tables');
+        const ids = ['virtual-desktop-controller.session-ready', 'virtual-desktop-controller.session-stopped', 'virtual-desktop-controller.session-error'];
+        expect(templateSuffix(ids[0], ids)).toBe('ready');
+        expect(templateSuffix('scheduler.job-started', ['scheduler.job-started'])).toBe('scheduler.job-started');
+    });
+});

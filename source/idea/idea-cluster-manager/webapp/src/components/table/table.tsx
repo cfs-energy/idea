@@ -12,16 +12,23 @@
  */
 
 import React, {Component} from "react";
-import {TableProps} from "@cloudscape-design/components/table";
-import {Box, CollectionPreferences, Pagination, PropertyFilter, PropertyFilterProps, Select, SpaceBetween, Table, TextFilter} from "@cloudscape-design/components";
+import {TableProps} from "../../ui"
+import {Box, CollectionPreferences, Pagination, PropertyFilter, PropertyFilterProps, Select, sentenceCase, Table, TextFilter} from "../../ui"
 import {SocaFilter, SocaUserInputParamMetadata} from "../../client/data-model";
 import Utils from "../../common/utils";
-import {CollectionPreferencesProps} from "@cloudscape-design/components/collection-preferences";
+import {CollectionPreferencesProps} from "../../ui"
 import {AppContext} from "../../common";
-import {useCollection} from '@cloudscape-design/collection-hooks';
+import {useCollection} from "../../ui"
 
 export interface IdeaTableProps<T = any> {
     listing: T[]
+    /** on a phone, rows become cards of these column ids (see Table cardColumns); without them the
+     * cards come from the visible columns */
+    cardColumns?: ReadonlyArray<string>
+    /** keep the first or last columns in view while a wide table scrolls sideways (last: the cost or actions column) */
+    stickyColumns?: {first?: number; last?: number}
+    /** more controls on the search row, after the filters (a date range) */
+    toolbar?: React.ReactNode
     empty?: React.ReactNode
     header: React.ReactNode
     selectedItems?: T[]
@@ -97,7 +104,8 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
 
             param.choices?.forEach(choice => {
                 options.push({
-                    label: choice.title,
+                    // the "All …" choice is a label, not a name: "All operating systems"
+                    label: choice.value ? choice.title : sentenceCase(choice.title ?? ''),
                     value: choice.value
                 })
             })
@@ -112,6 +120,11 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
             textFilterValue: '',
             selectFilters: selectFilters
         }
+    }
+
+    // the search text goes; the selects stay as picked
+    clearText() {
+        this.setState({textFilterValue: ''}, () => this.props.onFilter(this.buildFilters()))
     }
 
     buildFilters(): SocaFilter[] {
@@ -138,7 +151,7 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
 
     render() {
         return (
-            <SpaceBetween size={"m"} direction={"horizontal"}>
+            <>
                 <TextFilter
                     key={`table-filter-all`}
                     className="idea-list-view-text-filter"
@@ -156,9 +169,8 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
                 {Object.keys(this.state.selectFilters).map((key, index) => {
                     return <Select
                         key={`select-filter-${index}`}
+                        ariaLabel={this.props.params.find(param => param.name === key)?.title ?? key}
                         options={this.state.selectFilters[key].options}
-                        selectedAriaLabel="Selected"
-                        expandToViewport
                         selectedOption={this.state.selectFilters[key].selectedOption}
                         onChange={event => {
                             let selectFilters = this.state.selectFilters
@@ -174,7 +186,7 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
                         }}
                     />
                 })}
-            </SpaceBetween>
+            </>
         )
     }
 }
@@ -182,6 +194,8 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
 // Add an interface for the component ref
 export interface IdeaTableRef {
     reset: () => void;
+    /** empties the search box and lists again without it */
+    clearSearch: () => void;
     clearSelectedItems: () => void;
     setSelectedItems: (items: any[]) => void;
 }
@@ -193,6 +207,8 @@ interface IdeaTableClassProps extends IdeaTableProps {
 
 // Export the class component
 export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableState> {
+
+    private selectFilters = React.createRef<IdeaTableSelectFilters>()
 
     constructor(props: IdeaTableClassProps) {
         super(props);
@@ -238,6 +254,20 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
             selectedItems: [],
             filteringText: ''
         })
+    }
+
+    clearSearch() {
+        const type = this.getFilterType()
+        if (type === 'select') {
+            this.selectFilters.current?.clearText()
+        } else if (type === 'property') {
+            const query: PropertyFilterProps.Query = {tokens: [], operation: 'and'}
+            this.setState({propertyFilterQuery: query}, () => this.props.onPropertyFilterChange?.(query))
+        } else {
+            this.setState({filteringText: ''}, () => {
+                if (this.props.onFilter && this.props.filters) this.props.onFilter([{key: this.props.filters[0].key, value: ''}])
+            })
+        }
     }
 
     clearSelectedItems() {
@@ -300,7 +330,7 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                         tokenLimitShowFewer: "Show fewer",
                         clearFiltersText: "Clear filters",
                         removeTokenButtonAriaLabel: () => "Remove token",
-                        enteredTextLabel: text => `Use: "${text}"`
+                        enteredTextLabel: (text: string) => `Use: "${text}"`
                     }}
                     query={this.state.propertyFilterQuery}
                     onChange={(event) => {
@@ -320,7 +350,7 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                 />
             )
         } else if (this.getFilterType() === 'select') {
-            return <IdeaTableSelectFilters onFilter={this.props.onFilter!} params={this.props.selectFilters!}/>
+            return <IdeaTableSelectFilters ref={this.selectFilters} onFilter={this.props.onFilter!} params={this.props.selectFilters!}/>
         } else {
             return (
                 <TextFilter
@@ -418,7 +448,7 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
     getVisibleContentPreferenceFromLocalStorage(): string[] {
         let visibleContent: string[] = []
         this.props.columnDefinitions?.forEach(colDef => {
-            visibleContent.push(colDef.id as string)
+            if (!colDef.hiddenByDefault) visibleContent.push(colDef.id as string)
         })
 
         if (this.props.preferencesKey === undefined)
@@ -435,6 +465,9 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                 visibleContent = visibleContent.filter(function (value, _, __) {
                     return value !== key
                 })
+            } else if (!visibleContent.includes(key) && this.props.columnDefinitions?.some(colDef => colDef.id === key)) {
+                // a column the user turned on stays on
+                visibleContent.push(key)
             }
         })
         return visibleContent
@@ -521,7 +554,10 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                 stickyHeader={(typeof this.props.stickyHeader !== 'undefined') ? this.props.stickyHeader : true}
                 header={this.props.header}
                 pagination={this.showPaginator() && this.buildPaginator()}
-                filter={this.showFilters() && this.buildFilters()}
+                filter={(this.showFilters() || this.props.toolbar) && <div className="idea-table-toolbar">
+                    {this.showFilters() && this.buildFilters()}
+                    {this.props.toolbar}
+                </div>}
                 preferences={this.showPreferences() && this.buildPreferences()}
                 selectedItems={this.state.selectedItems}
                 visibleColumns={this.state.tablePreferences.visibleContent}
@@ -535,6 +571,8 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                     })
                 }}
                 columnDefinitions={this.props.columnDefinitions!}
+                cardColumns={this.props.cardColumns}
+                stickyColumns={this.props.stickyColumns}
                 items={this.props.listing}
                 empty={
                     this.props.empty ?? (
@@ -563,6 +601,7 @@ const IdeaTableWrapper = React.forwardRef<IdeaTableRef, IdeaTableProps>((props, 
         pagination: undefined // Disable collection hooks pagination - we're using server-side pagination
     });
 
+
     // Create a reference to the class component
     const tableRef = React.useRef<IdeaTableClass>(null);
 
@@ -570,6 +609,9 @@ const IdeaTableWrapper = React.forwardRef<IdeaTableRef, IdeaTableProps>((props, 
     React.useImperativeHandle(ref, () => ({
         reset: () => {
             tableRef.current?.reset();
+        },
+        clearSearch: () => {
+            tableRef.current?.clearSearch();
         },
         clearSelectedItems: () => {
             tableRef.current?.clearSelectedItems();

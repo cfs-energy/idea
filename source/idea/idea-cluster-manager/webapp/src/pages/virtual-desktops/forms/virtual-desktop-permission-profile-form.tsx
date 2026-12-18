@@ -15,7 +15,7 @@ import React, {Component, RefObject} from "react";
 import IdeaForm from "../../../components/form";
 import {SocaUserInputParamMetadata, VirtualDesktopPermission, VirtualDesktopPermissionProfile} from "../../../client/data-model";
 import Utils from "../../../common/utils";
-import dot from "dot-object";
+import dot from "../../../common/dot";
 import {AppContext} from "../../../common";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
 
@@ -74,9 +74,9 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
 
     buildTitle(): string {
         if (this.props.editMode) {
-            return `Update Permission Profile: ${this.props.profileToEdit?.title}`
+            return `Edit ${this.props.profileToEdit?.title}`
         }
-        return 'Register new Permission Profile'
+        return 'Create permission profile'
     }
 
     getVirtualDesktopUtilsClient(): VirtualDesktopUtilsClient {
@@ -141,7 +141,7 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
                 {
                     name: 'profile_id',
                     title: 'Profile ID',
-                    description: 'Enter a Unique Profile ID for the Permission Profile',
+                    description: 'Letters, digits, underscores. Can\'t change later.',
                     data_type: 'str',
                     param_type: 'text',
                     default: this.buildDefaultProfileID(),
@@ -153,7 +153,7 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
                 {
                     name: 'title',
                     title: 'Title',
-                    description: 'Enter a user friendly Title for the Permission Profile',
+                    description: 'Shown to people choosing a profile',
                     data_type: 'str',
                     default: this.buildDefaultTitle(),
                     param_type: 'text',
@@ -164,7 +164,7 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
                 {
                     name: 'description',
                     title: 'Description',
-                    description: 'Enter a user friendly description for the Permission Profile',
+                    description: 'One line on what this allows',
                     data_type: 'str',
                     default: this.buildDefaultDescription(),
                     param_type: 'text',
@@ -182,6 +182,7 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
                     default: this.getDefaultValueForPermission(permission),
                     description: permission.description!,
                     param_type: 'checkbox',
+                    custom: {on_label: 'Allowed', off_label: 'Not allowed'},
                     validate: {
                         required: true
                     }
@@ -200,6 +201,7 @@ class VirtualDesktopPermissionProfileForm extends Component<VirtualDesktopPermis
                 modal={true}
                 modalSize="large"
                 columns={3}
+                primaryCtaTitle={this.props.editMode ? 'Save changes' : 'Create profile'}
                 title={this.buildTitle()}
                 onStateChange={(event) => {
                     if (event.param.name === 'builtin') {

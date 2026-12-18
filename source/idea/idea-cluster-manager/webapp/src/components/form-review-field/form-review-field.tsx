@@ -12,8 +12,8 @@
  */
 
 import React, {Component} from "react";
-import {Link, SpaceBetween} from "@cloudscape-design/components";
-import Box from "@cloudscape-design/components/box";
+import {formatMoney, Link, SpaceBetween, unitLabel} from "../../ui"
+import {Box} from "../../ui"
 
 import {SocaUserInputParamMetadata} from "../../client/data-model";
 
@@ -54,47 +54,34 @@ class IdeaFormReviewField extends Component<IdeaFormReviewFieldProps, IdeaFormRe
     }
 
     isAmount(): boolean {
-        if (this.props.param.data_type != null) {
-            return this.props.param.data_type === 'amount'
-        }
-        return false
+        return this.props.param.data_type === 'amount'
     }
 
     isMemory(): boolean {
-        if (this.props.param.data_type != null) {
-            return this.props.param.data_type === 'memory'
-        }
-        return false
+        return this.props.param.data_type === 'memory'
+    }
+
+    // a field that says "0 means no limit" reviews a 0 in those words
+    zeroMeansNoLimit(amount: unknown): boolean {
+        return Number(amount) === 0 && /0 (means|is) no limit/i.test(`${this.props.param.description ?? ''} ${this.props.param.help_text ?? ''}`)
     }
 
     isPassword(): boolean {
         return this.props.param.param_type === 'password'
     }
 
+    // lines stay lines, without list bullets hanging left of the column
     buildFormattedMultilineValue(value: string) {
-        return (
-            <ul>
-                {
-                    value.split(/\r?\n/).map((line, index) => {
-                        return <li key={index}>{line}</li>
-                    })
-                }
-            </ul>
-        )
+        return <div className="idea-review__lines">{String(value).split(/\r?\n/).map((line, index) => <div key={index}>{line}</div>)}</div>
     }
 
+    // short picks read as one comma-separated line in the mono face ("normal, high, low")
     buildFormattedMultipleValue(values: any[]) {
-        return (
-            <div>
-                {values.map((value, index) => {
-                    if (this.isMultiline()) {
-                        return (<li key={index}>{this.buildFormattedMultilineValue(value)}</li>)
-                    } else {
-                        return (<li key={index}>{value}</li>)
-                    }
-                })}
-            </div>
-        )
+        if (values.length === 0) return '—'
+        if (this.isMultiline()) {
+            return <div className="idea-review__lines">{values.map((value, index) => <div key={index}>{this.buildFormattedMultilineValue(value)}</div>)}</div>
+        }
+        return <span className="mono">{values.map(String).join(', ')}</span>
     }
 
     buildPassword(value: string) {
@@ -113,12 +100,10 @@ class IdeaFormReviewField extends Component<IdeaFormReviewFieldProps, IdeaFormRe
         return (
             <SpaceBetween direction="horizontal" size="xs">
                 {password()}
-                <span onClick={(_) => toggle()}>
-                    <Link variant={"secondary"}
-                          fontSize={"body-s"}>
-                        {(this.state.showPassword) ? "Hide" : "Show"}
-                    </Link>
-                </span>
+                <Link variant={"secondary"} fontSize={"body-s"} onFollow={toggle}
+                      ariaLabel={this.state.showPassword ? "Hide password" : "Show password"}>
+                    {(this.state.showPassword) ? "Hide" : "Show"}
+                </Link>
             </SpaceBetween>
         )
     }
@@ -126,7 +111,7 @@ class IdeaFormReviewField extends Component<IdeaFormReviewFieldProps, IdeaFormRe
     getParamValue() {
         let paramValue = this.props.value
         if (paramValue == null) {
-            return '-'
+            return '—'
         }
         if (this.isPassword()) {
             return this.buildPassword(paramValue)
@@ -142,9 +127,15 @@ class IdeaFormReviewField extends Component<IdeaFormReviewFieldProps, IdeaFormRe
         } else if (this.isMultiline()) {
             return this.buildFormattedMultilineValue(paramValue)
         } else if (this.isAmount()) {
-            return `${paramValue.amount} ${paramValue.unit}`
+            if (this.zeroMeansNoLimit(paramValue.amount)) return 'No limit'
+            return <span className="mono">{formatMoney(paramValue.amount, paramValue.unit ?? 'USD')}</span>
         } else if (this.isMemory()) {
-            return `${paramValue.value}${paramValue.unit}`
+            if (this.zeroMeansNoLimit(paramValue.value)) return 'No limit'
+            return <span className="mono">{`${paramValue.value} ${unitLabel(paramValue.unit ?? '')}`.trim()}</span>
+        } else if (typeof paramValue === 'number') {
+            // custom.zero_label: what a 0 enforces when it is not "no limit" (a fallback to another setting)
+            if (paramValue === 0 && this.props.param.custom?.zero_label) return String(this.props.param.custom.zero_label)
+            return this.zeroMeansNoLimit(paramValue) ? 'No limit' : <span className="mono">{paramValue.toLocaleString()}</span>
         } else {
             return paramValue
         }

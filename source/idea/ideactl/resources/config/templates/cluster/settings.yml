@@ -12,14 +12,13 @@ aws:
   account_id: "{{ aws_account_id }}"
   dns_suffix: "{{ aws_dns_suffix }}"
   partition: "{{ aws_partition }}"
-  pricing_region: us-east-1
   region: "{{ aws_region }}"
 
 costs:
-  # job and desktop compute is priced at the public on-demand rate. set this to what the
-  # account actually pays as a share of it (e.g. 0.72 under savings plans) and every cost
-  # page shows the adjusted figure, labelled as such. 1.0 is list price. read by the
-  # scheduler when it prices a job and by cluster-manager for desktop hours; values outside
+  # used only where cost pages cannot read the Cost Explorer bill (cost collection off or
+  # unsupported, as in GovCloud, or a period the bill has no data for). job and desktop
+  # compute is then priced at the public on-demand rate times this, what the account pays as
+  # a share of it (e.g. 0.72 under savings plans). 1.0 is list price. values outside
   # 0 < x <= 1.5 are ignored. spot, ebs and file system storage are never scaled.
   compute_rate_multiplier: 1.0
 

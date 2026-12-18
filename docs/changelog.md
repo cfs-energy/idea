@@ -6,6 +6,53 @@ Each release starts with **Highlights for users**: what changed for people using
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org/).
 
+## [26.12.2] - Unreleased
+
+### Highlights for users
+
+* The web portal has a new interface and a Home page. Home lists your desktops and your running and queued jobs next to this month's spend. The portal opens Home after sign-in unless you or your administrator chose another landing page.
+* Cost pages now show what AWS billed. Job, desktop and shared-storage totals come from Cost Explorer amortized cost, so savings plans and reserved instances are counted, and storage now includes FSx backups, Lustre scratch and data transfer. AWS bills about a day behind, so the newest day shows as pending until it is billed. Each job and desktop row is still an estimate, scaled so the rows add up to the billed total. On a cluster without Cost Explorer collection, such as GovCloud, cost pages show list-price estimates as before, labelled "Estimate: Cost Explorer data unavailable".
+
+### Changed
+
+* **Costs from Cost Explorer**: with `cluster-manager.metrics.cost.enabled` on (commercial partition, dogstatsd provider), the cost metrics run keeps the cluster's Cost Explorer amortized cost per day as `storage-bill:<day>` (FSx usage types) and `compute-bill:<day>` (module, project, owner) records, 400 days. The first run keeps 12 months of storage and 1 month of compute history.
+* **Storage cost**: each day's FSx bill is split by category (`ssd`, `capacity_pool`, `throughput`, `backups`, `scratch`, `transfer`, `other`) and allocated to users by quota bytes over the used bytes of the day's complete ONTAP reports. My costs, Costs and usage and Reporting use the same allocation. Reporting's storage now carries `by_category` and `daily_by_category`, and insights carry `billed_through`. Share records are keyed by the UTC date of the measurement, as the bill is.
+* **Job and desktop cost**: totals are the EC2 spend tagged with the scheduler or desktop module and the owner; spend with no owner (module hosts) counts toward no user or project. Job and desktop rows stay on-demand estimates, multiplied by the cluster's billed over estimated for the same billed UTC days. Rows on days after the last billed day keep their estimate and are not in any total. Project job totals in Breakdown use the project tag. Days Cost Explorer has not billed are `pending` and do not settle. Desktop disks stay a list-price estimate: their volumes carry no owner tag.
+* **Estimates where the bill is missing**: the list-price estimates from before 26.12.2 are used, and marked `fallback_estimate` in the My costs, summary and insights payloads (the portal labels them "Estimate: Cost Explorer data unavailable"), in two cases only. (1) Every period on a cluster where the cost metrics run does not keep the bill: `cluster-manager.metrics.cost.enabled` off, a metrics provider other than `dogstatsd`, or a partition other than `aws` (GovCloud). There jobs and desktops are priced at `cluster.costs.compute_rate_multiplier` when written, as in 26.12.1, and storage is the price-list rate times the quota share; the price list is read only in the `aws` partition, so GovCloud storage stays unavailable, as before. (2) On a cluster that keeps the bill, a month, trailing window or report period with no billed day at all (a new month before its first bill, or days before collection started). Job and desktop estimates there are multiplied by `cluster.costs.compute_rate_multiplier` when read, and such days are not stored as settled, so the bill replaces them when it arrives. Where the period has a billed day, the bill is used and the estimate is not.
+* **One cost per job**: a job shows the same cost on My costs, All costs and in a person's summary, because rows in every scope use the cluster-wide ratio, not the person's own. A person's job and desktop totals stay what they were billed; the gap to their rows is an "Adjustment to billed" line, `billed_adjustment` on the insights `jobs` and `desktops`. The leader rebuilds the cluster ratios of this month, last month and the last 30 days every 10 minutes and keeps them in the cost store for every replica. A page that finds none waits at most 2 seconds, then shows rows at list price with a notice and is not cached.
+* **Datadog**: `idea.storage.cost` per `user` and `category`, from the same allocation. Turn on historical metrics ingestion for it before upgrading, or the 12 months of history are dropped.
+
+* **Web portal**: rebuilt on components kept in the repository (`webapp/src/ui`) with a CodeMirror editor, in place of Cloudscape, Font Awesome, ace, moment and react-toastify. The portal ships 2.2 MB of JavaScript in 10 files, down from 16.6 MB in 498. `#/home` is a page of its own, first in the navigation, and a stored `home` landing preference opens it. The cluster setting `cluster-manager.web_portal.default_landing_page` offers `home` and defaults to it on new clusters; the upgrade moves a cluster still on `my-costs` to `home` and leaves any other value.
+* **Reporting sign-in**: `#/reporting/...` opened signed out now goes to sign-in and returns to the same report. The route had no sign-in check of its own before.
+* **Web portal build**: npm with `package-lock.json` replaces Yarn and `yarn.lock`. `mise run test:web-portal` and `mise run build` run `npm ci --strict-allow-scripts`; `npm:yarn` is out of `mise.toml`.
+* **Help**: each page's **Help** link opens its page on docs.idea-hpc.com in a new tab, in place of the in-portal help panel.
+* **Manage desktops > Overview**: session counts, a session state bar and ranked lists by instance type, base OS, project, availability zone and software stack, each linking to the filtered Sessions list, in place of five pie charts. Sessions reads `state`, `base_os`, `instance_type`, `stack_id` and `q` from the URL.
+* **Phones**: below 640px a one-row header with search behind an icon, job and node lists as cards, the launch panel as a full-screen sheet, a scrolling period control and quota strip, and 44px tap targets. My desktops docks the launch panel as a 420px column from 1000px; stopped desktops show a state line instead of an empty preview, and Terminate is in the card menu.
+* **Dependencies**: Node 26.15.0 (ideactl, the image and CI), Python 3.13.18 (developer and CI toolchain), uv 0.13.15, nvim 0.13.0 on the login node, cryptography 51, aws-cdk-lib 2.279.0, React 19.3, Vite 8.4.3, and the Amazon Linux 2023 base image of 2026-12-15. Every update is at least three days old, matching the Renovate release-age rule.
+* **List date ranges** (Jobs, Nodes, Sessions): preset periods in one segmented control, with dates only for Custom. Buttons and sign-in pages use sentence case.
+* **Password hashes** for directory accounts are SHA-512 crypt (`$6$rounds=10000$`) from the standard library; existing hashes verify unchanged.
+* **Distributed locks** are kept by `ideasdk.distributed_lock.dynamodb_lock`, on the same table, item attributes and lease rules, so nodes on either side of the upgrade honour each other's locks.
+* **Upgrades** move Ubuntu DCV rows still on the 26.11 pin (DCV 25174) to the current pin; other values are still left and named.
+* **ideactl tests** run in CI against a committed sample cluster (`test/fixtures/sample-cluster`), so the stack, policy and config tests no longer skip on a public checkout. 36 test files that never ran in CI now run; their stale expectations were updated to what ideactl does today. `tools/day-zero/rehearse.ts --emit-inputs` also writes the cluster's settings after the last stack. Nothing changes for operators.
+
+### Fixed
+
+* **Terminal scroll**: in tmux with mouse mode on, or another full-screen program that asks for mouse events, the wheel and trackpad scroll it instead of typing up and down arrows.
+* **Bastion prefix lists**: an empty entry in `cluster.network.prefix_list_ids` no longer adds a bastion SSH rule with no source, which CloudFormation rejects. The external load balancer already skipped empty entries.
+* **Analytics domain name**: the OpenSearch domain name read from its endpoint keeps every hyphenated part of the name.
+* **Operations leads**: cluster-manager creates the operations leads group in the Cognito user pool at start-up. Adding a user to a pool group no longer leaves a partial membership when Cognito refuses.
+* **Sign-out** clears page messages and toasts shown to the previous user.
+* **Uploads**: a file added twice (same name, size and modified time) is listed once.
+* Pub/sub listeners are held weakly, so a dropped subscriber is collected.
+
+### Removed
+
+* `nc` (`nmap-ncat`) and the compiler and LDAP headers from the control-plane image. The login node keeps `vi`, `vim` and `nano`; python-ldap is built in a separate stage.
+* `VirtualDesktopAdmin.GetSessionScreenshot`. Nothing called it: the portal and ideactl take screenshots with `VirtualDesktop.GetSessionScreenshot`, and application tokens could never call it.
+* The in-portal help pages (`webapp/src/docs`) and the `rehype-raw` and `remark-gfm` dependencies. Their facts are in docs/.
+* `passlib` and `python-dynamodb-lock` dependencies.
+* ideactl's template-comparison tooling: `tools/parity`, `npm run parity`, the private capture job in CI, and the tests that compared ideactl's output with the Python administrator's. Every cluster runs on ideactl's own templates now, so there is no reference left to compare against. `ideactl` commands are unchanged.
+
 ## [26.12.1] - 2026-12-04
 
 ### Highlights for users

@@ -236,9 +236,6 @@ class HpcQueueProfilesDAO:
         default_job_params.enable_system_metrics = Utils.get_value_as_bool(
             'param_enable_system_metrics', db_queue_profile
         )
-        default_job_params.enable_anonymous_metrics = Utils.get_value_as_bool(
-            'param_enable_anonymous_metrics', db_queue_profile
-        )
         default_job_params.compute_stack = Utils.get_value_as_string(
             'param_compute_stack', db_queue_profile
         )
@@ -468,10 +465,6 @@ class HpcQueueProfilesDAO:
             if job_params.enable_system_metrics is not None:
                 db_queue_profile['param_enable_system_metrics'] = (
                     job_params.enable_system_metrics
-                )
-            if job_params.enable_anonymous_metrics is not None:
-                db_queue_profile['param_enable_anonymous_metrics'] = (
-                    job_params.enable_anonymous_metrics
                 )
             if job_params.compute_stack is not None:
                 db_queue_profile['param_compute_stack'] = job_params.compute_stack
