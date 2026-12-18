@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {afterEach, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {LinkDetector, UrlRegexProvider} from 'ghostty-web';
 import type {Terminal} from 'ghostty-web';
 import {configureTerminal, createTerminal, portalTheme} from './renderer';
@@ -103,4 +103,37 @@ it('never paints over the last column: the scrollbar strip is not drawn inside t
         expect(fillRect).not.toHaveBeenCalled();
         release();
     } finally {term.dispose();}
+});
+
+describe('wheel with mouse tracking on', () => {
+    it('reports wheel up and down at the cell under the pointer, SGR or legacy', async () => {
+        const {wheelReport} = await import('./renderer');
+        expect(wheelReport(-1, 4.5, 2.2, 80, 24, true)).toBe('\x1b[<64;5;3M');
+        expect(wheelReport(2, 0, 0, 80, 24, true)).toBe('\x1b[<65;1;1M\x1b[<65;1;1M');
+        expect(wheelReport(-9, 200, 99, 80, 24, true)).toBe('\x1b[<64;80;24M'.repeat(5));
+        expect(wheelReport(1, 2, 3, 80, 24, false)).toBe('\x1b[M' + String.fromCharCode(97, 35, 36));
+    });
+
+    it('sends mouse reports, not arrow keys, when the app asked for mouse events', async () => {
+        const sent: string[] = [];
+        let handler: ((event: WheelEvent) => boolean) | undefined;
+        const surface = document.createElement('div');
+        const term = {
+            element: surface, buffer: {active: {getLine: () => undefined}}, hasSelection: () => false, registerLinkProvider: () => {},
+            attachCustomWheelEventHandler: (h?: (event: WheelEvent) => boolean) => {handler = h;},
+            hasMouseTracking: () => tracking, getMode: (mode: number) => mode === 1006,
+            renderer: {getMetrics: () => ({width: 10, height: 20})}, cols: 80, rows: 24,
+            input: (data: string) => sent.push(data),
+        } as unknown as Terminal;
+        let tracking = false;
+        const release = configureTerminal(term);
+        expect(handler!(new WheelEvent('wheel', {deltaY: -33}))).toBe(false); // no tracking: the library's own scroll
+        tracking = true;
+        expect(handler!(new WheelEvent('wheel', {deltaY: -20}))).toBe(true); // small trackpad move waits for a full step
+        expect(sent).toEqual([]);
+        handler!(new WheelEvent('wheel', {deltaY: -20, clientX: 25, clientY: 45}));
+        expect(sent).toEqual(['\x1b[<64;3;3M']);
+        release();
+        expect(handler).toBeUndefined();
+    });
 });

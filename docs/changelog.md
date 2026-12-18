@@ -37,6 +37,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Fixed
 
+* **Terminal scroll**: in tmux with mouse mode on, or another full-screen program that asks for mouse events, the wheel and trackpad scroll it instead of typing up and down arrows.
 * **Bastion prefix lists**: an empty entry in `cluster.network.prefix_list_ids` no longer adds a bastion SSH rule with no source, which CloudFormation rejects. The external load balancer already skipped empty entries.
 * **Analytics domain name**: the OpenSearch domain name read from its endpoint keeps every hyphenated part of the name.
 * **Operations leads**: cluster-manager creates the operations leads group in the Cognito user pool at start-up. Adding a user to a pool group no longer leaves a partial membership when Cognito refuses.
