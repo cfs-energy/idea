@@ -479,9 +479,7 @@ def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
     portal.initialize()
     server.http_app.router.finalize()
     server.http_app.finalize_middleware()
-    middleware = [
-        getattr(m, 'func', m) for m in server.http_app.response_middleware
-    ]
+    middleware = [getattr(m, 'func', m) for m in server.http_app.response_middleware]
     assert portal.cache_headers in middleware
 
     def served(path, page=None):
@@ -496,9 +494,7 @@ def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
         )
         request.route = route
         request._match_info = params
-        response = (
-            page if page is not None else asyncio_run(handler(request, **params))
-        )
+        response = page if page is not None else asyncio_run(handler(request, **params))
         portal.cache_headers(request, response)
         return response
 
@@ -512,7 +508,9 @@ def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
         page = served(path, sanic.response.html('page'))
         assert page.headers['Cache-Control'] == 'no-cache'
     # the page with a one-time code keeps its own rule
-    coded = served(base, sanic.response.html('page', headers={'Cache-Control': 'no-store'}))
+    coded = served(
+        base, sanic.response.html('page', headers={'Cache-Control': 'no-store'})
+    )
     assert coded.headers['Cache-Control'] == 'no-store'
     # a missing file is never marked to keep
     missing = served(f'{prefix}/static/js/gone.js', sanic.response.text('', status=404))
