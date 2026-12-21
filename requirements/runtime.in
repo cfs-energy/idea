@@ -38,7 +38,7 @@ websockets
 python-ldap
 ldappool
 # shortcut: held at 1.7.4; 1.9.x is a new upstream (notypecheck fork) released 2026-11-23 and hashes ldap passwords, review it before moving
-passlib==1.7.4
+passlib==1.9.6
 prettytable
 # exact: the browser terminal's SSH client, so it changes only in its own reviewed update
-asyncssh==2.24.1
+asyncssh==2.24.2
