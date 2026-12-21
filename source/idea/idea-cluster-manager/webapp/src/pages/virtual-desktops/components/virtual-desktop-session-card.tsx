@@ -603,8 +603,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <div className="vd-card__actions">
             <div className="vd-card__pair">
                 <Button
-                    // copper for Connect, the action that opens a running desktop, and for Terminal beside it
-                    variant={primary.action === 'connect' ? 'primary' : 'normal'}
+                    // copper for the next step on a desktop: Start when it is stopped, Connect (and Terminal beside it) when it runs
+                    variant={primary.action === 'connect' || primary.action === 'start' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}

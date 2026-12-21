@@ -160,6 +160,34 @@ describe('launch panel sizes', () => {
         expect(screen.getByText((_, node) => node?.textContent === '5 types allowed for this stack' && node.classList.contains('vd-launch__note'))).toBeInTheDocument();
     });
 
+    it('reads sizes and prices before a stack is picked, each once', async () => {
+        const sizes = [size('m7i.xlarge', 4, 16), size('g6.xlarge', 4, 16, {gpu: 'L4'})];
+        const {listAllowed, getRates} = await open(ONE, {}, sizes, {'m7i.xlarge': 0.2});
+        // the panel opening reads one stack per OS family, and each family's prices
+        await waitFor(() => expect(getRates).toHaveBeenCalledTimes(2));
+        expect(getRates.mock.calls.map(([request]) => request.base_os).sort()).toEqual(['rocky9', 'windows2022']);
+        await choose('Operating system', 'Rocky');
+        await waitFor(() => expect(listAllowed).toHaveBeenCalledTimes(3));
+        await choose('Software stack', '^Rocky 9rocky9$');
+        await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge']));
+        expect(screen.getAllByText('$0.20/h').length).toBeGreaterThan(0);
+        // picking the stack asked for nothing new, not even the size that has no price
+        expect(listAllowed).toHaveBeenCalledTimes(3);
+        expect(getRates).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks again for sizes that failed to load early, and says nothing until the stack is picked', async () => {
+        const {listAllowed, form, clients} = renderForm(ONE, {}, [size('m7i.xlarge', 4, 16)]);
+        listAllowed.mockRejectedValue(new Error('Service Unavailable'));
+        await act(async () => form.current!.showModal());
+        await waitFor(() => expect(screen.getByRole('button', {name: 'Operating system'})).toBeEnabled());
+        await choose('Operating system', 'Rocky');
+        expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+        vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockResolvedValue({listing: [size('m7i.xlarge', 4, 16)]} as any);
+        await choose('Software stack', '^Rocky 9rocky9$');
+        await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge']));
+    });
+
     it('preselects the cheapest size that can start and marks it recommended', async () => {
         const sizes = [size('g6.xlarge', 4, 16, {gpu: 'L4', level: 'unavailable'}), size('g6.2xlarge', 8, 32, {gpu: 'L4', level: 'available'}),
             size('g6.4xlarge', 16, 64, {gpu: 'L4', level: 'limited'}), size('m7i.large', 2, 8)];

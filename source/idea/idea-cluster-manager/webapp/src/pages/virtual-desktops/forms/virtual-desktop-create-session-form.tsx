@@ -49,6 +49,9 @@ const FAMILIES: { id: Family, text: string }[] = [{id: 'gpu', text: 'GPU'}, {id:
 const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
 const WORKDAY_HOURS = 8
+// the most sizes MyCosts.GetInstanceTypeRates prices in one call
+const RATES_PER_CALL = 200
+const isWindows = (baseOs: string) => baseOs.startsWith('windows')
 const AVAILABILITY_TEXT = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
 // availability shows only when it is a warning: most sizes have no reading, so a lone "available" reads as the odd one out
 const warning = (level?: string) => level === 'limited' || level === 'unavailable'
@@ -86,7 +89,7 @@ export interface VirtualDesktopCreateSessionFormState {
     sizesLoading: boolean
     family: Family
     // list $/h by size from the cost service; empty when it could not price them
-    rates: Map<string, number>
+    rates: Map<string, number | undefined>
     // every allowed instance type, not just the plain sizes
     showAll: boolean
 }
@@ -124,6 +127,10 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     // the size listing as returned, by type, for RAM, architecture and GPU lookups
     instanceTypesInfo: { [k: string]: any } = {}
     sizeRequest = 0
+    // size listings by stack and hibernation, asked for before the stack is picked so the sizes are there when it is
+    listings = new Map<string, Promise<any[]>>()
+    // list $/h read so far, per OS family; a size without a price is kept as undefined so it is not asked for again
+    prices: { [family: string]: Promise<Map<string, number | undefined>> } = {}
     mounted = false
     // the user whose projects are listed (admin)
     loadedUser?: string
@@ -242,8 +249,8 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         }))
     }
 
-    getSoftwareStack(stack_id: string): VirtualDesktopSoftwareStack | undefined {
-        const stack = this.state.softwareStacksByOS[this.state.values.base_os]?.find(s => s.stack_id === stack_id)
+    getSoftwareStack(stack_id: string, base_os = this.state.values.base_os): VirtualDesktopSoftwareStack | undefined {
+        const stack = this.state.softwareStacksByOS[base_os]?.find(s => s.stack_id === stack_id)
         if (!stack) return undefined
         // only the fields the size filter reads
         return {
@@ -327,7 +334,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     setOs(base_os: string) {
-        this.update({base_os, software_stack: '', instance_type: '', hibernate_instance: false}, {sizes: []})
+        this.update({base_os, software_stack: '', instance_type: '', hibernate_instance: false}, {sizes: []}, () => this.prefetchSizes(base_os))
     }
 
     setStack(software_stack: string) {
@@ -349,10 +356,56 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 })
                 const osChoices = (osResult.listing ?? []).filter(os => byOs[os]).map(os => ({title: Utils.getOsTitle(os), value: os}))
                 if (this.mounted && this.state.values.project_id === project_id) {
-                    this.setState({osChoices, softwareStacksByOS: byOs, osChoicesLoaded: true})
+                    this.setState({osChoices, softwareStacksByOS: byOs, osChoicesLoaded: true}, () => {
+                        // every Linux shares one price list and Windows has its own: one of each reads most prices early
+                        const offered = osChoices.map(choice => String(choice.value))
+                        const early = [offered.find(os => !isWindows(os)), offered.find(isWindows)]
+                        early.forEach(os => os && this.prefetchSizes(os, 1))
+                    })
                 }
             })
         ).catch(this.loadFailed('The operating systems'))
+    }
+
+    /** The allowed sizes for a stack, asked for once while the panel is open; a failed request is asked again. */
+    listSizes(stack: VirtualDesktopSoftwareStack, hibernation_support: boolean): Promise<any[]> {
+        const key = `${stack.stack_id}|${hibernation_support}`
+        let listing = this.listings.get(key)
+        if (!listing) {
+            listing = this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support, software_stack: stack}).then(result => result.listing ?? [])
+            this.listings.set(key, listing)
+            listing.catch(() => this.listings.delete(key))
+        }
+        return listing
+    }
+
+    /** List prices for these sizes. One request at a time per OS family, and only for sizes not read yet. Never fails: prices are extra. */
+    readPrices(base_os: string, types: string[]): Promise<Map<string, number | undefined>> {
+        const family = isWindows(base_os) ? 'windows' : 'linux'
+        const read = async (known: Map<string, number | undefined>) => {
+            const missing = types.filter(type => !known.has(type))
+            for (let i = 0; i < missing.length; i += RATES_PER_CALL) {
+                const instance_types = missing.slice(i, i + RATES_PER_CALL)
+                try {
+                    const rates = (await this.clients().myCosts().getInstanceTypeRates({instance_types, base_os})).rates ?? {}
+                    instance_types.forEach(type => known.set(type, Number.isFinite(rates[type]) && rates[type] > 0 ? rates[type] : undefined))
+                } catch {
+                    // sizes still show, and launch, without a price; the next read asks again
+                }
+            }
+            return known
+        }
+        return this.prices[family] = (this.prices[family] ?? Promise.resolve(new Map<string, number | undefined>())).then(read)
+    }
+
+    /** Reads an OS's sizes and prices before a stack is picked. A failure here is silent: picking the stack asks again and says so. */
+    prefetchSizes(base_os: string, stacks?: number) {
+        const enabled = (this.state.softwareStacksByOS[base_os] ?? []).slice(0, stacks)
+        enabled.forEach(({stack_id}) => {
+            this.listSizes(this.getSoftwareStack(stack_id!, base_os)!, false)
+                .then(listing => this.mounted ? this.readPrices(base_os, listing.map(t => t.InstanceType)) : undefined)
+                .catch(() => undefined)
+        })
     }
 
     /** Sizes from ListAllowedInstanceTypes for the chosen stack and hibernation, exactly as the server allows them. */
@@ -364,13 +417,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         }
         const request = ++this.sizeRequest
         this.setState({sizesLoading: true})
-        this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support: hibernate_instance, software_stack: stack}).then(result => {
-            const listing: any[] = result.listing ?? []
-            // prices are extra: sizes still show, and launch, when they cannot be read
-            return this.clients().myCosts().getInstanceTypeRates({instance_types: listing.map(t => t.InstanceType), base_os})
-                .then(priced => new Map(Object.entries(priced.rates ?? {}).filter(([, rate]) => Number.isFinite(rate) && rate > 0)), () => new Map<string, number>())
-                .then(rates => ({listing, rates}))
-        }).then(({listing, rates}) => {
+        this.listSizes(stack, hibernate_instance).then(listing =>
+            this.readPrices(base_os, listing.map(t => t.InstanceType)).then(rates => ({listing, rates}))
+        ).then(({listing, rates}) => {
             if (!this.mounted || request !== this.sizeRequest) return
             this.instanceTypesInfo = Object.fromEntries(listing.map(t => [t.InstanceType, t]))
             // g4ad sizes run only on these operating systems

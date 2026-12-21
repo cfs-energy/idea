@@ -55,7 +55,8 @@ Shared wrappers keep their names and props: IdeaAppLayout, IdeaListView, IdeaTab
 - Narrow tables: a table wider than its box fades at the right edge; a cost or actions column can stay pinned at the end (`stickyColumns.last`); columns that matter less leave first (`hideBelow`, in px of table width). Phones get cards, with the pager repeated under a long list.
 - Loading: skeleton rows at row height (cards on phone), never a lone spinner. A list that failed to load says so once, in the alert with Try again.
 - Touch: text links, breadcrumbs and inline triggers get a 44px hit area from padding cancelled by a negative margin, so nothing moves.
-- One primary (copper) button per page. Page-level links to other tasks are normal buttons.
+- One primary (copper) button per page. Page-level links to other tasks are normal buttons. Desktop cards are the exception: each card's next step (Start when stopped, Connect and Terminal when running) is copper, on My desktops; on Home, Start is.
+- The word for powering a desktop on is Start everywhere, never Power on or Resume.
 
 ## App shell
 - Header: logo (app.logo or /logo.png) + IDEA, cluster name as plain text (no switcher), ⌘K jump box, cost lens pill (MyCosts.GetCostTicker, same refresh rules), notifications bell, Shell button, user menu (account, preferences, sign out).

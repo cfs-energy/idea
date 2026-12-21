@@ -201,13 +201,13 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
     buildHeaderActions() {
         const state = this.state.session.state
         const items = [
-            ...(state === 'STOPPED' ? [{id: 'start', text: 'Start'}] : []),
             ...(state === 'READY' ? [{id: 'stop', text: this.state.session.hibernation_enabled ? 'Hibernate' : 'Stop'}] : []),
             ...(state === 'READY' || state === 'ERROR' ? [{id: 'reboot', text: 'Reboot'}] : []),
             {id: 'terminate', text: 'Terminate'}
         ]
         return <span className="vd-detail__actions">
             <ButtonDropdown items={items} onItemClick={event => this.confirmLifecycle(event.detail.id as Lifecycle)}>Actions</ButtonDropdown>
+            {state === 'STOPPED' && <Button variant="primary" onClick={() => this.confirmLifecycle('start')}>Start</Button>}
             {state === 'READY' && <Button variant="primary" iconName="external" onClick={this.onConnect}>Connect</Button>}
         </span>
     }

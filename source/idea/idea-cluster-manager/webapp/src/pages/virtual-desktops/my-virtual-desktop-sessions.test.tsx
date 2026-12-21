@@ -337,7 +337,7 @@ describe('desktop connection failures', () => {
 });
 
 /** Renders the page with whatever the listing answers, for 20 desktops or none. */
-async function renderListing(listSessions: any, setup?: (virtualDesktop: any) => void) {
+async function renderListing(listSessions: any, setup?: (virtualDesktop: any) => void, route = '/') {
     const context = initTestAppContext();
     const clusterSettings = context.getClusterSettingsService();
     vi.spyOn(clusterSettings, 'getDirectoryServiceSettings').mockResolvedValue({ provider: 'openldap' });
@@ -350,7 +350,7 @@ async function renderListing(listSessions: any, setup?: (virtualDesktop: any) =>
     setup?.(virtualDesktop);
     const flashbarItems: any[] = [];
     render(
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[route]}>
             <MyVirtualDesktopSessions
                 ideaPageId="my-virtual-desktop-sessions"
                 onPageChange={() => {}}
@@ -497,6 +497,31 @@ describe('launching with projects that failed to load', () => {
         await waitFor(() => expect(getUserProjects).toHaveBeenCalledTimes(2));
         expect(await screen.findByText('Physics')).toBeInTheDocument();
         expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+    });
+});
+
+describe('arriving from Launch desktop on Home', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const quietForm = () => {
+        const clients = AppContext.get().client();
+        vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({ listing: [] } as any);
+        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({ listing: [] } as any);
+    };
+
+    it('opens the New desktop panel, with a name that is not taken', async () => {
+        await renderListing(vi.fn().mockResolvedValue({ listing: [STOPPED_SESSION] }), quietForm, '/home/virtual-desktops?launch=1');
+        expect(await screen.findByRole('complementary', { name: 'New desktop' }, { timeout: 10000 })).toBeInTheDocument();
+        expect(screen.getByRole('textbox', { name: 'Desktop name' })).toHaveValue('MyDesktop2');
+        // closed is closed: the parameter is gone, so nothing opens it again
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Close new desktop' }));
+        expect(screen.queryByRole('complementary', { name: 'New desktop' })).not.toBeInTheDocument();
+    });
+
+    it('leaves the panel closed on a plain visit', async () => {
+        await renderListing(vi.fn().mockResolvedValue({ listing: [STOPPED_SESSION] }), quietForm, '/home/virtual-desktops');
+        await screen.findByText('my-desktop', {}, { timeout: 10000 });
+        expect(screen.queryByRole('complementary', { name: 'New desktop' })).not.toBeInTheDocument();
     });
 });
 

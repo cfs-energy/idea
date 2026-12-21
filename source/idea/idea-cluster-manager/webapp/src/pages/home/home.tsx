@@ -22,6 +22,10 @@ export type HomeCockpitProps = Omit<IdeaAppLayoutProps & IdeaSideNavigationProps
 const JOBS_SHOWN = 8
 const JOBS_SHOWN_PHONE = 5
 const DESKTOPS_PATH = '#/home/virtual-desktops'
+/** My desktops with the New desktop panel open. */
+const LAUNCH_PATH = `${DESKTOPS_PATH}?launch=1`
+/** How often Home reads the desktops again while one is starting or stopping. */
+const DESKTOPS_POLL_MS = 15000
 const JOBS_PATH = '#/home/active-jobs'
 
 /** Desktop cards: the narrowest a card gets, the grid gap (--space-3), and the most across (wider cards keep the meta whole). */
@@ -108,8 +112,21 @@ function uptime(created?: string): string {
     return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 1440)}d`
 }
 
-function DesktopCard({desktop, onError}: {desktop: VirtualDesktopSession, onError: (message: string) => void}) {
+function DesktopCard({desktop, onError, onStarted}: {desktop: VirtualDesktopSession, onError: (message: string) => void, onStarted: (desktop: VirtualDesktopSession) => void}) {
     const [connecting, setConnecting] = useState(false)
+    const [starting, setStarting] = useState(false)
+    const start = () => {
+        setStarting(true)
+        AppContext.get().client().virtualDesktop().resumeSessions({
+            sessions: [{idea_session_id: desktop.idea_session_id, dcv_session_id: desktop.dcv_session_id}]
+        }).then(result => {
+            // a refused start comes back in a successful answer
+            const failed = result.failed?.[0]
+            if (failed) onError(`Could not start ${desktop.name}: ${failed.failure_reason || 'no reason was returned, contact your administrator.'}`)
+            else onStarted({...desktop, state: 'RESUMING', ...result.success?.[0]})
+        }).catch(error => onError(`Could not start ${desktop.name}: ${error?.message ?? 'unknown error'}`))
+            .finally(() => setStarting(false))
+    }
     const status = desktopStatus(desktop.state)
     const os = desktop.software_stack?.name ?? desktop.base_os
     const meta = [desktop.server?.instance_type, os].filter(Boolean).join(' · ')
@@ -138,7 +155,10 @@ function DesktopCard({desktop, onError}: {desktop: VirtualDesktopSession, onErro
         <div className="idea-desk__foot">
             {desktop.state === 'READY' && !desktop.recovering
                 ? <Button loading={connecting} ariaLabel={`Connect to ${desktop.name}`} onClick={connect}>Connect</Button>
-                : <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>}
+                : <span className="idea-desk__actions">
+                    {desktop.state === 'STOPPED' && <Button variant="primary" loading={starting} ariaLabel={`Start ${desktop.name}`} onClick={start}>Start</Button>}
+                    <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>
+                </span>}
             {up && <span className="idea-desk__up mono">up {up}</span>}
         </div>
     </li>
@@ -224,6 +244,18 @@ export function HomeCockpit(props: HomeCockpitProps) {
         }
     }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+    // a desktop on its way somewhere is read again until it gets there; a failed read keeps what is shown
+    const moving = !!desktops?.some(desktop => desktopStatus(desktop.state).type === 'pending')
+    useEffect(() => {
+        if (!moving) return
+        const timer = setInterval(() => {
+            context.client().virtualDesktop().listSessions({paginator: {page_size: 100}})
+                .then(result => mounted.current && setDesktops(result.listing ?? []))
+                .catch(() => undefined)
+        }, DESKTOPS_POLL_MS)
+        return () => clearInterval(timer)
+    }, [moving]) // eslint-disable-line react-hooks/exhaustive-deps
+
     const shellOpen = shell.tabs.some(tab => tab.target === 'bastion') && shell.expanded && shell.active === 'bastion'
     const canShell = bastionAvailable(shell)
     const summary = summaryLine(desktopsOn ? desktops : null, jobsOn ? jobs : null)
@@ -244,7 +276,7 @@ export function HomeCockpit(props: HomeCockpitProps) {
         {/* a toggle, so a native button: the kit Button has no pressed state */}
         {panelShell && shellButton}
         {jobsOn && <Button href="#/soca/jobs/submit-job">Submit job</Button>}
-        {desktopsOn && <Button variant="primary" href={DESKTOPS_PATH}>Launch desktop</Button>}
+        {desktopsOn && <Button variant="primary" href={LAUNCH_PATH}>Launch desktop</Button>}
     </>}>Home</Header>
 
     const content = <div className="idea-home">
@@ -258,7 +290,8 @@ export function HomeCockpit(props: HomeCockpitProps) {
                     Launch one to work in a full session with your applications.
                 </EmptyState>}
                 {shown.length > 0 && <ul className="idea-desks" style={columns ? {gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`} : undefined}>
-                    {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} onError={setProblem}/>)}
+                    {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} onError={setProblem}
+                        onStarted={started => setDesktops(list => (list ?? []).map(d => d.idea_session_id === started.idea_session_id ? started : d))}/>)}
                 </ul>}
             </div>
         </Container>}

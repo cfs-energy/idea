@@ -26,7 +26,7 @@ import {ProjectsClient, VirtualDesktopClient} from '../../client'
 import IdeaForm from "../../components/form";
 import Utils from "../../common/utils";
 import IdeaConfirm from "../../components/modals";
-import {withRouter} from "../../navigation/navigation-utils";
+import {IdeaAppNavigationProps, withRouter} from "../../navigation/navigation-utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import VirtualDesktopScheduleModal from "./components/virtual-desktop-schedule-modal";
 import VirtualDesktopSessionCard from "./components/virtual-desktop-session-card";
@@ -54,7 +54,7 @@ export function matchesOsFilter(session: VirtualDesktopSession, osFilter: string
     return osFilter === OS_FILTER_WINDOWS_ID ? isWindows : !isWindows
 }
 
-export interface MyVirtualDesktopSessionsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
+export interface MyVirtualDesktopSessionsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps, IdeaAppNavigationProps {
 
 }
 
@@ -281,11 +281,11 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             })
         })
 
-        AppContext.get().getClusterSettingsService().getVirtualDesktopSettings().then(settings => {
+        const settingsLoaded = AppContext.get().getClusterSettingsService().getVirtualDesktopSettings().then(settings => {
             this.virtualDesktopSettings = settings
         })
 
-        this.loadUserProjects().finally()
+        const projectsLoaded = this.loadUserProjects()
         // costs are extra on this page: no figure is shown when they don't load, never a zero
         AppContext.get().client().myCosts().getSummary({}).then(summary => {
             if (this.componentMounted) this.setState({costs: readDesktopCosts(summary)})
@@ -302,9 +302,18 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             })
         }
 
-        refresh().then(() => this.setState({
+        const listed = refresh().then(() => this.setState({
             loading: false
         }))
+        if (this.props.searchParams.has('launch')) {
+            // Home's Launch desktop lands here with the panel open. The panel takes its limits, projects and the
+            // suggested name when it opens, so those are read first. The parameter goes, so a reload does not reopen it.
+            Promise.allSettled([settingsLoaded, projectsLoaded, listed]).then(() => {
+                if (!this.componentMounted) return
+                this.props.setSearchParams({}, {replace: true})
+                this.showCreateSessionForm()
+            })
+        }
         this.refreshInterval = setInterval(refresh, 30000)
     }
 
@@ -1144,8 +1153,8 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                 {/* refresh sits after the filter and before Launch at every width */}
                 {this.state.loading && sessions.length > 0 && <Spinner ariaLabel="Refreshing your desktops"/>}
                 <Button variant="normal" iconName="refresh" ariaLabel="Refresh desktops" onClick={this.retryList}/>
-                {/* one copper button per page: while a desktop is ready, copper means Connect */}
-                <Button variant={sessions.some(session => session.state === 'READY') ? 'normal' : 'primary'} iconName="add-plus" ariaLabel="Launch desktop"
+                {/* copper stays with the desktops while one can be connected to or started */}
+                <Button variant={sessions.some(session => session.state === 'READY' || session.state === 'STOPPED') ? 'normal' : 'primary'} iconName="add-plus" ariaLabel="Launch desktop"
                     onClick={() => this.showCreateSessionForm()}>Launch<span className="vd-toolbar__long"> desktop</span></Button>
             </div>
             {sessions.length === 0

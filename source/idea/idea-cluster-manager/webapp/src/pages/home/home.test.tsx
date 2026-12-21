@@ -1,3 +1,4 @@
+import {AppContext} from "../../common";
 import {render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
@@ -82,6 +83,33 @@ it('shows what is running, your jobs and this month\'s spend', async () => {
     expect(screen.getByRole('link', {name: 'All 2 jobs'})).toHaveAttribute('href', '#/home/active-jobs');
 
     expect(await screen.findByText('$120')).toBeInTheDocument();
+});
+
+it('starts a stopped desktop from its card, in copper beside Manage', async () => {
+    renderHome();
+    const resume = vi.spyOn(AppContext.get().client().virtualDesktop(), 'resumeSessions').mockResolvedValue({success: [{idea_session_id: 'd2', state: 'RESUMING'}]} as any);
+    const start = await screen.findByRole('button', {name: 'Start old-box'});
+    expect(start).toHaveClass('ui-btn--primary');
+    expect(screen.getByRole('link', {name: 'Manage old-box'})).not.toHaveClass('ui-btn--primary');
+    expect(screen.queryByRole('button', {name: 'Start cad-box'})).toBeNull();
+    await userEvent.setup().click(start);
+    expect(resume).toHaveBeenCalledWith({sessions: [{idea_session_id: 'd2', dcv_session_id: undefined}]});
+    expect(await screen.findByText('Starting')).toBeInTheDocument();
+    expect(screen.getByText('old-box')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Start old-box'})).toBeNull();
+});
+
+it('says why a desktop could not be started, and keeps Start', async () => {
+    renderHome();
+    vi.spyOn(AppContext.get().client().virtualDesktop(), 'resumeSessions').mockResolvedValue({failed: [{idea_session_id: 'd2', failure_reason: 'Over budget.'}]} as any);
+    await userEvent.setup().click(await screen.findByRole('button', {name: 'Start old-box'}));
+    expect(await screen.findByText('Could not start old-box: Over budget.')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Start old-box'})).toBeEnabled();
+});
+
+it('opens the New desktop panel from Launch desktop', async () => {
+    renderHome();
+    expect(await screen.findByRole('link', {name: 'Launch desktop'})).toHaveAttribute('href', '#/home/virtual-desktops?launch=1');
 });
 
 it('offers the shell in the desktops panel on a phone, where the header has no Shell button', async () => {

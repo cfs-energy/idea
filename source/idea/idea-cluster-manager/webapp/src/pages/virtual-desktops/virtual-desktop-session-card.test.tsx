@@ -206,6 +206,7 @@ describe('virtual desktop session card', () => {
     it('gives a stopped desktop one row: Start, then the menu', () => {
         renderCard('STOPPED');
         const start = screen.getByRole('button', {name: 'Start'});
+        expect(start).toHaveClass('ui-btn--primary');
         expect(start.closest('.vd-card__pair')).toContainElement(screen.getByRole('button', {name: 'Actions'}));
         expect(screen.queryByRole('button', {name: 'DCV client file'})).not.toBeInTheDocument();
         expect(document.querySelector('.vd-card__row')).toBeNull();

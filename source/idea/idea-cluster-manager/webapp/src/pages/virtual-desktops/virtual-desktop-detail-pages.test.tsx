@@ -70,6 +70,20 @@ describe('session detail page', () => {
         expect(screen.queryByText(/^Session:/)).toBeNull();
     });
 
+    it('leads a stopped desktop with Start, after a confirm', async () => {
+        const clients = setup();
+        vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: { ...READY_SESSION, state: 'STOPPED' } } as any);
+        const start = vi.spyOn(clients.virtualDesktopAdmin(), 'resumeSessions').mockResolvedValue({ success: [READY_SESSION], failed: [] } as any);
+        renderSession();
+        const user = userEvent.setup();
+        const button = await screen.findByRole('button', { name: 'Start' }, { timeout: 10000 });
+        expect(button).toHaveClass('ui-btn--primary');
+        await user.click(button);
+        expect(start).not.toHaveBeenCalled();
+        await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Start' }));
+        await waitFor(() => expect(start).toHaveBeenCalled());
+    });
+
     it('terminates this one desktop only after a confirm', async () => {
         const clients = setup();
         vi.spyOn(clients.virtualDesktopAdmin(), 'getSessionInfo').mockResolvedValue({ session: READY_SESSION } as any);

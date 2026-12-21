@@ -1385,6 +1385,11 @@ class VirtualDesktopControllerUtils:
                     f'Completed EC2 instance data cache for {len(instance_info_data)} instance types in {_end_ec2_data - _start_ec2_data}ms'
                 )
 
+    def warm_instance_types(self):
+        """reads the EC2 instance types into the cache unless they are there already"""
+        if self.context.cache().long_term().get(self.INSTANCE_INFO_CACHE_KEY) is None:
+            self._add_instance_data_to_cache()
+
     def get_instance_type_info(self, instance_type: str) -> Dict:
         instance_types_data = (
             self.context.cache().long_term().get(self.INSTANCE_INFO_CACHE_KEY)
