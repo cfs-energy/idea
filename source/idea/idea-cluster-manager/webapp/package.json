@@ -50,7 +50,7 @@
     "fake-indexeddb": "6.2.8",
     "jsdom": "31.0.1",
     "oxc-parser": "0.160.0",
-    "sass": "1.108.2",
+    "sass": "2.1.0",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vite-plugin-pwa": "2.0.0",
