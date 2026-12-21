@@ -69,10 +69,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up pinned tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.12
           install_args: node python
       - name: Check package version
         run: |
@@ -122,10 +122,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up pinned tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.12
           install_args: node python
       - name: Check package version
         run: |
@@ -198,10 +198,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up pinned tools
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.12
           install_args: node
       - name: Check package version
         run: |
@@ -342,7 +342,7 @@ jobs:
           echo "${ARCHIVE_SHA256}  ${ARCHIVE}" | sha256sum --check -
           test "$(tar -xOf "$ARCHIVE" index.json | jq -er '.manifests | if length == 1 then .[0].digest else error("the archive must hold exactly one image manifest") end')" = "$DIGEST"
       - name: Configure AWS Credentials for ECR Push
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           audience: sts.amazonaws.com
           aws-region: us-east-1
@@ -574,7 +574,7 @@ jobs:
           DIGEST=$(jq -er '.image | split("@")[1]' candidate.json)
           diff <(sed "s|^IDEA_IMAGE_DIGEST_DEFAULT=\"${DIGEST}\"\$|IDEA_IMAGE_DIGEST_DEFAULT=\"\"|" idea-admin.sh) ../idea-admin.sh
       - name: Configure AWS Credentials for ECR Push
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           audience: sts.amazonaws.com
           aws-region: us-east-1

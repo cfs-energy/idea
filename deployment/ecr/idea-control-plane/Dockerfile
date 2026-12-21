@@ -135,11 +135,11 @@ COPY --from=pbs /opt/pbs /opt/pbs
 # are in the package list above and vi links to vim; emacs, ~840 MB with its dependencies, is
 # left to a site hook). uv comes as a pinned wheel for the build architecture; AL2023 packages no
 # hdf5 (h5dump) for either.
-ARG UV_VERSION=0.13.15
+ARG UV_VERSION=0.14.0
 # PyPI's SHA-256 of that version's manylinux wheel for each build architecture; a new
 # UV_VERSION needs both, or the install fails.
-ARG UV_SHA256_AARCH64=7f8d136d62775710dbcf4b00b784ffbee59151d6f6a68e5dc832505290fb4086
-ARG UV_SHA256_X86_64=58264a947daa2a6da71cd7d63542c0cb3369e70aec905fa13d936d7c67c93b28
+ARG UV_SHA256_AARCH64=48006965143d897c13ea391911db5611305bddbfb87cd3703ee5ffe72515a471
+ARG UV_SHA256_X86_64=db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66
 RUN set -eux; \
     printf 'uv==%s --hash=sha256:%s --hash=sha256:%s\n' "${UV_VERSION}" "${UV_SHA256_AARCH64}" "${UV_SHA256_X86_64}" > /tmp/uv.txt; \
     python3.13 -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/uv.txt; \
