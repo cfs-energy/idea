@@ -20,7 +20,7 @@ import {AppContext} from "./common";
 import Utils, {decodeFileContent} from "./common/utils";
 import * as serviceWorkerRegistration from './service-worker-registration'
 import AppLogger from "./common/app-logger";
-import {notifyPortalUpdate} from "./components/update-notice";
+import {notifyPortalUpdate, watchForPortalUpdate} from "./components/update-notice";
 import {installClientErrorReporting} from "./common/client-error-reporter";
 import IdeaErrorBoundary from "./components/error-boundary";
 import {applyTheme} from "./common/theme";
@@ -159,6 +159,9 @@ const initializeApp = (props: InitializeAppProps) => {
     LOGGER.debug('Application initialized');
 };
 
+
+// every session mode: an open tab learns a new release shipped without a service worker
+watchForPortalUpdate()
 
 const sessionManagement = Utils.asString(window.idea.app.session_management, 'local-storage')
 if (sessionManagement === 'local-storage') {

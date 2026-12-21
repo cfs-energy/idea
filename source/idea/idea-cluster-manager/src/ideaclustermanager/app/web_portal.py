@@ -48,6 +48,11 @@ class WebPortal:
     # sign-in cookies one browser keeps: starting another clears the oldest, so
     # abandoned sign-ins cannot grow the request header past the server's limit
     SSO_SIGN_INS_KEPT = 4
+    # the bundle's hashed files change name with every build, so a browser keeps them;
+    # the page and the other files it names keep their names, so a browser asks again
+    # each time and an open tab picks up a new release on its next load
+    CACHE_HASHED = 'public, max-age=31536000, immutable'
+    CACHE_REVALIDATE = 'no-cache'
 
     def __init__(self, context: ideaclustermanager.AppContext, server: SocaServer):
         self.context = context
@@ -475,7 +480,29 @@ class WebPortal:
 
         return f'{self.web_resources_context_path.rstrip("/")}{path}'
 
+    def cache_headers(self, http_request, response):
+        """
+        response middleware: every portal response passes here, so each file class
+        gets its caching rule in one place. other routes and errors are left alone.
+        """
+        route = getattr(http_request, 'route', None)
+        if route is None or response.status not in (200, 206, 304):
+            return
+        name = route.name.rpartition('.')[2]
+        if name in ('index', 'index_html'):
+            # the page with a one-time code has already chosen no-store
+            response.headers.setdefault('Cache-Control', self.CACHE_REVALIDATE)
+        elif name == 'static-content':
+            # replaces the framework's own default, which is no-cache for every file
+            file_uri = http_request.match_info.get('__file_uri__', '')
+            response.headers['Cache-Control'] = (
+                self.CACHE_HASHED
+                if file_uri.startswith('static/')
+                else self.CACHE_REVALIDATE
+            )
+
     def initialize(self):
+        self.server.http_app.register_middleware(self.cache_headers, 'response')
         # index route
         self.server.http_app.add_route(
             self.index_route, self.web_resources_context_path, name='index'

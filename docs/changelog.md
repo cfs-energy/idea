@@ -51,6 +51,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Sign-out** clears page messages and toasts shown to the previous user.
 * **Uploads**: a file added twice (same name, size and modified time) is listed once.
 * **Costs pages**: the overview lists every budget its count names, the AI tab's total matches the overview's AI figure, a past month reads "Billed through" its last day in place of "Fully billed" (disks, storage shares and AI stay estimates), and storage tiers and desktop disks get colours of their own. On a phone the six views fit without a sideways strip, job and desktop cards keep labels on one line with the full hint, and the budget crossing date moves from the chart into its legend. Wide tables drop their least-needed columns before scrolling, and the breakdown switch becomes a menu when it does not fit. Daily spend stacks the steady spend (storage, the same every day) at the bottom and the spiky spend above it, with the legend in the same order.
+* **Portal after an upgrade**: an open tab shows "A new version of the portal is available" with a Reload link within 10 minutes of a release, or when it is next focused, in every session mode. The page, `service-worker.js` and `manifest.json` are sent `Cache-Control: no-cache`, and the hashed files under `static/` are kept for a year, so a reload always gets the new release.
 * Pub/sub listeners are held weakly, so a dropped subscriber is collected.
 
 ### Removed

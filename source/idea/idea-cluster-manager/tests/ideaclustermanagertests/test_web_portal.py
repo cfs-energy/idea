@@ -454,3 +454,66 @@ def test_the_page_with_the_one_time_code_is_not_cached(sso):
     )
     response = asyncio_run(sso.portal.index_route(request))
     assert response.headers.get('Cache-Control') == 'no-store'
+
+
+@pytest.mark.parametrize('base', ['/', '/portal'])
+def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
+    tmp_path, monkeypatch, base
+):
+    import sanic
+    from sanic.compat import Header
+
+    (tmp_path / 'index.html').write_text('{{ app_init_data }}')
+    (tmp_path / 'static' / 'js').mkdir(parents=True)
+    (tmp_path / 'static' / 'js' / 'index.0a1b2c.js').write_text('marker')
+    (tmp_path / 'service-worker.js').write_text('marker')
+    (tmp_path / 'manifest.json').write_text('{}')
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {'cluster-manager': {'web_resources_context_path': base}}
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+    server = MagicMock()
+    server.http_app = sanic.Sanic(f'portal_cache_marker{base.strip("/")}')
+    portal = WebPortal(context, server)
+    portal.initialize()
+    server.http_app.router.finalize()
+    server.http_app.finalize_middleware()
+    middleware = [
+        getattr(m, 'func', m) for m in server.http_app.response_middleware
+    ]
+    assert portal.cache_headers in middleware
+
+    def served(path, page=None):
+        route, handler, params = server.http_app.router.get(path, 'GET', None)
+        request = sanic.Request(
+            url_bytes=path.encode(),
+            headers=Header({}),
+            version='1.1',
+            method='GET',
+            transport=None,
+            app=server.http_app,
+        )
+        request.route = route
+        request._match_info = params
+        response = (
+            page if page is not None else asyncio_run(handler(request, **params))
+        )
+        portal.cache_headers(request, response)
+        return response
+
+    prefix = base.rstrip('/')
+    hashed = served(f'{prefix}/static/js/index.0a1b2c.js')
+    assert hashed.status == 200
+    assert hashed.headers['Cache-Control'] == 'public, max-age=31536000, immutable'
+    for name in ('service-worker.js', 'manifest.json'):
+        assert served(f'{prefix}/{name}').headers['Cache-Control'] == 'no-cache'
+    for path in (base, f'{prefix}/index.html'):
+        page = served(path, sanic.response.html('page'))
+        assert page.headers['Cache-Control'] == 'no-cache'
+    # the page with a one-time code keeps its own rule
+    coded = served(base, sanic.response.html('page', headers={'Cache-Control': 'no-store'}))
+    assert coded.headers['Cache-Control'] == 'no-store'
+    # a missing file is never marked to keep
+    missing = served(f'{prefix}/static/js/gone.js', sanic.response.text('', status=404))
+    assert 'Cache-Control' not in missing.headers
