@@ -104,6 +104,7 @@ describe('compute note', () => {
     it('says how much of the job spend the listed jobs cover', () => {
         expect(computeNote('740', '27847')).toBe('Totals are Cost Explorer amortized spend. Job and desktop rows are on-demand estimates and cover $740 of $27,847.');
         expect(computeNote(null, '27847')).toBe(COMPUTE_NOTE);
+        expect(computeNote('11617', '11617')).toBe('Totals are Cost Explorer amortized spend. Job and desktop rows are on-demand estimates, scaled so they add up to the $11,617 billed.');
     });
     it('with an adjustment, covers what the rows add up to and names the billed total', () => {
         // rows of $120 at the cluster's rate, billed $100: the note never says $120 of $100

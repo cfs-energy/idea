@@ -114,7 +114,7 @@ export const budgetState = (status: ReportingBudget['status'] | string | null | 
 
 // What the money is: one color per kind of spend, the same on every chart (DESIGN.md "Chart series").
 export const FACET_COLORS = {jobs: 'var(--series-1)', desktops: 'var(--series-2)', shared_storage: 'var(--series-3)', storage: 'var(--series-3)',
-    platform: 'var(--series-4)', desktop_disks: 'var(--series-6)', ai: 'var(--series-7)'} as const;
+    platform: 'var(--series-4)', desktop_disks: 'var(--series-5)', ai: 'var(--series-7)'} as const;
 export const STORAGE_CATEGORIES: Record<StorageCategory, {label: string; color: string}> = {
     ssd: {label: 'SSD', color: 'var(--storage-ssd)'},
     backups: {label: 'Backups', color: 'var(--storage-backups)'},
@@ -163,6 +163,8 @@ export function computeNote(covered: ReportingNumber | null | undefined, total: 
         const rows = Math.max(0, whole - gap), measured = Math.max(0, Math.min(part, rows));
         return `Totals are Cost Explorer amortized spend. Job rows are on-demand estimates at one cluster-wide rate, so a job costs the same on every page. They add up to ${money(rows, currency)}${rows - measured >= 0.005 ? ` (${money(measured, currency)} of it with efficiency figures)` : ''}; ${ADJUSTMENT_LABEL} takes them to the ${money(whole, currency)} billed to ${who}.`;
     }
+    // rows that cover the whole total add nothing by naming the same amount twice ("cover $11,617 of $11,617")
+    if (whole - part < 0.005) return `Totals are Cost Explorer amortized spend. Job and desktop rows are on-demand estimates, scaled so they add up to the ${money(whole, currency)} billed.`;
     return `Totals are Cost Explorer amortized spend. Job and desktop rows are on-demand estimates and cover ${money(Math.min(part, whole), currency)} of ${money(whole, currency)}.`;
 }
 /**

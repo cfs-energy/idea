@@ -281,11 +281,10 @@ export function AllCostsView() {
     const heroTitle = project
         ? `${who}: ${period.period === 'this_month' ? `${name || 'this month'} job spend so far` : period.period === 'last_month' ? `${name || 'last month'} job spend` : 'job spend in this period'}`
         : `${who ? `${who}: ` : ''}${period.period === 'this_month' ? `${name || 'This month'} so far` : period.period === 'last_month' ? name || 'Last month' : 'Spend in this period'}`;
-    const fullyBilled = !!line?.billedThrough && line.billedThrough === line.days.filter(day => day <= (insights?.period.end ?? '')).at(-1);
     // a comparison window with no record at all is said once, beside the total, not on every tile
     const noRecord = !!record && record.days > 0 && record.known === 0;
     const heroLines = [
-        estimate ? <span>Estimate · Cost Explorer data unavailable</span> : fullyBilled ? <span>Fully billed</span> : line?.billedThrough ? <span>Billed through {shortDay(line.billedThrough)}</span> : insights ? <span>Nothing billed yet</span> : null,
+        estimate ? <span>Estimate · Cost Explorer data unavailable</span> : line?.billedThrough ? <span>Billed through {shortDay(line.billedThrough)}</span> : insights ? <span>Nothing billed yet</span> : null,
         total != null && !estimate && pendingText(line?.pending, currency) && <span>{pendingText(line?.pending, currency)}</span>,
         total != null && pace && <span>{paceText(pace, currency)}</span>,
         listed?.before && total != null && <span className="costs-hero__delta">{delta(total, numeric(beforeRow?.spend_total), compareLabel, record).text}</span>
@@ -447,11 +446,11 @@ export function AllCostsView() {
             queue={q.queue} family={q.family} summary={personal?.summary} clearHref={q.href('/costs/all', {view: 'jobs'})}/>}
         {summary && insights && view === 'desktops' && <DesktopsView insights={insights} timezone={summary.timezone} scoped={!!username} canOpenDesktops={canDesktops} fallbackEstimate={estimate} summary={personal?.summary}
             disks={username && period.period === 'this_month' ? personal?.costs?.current?.disks : undefined}/>}
-        {summary && insights && view === 'storage' && <StorageView insights={insights} timezone={summary.timezone} scoped={!!username} personal={self} fallbackEstimate={estimate}
+        {summary && insights && view === 'storage' && <StorageView insights={insights} timezone={summary.timezone} scoped={!!username} personal={self} fallbackEstimate={parts.find(part => part.key === 'shared_storage')?.estimate ?? estimate}
             status={everyone?.data && <StorageCollection listing={everyone.data} admin={admin}/>}/>}
         {summary && view === 'ai' && <AiView currency={currency} summary={username ? personal?.summary ?? null : undefined} users={username ? undefined : everyone?.data?.listing ?? null}
             loading={username ? !personal : !everyone} error={username ? personal?.error : everyone?.error} people={name => userHref(name)}
-            periodNote={null}/>}
+            periodNote={null} overview={now?.ai}/>}
         {tableVisible && askedBy && <Alert type="info" dismissible onDismiss={() => setAskedBy('')}>
             {`The breakdown table is by user or project, so this shows users. Spend by ${askedBy === 'storage_type' ? 'storage type is on the Storage view' : `${askedBy === 'queue' ? 'queue' : 'instance family'} is on the Jobs view`}. `}
             <Link href={q.href('/costs/all', {view: askedBy === 'storage_type' ? 'storage' : 'jobs', by: null})}>{askedBy === 'storage_type' ? 'Open Storage' : 'Open Jobs'}</Link>

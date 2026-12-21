@@ -233,7 +233,7 @@ export class IdeaNavbar extends Component<IdeaNavbarProps, IdeaNavbarState> {
                                 onClick={retryShell}>Shell unavailable</Button>}
                     {showTicker && this.state.tickerStale &&
                         <a className="idea-cost" href="#/costs" title="Couldn't refresh costs" aria-label="Your costs could not be refreshed. Open Costs">
-                            <span className="idea-cost__period">You · {tickerUnit(ticker.period!)}</span>
+                            <span className="idea-cost__period">You<span className="idea-cost__unit"> · {tickerUnit(ticker.period!)}</span></span>
                             {' '}
                             <span className="idea-cost__amount mono">{'\u2013'}</span>
                         </a>}
@@ -241,7 +241,7 @@ export class IdeaNavbar extends Component<IdeaNavbarProps, IdeaNavbarState> {
                         <a className="idea-cost" href="#/costs" title={`Your spend ${TICKER_PERIOD_WORDS[ticker.period!] ?? ticker.period} so far, updated ${asOf}.${ticker.incomplete !== false ? ' Includes estimates for days AWS has not billed yet.' : ''}`}
                            aria-label={`${new Intl.NumberFormat(undefined, {style: 'currency', currency: ticker.currency, ...(ticker.total! >= 1000 ? {maximumFractionDigits: 0} : {})}).format(ticker.total!)}, your ${TICKER_PERIOD_WORDS[ticker.period!] ?? ticker.period}. cost so far, updated ${asOf}${ticker.incomplete !== false ? '. Some days are not fully counted yet, and days AWS has not billed are estimates' : ''}. ${COMPUTE_NOTE} Open Costs`}>
                             {/* the figure is the signed-in user's own spend: it says so, so it is never read as the page's total */}
-                            <span className="idea-cost__period">You · {tickerUnit(ticker.period!)}</span>
+                            <span className="idea-cost__period">You<span className="idea-cost__unit"> · {tickerUnit(ticker.period!)}</span></span>
                             {' '}
                             <span className="idea-cost__amount mono">{new Intl.NumberFormat(undefined, {style: 'currency', currency: ticker.currency, ...(ticker.total! >= 1000 ? {maximumFractionDigits: 0} : {})}).format(ticker.total!)}</span>
                         </a>}

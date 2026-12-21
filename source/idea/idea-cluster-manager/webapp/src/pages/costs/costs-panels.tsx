@@ -1,9 +1,10 @@
 // The panels of a Costs overview: spend mix, budget burn, waste, breakdown, movers and the phone briefing.
 import {CSSProperties, ReactNode, useState} from 'react';
-import {Badge, Button, Container, Header, Icon, Link, SegmentedControl, Select, StatusIndicator, Table, useMedia, usePhone} from '../../ui';
+import {Badge, Button, Container, Header, Icon, Link, StatusIndicator, Table, useMedia} from '../../ui';
 import {ReportingBudget} from '../../client/reporting-model';
 import {ADJUSTMENT_LABEL, money, numeric, percent, signedMoney} from '../reporting/reporting-format';
 import {Missing} from '../reporting/costs-ui';
+import {FitSwitch} from './costs-chrome';
 import {basisMoney, BUDGET_STATUS, budgetHeadroom, budgetPeriodText, budgetRollup, budgetSourceGap, budgetStatus, delta, Mover, rowsBase, shareOf, shareText, Waste} from './costs-data';
 
 export function Delta({value}: {value: ReturnType<typeof delta>}) {
@@ -71,12 +72,12 @@ export function BudgetBurn({budgets, currency, projectHref, emptyAction, max = 5
     rows?: boolean; more?: ReactNode;
 }) {
     const [all, setAll] = useState(false);
-    const phone = usePhone();
     // AWS Budgets report each budget's current period, whatever period the page shows
     const note = period && period !== 'this_month' ? 'Current budget period, as AWS Budgets reports it.' : undefined;
     const rollup = budgetRollup(budgets);
     const sorted = [...budgets].sort((a, b) => (b.pct_at_forecast ?? -1) - (a.pct_at_forecast ?? -1));
-    const rows = all ? sorted : sorted.slice(0, max);
+    // the short list never hides a budget the counts line names: every over, forecast-over and near budget is in it
+    const rows = all ? sorted : sorted.slice(0, Math.max(max, rollup.over + rollup.near));
     // annual and quarterly budgets join the monthly sum as a share: say so beside the sum
     const units = new Set(budgets.filter(budget => budget.monthly_limit != null).map(budget => budget.time_unit));
     const shares = ([['ANNUALLY', 'annual', '1/12'], ['QUARTERLY', 'quarterly', '1/3']] as const).filter(([unit]) => units.has(unit));
@@ -201,7 +202,6 @@ export function BreakdownPanel({title, options, selected, onSelect, rows, curren
     adjustment?: number | null;
 }) {
     const limit = 10;
-    const phone = usePhone();
     // a server "Other" row is everyone after the named ones: it joins the rest, and goes last
     const named = rows.filter(row => row.key !== 'Other'), serverOther = rows.find(row => row.key === 'Other');
     const top = named.slice(0, limit), rest = named.slice(limit);
@@ -213,10 +213,7 @@ export function BreakdownPanel({title, options, selected, onSelect, rows, curren
     const width = (value: number) => `${shareOf(value, base) ?? 0}%`;
     const pct = (value: number) => base > 0 ? percent(shareOf(value, base)) : '';
     return <Container className="costs-breakdown" header={<Header variant="h2" info={info} actions={more}>{title}</Header>}>
-        <div className="costs-breakdown__switch">{phone
-            ? <Select ariaLabel="Break down by" selectedOption={{value: selected, label: options.find(option => option.id === selected)?.text ?? selected}}
-                options={options.map(option => ({value: option.id, label: option.text}))} onChange={({detail}) => onSelect(detail.selectedOption.value ?? selected)}/>
-            : <SegmentedControl label="Break down by" selectedId={selected} options={options} onChange={({detail}) => onSelect(detail.selectedId)}/>}</div>
+        <div className="costs-breakdown__switch"><FitSwitch label="Break down by" options={options} selectedId={selected} onChange={onSelect}/></div>
         {error ? <div className="costs-empty">{error}</div> : loading && !rows.length ? <ul className="costs-skeleton-list" aria-busy="true" aria-label="Loading">{[0, 1, 2, 3].map(i => <li key={i}><span className="costs-skeleton"/></li>)}</ul>
             : !rows.length && adjustment == null ? <p className="costs-empty">No spend to break down in this period.</p>
             : <table className="costs-ranked" aria-label={title}>

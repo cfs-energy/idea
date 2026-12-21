@@ -110,7 +110,8 @@ export function BurnChart({line, currency, label}: {line: BurnLine; currency: st
         ...(!line.estimateOnly && estimate.some(value => value != null) ? [{label: 'Not billed yet', kind: 'estimate'}] : []),
         ...(forecast.some(value => value != null) ? [{label: 'At this pace', kind: 'forecast'}] : []),
         ...(ghost?.some(value => value != null) ? [{label: line.ghostLabel ?? 'Before', kind: 'ghost'}] : []),
-        ...(budget ? [{label: line.budgetLabel ?? 'Budget', kind: 'budget'}] : [])
+        // where the pace line crosses the budget is said here, not over the lines, where a narrow chart has no room for it
+        ...(budget ? [{label: `${line.budgetLabel ?? 'Budget'}${crossingIndex >= 0 ? `, reached around ${shortDay(days[crossingIndex])} at this pace` : ''}`, kind: 'budget'}] : [])
     ];
     return <div className="costs-burn" ref={wrap}>
         <div className="costs-burn__readout mono" aria-live="polite">{days.length ? read(shown) : ''}</div>
@@ -140,7 +141,6 @@ export function BurnChart({line, currency, label}: {line: BurnLine; currency: st
             {endLabel && endValue != null && <text x={x(days.length - 1) + 6} y={y(endValue) + 4} className="costs-burn__end" data-testid="burn-end">{endLabel}</text>}
             {crossingIndex >= 0 && budget ? <g>
                 <circle cx={x(crossingIndex)} cy={y(budget)} r={4} className="costs-burn__crossing"/>
-                <text x={x(crossingIndex)} y={y(budget) + 16} textAnchor="middle" className="costs-burn__marker">passes {line.budgetLabel?.toLowerCase() ?? 'budget'} around {shortDay(days[crossingIndex])}</text>
             </g> : null}
             {active != null && <g>
                 <line x1={x(active)} x2={x(active)} y1={margin.top} y2={margin.top + plotH} className="costs-burn__cursor"/>

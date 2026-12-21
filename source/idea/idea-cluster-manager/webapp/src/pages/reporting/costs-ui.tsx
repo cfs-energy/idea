@@ -8,7 +8,8 @@ import './costs.css';
 export const Missing = () => <span role="img" aria-label="No data">—</span>;
 
 export function InfoTitle({title, children}: {title: string; children: ReactNode}) {
-    return <span>{title} <span onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    // a no-break space keeps the info button on the line of the title's last word when the title wraps
+    return <span className="costs-info">{title}{'\u00a0'}<span onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
         <Popover header={title} content={children} dismissAriaLabel="Close information" triggerType="custom">
             <Button variant="inline-icon" iconName="status-info" ariaLabel={`About ${title}`}/>
         </Popover>

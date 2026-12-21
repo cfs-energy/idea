@@ -198,8 +198,7 @@ export function MyCostsView() {
         : error ? <Alert type="error" action={<Button onClick={() => setReload(value => value + 1)}>Try again</Button>}>{error}</Alert> : null;
 
     const heroLines = [
-        estimate ? <span>Estimate · Cost Explorer data unavailable</span> : line?.billedThrough && line.billedThrough === series?.days.at(-1) && period.period !== 'this_month' ? <span>Fully billed</span>
-            : line?.billedThrough ? <span>Billed through {shortDay(line.billedThrough)}</span> : insights ? <span>Nothing billed yet</span> : null,
+        estimate ? <span>Estimate · Cost Explorer data unavailable</span> : line?.billedThrough ? <span>Billed through {shortDay(line.billedThrough)}</span> : insights ? <span>Nothing billed yet</span> : null,
         !estimate && pendingText(line?.pending, currency) && <span>{pendingText(line?.pending, currency)}</span>,
         monthPace(line) && <span>{paceText(monthPace(line)!, currency)}</span>,
         then && total != null && <span className="costs-hero__delta">{delta(total, before$, compareLabel, record).text}</span>,
@@ -244,6 +243,6 @@ export function MyCostsView() {
             disks={period.period === 'this_month' ? costs?.current?.disks ?? null : null}
             desktopEmpty={!costs?.current ? 'We are still collecting your desktop costs. Check back within the hour.' : undefined}/>}
         {view === 'storage' && (insights ? <StorageView insights={insights} timezone={timezone} personal scoped fallbackEstimate={estimate || month?.shared_storage?.status === 'estimated_share'} shares={period.period === 'this_month' ? costs?.current?.storage : null} extra={storagePane}/> : storagePane)}
-        {view === 'ai' && <AiView summary={personal?.data ?? null} currency={currency} loading={!personal} error={personal?.error}/>}
+        {view === 'ai' && <AiView summary={personal?.data ?? null} currency={currency} loading={!personal} error={personal?.error} overview={now?.ai}/>}
     </ReportLoading.Provider>;
 }

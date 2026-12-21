@@ -56,12 +56,12 @@ export function DesktopsTable({rows, currency, personal = false, canOpen = false
     const columns: InsightColumn<DesktopRow>[] = [
         {id: 'name', label: 'Desktop', header: 'Desktop', width: 200, minWidth: 140, value: desktopName, cell: row => <span title={desktopName(row)}>{canOpen && row.name ? <Link href={`#/virtual-desktop/sessions/${encodeURIComponent(row.idea_session_id)}`}>{desktopName(row)}</Link> : desktopName(row)}</span>},
         {id: 'idle_cost', label: 'Cost of idle time', header: 'Cost of idle time', value: row => numeric(row.idle_cost), cell: row => row.idle_cost == null ? <Missing/> : money(row.idle_cost, currency)},
-        {id: 'idle_hours', label: 'Idle hours', header: <InfoTitle title="Idle hours">{idleDefinition}</InfoTitle>, value: row => row.idle_hours, cell: row => columnHours(row.idle_hours)},
-        {id: 'idle_pct', label: 'Idle share', header: <InfoTitle title="Idle share">Idle hours as a share of the hours the idle stop checked.</InfoTitle>, value: row => row.idle_pct, cell: row => percent(row.idle_pct)},
-        {id: 'hint', label: 'Hint', header: 'Hint', minWidth: 200, value: desktopHint, cell: row => <span className="costs-hint" title={desktopHint(row) ?? undefined}>{desktopHint(row) ?? <Missing/>}</span>},
-        {id: 'checked_hours', label: 'Hours checked', header: 'Hours checked', value: row => row.checked_hours, cell: row => columnHours(row.checked_hours)},
+        {id: 'idle_hours', label: 'Idle hours', dropOrder: 4, header: <InfoTitle title="Idle hours">{idleDefinition}</InfoTitle>, value: row => row.idle_hours, cell: row => columnHours(row.idle_hours)},
+        {id: 'idle_pct', label: 'Idle share', dropOrder: 5, header: <InfoTitle title="Idle share">Idle hours as a share of the hours the idle stop checked.</InfoTitle>, value: row => row.idle_pct, cell: row => percent(row.idle_pct)},
+        {id: 'hint', label: 'Hint', header: 'Hint', minWidth: 200, cardSpan: 'full' as const, value: desktopHint, cell: row => <span className="costs-hint" title={desktopHint(row) ?? undefined}>{desktopHint(row) ?? <Missing/>}</span>},
+        {id: 'checked_hours', label: 'Hours checked', dropOrder: 1, header: 'Hours checked', value: row => row.checked_hours, cell: row => columnHours(row.checked_hours)},
         ...(personal ? [] : [{id: 'owner', label: 'User', header: 'User', value: (row: DesktopRow) => label(row.owner), cell: (row: DesktopRow) => <span title={row.owner}>{label(row.owner)}</span>}]),
-        ...(['instance_type', 'project'] as const).map((key, i) => ({id: key, label: ['Instance type', 'Project'][i], header: ['Instance type', 'Project'][i], value: (row: DesktopRow) => row[key], cell: (row: DesktopRow) => row[key] ?? <Missing/>}))
+        ...(['instance_type', 'project'] as const).map((key, i) => ({id: key, label: ['Instance type', 'Project'][i], dropOrder: 3 - i, header: ['Instance type', 'Project'][i], value: (row: DesktopRow) => row[key], cell: (row: DesktopRow) => row[key] ?? <Missing/>}))
     ];
     // the owner moved up beside the desktop: a stored column order from before keeps it, a new one leads with it
     return <InsightsTable title="Idle desktops" tableId={personal ? 'my-desktops' : 'idle-desktops'} description={count != null && rows.length < count ? `Top ${rows.length} of ${count.toLocaleString()} by idle time.` : undefined} rows={rows} columns={columns} hidden={['project', 'checked_hours']} defaultSort="idle_cost" empty="No idle desktop time in this period"/>;
@@ -90,12 +90,12 @@ export function JobsTable({title, rows, currency, timezone, personal = false, ca
         {id: 'cost', label: 'Cost', header: 'Cost', value: row => numeric(row.cost), cell: row => row.cost == null ? <Missing/> : money(row.cost, currency)},
         {id: 'cpu_efficiency_pct', label: 'CPU efficiency', header: <InfoTitle title="CPU efficiency">{metricDefinitions.cpu_efficiency_pct}</InfoTitle>, value: row => row.cpu_efficiency_pct,
             cell: row => row.cpu_efficiency_pct == null ? <Missing/> : <StatusIndicator type={efficiencyStatus(row.cpu_efficiency_pct)}>{percent(row.cpu_efficiency_pct)}</StatusIndicator>},
-        {id: 'wasted_core_hours', label: 'Unused core-hours', header: <InfoTitle title="Unused core-hours">{metricDefinitions.wasted_core_hours}</InfoTitle>, value: row => row.wasted_core_hours, cell: row => row.wasted_core_hours == null ? <Missing/> : columnHours(row.wasted_core_hours)},
-        {id: 'hint', label: 'Hint', header: 'Hint', minWidth: 200, value: jobHint, cell: row => <span className="costs-hint" title={jobHint(row) ?? undefined}>{jobHint(row) ?? <Missing/>}</span>},
-        {id: 'elapsed_hours', label: 'Elapsed hours', header: 'Elapsed hours', value: row => row.elapsed_hours, cell: row => row.elapsed_hours == null ? <Missing/> : columnHours(row.elapsed_hours)},
-        ...(['queue', 'instance_type'] as const).map(key => ({id: key, label: key === 'queue' ? 'Queue' : 'Instance type', header: key === 'queue' ? 'Queue' : 'Instance type', value: (row: JobRow) => row[key], cell: (row: JobRow) => row[key] ?? <Missing/>})),
-        {id: 'finished_at', label: 'Finished', header: 'Finished', value: row => row.finished_at, cell: row => date(row.finished_at, timezone, true)},
-        ...(['job_id', 'nodes', 'project'] as const).map((key, i) => ({id: key, label: ['Job ID', 'Nodes', 'Project'][i], header: ['Job ID', 'Nodes', 'Project'][i], value: (row: JobRow) => row[key], cell: (row: JobRow) => row[key] ?? <Missing/>})),
+        {id: 'wasted_core_hours', label: 'Unused core-hours', dropOrder: 6, header: <InfoTitle title="Unused core-hours">{metricDefinitions.wasted_core_hours}</InfoTitle>, value: row => row.wasted_core_hours, cell: row => row.wasted_core_hours == null ? <Missing/> : columnHours(row.wasted_core_hours)},
+        {id: 'hint', label: 'Hint', header: 'Hint', minWidth: 200, cardSpan: 'full' as const, value: jobHint, cell: row => <span className="costs-hint" title={jobHint(row) ?? undefined}>{jobHint(row) ?? <Missing/>}</span>},
+        {id: 'elapsed_hours', label: 'Elapsed hours', dropOrder: 3, header: 'Elapsed hours', value: row => row.elapsed_hours, cell: row => row.elapsed_hours == null ? <Missing/> : columnHours(row.elapsed_hours)},
+        ...(['queue', 'instance_type'] as const).map(key => ({id: key, label: key === 'queue' ? 'Queue' : 'Instance type', dropOrder: key === 'queue' ? 4 : 2, header: key === 'queue' ? 'Queue' : 'Instance type', value: (row: JobRow) => row[key], cell: (row: JobRow) => row[key] ?? <Missing/>})),
+        {id: 'finished_at', label: 'Finished', dropOrder: 5, header: 'Finished', value: row => row.finished_at, cell: row => date(row.finished_at, timezone, true)},
+        ...(['job_id', 'nodes', 'project'] as const).map((key, i) => ({id: key, label: ['Job ID', 'Nodes', 'Project'][i], dropOrder: 1, header: ['Job ID', 'Nodes', 'Project'][i], value: (row: JobRow) => row[key], cell: (row: JobRow) => row[key] ?? <Missing/>})),
         ...(personal ? [] : [{id: 'owner', label: 'User', header: 'User', value: (row: JobRow) => label(row.owner), cell: (row: JobRow) => <span title={row.owner}>{label(row.owner)}</span>}])
     ];
     return <InsightsTable key={sort} title={title} tableId={personal ? 'my-jobs' : 'jobs'} exportLabel={partial || filterNote ? `Export these ${rows.length}` : undefined}
@@ -156,8 +156,9 @@ export function DailyChart({title, points, currency, timezone, storage = false, 
     const start = period?.start ?? dates[0], end = period?.end ?? dates.at(-1);
     // the legend names only what the chart draws: a series with nothing in it is left out
     const named = cappedSeries(measured, stableColors(measured.map(point => point.name)), !storage && start && end ? calendarDays(start, end) : undefined).filter(series => series.data.some(point => (point.y ?? 0) !== 0));
-    // storage tiers keep the storage colours they have everywhere else
-    const series = named.map(series => ({...series, ...(storage ? {color: storageCategory(series.title === 'SSD' ? 'ssd' : 'capacity_pool').color} : {}), data: series.data.map(point => ({x: toDate(point.x), y: point.y}))}));
+    // the two tiers are two lines: the SSD and capacity pool steps of the stone ramp sit side by side and read as one
+    // colour, so the tiers take its lightest and a dark step (the backups shade) to stay apart in both themes
+    const series = named.map(series => ({...series, ...(storage ? {color: series.title === 'SSD' ? 'var(--storage-ssd)' : 'var(--storage-backups)'} : {}), data: series.data.map(point => ({x: toDate(point.x), y: point.y}))}));
     const format = (value: number) => storage ? unit.format(value) : money(value, currency);
     const days = named[0]?.data.map(point => point.x) ?? [];
     const billed = adjusted ? billedDays(points, days, billedThrough) : null;

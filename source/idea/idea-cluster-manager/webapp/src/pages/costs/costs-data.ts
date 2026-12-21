@@ -34,7 +34,7 @@ export const monthLabel = (day: string) => new Intl.DateTimeFormat('en-US', {tim
 /** money with its basis: an estimate reads "≈ $1,240", never as a billed figure */
 export const basisMoney = (value: ReportingNumber | null | undefined, currency: string, estimate = false) => {
     const text = money(value, currency);
-    return estimate && numeric(value) != null ? `≈ ${text}` : text;
+    return estimate && numeric(value) != null ? `≈\u00a0${text}` : text; // the sign never wraps away from its amount
 };
 
 /** a part's share of a whole, in the words every table uses: a small part reads "<1%", never "0%" */

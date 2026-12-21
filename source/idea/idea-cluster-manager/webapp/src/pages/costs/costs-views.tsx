@@ -1,7 +1,7 @@
 // The Jobs, Desktops, Storage and AI views of both Costs tabs. Each is one large chart, one panel
 // that switches between rankings, and the table to act on.
 import {ReactNode, useEffect, useState} from 'react';
-import {Alert, Badge, Box, Container, Header, Link, SegmentedControl, Table, TableProps} from '../../ui';
+import {Alert, Badge, Box, Container, Header, Link, SegmentedControl, Select, Table, TableProps, usePhone} from '../../ui';
 import {AppContext} from '../../common';
 import {SharedStorageFileSystem} from '../../common/shared-storage-utils';
 import {tileTitle} from '../home/filesystem-tiles';
@@ -47,10 +47,15 @@ const num = (value?: number | null) => value == null ? <Missing/> : value.toLoca
 function SwitchBars({options, currency, color, idle}: {options: {id: string; text: string; title: string; description?: string; entity: string; rows: {name: string; cost: string; count: number | null; share_pct: number}[]; empty?: string; adjustment?: number | null}[]; currency: string; color?: string; idle?: ReactNode}) {
     const shown = options.filter(option => option.rows.some(row => Number(row.cost) > 0));
     const [picked, setPicked] = useState(shown[0]?.id ?? options[0]?.id);
+    const phone = usePhone();
     const option = shown.find(item => item.id === picked) ?? shown[0] ?? options[0];
     if (!option) return null;
+    // on a phone the choices are a menu, as in the breakdown panel: four segments don't fit a card's width
+    const rank = shown.length < 2 ? null : phone
+        ? <Select ariaLabel="Rank by" selectedOption={{value: option.id, label: option.text}} options={shown.map(item => ({value: item.id, label: item.text}))} onChange={({detail}) => setPicked(detail.selectedOption.value ?? option.id)}/>
+        : <SegmentedControl label="Rank by" selectedId={option.id} options={shown.map(item => ({id: item.id, text: item.text}))} onChange={({detail}) => setPicked(detail.selectedId)}/>;
     return <CostBars title={option.title} description={option.description} rows={option.rows} currency={currency} entity={option.entity} empty={option.empty} color={color} adjustment={option.adjustment}
-        actions={<>{idle}{shown.length > 1 && <SegmentedControl label="Rank by" selectedId={option.id} options={shown.map(item => ({id: item.id, text: item.text}))} onChange={({detail}) => setPicked(detail.selectedId)}/>}</>}/>;
+        actions={<>{idle}{rank}</>}/>;
 }
 
 // project totals hold job spend only, so this split says it is not part of them
@@ -317,8 +322,10 @@ export function aiRows(projects: MyCostsAiProject[]): AiRow[] {
 }
 
 /** AI: spend, requests and tokens, then by user (All costs) or by project and model (one person). */
-export function AiView({summary, users, currency, periodNote, error, loading, people}: {
+export function AiView({summary, users, currency, periodNote, error, loading, people, overview}: {
     summary?: GetMyCostsSummaryResult | null; users?: UserCosts[] | null; currency: string; periodNote?: string | null; error?: string; loading?: boolean; people?: (name: string) => string;
+    /** the AI figure the overview's tile shows for the same period and scope */
+    overview?: number | null;
 }) {
     const [expanded, setExpanded] = useState<AiRow[]>([]);
     const label = useUserLabel();
@@ -330,6 +337,10 @@ export function AiView({summary, users, currency, periodNote, error, loading, pe
     const total = ai ? (projects.length ? {cost: sumOf(projects.map(project => project.cost)), requests: sumOf(projects.map(project => project.invocations)) ?? 0, tokens: sumOf(projects.map(project => project.total_tokens)) ?? 0}
             : {cost: ai.cost, requests: ai.invocations, tokens: ai.total_tokens})
         : {cost: byUser.reduce((sum, user) => sum + (user.ai_cost ?? 0), 0), requests: byUser.reduce((sum, user) => sum + (user.ai_requests ?? 0), 0), tokens: byUser.reduce((sum, user) => sum + (user.ai_tokens ?? 0), 0)};
+    // rows rounded to the cent can sum a few cents off the overview's figure, enough to print $454 here and $455 there:
+    // within that rounding the total is the overview's, so the tile, the total row and the overview read alike
+    const rowCount = Math.max(1, projects.length || byUser.length);
+    if (overview != null && total.cost != null && Math.abs(total.cost - overview) <= 0.005 * rowCount + 0.005) total.cost = overview;
     const mono = (node: ReactNode) => <span className="mono">{node}</span>;
     return <div className="costs-stack-l">
         {periodNote && <Note>{periodNote}</Note>}

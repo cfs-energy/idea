@@ -106,3 +106,9 @@
 /* the By user detail billboard */
 .costs-billboard__headline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3) var(--space-7); }
 .costs-billboard__tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-4); }
+
+/* an info button beside a title keeps its 44px touch box but takes a line of text's room, so a tile or card
+   label keeps the button on its line and sits level with its neighbours */
+@media (pointer: coarse), (max-width: 640px) {
+    .costs-info .ui-btn--inline-icon { vertical-align: middle; margin: -13px -10px; }
+}

@@ -228,3 +228,10 @@
     .idea-list-view__range { flex: 1 0 100%; }
     .idea-list-view__range .ui-daterange { flex-wrap: wrap; }
 }
+
+/* the narrowest phones: the ticker keeps "You" and drops the month, and so does the header fit 320px */
+@media (max-width: 359px) {
+    .idea-header { padding-inline: var(--space-2); }
+    .idea-cost { gap: 4px; padding: 0 6px; }
+    .idea-cost__unit { display: none; }
+}

@@ -2,11 +2,11 @@
 
 /* KPI labels and tile titles are sans, sentence case; the kit sets in-panel h2 titles itself */
 .costs-area .costs-kpi__label, .costs-area .costs-tile .ui-header--h3 .ui-header__title { font-family: var(--font-sans); font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text); }
-.costs-area .costs-kpi__label { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 4px; white-space: nowrap; min-width: 0; }
-.costs-area .costs-kpi__label > span { overflow: hidden; text-overflow: ellipsis; }
+.costs-area .costs-kpi__label { font-size: 13px; color: var(--text-2); display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
 .costs-area .costs-tile { display: grid; grid-template-rows: auto auto 1fr; }
 .costs-area .costs-chart__table thead th { font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; text-transform: none; }
-.costs-area .costs-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+/* wide enough for an approximate five-figure amount on one line; a title wraps rather than hiding its info button */
+.costs-area .costs-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
 
 .costs-page { gap: var(--space-4); }
 .costs-stack-l { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
@@ -34,11 +34,11 @@
 .costs-views a:hover { color: var(--text); }
 .costs-views a[aria-current="page"] { color: var(--text); border-bottom-color: var(--text); font-weight: 500; }
 .costs-views ul { scroll-padding-inline: 24px; }
-/* a narrow phone: 10px either side and no gap, so My costs' five views fit without scrolling */
-/* phones: tighter tabs and a short fade, so the view past the edge shows a few letters ("Brea") rather than sitting wholly off-screen */
+/* phones: tight 13px tabs, so all six views fit a 375px screen; each stays at least a 28px-wide, 44px-high target. Narrower
+   than that the strip scrolls, with a short fade on the side that has more */
 @media (max-width: 440px) {
     .costs-views ul { gap: 0; }
-    .costs-views a { padding: 0 6px; }
+    .costs-views a { padding: 0 3px; font-size: 13px; min-width: 28px; justify-content: center; }
     .costs-views ul.ui-tabs__list--more-end { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
     .costs-views ul.ui-tabs__list--more-start { mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
     .costs-views ul.ui-tabs__list--more-start.ui-tabs__list--more-end { mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent); }
@@ -150,12 +150,14 @@
 .costs-wasterow__text, .costs-wasterow__top { margin: 0; color: var(--text-2); font-size: 13px; }
 
 /* ranked breakdown */
-.costs-breakdown__switch { margin-bottom: var(--space-3); overflow-x: auto; scrollbar-width: none; }
-.costs-breakdown__switch .ui-segmented { width: max-content; max-width: none; flex-wrap: nowrap; }
+.costs-breakdown__switch { margin-bottom: var(--space-3); }
+/* FitSwitch measures the segments at their own width against the box, and swaps to a menu when they don't fit */
+.costs-fitswitch { min-width: 0; overflow: hidden; }
+.costs-fitswitch .ui-segmented { width: max-content; max-width: none; flex-wrap: nowrap; }
 .costs-ranked { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 .costs-ranked th, .costs-ranked td { padding: 7px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: middle; }
 .costs-ranked tbody tr:first-child th, .costs-ranked tbody tr:first-child td { border-top: 0; }
-.costs-ranked th { width: 42%; padding-right: var(--space-3); }
+.costs-ranked th { width: 55%; padding-right: var(--space-3); } /* room for a "Jobs $1,888 · Storage $180 + $48 other" line */
 /* a long project name takes a second line, never an ellipsis */
 .costs-ranked__name { display: block; overflow-wrap: anywhere; }
 .costs-ranked__detail { display: block; font-size: 11px; color: var(--text-3); }
@@ -242,6 +244,8 @@
     .costs-mix__tile { border: 0; border-radius: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-3); padding: var(--space-3); }
     .costs-mix__tiles li:first-child .costs-mix__tile { border-top: 0; }
     .costs-mix__value { font-size: 16px; justify-content: flex-end; }
+    /* a long kind (Desktop disks) wraps under its share rather than being cut */
+    .costs-mix__label { white-space: normal; }
     .costs-mix__tile .costs-change, .costs-mix__note { grid-column: 1 / -1; }
 }
 /* one bar is a sentence, not a 300px chart */
@@ -256,7 +260,7 @@
     .costs-hero .ui-header__actions { flex: none; }
 }
 /* on a phone card the hint has the card's width: it wraps instead of ending in an ellipsis */
-.ui-table__card .costs-hint { white-space: normal; max-width: none; overflow-wrap: anywhere; }
+.ui-table__card .costs-hint { display: block; white-space: normal; max-width: none; overflow: visible; -webkit-line-clamp: none; overflow-wrap: anywhere; }
 
 /* phones: a ranked name gets the row; the share stays as a figure */
 @media (max-width: 480px) {
@@ -265,11 +269,9 @@
     .costs-ranked td.costs-ranked__bar, .costs-ranked td.costs-ranked__amount { width: 1%; white-space: nowrap; padding-left: var(--space-2); }
     .costs-ranked__track { display: none; }
 }
-/* phones: KPI tiles two across, a label may take two lines instead of an ellipsis */
+/* phones: KPI tiles two across */
 @media (max-width: 640px) {
     .costs-area .costs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .costs-area .costs-kpi__label { white-space: normal; align-items: flex-start; }
-    .costs-area .costs-kpi__label > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 }
 /* phones: the view row is a touch target row; a chip's remove button is a real 44px box under a finger,
    its extra size taken back by negative margins so the chip keeps its height */

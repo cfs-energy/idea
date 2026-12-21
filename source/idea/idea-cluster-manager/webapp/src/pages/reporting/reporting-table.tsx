@@ -76,7 +76,9 @@ export default function ReportingTable({table, data, currency, timezone = 'UTC',
     const available = REPORTING_COLUMNS.filter(column => seen.current.has(column.id) || column.id === 'label');
     const footer = tableTotal(total, data, page);
     const base = Number(total?.spend_total) || 0;
-    const definitions = available.map(column => ({id: column.id, sortingField: column.id, ...(column.id === 'label' ? {isRowHeader: true} : {align: 'end' as const}),
+    // on a narrow box the smallest kinds of spend step aside first; the total and its pinned row still add them in
+    const DROP: Partial<Record<ReportingColumn, number>> = {desktop_disks: 1, ai: 2, idle_stops: 1, desktop_hours: 2, node_hours: 1, requested_walltime_hours: 2, efficiency_pct: 3, elapsed_hours: 3, job_count: 4, shared_storage: 5, desktops: 6};
+    const definitions = available.map(column => ({id: column.id, sortingField: column.id, dropOrder: DROP[column.id], ...(column.id === 'label' ? {isRowHeader: true} : {align: 'end' as const}),
         header: column.id === 'label' ? 'Name' : <InfoTitle title={column.label}>{metricInfo(data?.coverage[column.id] ?? data?.coverage[`spend_by_facet.${column.id}`] ?? data?.listing.find(row => row.coverage[column.id])?.coverage[column.id], timezone, column.definition)}</InfoTitle>,
         cell: (row: ReportingRow) => {
             if (column.id === 'label') {

@@ -43,6 +43,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Operations leads**: cluster-manager creates the operations leads group in the Cognito user pool at start-up. Adding a user to a pool group no longer leaves a partial membership when Cognito refuses.
 * **Sign-out** clears page messages and toasts shown to the previous user.
 * **Uploads**: a file added twice (same name, size and modified time) is listed once.
+* **Costs pages**: the overview lists every budget its count names, the AI tab's total matches the overview's AI figure, a past month reads "Billed through" its last day in place of "Fully billed" (disks, storage shares and AI stay estimates), and storage tiers and desktop disks get colours of their own. On a phone the six views fit without a sideways strip, job and desktop cards keep labels on one line with the full hint, and the budget crossing date moves from the chart into its legend. Wide tables drop their least-needed columns before scrolling, and the breakdown switch becomes a menu when it does not fit.
 * Pub/sub listeners are held weakly, so a dropped subscriber is collected.
 
 ### Removed

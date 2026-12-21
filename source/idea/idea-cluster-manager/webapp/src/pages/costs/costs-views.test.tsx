@@ -3,7 +3,7 @@ import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import {vi} from 'vitest';
-import {initTestAppContext} from '../../test-support';
+import {initTestAppContext, mockViewport} from '../../test-support';
 import {insightsFixture} from '../reporting/insights-fixture';
 import {GetMyCostsSummaryResult} from '../../client/data-model';
 import {AiView, DesktopsView, JobsView, StorageView} from './costs-views';
@@ -131,6 +131,15 @@ it('gives every row a share of the rows, never of the bill, and the adjustment n
     expect(screen.getByText(/Shares are of the \$800 the rows add up to/)).toBeVisible();
 });
 
+it('ranks by a menu on a phone, so no switch is cut off at the card edge', () => {
+    const restore = mockViewport(375);
+    try {
+        view(<JobsView insights={insightsFixture()} timezone="UTC" sort="cost" onSort={() => undefined}/>);
+        expect(screen.queryByRole('group', {name: 'Rank by'})).toBeNull();
+        expect(screen.getByRole('button', {name: /Rank by/})).toBeInTheDocument();
+    } finally { restore(); }
+});
+
 it('shows the jobs adjustment under the bars and says the rows are at one cluster-wide rate', () => {
     const insights = insightsFixture();
     insights.jobs = {...insights.jobs, cost: '1500.00', billed_adjustment: '-24.22', efficiency_cost: '1524.22'};
@@ -201,14 +210,22 @@ describe('one figure, one word, on every surface', () => {
         expect(screen.getByText('annual budget · ≈ $2,500 a month')).toBeInTheDocument();
         expect(screen.getByText('monthly budget')).toBeInTheDocument();
     });
+    it('lists every budget its counts line names, even past the short list', () => {
+        const budget = (name: string, spent: string, forecast: string) => ({project: name, budget_name: name, limit: '1000', spent, forecast, pct_at_forecast: Number(forecast) / 10,
+            headroom: null, status: 'ok' as const, time_unit: 'MONTHLY' as const, monthly_limit: '1000', monthly_forecast: forecast});
+        view(<BudgetBurn currency="USD" max={3} budgets={[budget('A', '1200', '1500'), budget('B', '900', '1300'), budget('C', '700', '1100'), budget('D', '600', '900'), budget('E', '100', '200')]}/>);
+        expect(screen.getByText('3 over or forecast over · 1 near')).toBeInTheDocument();
+        ['A', 'B', 'C', 'D'].forEach(name => expect(screen.getByText(name)).toBeInTheDocument());
+        expect(screen.queryByText('E')).toBeNull();
+    });
     it("sets a monthly budget's AWS figure beside the project's Cost Explorer spend when they differ", () => {
         view(<BudgetBurn currency="USD" costExplorer={12023} budgets={[{project: 'CFD Aero', budget_name: 'cfd', limit: '40000', spent: '25200', forecast: '29736', pct_at_forecast: 74,
             headroom: '10264', status: 'ok', time_unit: 'MONTHLY', monthly_limit: '40000', monthly_forecast: '29736'}]}/>);
         expect(screen.getByText(/^AWS Budgets counts \$25,200; Cost Explorer shows \$12,023 for this project\./)).toBeInTheDocument();
     });
-    it('says a period that ends before the bill is fully billed', () => {
+    it('says a period that ends before the bill is billed through its last day, never "fully billed"', () => {
         view(<CostsCrumb start="2026-11-01" end="2026-11-30" billedThrough="2026-12-13"/>);
-        expect(screen.getByText(/Nov 1 – Nov 30, 2026 · Fully billed/)).toBeInTheDocument();
+        expect(screen.getByText(/Nov 1 – Nov 30, 2026 · Billed through Nov 30/)).toBeInTheDocument();
         expect(screen.queryByText(/Billed through Dec 13/)).toBeNull();
     });
 });
