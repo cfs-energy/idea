@@ -979,3 +979,41 @@ def test_el_fsx_lustre_imports_a_key_the_os_accepts_and_logs_a_failed_import(bas
         assert (
             '|| log_error "Failed to import the FSx for Lustre RPM signing key' in line
         )
+
+
+def test_a_kernel_without_its_devel_package_skips_usb_and_keeps_baking(tmp_path):
+    # a fresh base AMI can boot a kernel the repos carry no -devel for yet: usb redirection is
+    # optional, so the bake must carry on without it instead of failing the whole image
+    rendered = render(
+        'dcv-host-ami-builder/dcv_host_ami_builder_post_reboot.sh.jinja2',
+        base_os='rhel10',
+    )
+    start = rendered.index('if ! modinfo eveusb')
+    end = (
+        rendered.index('fi\n', rendered.index('Found eveusb kernel module', start)) + 3
+    )
+    script = tmp_path / 'usb.sh'
+    script.write_text(
+        'set -e\n'
+        'modinfo() { return 1; }\n'
+        'install_matching_kernel_devel() { return 1; }\n'
+        'which() { echo /bin/false; }\n'
+        'log_warning() { echo "WARN $1"; }\n'
+        'log_info() { :; }\n' + rendered[start:end] + 'echo BAKE_CONTINUES\n'
+    )
+    import subprocess
+
+    result = subprocess.run(['bash', str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert 'Matching kernel-devel unavailable' in result.stdout
+    assert 'BAKE_CONTINUES' in result.stdout
+
+
+def test_ubuntu_base_packages_retry_a_mirror_404():
+    rendered = render(
+        'dcv-host-ami-builder/dcv_host_ami_builder.sh.jinja2', base_os='ubuntu2404'
+    )
+    assert (
+        'package_transaction apt-get install -yq $DEFAULT_PACKAGES_FOR_DEB' in rendered
+    )
+    assert 'apt install -yq $DEFAULT_PACKAGES_FOR_DEB' not in rendered

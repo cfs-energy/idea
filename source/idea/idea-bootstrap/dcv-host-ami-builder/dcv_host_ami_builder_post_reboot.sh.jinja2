@@ -43,10 +43,16 @@ source "${SCRIPT_DIR}/image_bake_stage.sh"
   if ! modinfo eveusb >/dev/null 2>&1; then
   echo "Installing usb support..."
 {% if context.base_os in ('rhel8', 'rocky8', 'rhel9', 'rocky9', 'rhel10', 'rocky10') %}
-  install_matching_kernel_devel || exit 1
+  {# a fresh base AMI can boot a kernel whose -devel the repos don't carry yet; usb redirection is
+     optional, so the image ships without it and the session bootstrap retries it, as it already does #}
+  if install_matching_kernel_devel; then
+{% else %}
+  if true; then
 {% endif %}
-  DCV_USB_DRIVER_INSTALLER=$(which dcvusbdriverinstaller)
-  $DCV_USB_DRIVER_INSTALLER --quiet
+    DCV_USB_DRIVER_INSTALLER=$(which dcvusbdriverinstaller) && "$DCV_USB_DRIVER_INSTALLER" --quiet || log_warning "USB driver installation failed; skipping optional USB redirection."
+  else
+    log_warning "Matching kernel-devel unavailable; skipping optional USB redirection."
+  fi
 else
   log_info "Found eveusb kernel module installed... skipping installation..."
 fi

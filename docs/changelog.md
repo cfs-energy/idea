@@ -37,6 +37,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Fixed
 
+* **Image bakes**: a RHEL desktop bake no longer fails when a new base image boots a kernel whose development package the repositories don't carry yet (USB redirection is skipped for that image, as desktops already do at boot), and Ubuntu bakes retry a package the mirror lists before it can serve it.
 * **Terminal scroll**: in tmux with mouse mode on, or another full-screen program that asks for mouse events, the wheel and trackpad scroll it instead of typing up and down arrows.
 * **Bastion prefix lists**: an empty entry in `cluster.network.prefix_list_ids` no longer adds a bastion SSH rule with no source, which CloudFormation rejects. The external load balancer already skipped empty entries.
 * **Analytics domain name**: the OpenSearch domain name read from its endpoint keeps every hyphenated part of the name.

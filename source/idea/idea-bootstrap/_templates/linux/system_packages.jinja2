@@ -95,7 +95,8 @@ EXCLUDE=()
   {# compute-node-ami-builder reaches this include with the index baked into the AMI, which can be
      too old for the running kernel headers; the other deb node types run universe.jinja2 first #}
   apt_update || log_warning "APT index refresh failed; continuing with the existing package index."
-  DEBIAN_FRONTEND=noninteractive apt install -yq $DEFAULT_PACKAGES_FOR_DEB
+  {# a mirror can list a package in its index before the file is in the pool (404): retry #}
+  DEBIAN_FRONTEND=noninteractive package_transaction apt-get install -yq $DEFAULT_PACKAGES_FOR_DEB
   {% include '_templates/linux/unused_services.jinja2' %}
 {% endif %}
 # End: System Packages Install
