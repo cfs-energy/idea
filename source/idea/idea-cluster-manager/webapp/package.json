@@ -74,6 +74,6 @@
     "sass": "sass src/Sass:src/Css --watch --no-source-map"
   },
   "resolutions": {
-    "**/workbox-build/glob": "^14.0.2"
+    "**/workbox-build/glob": "^15.0.0"
   }
 }
