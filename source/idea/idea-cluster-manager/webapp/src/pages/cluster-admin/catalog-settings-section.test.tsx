@@ -3,7 +3,7 @@ import {AppContext} from '../../common';
 import {initTestAppContext} from '../../test-support';
 import userEvent from '@testing-library/user-event';
 import {SettingDefinition} from '../../client/data-model';
-import CatalogSettingsSection, {backupRank, durationHelp, durationUnit, isTagList, unitValue} from './catalog-settings-section';
+import CatalogSettingsSection, {backupRank, durationHelp, durationUnit, isTagList, listPriceShare, seconds, unitValue} from './catalog-settings-section';
 
 const setting = (path: string, value_type: SettingDefinition['value_type'] = 'string', extra: Partial<SettingDefinition> = {}): SettingDefinition => ({
     key: `cluster.${path}`, module: 'cluster', path, group: 'network', section: 'Proxy', label: path.replace(/_/g, ' '), description: '',
@@ -53,7 +53,7 @@ it('reads and edits the compute node OS by name, the way the queue wizard offers
 
 it('gives an EBS size in GiB, as every other desktop page does', () => {
     card('Desktop policy', [vdc('dcv_session.max_root_volume_memory', 'integer', 'Largest root volume (GB)')], {'virtual-desktop-controller': {dcv_session: {max_root_volume_memory: 1000}}});
-    expect(screen.getByText('1,000 GiB')).toBeInTheDocument();
+    expect(screen.getByText('1,000', {selector: '.mono'}).parentElement).toHaveTextContent('1,000 GiB');
 });
 
 it('says a cleanup set to preview deletes nothing, instead of a plain On', () => {
@@ -128,4 +128,9 @@ it('names a duration default in the unit the field edits in', () => {
     expect(durationHelp('Close connections without user input. Default: 1800 seconds. Applies to new connections.')).toBe('Close connections without user input. Default: 30 minutes. Applies to new connections.');
     expect(durationHelp('Maximum connection lifetime. Default: 43200 seconds.')).toBe('Maximum connection lifetime. Default: 12 hours.');
     expect(durationHelp('Wait 90 seconds.')).toBe('Wait 90 seconds.');
+});
+
+it('spells out durations and the compute rate for a helpdesk reader', () => {
+    expect([seconds(1800), seconds(43200), seconds(60), seconds(90)]).toEqual(['30 minutes', '12 hours', '1 minute', '90 seconds']);
+    expect([listPriceShare(1), listPriceShare(0.72), listPriceShare(1.25)]).toEqual(['Full list price', '72% of list price', '125% of list price']);
 });

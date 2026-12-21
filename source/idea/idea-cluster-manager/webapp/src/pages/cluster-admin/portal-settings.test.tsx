@@ -245,7 +245,7 @@ it('labels a card holding a bootstrap setting with the next cluster bootstrap', 
     ];
     vi.mocked(context.client().clusterSettings().describeSettingsCatalog).mockResolvedValue({settings: definitions});
     await renderGroups('/cluster/settings/network', context);
-    expect(screen.getAllByText('Applies after the next cluster bootstrap')).toHaveLength(1);
+    expect(screen.getAllByText('Applies when an engineer next runs cluster setup')).toHaveLength(1);
     expect(screen.queryByText('Applies after restart')).not.toBeInTheDocument();
     expect(screen.queryByText('Applies on next upgrade')).not.toBeInTheDocument();
 });
@@ -821,7 +821,7 @@ scheduler.cost_estimation.ebs_io1_storage|6|EBS io1 storage (USD/GB-month)|numbe
 scheduler.cost_estimation.ec2_boot_penalty_seconds|6|EC2 boot penalty (seconds)|integer|runtime|0|editable|26
 scheduler.cost_estimation.fsx_lustre|6|FSx for Lustre (USD/GB-hour)|number|runtime|0|editable|26
 scheduler.cost_estimation.provisioned_iops|6|io1 provisioned IOPS (USD/IOPS-month)|number|runtime|0|editable|26
-cluster.costs.compute_rate_multiplier|35|Effective compute rate (× on-demand)|number|runtime|0|editable|later
+cluster.costs.compute_rate_multiplier|35|Share of list price paid|number|runtime|0|editable|later
 scheduler.ec2.enable_detailed_monitoring|18|Scheduler detailed monitoring|boolean|deployment|1|read_only|138
 scheduler.ec2.enable_termination_protection|18|Scheduler termination protection|boolean|deployment|1|read_only|138
 scheduler.ec2.metadata_http_tokens|18|Metadata HTTP tokens|enum|deployment|1|read_only|138
@@ -1069,7 +1069,7 @@ virtual-desktop-controller.dcv_session.default_profiles.owner|8|Owner permission
 virtual-desktop-controller.dcv_session.first_boot_dnf_update|8|Update desktop packages at first boot|boolean|runtime|0|hidden|29
 virtual-desktop-controller.dcv_session.history.retention_days|8|Retention (days)|integer|runtime|1|editable|32
 virtual-desktop-controller.dcv_session.idle_autostop_delay_max|8|Longest idle time a user can set (minutes)|integer|runtime|0|editable|29
-virtual-desktop-controller.dcv_session.idle_autostop_delay|8|Idle time before stop (minutes)|integer|runtime|0|editable|29
+virtual-desktop-controller.dcv_session.idle_autostop_delay|8|Stop idle desktops after (minutes)|integer|runtime|0|editable|29
 virtual-desktop-controller.dcv_session.idle_timeout_warning|8|Idle timeout warning|integer|runtime|1|editable|30
 virtual-desktop-controller.dcv_session.idle_timeout|8|Idle timeout|integer|runtime|1|editable|30
 virtual-desktop-controller.dcv_session.instance_types.allow|7|Allowed instance types|list|runtime|0|editable|33
@@ -1280,7 +1280,7 @@ it('assembles five Costs cards and groups credentials only for the configured ON
     expect(credential.closest('.settings-subgroup')).toHaveTextContent('archive');
     expect(document.getElementById('setting-shared-storage.apps.fsx_netapp_ontap.metrics.username')).toBeNull();
     expect(document.getElementById('setting-shared-storage.data.fsx_netapp_ontap.metrics.username')).toBeNull();
-    expect(screen.getByText(/Grant a read-only SVM REST user/)).toBeVisible();
+    expect(screen.getByText(/Measures how much each person stores/)).toBeVisible();
     expect(screen.queryByRole('textbox', {name: 'Pricing region'})).toBeNull();
     expect(document.getElementById('setting-cluster.costs.compute_rate_multiplier')).toBeVisible();
     expect(context.client().clusterSettings().getCostMetricsBackfill).toHaveBeenCalledTimes(1);
@@ -1347,10 +1347,11 @@ it.each(['cloudwatch', 'prometheus'])('explains provider limits for %s and keeps
     await renderGroups('/cluster/settings/cost-collection', context);
     const edits = screen.getAllByRole('button', {name: /^Edit/});
     expect(edits[0]).toHaveAttribute('aria-disabled', 'true');
-    expect(edits[0]).toHaveAccessibleDescription(new RegExp(`The metrics provider is ${provider === 'cloudwatch' ? 'CloudWatch' : 'Prometheus'}; collection needs DogStatsD`));
-    expect(screen.getByText(/^Edit unavailable. The metrics provider is/)).toBeVisible();
+    expect(edits[0]).toHaveAccessibleDescription(new RegExp(`Cost collection needs Datadog metrics; this cluster's metrics go to ${provider === 'cloudwatch' ? 'CloudWatch' : 'Prometheus'}`));
+    expect(screen.getByText(/^Edit unavailable. Cost collection needs Datadog metrics/)).toBeVisible();
+    expect(screen.getByRole('link', {name: 'Change in Monitoring'})).toHaveAttribute('href', '#/cluster/settings/monitoring');
     if (provider === 'cloudwatch') expect(edits[1]).toBeEnabled();
-    else {expect(edits[1]).toBeDisabled(); expect(screen.getByText(/The current provider does not support measurement/)).toBeVisible();}
+    else {expect(edits[1]).toBeDisabled(); expect(screen.getByText(/this cluster uses neither/)).toBeVisible();}
 });
 
 it('explains a missing ONTAP attachment without exposing EFS or Lustre credentials', async () => {
@@ -1406,9 +1407,9 @@ it('reads a section switch as On or Off beside the title and moves units into va
     expect(within(cleanup).getByLabelText('Stopped desktop cleanup on')).toHaveTextContent('On');
     expect(within(cleanup).queryByText(/^Stopped desktop cleanup$/, {selector: 'dt *, dt'})).toBeNull();
     expect(within(cleanup).getByText('Delete after stopped')).toBeVisible();
-    expect(within(cleanup).getByText('1 day')).toBeVisible();
-    expect(screen.getByText('Idle time before stop')).toBeVisible();
-    expect(screen.getByText('240 min')).toBeVisible();
+    expect(within(cleanup).getByText('1', {selector: '.mono'}).parentElement).toHaveTextContent('1 day');
+    expect(screen.getByText('Stop idle desktops after')).toBeVisible();
+    expect(screen.getByText('4', {selector: '.mono'}).parentElement).toHaveTextContent('4 hours');
     await userEvent.click(within(cleanup).getByRole('button', {name: 'Edit'}));
     expect(within(cleanup).getByRole('switch', {name: 'Stopped desktop cleanup'})).toBeVisible();
 });

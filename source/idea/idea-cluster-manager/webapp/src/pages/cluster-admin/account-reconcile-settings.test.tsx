@@ -53,7 +53,7 @@ describe('account reconciliation settings', () => {
         expect(screen.getAllByRole('switch')).toHaveLength(1);
         expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
         expect(screen.getByRole('button', {name: 'Preview changes'})).toBeEnabled();
-        expect(screen.getByRole('button', {name: 'Run reconciliation'})).toBeEnabled();
+        expect(screen.getByRole('button', {name: 'Sync now'})).toBeEnabled();
         expect(screen.getAllByText(new Date(1700000900 * 1000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})).length).toBeGreaterThan(0);
         expect(screen.queryByText(/Saved values loaded|Unsaved advanced changes/)).not.toBeInTheDocument();
         expect(screen.getByText('Completed (dry run)')).toBeInTheDocument();
@@ -72,7 +72,7 @@ describe('account reconciliation settings', () => {
         await userEvent.click(screen.getByRole('switch', {name: 'Scheduled runs'}));
         expect(save).toHaveBeenCalledWith({module_id: 'cluster-manager', settings: {accounts: {reconcile: {enabled: false}}}});
         expect(await screen.findByText(/Reconciliation settings saved/)).toBeInTheDocument();
-        expect(screen.getByText(/^Off\. You can still preview changes or run reconciliation by hand\./)).toBeInTheDocument();
+        expect(screen.getByText(/^Off\. You can still preview changes or sync by hand\./)).toBeInTheDocument();
     });
 
     it('keeps both manual actions available while scheduling is off and confirms apply', async () => {
@@ -80,13 +80,13 @@ describe('account reconciliation settings', () => {
         await userEvent.click(screen.getByRole('button', {name: 'Preview changes'}));
         expect(run).toHaveBeenLastCalledWith({dry_run: true, override_max_disable_fraction: false});
 
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
-        expect(screen.getByRole('dialog', {name: 'Apply reconciliation now?'})).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
+        expect(screen.getByRole('dialog', {name: 'Sync accounts now?'})).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', {name: 'Cancel'}));
         expect(run).toHaveBeenCalledTimes(1);
 
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
-        await userEvent.click(screen.getByRole('button', {name: 'Apply reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync accounts'}));
         expect(run).toHaveBeenLastCalledWith({dry_run: false, override_max_disable_fraction: false});
     });
 
@@ -94,8 +94,8 @@ describe('account reconciliation settings', () => {
         await setup({enabled: false}, {}, 'policy');
         expect(screen.getByRole('heading', {name: 'Account synchronization'})).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'Preview changes'})).toBeEnabled();
-        expect(screen.getByRole('button', {name: 'Run reconciliation'})).toBeEnabled();
-        expect(screen.getByRole('link', {name: 'View reconciliation history'})).toHaveAttribute(
+        expect(screen.getByRole('button', {name: 'Sync now'})).toBeEnabled();
+        expect(screen.getByRole('link', {name: 'View sync history'})).toHaveAttribute(
             'href', '#/cluster/reconciliation-runs'
         );
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
@@ -104,7 +104,7 @@ describe('account reconciliation settings', () => {
     it('uses preview counts only when they are newer than the saved policy', async () => {
         const stale = {at: 1700000000, report: {...report, dry_run: true}};
         await setup({last_saved: 1700000100, last_run: stale});
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
         expect(screen.getByText('Run a dry run first to see the changes')).toBeInTheDocument();
         expect(screen.queryByText(/latest dry run would disable/)).not.toBeInTheDocument();
     });
@@ -112,7 +112,7 @@ describe('account reconciliation settings', () => {
     it('shows fresh dry-run counts in the apply confirmation', async () => {
         const fresh = {at: 1700000200, report: {...report, dry_run: true}};
         await setup({last_saved: 1700000100, last_run: fresh});
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
         expect(screen.getByText('The latest dry run would disable 2 accounts and re-enable 1 account.')).toBeInTheDocument();
         expect(screen.queryByText('Run a dry run first to see the changes')).not.toBeInTheDocument();
     });
@@ -122,9 +122,9 @@ describe('account reconciliation settings', () => {
         await advanced();
         await userEvent.clear(screen.getByRole('textbox', {name: 'Interval (minutes)'}));
         await userEvent.type(screen.getByRole('textbox', {name: 'Interval (minutes)'}), '30');
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
         expect(screen.getByText('Pending changes are not included. This run uses the saved policy.')).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', {name: 'Apply reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync accounts'}));
         expect(run).toHaveBeenCalledWith({dry_run: false, override_max_disable_fraction: false});
     });
 
@@ -140,7 +140,7 @@ describe('account reconciliation settings', () => {
         rerender(<AccountReconcileSettings active={false} identityProvider={{}}/>);
         rerender(<AccountReconcileSettings active identityProvider={{}}/>);
         expect(await screen.findByText('Settings unavailable')).toBeInTheDocument();
-        expect(screen.queryByRole('button', {name: 'Run reconciliation'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Sync now'})).not.toBeInTheDocument();
         expect(screen.queryByRole('switch', {name: 'Scheduled runs'})).not.toBeInTheDocument();
     });
 
@@ -222,8 +222,8 @@ describe('account reconciliation settings', () => {
         if (dryRun) {
             await userEvent.click(screen.getByRole('button', {name: 'Preview changes'}));
         } else {
-            await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
-            await userEvent.click(screen.getByRole('button', {name: 'Apply reconciliation'}));
+            await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
+            await userEvent.click(screen.getByRole('button', {name: 'Sync accounts'}));
         }
         expect(run).toHaveBeenLastCalledWith({dry_run: dryRun, override_max_disable_fraction: false});
         expect(await screen.findByText('Reconciliation refused')).toBeInTheDocument();
@@ -240,8 +240,8 @@ describe('account reconciliation settings', () => {
     it.each(['upstream error fraction exceeded', 'directory unreachable'])('does not offer an override for %s', async reason => {
         const {run} = await setup();
         run.mockResolvedValue({...report, errors: 1, reason});
-        await userEvent.click(screen.getByRole('button', {name: 'Run reconciliation'}));
-        await userEvent.click(screen.getByRole('button', {name: 'Apply reconciliation'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync now'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Sync accounts'}));
         expect(await screen.findByText('Reconciliation refused')).toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'Proceed anyway'})).not.toBeInTheDocument();
     });
@@ -305,10 +305,10 @@ describe('account reconciliation settings', () => {
         run.mockReturnValueOnce(new Promise(resolve => {finish = resolve;}));
         await userEvent.click(screen.getByRole('button', {name: 'Preview changes'}));
         expect(screen.getByRole('button', {name: 'Preview changes'})).toBeDisabled();
-        expect(screen.getByRole('button', {name: 'Run reconciliation'})).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Sync now'})).toBeDisabled();
         await act(async () => finish({...report, refused: 0}));
         await waitFor(() => expect(screen.getByRole('button', {name: 'Preview changes'})).toBeEnabled());
-        expect(screen.getByRole('button', {name: 'Run reconciliation'})).toBeEnabled();
+        expect(screen.getByRole('button', {name: 'Sync now'})).toBeEnabled();
     });
 
     it('shows save and run failures', async () => {

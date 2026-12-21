@@ -9,14 +9,6 @@ export const SCHEDULE_LABELS: Record<string, string> = {NO_SCHEDULE: 'No schedul
 // events in the order a desktop lives through them, then the jobs' two
 const LIFECYCLE = ['provisioning', 'creating', 'initializing', 'ready', 'stopping', 'stopped', 'resuming', 'cleanup_warning', 'deleting', 'deleted', 'error', 'job_started', 'job_completed'];
 export const lifecycleRank = (path: string) => {const rank = LIFECYCLE.indexOf(/notifications\.([^.]+)\./.exec(path)?.[1] ?? ''); return rank < 0 ? LIFECYCLE.length : rank;};
-/** The part of a template id that differs between rows: "virtual-desktop-controller.session-ready" under its siblings reads "ready". */
-export function templateSuffix(name: string, siblings: string[]): string {
-    const others = siblings.filter(Boolean);
-    if (others.length < 2) return name;
-    let common = others.reduce((prefix, other) => {let i = 0; while (i < prefix.length && prefix[i] === other[i]) i++; return prefix.slice(0, i);});
-    common = common.slice(0, Math.max(common.lastIndexOf('.'), common.lastIndexOf('-')) + 1);
-    return name.startsWith(common) && name.length > common.length ? name.slice(common.length) : name;
-}
 const validRange = (start: string, stop: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(start) && /^([01]\d|2[0-3]):[0-5]\d$/.test(stop) && start < stop;
 
 /**
@@ -152,13 +144,12 @@ export function NotificationsTable({settings, values, moduleId, editing, editDis
     const change = (setting: SettingDefinition, next: any) => {setDraft(current => ({...current, [setting.key]: next})); setNotice('');};
     const missing = (setting: SettingDefinition) => loaded && !!value(setting) && !templates.includes(value(setting));
     const unknown = (setting: SettingDefinition) => missing(setting) ? `Template ${value(setting)} does not exist. Choose an existing template or create it in Email templates.` : undefined;
-    // the name is the link to the template's editor; under it the part of the template id that differs from its neighbours (full id on hover)
-    const templateLink = (setting: SettingDefinition, name: string, group: SettingDefinition[] = [setting], unsetText = 'No template set') => {
-        const siblingIds = group.map(row => String(value(row) ?? ''));
-        return <span className="notif-template" id={settingAnchor(setting.key)}>
+    // the event name is the link to its template's editor; the template id shows on hover, a line under the name only when no template is set
+    const templateLink = (setting: SettingDefinition, name: string, unsetText = 'No template set') => {
+        return <span className="notif-template" id={settingAnchor(setting.key)} title={value(setting) || undefined}>
         {templateTitles[value(setting)]
             ? <Link href={`#/cluster/settings/email?operation=email-templates&template=${encodeURIComponent(value(setting))}`}>{name}</Link> : <span>{name}</span>}
-        {value(setting) ? <span className="mono notif-template__id" title={value(setting)}>{templateSuffix(value(setting), siblingIds)}</span> : <span className="admin-muted notif-template__id">{unsetText}</span>}
+        {!value(setting) && <span className="admin-muted notif-template__id">{unsetText}</span>}
         {missing(setting) && <span className="notif-missing">Template not found</span>}
     </span>;};
     const templateSelect = (setting: SettingDefinition, labelled = false) => <div id={settingAnchor(setting.key)}>
@@ -213,7 +204,7 @@ export function NotificationsTable({settings, values, moduleId, editing, editDis
         {error && <div ref={errorRef} tabIndex={-1}><Alert type="error">{error}</Alert></div>}{notice && <Alert type="success">{notice}</Alert>}
         {missingCount > 0 && <Alert type="warning" header={`${missingCount} ${missingCount === 1 ? 'event uses a template' : 'events use templates'} that ${missingCount === 1 ? 'does' : 'do'} not exist`}>
             These emails cannot be sent. Create the templates in Email templates, or choose existing ones with Edit.</Alert>}
-        {emailOn && values.cluster?.ses?.enabled !== true && <Alert type="info">Email is not sent while Amazon SES delivery is off. Turn it on in Email delivery above.</Alert>}
+        {emailOn && values.cluster?.ses?.enabled !== true && <Alert type="info">Email is not sent while Send email is off. Turn it on in Email delivery above.</Alert>}
         <ColumnLayout columns={2} variant={editing ? 'default' : 'text-grid'}>{switches.map(setting => <div key={setting.key} id={settingAnchor(setting.key)}>{editing
             ? <FormField label={setting.label}><Toggle ariaLabel={setting.label} disabled={busy} checked={value(setting) === true} onChange={event => change(setting, event.detail.checked)}/></FormField>
             : <KeyValuePairs columns={1} items={[{label: setting.label, value: value(setting) ? 'On' : 'Off'}]}/>}
@@ -223,11 +214,11 @@ export function NotificationsTable({settings, values, moduleId, editing, editDis
             <Table variant="embedded" ariaLabels={{tableLabel: `${service} notifications`}} items={list} trackBy="key" wrapLines={true}
                 cardColumns={['event', 'delivery', ...(editing ? ['template'] : [])]}
                 columnDefinitions={[
-                    {id: 'event', header: 'Event', isRowHeader: true, cell: row => editing ? eventName(row) : templateLink(row, eventName(row), list)},
+                    {id: 'event', header: 'Event', isRowHeader: true, cell: row => editing ? eventName(row) : templateLink(row, eventName(row))},
                     {id: 'delivery', header: 'Delivery', nowrap: true, cell: row => delivery(row)},
                     ...(editing ? [{id: 'template', header: 'Email template', cell: (row: SettingDefinition) => templateSelect(row)}] : []),
                 ]}/>
         </section>)}
-        {cleanup && <div className="notif-cleanup">{editing ? templateSelect(cleanup, true) : <div><div className="notif-label">Stopped desktop cleanup notice</div>{templateLink(cleanup, 'Stopped desktop cleanup', [cleanup], settingValue(values[cleanup.module], 'dcv_session.stopped_session_cleanup.enabled') === true ? 'No template set' : 'No template set. Not used while Stopped desktop cleanup is off.')}</div>}</div>}
+        {cleanup && <div className="notif-cleanup">{editing ? templateSelect(cleanup, true) : <div><div className="notif-label">Stopped desktop cleanup notice</div>{templateLink(cleanup, 'Stopped desktop cleanup', settingValue(values[cleanup.module], 'dcv_session.stopped_session_cleanup.enabled') === true ? 'No template set' : 'No template set. Not used while Stopped desktop cleanup is off.')}</div>}</div>}
     </SpaceBetween></Container>;
 }

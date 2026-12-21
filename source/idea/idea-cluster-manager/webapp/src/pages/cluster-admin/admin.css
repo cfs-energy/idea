@@ -43,6 +43,7 @@
 .admin-error { color: var(--danger); }
 .portal-settings input, .portal-settings textarea { max-width: 100%; }
 .settings-key { font-size: 11px; color: var(--text-3); }
+.settings-key--below { display: block; margin-top: 2px; }
 @media (max-width: 1000px) {
     .portal-settings { grid-template-columns: minmax(0, 1fr); }
     .portal-settings__nav { position: static; }

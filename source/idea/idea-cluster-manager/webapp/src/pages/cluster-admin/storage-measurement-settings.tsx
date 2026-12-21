@@ -29,14 +29,14 @@ export default function StorageMeasurementSettings(props: React.ComponentProps<t
     return <CatalogSettingsSection {...props} settings={settings} editDisabled={props.editDisabled || !supported || !attachments.length}
         onWarning={warning}>
         {!attachments.length && <Alert type="info">No ONTAP attachments configured. EFS and Lustre do not use these measurement credentials.</Alert>}
-        {!supported && <Alert type="info">Storage measurement requires the dogstatsd or cloudwatch metrics provider. The current provider does not support measurement.</Alert>}
+        {!supported && <Alert type="info">Storage measurement needs Datadog or CloudWatch metrics, and this cluster uses neither. Change it in Monitoring.</Alert>}
         {attachments.length > 0 && (!enabled || incomplete) && (steps => enabled
             // switched on: the amber "On, needs credentials" state already says what is wrong, so the body is the steps, not a second warning
             ? <div className="settings-setup">{steps}</div>
             : <Alert type="info" header="Set up ONTAP measurement">{steps}</Alert>)(<>
-            Grant a read-only SVM REST user access to <span className="mono">/api/storage/quota/reports</span> and <span className="mono">/api/storage/volumes</span>.
+            Measures how much each person stores on the ONTAP file systems. It needs a read-only ONTAP login, which an engineer sets up.
             <ExpandableSection headerText="Setup steps" variant="footer">
-                That also lets folder sizes come from ONTAP File System Analytics once it is on for the volume. Configure user quotas and network access to SVM HTTPS. Store its password in Secrets Manager with the cluster and module tags granting cluster-manager access. Enter the username and password secret ARN for each attachment, save, then restart. Attachments on the same SVM are read through one login, so one of them is enough. Keep TLS verification configured for the SVM certificate.
+                Grant a read-only SVM REST user access to <span className="mono">/api/storage/quota/reports</span> and <span className="mono">/api/storage/volumes</span>. That also lets folder sizes come from ONTAP File System Analytics once it is on for the volume. Configure user quotas and network access to SVM HTTPS. Store its password in Secrets Manager with the cluster and module tags granting cluster-manager access. Enter the username and password secret ARN for each attachment, save, then restart. Attachments on the same SVM are read through one login, so one of them is enough. Keep TLS verification configured for the SVM certificate.
             </ExpandableSection>
         </>)}
     </CatalogSettingsSection>;

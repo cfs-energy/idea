@@ -94,12 +94,12 @@ def test_catalog_metadata_and_uniqueness():
         ),
         (
             'virtual-desktop-controller.dcv_session.cpu_utilization_threshold',
-            'Idle CPU threshold (%)',
+            'Idle while CPU use is under (%)',
             'Desktop policy',
         ),
         (
             'scheduler.cost_estimation.ec2_boot_penalty_seconds',
-            'EC2 boot penalty (seconds)',
+            'Start-up time added to each job (seconds)',
             'Cost estimation',
         ),
         (
@@ -114,17 +114,17 @@ def test_catalog_metadata_and_uniqueness():
         ),
         (
             'virtual-desktop-controller.dcv_session.idle_autostop_delay_max',
-            'Longest idle time a user can set (minutes)',
+            'Longest idle stop a person can choose (minutes)',
             'Desktop policy',
         ),
         (
             'virtual-desktop-controller.dcv_session.max_root_volume_memory',
-            'Largest root volume (GB)',
+            'Largest desktop disk (GB)',
             'Desktop policy',
         ),
         (
             'virtual-desktop-controller.dcv_session.default_profiles.admin',
-            'Administrator permission profile',
+            'Permission profile for administrators',
             'Desktop policy',
         ),
     ],
@@ -756,7 +756,7 @@ def test_general_cost_cards_and_estimation_editors():
         )
     assert (
         BY_KEY['cluster-manager.web_portal.cost_ticker.enabled']['description']
-        == 'Show a cached cost total for the signed-in user in the portal header.'
+        == 'Shows each person their own spend at the top of every page.'
     )
     assert (
         'frame'
@@ -794,7 +794,7 @@ def test_collection_readers_and_advanced_controls():
     assert not BY_KEY[prefix + 'interval_hours']['advanced']
     assert (
         BY_KEY[prefix + 'interval_hours']['description']
-        == 'Hours between collection runs.'
+        == 'How often the AWS bill is read.'
     )
     assert 'dogstatsd' in BY_KEY[prefix + 'enabled']['description']
     assert 'commercial' in BY_KEY[prefix + 'enabled']['description']
@@ -863,9 +863,9 @@ def test_named_storage_credentials_and_rule_labels_are_distinct():
         ('cluster-manager.bedrock.usage.enabled', 'Bedrock usage collection'),
         ('cluster-manager.metrics.cost.enabled', 'Cost collection'),
         ('cluster-manager.metrics.storage.enabled', 'Storage measurement'),
-        ('cluster-manager.notifications.email.enabled', 'Portal email notifications'),
+        ('cluster-manager.notifications.email.enabled', 'Email notifications'),
         ('scheduler.notifications.enabled', 'Job notifications'),
-        ('cluster.ses.enabled', 'Amazon SES delivery'),
+        ('cluster.ses.enabled', 'Send email (Amazon SES)'),
         ('cluster.backups.enabled', 'Cluster backups'),
         ('virtual-desktop-controller.vdi_host_backup.enabled', 'Desktop backups'),
         ('cluster.load_balancers.external_alb.waf.enabled', 'Web application firewall'),

@@ -155,16 +155,16 @@ export default function AccountReconcileSettings({active, identityProvider, mode
         {/* a preview changes nothing, so another card's edit does not lock it */}
         <Button disabled={busy} loading={running} onClick={() => run(true)}>Preview changes</Button>
         {/* rare and consequential: a plain button behind a confirmation, never the page's copper primary */}
-        <Button disabled={busy || editDisabled} onClick={() => setApplyModalVisible(true)}>Run reconciliation</Button>
+        <Button disabled={busy || editDisabled} onClick={() => setApplyModalVisible(true)}>Sync now</Button>
     </SpaceBetween>;
     return <>
     {applyModalVisible && <Modal
         visible={applyModalVisible}
         onDismiss={() => !busy && setApplyModalVisible(false)}
-        header="Apply reconciliation now?"
+        header="Sync accounts now?"
         footer={<SpaceBetween direction="horizontal" size="xs">
             <Button disabled={busy || editDisabled} onClick={() => setApplyModalVisible(false)}>Cancel</Button>
-            <Button disabled={busy || editDisabled} variant="primary" onClick={() => {setApplyModalVisible(false); run(false);}}>Apply reconciliation</Button>
+            <Button disabled={busy || editDisabled} variant="primary" onClick={() => {setApplyModalVisible(false); run(false);}}>Sync accounts</Button>
         </SpaceBetween>}>
         <SpaceBetween size="s">
             {freshPreview
@@ -187,7 +187,7 @@ export default function AccountReconcileSettings({active, identityProvider, mode
     </Modal>}
     <Container className="account-sync-card" header={<Header
         variant="h2"
-        description="Keep IDEA user state aligned with the directory. Protected accounts are excluded."
+        description="Keeps portal accounts in step with the directory. Protected accounts are never changed."
         actions={!loading && stored ? manualActions : undefined}>
         {mode === 'policy' ? 'Account synchronization' : 'Reconciliation'}
     </Header>}>
@@ -203,7 +203,7 @@ export default function AccountReconcileSettings({active, identityProvider, mode
             <Toggle ariaLabel="Scheduled runs" checked={Boolean(stored.enabled)} disabled={busy || editDisabled} onChange={e => write({enabled: e.detail.checked})}
                 description="Applies as soon as you switch it.">Scheduled runs</Toggle>
             <div className="admin-muted">
-                {stored.enabled ? <>Next run <span className="mono">{nextRun}</span>.</> : 'Off. You can still preview changes or run reconciliation by hand.'}
+                {stored.enabled ? <>Next run <span className="mono">{nextRun}</span>.</> : 'Off. You can still preview changes or sync by hand.'}
                 {stored.last_saved ? <> Policy last changed <span className="mono">{timestamp(stored.last_saved)}</span>.</> : null}
                 {dirty ? ' Unsaved advanced changes.' : ''}
             </div>
@@ -216,7 +216,7 @@ export default function AccountReconcileSettings({active, identityProvider, mode
                         {`${lastRun.report.refused ? 'Refused' : lastRun.report.errors ? 'Completed with errors' : 'Completed'} (${lastRun.report.dry_run ? 'dry run' : 'applied'})`}
                     </StatusIndicator>},
                 {label: 'Next scheduled run', value: stored.enabled && stored.last_completed ? <span className="mono">{nextRun}</span> : nextRun},
-            ]}/> : <EmptyState level={3} title="No runs yet">Preview changes to see what a run would do. Nothing changes until you run reconciliation.{stored.enabled ? '' : ' Scheduled runs are off.'}</EmptyState>}
+            ]}/> : <EmptyState level={3} title="No runs yet">Preview changes to see what a run would do. Nothing changes until you sync.{stored.enabled ? '' : ' Scheduled runs are off.'}</EmptyState>}
             <Link href="#/cluster/settings?group=account-synchronization">Edit the synchronization policy in Settings</Link>
             {dirty && <div>Run now uses the saved settings. Save advanced changes to use them.</div>}
             </SpaceBetween>}
@@ -239,7 +239,7 @@ export default function AccountReconcileSettings({active, identityProvider, mode
             )}
             </ExpandableSection>}
             </SpaceBetween>}
-            {mode === 'policy' && <Link href="#/cluster/reconciliation-runs">View reconciliation history</Link>}
+            {mode === 'policy' && <Link href="#/cluster/reconciliation-runs">View sync history</Link>}
             {mode !== 'policy' && report && <SpaceBetween size="m">
                 {Boolean(report.refused) && <Alert type="warning" header="Reconciliation refused">{REFUSAL_REASONS[report.reason ?? ''] ?? report.reason}. Proposed disables: {report.would_disable ?? 0} of {report.eligible_enabled ?? 0} eligible enabled users; cap: {report.max_disable_fraction ?? 0}.
                     {report.reason === 'max_disable_fraction exceeded' && <Button disabled={busy || editDisabled} onClick={() => setOverrideModalVisible(true)}>Proceed anyway</Button>}

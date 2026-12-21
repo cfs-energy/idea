@@ -191,8 +191,8 @@ export function SettingsGroups({cluster = EMPTY_SETTINGS, desktop = EMPTY_SETTIN
         const identity = `${selected}:${title}`;
         // name the condition this cluster fails, not every requirement
         const region = values.cluster?.aws?.region ?? context.auth().getAwsRegion() ?? '';
-        const collectionReason = title !== 'Collection' ? undefined : /^(us-gov|cn)-/.test(region) ? `Cost Explorer collection needs the commercial AWS partition; this cluster runs in ${region}.`
-            : values.metrics?.provider !== 'dogstatsd' ? `The metrics provider is ${values.metrics?.provider ? choiceLabel(String(values.metrics.provider)) : 'not set'}; collection needs DogStatsD.` : undefined;
+        const collectionReason = title !== 'Collection' ? undefined : /^(us-gov|cn)-/.test(region) ? `Cost collection reads the AWS bill, which is not offered in ${region}.`
+            : values.metrics?.provider !== 'dogstatsd' ? `Cost collection needs Datadog metrics; this cluster's metrics go to ${values.metrics?.provider ? choiceLabel(String(values.metrics.provider)) : 'nowhere yet'}.` : undefined;
         const edit = {editing: editingSection === identity, editDisabled: !!collectionReason || (editingSection !== null && editingSection !== identity),
             editDisabledReason: collectionReason,
             onEdit: () => setEditingSection(identity), onEditingEnd: () => setEditingSection(null)};
@@ -221,10 +221,10 @@ export function SettingsGroups({cluster = EMPTY_SETTINGS, desktop = EMPTY_SETTIN
                 {label: 'Region', value: cluster.values.cluster?.aws?.region ? <span className="mono">{cluster.values.cluster.aws.region}</span> : 'Not available'},
                 {label: 'Version', value: service.getModuleInfo('cluster-manager')?.version ? <span className="mono">{service.getModuleInfo('cluster-manager')!.version}</span> : 'Not available'},
             ]}/>}
-            {title === 'Cost header' && <p>Show a cached cost total for the signed-in user in the portal header.</p>}
-            {title === 'Compute rate' && <p>Used only when cost pages cannot read the Cost Explorer bill, for example in GovCloud or with Collection off. Set what the account pays as a share of the on-demand list rate, for example 0.72 under savings plans; those figures are labelled as estimates.</p>}
+            {title === 'Cost header' && <p>Shows each person their own spend at the top of every page.</p>}
+            {title === 'Compute rate' && <p>Cost pages use the AWS bill when they can. Where they cannot, as in GovCloud or with Collection off, they estimate from list prices scaled by this share, for example 72% under a savings plan, and mark those figures as estimates.</p>}
             {title === 'Dashboard link' && <p>The dashboard opens embedded in the portal. Its URL must allow framing by this portal.</p>}
-            {title === 'Collection' && <p>Reads the Cost Explorer bill. Needs the commercial AWS partition and the DogStatsD metrics provider. Turning it off does not stop every personal-cost source.</p>}
+            {title === 'Collection' && <p>Reads the AWS bill so cost pages show what was charged. Needs Datadog metrics, and is not offered in GovCloud. With it off, cost pages estimate from list prices.</p>}
         </Component>;
     };
     const title = groups.find(([id]) => id === selected)?.[1];

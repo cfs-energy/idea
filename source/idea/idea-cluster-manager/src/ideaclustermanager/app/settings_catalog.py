@@ -5563,9 +5563,6 @@ _LABELS = {
     'cluster.backups.backup_plan.selection.tags': 'Cluster backup tags',
     'virtual-desktop-controller.vdi_host_backup.backup_plan.selection.tags': 'Desktop backup tags',
     'metrics.health.stack_expiry.enabled': 'Stack expiry and orphan desktop counts',
-    'cluster-manager.web_terminal.idle_timeout_seconds': 'Terminal input-idle timeout (seconds)',
-    'cluster-manager.web_terminal.max_duration_seconds': 'Terminal maximum duration (seconds)',
-    'cluster-manager.web_terminal.max_sessions_per_user': 'Terminal connections per account',
     'metrics.health.enabled': 'All cluster health collectors',
     'metrics.health.ad_automation.enabled': 'Directory automation',
     'metrics.health.bastion.enabled': 'Bastion',
@@ -5584,7 +5581,6 @@ _LABELS = {
     'metrics.health.secrets.enabled': 'Secret ages',
     'metrics.health.storage_mounts.enabled': 'File system levels',
     'scheduler.scratch_cleanup.enabled': 'Automatic cleanup',
-    'scheduler.scratch_cleanup.dry_run': 'Dry run only',
     'scheduler.scratch_cleanup.kill_switch': 'Removals paused',
     'scheduler.scratch_cleanup.success_retention_days': 'Successful jobs: remove after (days)',
     'scheduler.scratch_cleanup.failed_retention_days': 'Failed jobs: remove after (days)',
@@ -5629,13 +5625,9 @@ _LABELS = {
     'cluster-manager.metrics.cost.module_tag': 'Module tag key',
     'cluster-manager.metrics.cost.project_tag': 'Project tag key',
     'cluster-manager.metrics.cost.owner_tag': 'Owner tag key',
-    'cluster-manager.metrics.cost.lookback_days': 'Lookback (days)',
-    'cluster-manager.metrics.cost.interval_hours': 'Interval (hours)',
     'cluster-manager.metrics.storage.enabled': 'Storage measurement',
     'cluster-manager.metrics.storage.verify_tls': 'Verify storage TLS certificates',
-    'cluster-manager.notifications.email.enabled': 'Portal email notifications',
     'scheduler.notifications.enabled': 'Job notifications',
-    'cluster.ses.enabled': 'Amazon SES delivery',
     'cluster-manager.web_portal.cost_ticker.enabled': 'Cost header',
     'cluster-manager.web_portal.custom_dashboard.enabled': 'Dashboard link',
     'cluster.backups.enabled': 'Cluster backups',
@@ -5656,7 +5648,6 @@ _LABELS = {
     'scheduler.cost_estimation.ebs_io1_storage': 'EBS io1 storage (USD/GB-month)',
     'scheduler.cost_estimation.provisioned_iops': 'io1 provisioned IOPS (USD/IOPS-month)',
     'scheduler.cost_estimation.fsx_lustre': 'FSx for Lustre (USD/GB-hour)',
-    'cluster.costs.compute_rate_multiplier': 'Effective compute rate (× on-demand)',
     'virtual-desktop-controller.server.usb_remotization': 'USB device forwarding',
     'global-settings.gpu_settings.instance_families': 'GPU instance families',
     'global-settings.gpu_settings.fail_on_missing_driver': 'Require a GPU driver',
@@ -5716,19 +5707,10 @@ _LABELS = {
     'directoryservice.tls_certificate_secret_arn': 'TLS certificate secret ARN',
     'directoryservice.tls_private_key_secret_arn': 'TLS private key secret ARN',
     'directoryservice.users.ou': 'User OU',
-    'scheduler.job_provisioning.max_nodes_per_job': 'Maximum nodes per job',
-    'scheduler.job_provisioning.max_provisioning_retries': 'Maximum provisioning retries',
     'scheduler.job_provisioning.held_job_expiry_days': 'Delete held jobs after (days)',
     'scheduler.opensearch.jobs.index_suffix': 'Node index suffix',
     'scheduler.opensearch.jobs_index.suffix': 'Job index suffix',
     'virtual-desktop-controller.controller.enforce_project_budgets': 'Block desktops for projects over budget',
-    'virtual-desktop-controller.dcv_session.cpu_utilization_threshold': 'Idle CPU threshold (%)',
-    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'Idle time before stop (minutes)',
-    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'Longest idle time a user can set (minutes)',
-    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'Largest root volume (GB)',
-    'virtual-desktop-controller.dcv_session.default_profiles.admin': 'Administrator permission profile',
-    'virtual-desktop-controller.dcv_session.default_profiles.owner': 'Owner permission profile',
-    'virtual-desktop-controller.dcv_session.allowed_sessions_per_user': 'Desktops per user',
     'virtual-desktop-controller.dcv_session.quic_support': 'QUIC transport',
     'virtual-desktop-controller.dcv_session.instance_types.allow': 'Allowed instance types',
     'virtual-desktop-controller.dcv_session.instance_types.deny': 'Denied instance types',
@@ -5769,18 +5751,18 @@ SCHEDULE_LABELS = {
     'CUSTOM_SCHEDULE': 'Custom hours',
 }
 NOTIFICATION_LABELS = {
-    'cleanup_warning': 'Cleanup warning',
+    'cleanup_warning': 'Desktop about to be deleted',
     'creating': 'Desktop creating',
     'deleted': 'Desktop deleted',
     'deleting': 'Desktop deleting',
     'error': 'Desktop error',
-    'initializing': 'Desktop initializing',
+    'initializing': 'Desktop starting up',
     'provisioning': 'Desktop provisioning',
     'ready': 'Desktop ready',
     'resuming': 'Desktop resuming',
-    'session-permission-expired': 'Session permission expired',
-    'session-permission-updated': 'Session permission updated',
-    'session-shared': 'Session shared',
+    'session-permission-expired': 'Desktop sharing ended',
+    'session-permission-updated': 'Desktop sharing changed',
+    'session-shared': 'Desktop shared with someone',
     'stopped': 'Desktop stopped',
     'stopping': 'Desktop stopping',
     'job_started': 'Job started',
@@ -5911,17 +5893,12 @@ _DESCRIPTIONS = {
     'cluster.failure_capture.enabled': "On a failed desktop or image bake, sends the host's console and the end of its startup log to the module log, and shows a plain cause in the portal.",
     'scheduler.scratch_cleanup.success_retention_days': 'After a job with exit status 0 ends.',
     'scheduler.scratch_cleanup.failed_retention_days': 'After any other job that ran ends, including one killed or deleted.',
-    'scheduler.scratch_cleanup.digest_weekday': 'The day owners get their digest and administrators their summary, in UTC. 0 is Monday, 6 is Sunday.',
     'scheduler.scratch_cleanup.enabled': 'Off by default. Gives the numbered scratch folder of each job that finishes a removal date. Jobs that finish while this is off stay until you run a backfill.',
     'scheduler.scratch_cleanup.dry_run': 'Records dates and reports what would be removed. Removes nothing and tells nobody. Turn off after reviewing the results on the Scratch cleanup page.',
     'scheduler.scratch_cleanup.kill_switch': 'Stops every removal within a couple of seconds, including one in progress.',
     'scheduler.scratch_cleanup.file_systems': 'Shared storage names to clean, for example scratch. Nothing is cleaned while this is empty.',
     'scheduler.scratch_cleanup.max_run_bytes_percent': 'A run that would remove more than this share of capacity stops and alerts instead.',
     'scheduler.scratch_cleanup.max_run_share_percent': 'A run that would remove more than this share of job folders stops and alerts instead.',
-    'cluster-manager.web_terminal.enabled': 'Allow browser terminals. Disabling closes active connections at the next watchdog check.',
-    'cluster-manager.web_terminal.idle_timeout_seconds': 'Close connections without user input. Default: 1800 seconds. Applies to new connections.',
-    'cluster-manager.web_terminal.max_duration_seconds': 'Maximum connection lifetime. Default: 43200 seconds. Applies to new connections.',
-    'cluster-manager.web_terminal.max_sessions_per_user': 'Account-wide limit across browsers and devices (1–10). Default: 3. Lowering this does not close existing connections.',
     'cluster.logging.default_log_level': 'Application log level, read at process startup. Defaults to INFO.',
     'cluster-manager.logging.default_log_level': 'Application log level, read at process startup. Inherits cluster.logging.default_log_level when unset.',
     'scheduler.logging.default_log_level': 'Application log level, read at process startup. Inherits cluster.logging.default_log_level when unset.',
@@ -5931,23 +5908,16 @@ _DESCRIPTIONS = {
     'cluster.costs.compute_rate_multiplier': 'Used only where cost pages cannot read the Cost Explorer bill (cost collection off or not supported, as in GovCloud, or a period the bill has no data for); those figures are labelled as estimates. Multiplies the on-demand instance rate for job and desktop compute, e.g. 0.72 when savings plans cut compute about 28%. 1.0 shows list price. Must be above 0 and at most 1.5, otherwise it is ignored. Storage and spot are not scaled. Without the bill, jobs keep the rate in force when they finished; desktop costs pick up a change on the next 15-minute collection.',
     'cluster-manager.metrics.cost.enabled': 'Collect Cost Explorer daily totals in the commercial AWS partition with the dogstatsd metrics provider. Other partitions and providers do not support this collection.',
     'cluster-manager.metrics.cost.by_account': "Split cost metrics by linked AWS account; only a payer account that can see other accounts' spend needs this.",
-    'cluster-manager.metrics.cost.lookback_days': "Trailing full days of Cost Explorer data re-read on each run. Re-reading replaces each day's totals; it does not add them again or limit displayed history. Cost Explorer can post a month's first-day tax several days late, so a shorter window can leave a day short.",
-    'cluster-manager.metrics.cost.interval_hours': 'Hours between collection runs.',
     'scheduler.cost_estimation.fsx_lustre': 'USD per GB-hour for job scratch storage. Fetch assumes SCRATCH_2/SSD and divides the monthly price by 730 hours as an estimation convention.',
     'scheduler.cost_estimation.provisioned_iops': 'USD per provisioned io1 IOPS-month; fractional rates are preserved.',
     'global-settings.gpu_settings.instance_families': 'GPU families used by host bootstrap and job placement checks.',
     'virtual-desktop-controller.dcv_session.provisioning_timeout_seconds': 'Maximum desktop provisioning time in seconds. A desktop that exceeds this limit is marked failed and its host is terminated; zero disables the timeout.',
     'scheduler.job_provisioning.stack_provisioning_timeout_seconds': 'Maximum compute stack provisioning time in seconds. A timeout fails provisioning and deletes the stack, terminating its hosts; queued jobs may retry within their retry limit.',
-    'cluster-manager.web_portal.cost_ticker.enabled': 'Show a cached cost total for the signed-in user in the portal header.',
-    'cluster-manager.web_portal.cost_ticker.period': 'Calendar period shown by the portal cost header.',
-    'cluster-manager.web_portal.default_landing_page': 'Destination opened after sign-in and from the portal root.',
     'cluster-manager.web_portal.title': 'Title displayed in the portal header.',
     'cluster-manager.web_portal.logo': 'URL of the image displayed in the portal header.',
     'cluster-manager.web_portal.custom_dashboard.enabled': 'Embed a dashboard in the portal and show its navigation link. The dashboard must permit the portal to frame it.',
     'cluster-manager.web_portal.custom_dashboard.url': 'URL of the dashboard embedded in the portal; it must allow framing.',
     'cluster-manager.maintenance.message': 'Plain-text notice shown to users and when new jobs are blocked.',
-    'scheduler.job_provisioning.max_nodes_per_job': 'Maximum nodes per job; zero removes the limit and queue overrides take precedence.',
-    'scheduler.job_provisioning.max_provisioning_retries': 'Maximum failed provisioning attempts before holding a job; zero or negative disables the limit.',
     'scheduler.job_provisioning.held_job_expiry_days': 'Days a job held after its last provisioning attempt is kept before it is deleted. Jobs held for any other reason are left alone; zero keeps them until someone deletes them.',
     'directoryservice.ldap_options': 'LDAP option dictionaries encoded as strings, each with an integer code and a value.',
     'virtual-desktop-controller.server.usb_remotization': 'USB device rules used when configuring new desktop hosts.',
@@ -5957,10 +5927,6 @@ _DESCRIPTIONS = {
     'directoryservice.ad_short_name': 'NetBIOS name for the AD domain.',
     'directoryservice.ldap_base': 'Base distinguished name used for directory searches.',
     'directoryservice.name': 'DNS domain name of the directory.',
-    'identity-provider.cognito.operations_leads_group_name': 'Cluster group granted read-only reporting access.',
-    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'A desktop with no connection and CPU under the idle threshold for this long is stopped.',
-    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'The longest idle stop a user may set on their own desktop. 0 turns off per-desktop overrides.',
-    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'The largest root volume a new desktop may request.',
     'virtual-desktop-controller.dcv_session.allowed_sessions_per_user': 'How many desktops one person may have at once.',
     'virtual-desktop-controller.dcv_session.stopped_session_cleanup.dry_run': 'While cleanup is on, it reports what it would delete and deletes nothing. With cleanup off, nothing runs.',
     'virtual-desktop-controller.dcv_session.stopped_session_cleanup.stopped_after_days': 'A desktop stopped longer than this, by its EC2 stop time, is deleted.',
@@ -6228,6 +6194,9 @@ def _label(key, leaf):
     label = _words(leaf)
     if key.startswith('shared-storage.'):
         parts = key.split('.')
+        if '.metrics.' in key and leaf in ('username', 'password_secret_arn'):
+            # the storage measurement login, worded for whoever reads the Costs page
+            return f'{parts[1]} {"ONTAP login name" if leaf == "username" else "ONTAP login password (stored secret)"}'
         provider = _words(parts[2]) if len(parts) > 3 else ''
         if provider and not (label[:1].isupper() and label[1:2].isupper()):
             # the provider name leads, so the rest reads in sentence case: "FSx Lustre storage type"
@@ -6236,7 +6205,7 @@ def _label(key, leaf):
     rule = re.search(r'\.rules\.([^.]+)\.', key)
     if rule:
         consumer = 'Cluster' if key.startswith('cluster.') else 'Desktop'
-        return f'{consumer} {rule.group(1)}: {label}'
+        return f'{consumer} {rule.group(1)}: {_RULE_LEAF_LABELS.get(leaf, label)}'
     return label
 
 
@@ -6274,13 +6243,103 @@ def _is_read_only(key, leaf, hidden):
     )
 
 
+# Helpdesk wording: what an administrator who is not an engineer reads on the main settings groups. Keys,
+# types and defaults are unchanged; engineering-only fields move under each card's Advanced.
+_PLAIN_LABELS = {
+    'cluster-manager.web_terminal.enabled': 'Allow browser terminals',
+    'directoryservice.ldap_connection_uri': 'Directory server address',
+    'directoryservice.sssd.ldap_id_mapping': 'Work out user and group IDs from the directory',
+    'directoryservice.sudoers.group_name': 'Group allowed to use sudo',
+    'scheduler.scratch_storage.ebs.mount_point': 'Folder on an added disk',
+    'scheduler.scratch_storage.fsx_lustre.mount_point': 'Folder on Lustre',
+    'scheduler.scratch_storage.instance_store.mount_point': "Folder on the node's own disk",
+    'cluster-manager.web_terminal.idle_timeout_seconds': 'Close idle terminals after (seconds)',
+    'cluster-manager.web_terminal.max_duration_seconds': 'Longest terminal session (seconds)',
+    'cluster-manager.web_terminal.max_sessions_per_user': 'Terminals per person',
+    'virtual-desktop-controller.dcv_session.allowed_sessions_per_user': 'Desktops per person',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'Stop idle desktops after (minutes)',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'Longest idle stop a person can choose (minutes)',
+    'virtual-desktop-controller.dcv_session.cpu_utilization_threshold': 'Idle while CPU use is under (%)',
+    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'Largest desktop disk (GB)',
+    'virtual-desktop-controller.dcv_session.default_profiles.admin': 'Permission profile for administrators',
+    'virtual-desktop-controller.dcv_session.default_profiles.owner': 'Permission profile for desktop owners',
+    'scheduler.job_provisioning.max_nodes_per_job': 'Most nodes one job can use',
+    'scheduler.job_provisioning.max_provisioning_retries': 'Start attempts before a job is held',
+    'scheduler.scratch_cleanup.dry_run': 'Preview only',
+    'cluster.ses.enabled': 'Send email (Amazon SES)',
+    'cluster-manager.notifications.email.enabled': 'Email notifications',
+    'cluster-manager.oauth2_client.refresh_token_validity_hours': 'Stay signed in for (hours)',
+    'identity-provider.cognito.operations_leads_group_name': 'Cost readers group',
+    'scheduler.cost_estimation.ec2_boot_penalty_seconds': 'Start-up time added to each job (seconds)',
+    'cluster.costs.compute_rate_multiplier': 'Share of list price paid',
+    'cluster-manager.metrics.cost.lookback_days': 'Days re-read each run (days)',
+    'cluster-manager.metrics.cost.interval_hours': 'Read the bill every (hours)',
+}
+_PLAIN_DESCRIPTIONS = {
+    'cluster-manager.web_terminal.enabled': 'Lets people open a shell in the browser. Turning it off closes open terminals within a minute or so.',
+    'cluster-manager.web_terminal.idle_timeout_seconds': 'A browser terminal nobody has typed in for this long is closed. Default: 1800 seconds. Applies to terminals opened after the change.',
+    'cluster-manager.web_terminal.max_duration_seconds': 'A browser terminal closes after this long, busy or not. Default: 43200 seconds. Applies to terminals opened after the change.',
+    'cluster-manager.web_terminal.max_sessions_per_user': 'How many browser terminals one person can have open across browsers and devices, 1 to 10. Default: 3. Lowering it does not close open ones.',
+    'cluster-manager.web_portal.cost_ticker.enabled': 'Shows each person their own spend at the top of every page.',
+    'cluster-manager.web_portal.cost_ticker.period': 'The stretch of time the spend at the top of the page covers.',
+    'cluster-manager.web_portal.default_landing_page': 'The page people see after they sign in.',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay': 'A desktop nobody is connected to, and whose CPU use stays under the idle level, stops after this long.',
+    'virtual-desktop-controller.dcv_session.idle_autostop_delay_max': 'The longest idle stop a person can choose for their own desktop. 0 means they cannot change it.',
+    'virtual-desktop-controller.dcv_session.cpu_utilization_threshold': 'A desktop with nobody connected counts as idle while its CPU use stays under this.',
+    'virtual-desktop-controller.dcv_session.max_root_volume_memory': 'The biggest disk a new desktop can ask for.',
+    'virtual-desktop-controller.controller.enforce_project_budgets': 'When a project has spent its budget, nobody can start a desktop for it.',
+    'scheduler.job_provisioning.max_nodes_per_job': 'The most nodes one job can ask for. 0 means no limit. A queue with its own limit uses that instead.',
+    'scheduler.job_provisioning.max_provisioning_retries': 'How many times the cluster tries to start nodes for a job before holding it for an administrator. 0 or less means it keeps trying.',
+    'scheduler.scratch_cleanup.digest_weekday': 'The day owners get their digest and administrators their summary, in UTC.',
+    'cluster.ses.enabled': 'Sends portal email through Amazon SES. Nothing is emailed while this is off.',
+    'cluster-manager.notifications.email.enabled': 'Email people when their desktops change state. Needs Send email on.',
+    'cluster-manager.oauth2_client.refresh_token_validity_hours': 'How long people stay signed in before they have to sign in again.',
+    'identity-provider.cognito.operations_leads_group_name': 'Members of this group can read every cost report.',
+    'scheduler.cost_estimation.ec2_boot_penalty_seconds': 'Time a node spends starting up, added to each job estimate.',
+    'cluster-manager.metrics.cost.lookback_days': 'How many recent days of the bill are read again each run, to pick up late charges such as tax posted days afterwards. Each read replaces those days, so nothing is counted twice.',
+    'cluster-manager.metrics.cost.interval_hours': 'How often the AWS bill is read.',
+    'cluster.costs.compute_rate_multiplier': 'What the account pays for job and desktop compute as a share of list price: 1 is full price, 0.72 is 72%. Used only where cost pages cannot read the AWS bill, such as GovCloud, and those figures are marked as estimates. Above 0 and at most 1.5. Storage and spot are not scaled.',
+}
+_PLAIN_ADVANCED = frozenset(
+    {
+        'virtual-desktop-controller.dcv_session.default_profiles.admin',
+        'virtual-desktop-controller.dcv_session.default_profiles.owner',
+        'cluster-manager.web_portal.session_management',
+        'cluster.administrator_email',
+        'virtual-desktop-controller.dcv_session.additional_security_groups',
+        'virtual-desktop-controller.dcv_session.quic_support',
+        'virtual-desktop-controller.dcv_session.network.private_subnets',
+        'virtual-desktop-controller.dcv_session.network.randomize_subnets',
+        'virtual-desktop-controller.dcv_session.network.subnet_autoretry',
+        'scheduler.compute_node_ami',
+        'scheduler.efa.max_interfaces',
+        'scheduler.efa.multi_rail_enabled',
+        'cluster.ses.region',
+        'cluster.ses.account_id',
+        'cluster.ses.max_sending_rate',
+        'identity-provider.cognito.advanced_security_mode',
+        'identity-provider.cognito.email_provider',
+        'identity-provider.cognito.ses.configuration_set',
+        'identity-provider.cognito.ses.from_email',
+        'identity-provider.cognito.ses.from_name',
+        'identity-provider.cognito.ses.reply_to_address',
+        'identity-provider.cognito.ses.ses_region',
+        'cluster-manager.metrics.cost.module_tag',
+        'cluster-manager.metrics.cost.project_tag',
+        'cluster-manager.metrics.cost.owner_tag',
+    }
+)
+# a backup rule's AWS Backup field names, as the backup page words them
+_RULE_LEAF_LABELS = {'schedule_expression': 'Schedule'}
+
+
 def _definition(row):
     key, value_type, effect, source_group, advanced, _ = row
     module, path = key.split('.', 1)
     leaf = path.split('.')[-1]
     section = _mapped_value(_SECTIONS, key) or _GROUP_SECTIONS[source_group]
     group = _DESTINATION_GROUPS[section]
-    label = _label(key, leaf)
+    label = _PLAIN_LABELS.get(key) or _label(key, leaf)
     hidden = _is_hidden(key, leaf)
     read_only = _is_read_only(key, leaf, hidden)
     if key in (
@@ -6298,6 +6357,8 @@ def _definition(row):
         'cluster-manager.metrics.cost.by_account',
         'cluster-manager.metrics.storage.verify_tls',
     ):
+        advanced = True
+    if key in _PLAIN_ADVANCED:
         advanced = True
     if read_only:
         advanced = True
@@ -6420,7 +6481,7 @@ def _definition(row):
         *_PRIVILEGED_GROUP_KEYS,
     ):
         validation['required'] = True
-    description = _DESCRIPTIONS.get(key, '')
+    description = _PLAIN_DESCRIPTIONS.get(key) or _DESCRIPTIONS.get(key, '')
     if hidden and not description:
         description = 'Internal configuration or installation metadata; retained for CLI validation and search.'
     if value_type == 'secret' and not description:

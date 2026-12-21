@@ -241,7 +241,7 @@ describe('account reconciliation mount', () => {
         expect(await screen.findByRole('switch', {name: 'Scheduled runs'})).toBeChecked();
         expect(read).toHaveBeenCalledWith({module_id: 'cluster-manager'});
         expect(screen.queryByRole('button', {name: 'Run now (apply)'})).not.toBeInTheDocument();
-        expect(screen.getByRole('link', {name: 'View reconciliation history'})).toHaveAttribute('href', '#/cluster/reconciliation-runs');
+        expect(screen.getByRole('link', {name: 'View sync history'})).toHaveAttribute('href', '#/cluster/reconciliation-runs');
     });
 });
 

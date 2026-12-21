@@ -8,7 +8,7 @@ import './catalog-settings.css';
 export const EFFECT_LABELS: Record<string, string> = {
     restart: 'Applies after restart',
     deployment: 'Applies on next upgrade',
-    bootstrap: 'Applies after the next cluster bootstrap',
+    bootstrap: 'Applies when an engineer next runs cluster setup',
 };
 const MODULE_TITLES: Record<string, string> = {
     'global-settings': 'Global', cluster: 'Cluster', 'cluster-manager': 'Portal', 'virtual-desktop-controller': 'Desktops', scheduler: 'Jobs',
@@ -192,13 +192,17 @@ function Editor({setting, value, disabled, onChange}: {setting: SettingDefinitio
     </SpaceBetween>;
 }
 
-// "Idle time before stop (minutes)" reads as a label "Idle time before stop" over the value "240 min"
+/** "1 day", "30 minutes": a count with its unit spelled out, so a helpdesk reader never decodes "min" or "s". */
+const counted = (value: string, unit: string) => `${value} ${value === '1' ? unit : `${unit}s`}`;
+// "Stop idle desktops after (minutes)" reads as a label "Stop idle desktops after" over the value "240 minutes"
 const UNITS: Record<string, (value: string) => string> = {
-    minutes: value => `${value} min`, seconds: value => `${value} s`, hours: value => `${value} h`, days: value => `${value} ${value === '1' ? 'day' : 'days'}`,
+    // whole hours read as hours: "480 minutes" is "8 hours"
+    minutes: value => {const total = Number(value.replaceAll(',', '')); return total >= 60 && total % 60 === 0 ? counted((total / 60).toLocaleString('en-US'), 'hour') : counted(value, 'minute');}, seconds: value => counted(value, 'second'), hours: value => counted(value, 'hour'), days: value => counted(value, 'day'),
     // EBS sizes are binary gigabytes: the rest of the portal says GiB
     GB: value => `${value} GiB`, GiB: value => `${value} GiB`, 'MiB/s': value => `${value} MiB/s`, '%': value => `${value}%`, '% of budget': value => `${value}% of budget`,
-    '× on-demand': value => `${value} × on-demand`,
 };
+/** The compute rate as what it means: "Full list price", "72% of list price". */
+export const listPriceShare = (value: number) => value === 1 ? 'Full list price' : `${Math.round(value * 1000) / 10}% of list price`;
 /** A numeric label's unit, moved to the value: [label, unit text] or undefined. */
 export const labelUnit = (setting: SettingDefinition): [string, (value: string) => string] | undefined => {
     if (!['integer', 'number'].includes(setting.value_type)) return undefined;
@@ -216,7 +220,7 @@ const localeName = (value: string) => {
 };
 
 // directory mapping keys name LDAP objects: "group_mapping" reads "Group mapping", "sssd" reads "SSSD"
-const DIRECTORY_HEADINGS: Record<string, string> = {computers: 'Computers', group_mapping: 'Group mapping', groups: 'Groups', sssd: 'SSSD', sudoers: 'Sudoers', users: 'Users'};
+const DIRECTORY_HEADINGS: Record<string, string> = {computers: 'Computers', group_mapping: 'Group mapping', groups: 'Groups', sssd: 'Linux sign-in (SSSD)', sudoers: 'Administrator rights (sudo)', users: 'Users'};
 // metrics: the provider alone, then where metrics go, then the health collectors
 // (paths are relative to the module: "provider", "health.pbs.enabled", "prometheus.remote_write.url")
 const metricsGroup = (setting: SettingDefinition) => {
@@ -257,13 +261,14 @@ export const durationHelp = (text: string) => text.replace(/(\d+) seconds\b/g, (
     const amount = total / unit, word = unit === 3600 ? 'hour' : 'minute';
     return `${amount.toLocaleString('en-US')} ${word}${amount === 1 ? '' : 's'}`;
 });
-// "43200" seconds reads "12 h", "1800" reads "30 min"; odd values keep seconds
-export const seconds = (value: number) => value >= 3600 && value % 3600 === 0 ? `${(value / 3600).toLocaleString('en-US')} h` : value >= 60 && value % 60 === 0 ? `${value / 60} min` : `${value.toLocaleString('en-US')} s`;
+// "43200" seconds reads "12 hours", "1800" reads "30 minutes"; odd values keep seconds
+export const seconds = (value: number) => value >= 3600 && value % 3600 === 0 ? counted((value / 3600).toLocaleString('en-US'), 'hour')
+    : value >= 60 && value % 60 === 0 ? counted(String(value / 60), 'minute') : counted(value.toLocaleString('en-US'), 'second');
 
-/** "80% of budget": the number reads as data, the words after it as words. */
+/** "80% of budget", "30 minutes": the number reads as data, the words after it as words. */
 export const unitValue = (text: string): React.ReactNode => {
-    const share = /^(.*%)( of budget)$/.exec(text);
-    return share ? <><span className="mono">{share[1]}</span>{share[2]}</> : <span className="mono">{text}</span>;
+    const split = /^([-$]?[\d.,]+%?)(\s.+)$/.exec(text);
+    return split ? <span className="settings-unit"><span className="mono">{split[1]}</span>{split[2]}</span> : <span className="mono">{text}</span>;
 };
 
 const displayValue = (setting: SettingDefinition, value: any): React.ReactNode => {
@@ -280,8 +285,10 @@ const displayValue = (setting: SettingDefinition, value: any): React.ReactNode =
     }
     if (value == null || value === '') return 'Not set';
     if (/(^|\.)(mount_options|no_proxy)$/.test(setting.path)) return commaList(String(value));
-    if (/schedule_expression$/.test(setting.path)) {const reading = cronReading(String(value)); return <><span className="mono">{String(value)}</span>{reading && <span className="settings-reading"> {reading}</span>}</>;}
-    if (/\(seconds\)$/.test(setting.label) && typeof value === 'number' && Number.isInteger(value)) return <span className="mono">{seconds(value)}</span>;
+    // the schedule in words first; the AWS Backup expression stays underneath for whoever edits it
+    if (/schedule_expression$/.test(setting.path)) {const reading = cronReading(String(value)); return reading ? <>{reading}<span className="mono settings-key settings-key--below">{String(value)}</span></> : <span className="mono">{String(value)}</span>;}
+    if (setting.key === 'cluster.costs.compute_rate_multiplier' && typeof value === 'number') return listPriceShare(value);
+    if (/\(seconds\)$/.test(setting.label) && typeof value === 'number' && Number.isInteger(value)) return unitValue(seconds(value));
     if (setting.value_type === 'enum') return choiceLabel(String(value));
     if (isWeekday(setting) && weekdayName(value)) return weekdayName(value);
     if (isOsSetting(setting)) return Utils.getOsTitle(String(value));
@@ -489,7 +496,7 @@ export default function CatalogSettingsSection({settings, values, moduleId, titl
         {/* the reason Edit is off, in words a touch screen can read: a hover-only tooltip is a dead end on a phone */}
         {!editing && editDisabled && editDisabledReason && <p className="settings-unavailable">Edit unavailable. {editDisabledReason}
             {/* shortcut: keyed on the provider reason's wording; pass a link with the reason if a second fixable reason appears */}
-            {/DogStatsD/.test(editDisabledReason) && <> <Link href="#/cluster/settings/monitoring">Change in Monitoring</Link></>}</p>}
+            {/Datadog metrics/.test(editDisabledReason) && <> <Link href="#/cluster/settings/monitoring">Change in Monitoring</Link></>}</p>}
         {error && <Alert type="error">{error}</Alert>}{notice && <Alert type="success">{notice}</Alert>}
         {children}
         {title === 'Amazon Bedrock' && <SpaceBetween size="m">
