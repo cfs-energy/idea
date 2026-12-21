@@ -26,7 +26,7 @@ import {Constants} from "../../../common/constants";
 import {listAllUsersInGroups} from "../../../common/paging";
 import {AvailabilityBars, availabilityColor, levelOf, likeForLike} from "../../../components/availability/availability";
 import {Autosuggest, Badge, Button, ExpandableSection, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
-import {DesktopCosts, formatMoney} from "../desktop-costs";
+import {DesktopCosts, formatMoney, rateKey} from "../desktop-costs";
 import {hasGpu, PlainSize, plainSizes} from "../desktop-sizes";
 
 export interface VirtualDesktopCreateSessionFormProps {
@@ -365,7 +365,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support: hibernate_instance, software_stack: stack}).then(result => {
             const listing: any[] = result.listing ?? []
             // prices are extra: sizes still show, and launch, when they cannot be read
-            return this.clients().myCosts().getInstanceTypeRates({instance_types: listing.map(t => t.InstanceType)})
+            return this.clients().myCosts().getInstanceTypeRates({instance_types: listing.map(t => t.InstanceType), base_os})
                 .then(priced => new Map(Object.entries(priced.rates ?? {}).filter(([, rate]) => Number.isFinite(rate) && rate > 0)), () => new Map<string, number>())
                 .then(rates => ({listing, rates}))
         }).then(({listing, rates}) => {
@@ -460,7 +460,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     rateOf(instanceType: string): number | undefined {
-        return this.state.rates.get(instanceType) ?? this.props.costs?.rates.get(instanceType)
+        return this.state.rates.get(instanceType) ?? this.props.costs?.rates.get(rateKey(instanceType, this.state.values.base_os))
     }
 
     wantsGpu(): boolean {

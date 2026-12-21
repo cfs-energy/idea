@@ -1037,7 +1037,15 @@ class InsightsService:
             instance = entry.get('instance_type') or (source.get('server') or {}).get(
                 'instance_type'
             )
-            price = self.usd_amount(number(pricing._ondemand_price(instance)), currency)
+            base_os = entry.get('base_os') or source.get('base_os')
+            price = self.usd_amount(
+                number(
+                    pricing._ondemand_price(instance, base_os)
+                    if base_os
+                    else pricing._ondemand_price(instance)
+                ),
+                currency,
+            )
             idle_hours = idle * DESKTOP_CHECK_HOURS
             cost = (
                 scaled(

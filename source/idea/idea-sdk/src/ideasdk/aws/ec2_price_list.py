@@ -27,6 +27,8 @@ __all__ = (
     'PRICE_MAP_FAILURE_TTL_SECS',
     'EC2PriceList',
     'parse_ec2_offer_csv',
+    'operating_system_of',
+    'PRICED_OPERATING_SYSTEMS',
     'get_ec2_price_list',
     'reset_ec2_price_lists',
 )
@@ -57,6 +59,16 @@ CONNECT_TIMEOUT_SECS = 10
 READ_TIMEOUT_SECS = 60
 
 
+# what an instance hour is priced as: the license-included on-demand rate of the
+# operating system the instance runs. every other OS a desktop can run is Linux.
+PRICED_OPERATING_SYSTEMS = ('Linux', 'Windows')
+
+
+def operating_system_of(base_os: Optional[str]) -> str:
+    """'Windows' for a windows base os (windows2019, windows2022, ...), else 'Linux'."""
+    return 'Windows' if str(base_os or '').lower().startswith('windows') else 'Linux'
+
+
 def _as_price(value: Optional[str]) -> Optional[float]:
     try:
         price = float(value)
@@ -75,20 +87,22 @@ def _is_standard_1yr_no_upfront(row: Dict[str, str]) -> bool:
 
 
 def parse_ec2_offer_csv(
-    lines: Iterable[str], region: str, ebs_prices=None
+    lines: Iterable[str], region: str, ebs_prices=None, windows_prices=None
 ) -> Dict[str, EC2InstanceUnitPrice]:
     """
     the on-demand and reserved hourly rates per instance type, from the lines of an EC2
     offer file including its metadata preamble. the file carries every operating system,
     tenancy, license and capacity combination, so the rows are narrowed to what IDEA
-    launches: shared tenancy Linux, no bundled software, charged for a running instance.
+    launches: shared tenancy, no bundled software, license included (not BYOL), charged
+    for a running instance. Linux rates are returned; Windows rates, when windows_prices
+    is given, are put in it the same way.
     """
     rows = iter(lines)
     for _ in range(OFFER_FILE_METADATA_LINES):
         next(rows, None)
 
-    ondemand: Dict[str, float] = {}
-    reserved: Dict[str, float] = {}
+    ondemand: Dict[str, Dict[str, float]] = {os: {} for os in PRICED_OPERATING_SYSTEMS}
+    reserved: Dict[str, Dict[str, float]] = {os: {} for os in PRICED_OPERATING_SYSTEMS}
 
     for row in csv.DictReader(rows):
         if (
@@ -105,9 +119,11 @@ def parse_ec2_offer_csv(
         instance_type = row.get('Instance Type')
         if not instance_type:
             continue
+        operating_system = row.get('Operating System')
         if (
             row.get('Region Code') != region
-            or row.get('Operating System') != 'Linux'
+            or operating_system not in PRICED_OPERATING_SYSTEMS
+            or row.get('License Model') == 'Bring your own license'
             or row.get('Tenancy') != 'Shared'
             or row.get('Pre Installed S/W') != 'NA'
             or row.get('Unit') != 'Hrs'
@@ -122,19 +138,24 @@ def parse_ec2_offer_csv(
             # the same instance type also has an unused capacity reservation rate,
             # which is what an idle reservation costs rather than what a job costs.
             if row.get('CapacityStatus') == 'Used':
-                ondemand[instance_type] = price
+                ondemand[operating_system][instance_type] = price
         elif term_type == 'Reserved' and _is_standard_1yr_no_upfront(row):
-            reserved[instance_type] = price
+            reserved[operating_system][instance_type] = price
 
-    return {
-        instance_type: EC2InstanceUnitPrice(
-            ondemand=price,
-            # no reserved rate published for this type: report no saving rather than a
-            # saving of the entire hourly rate, which is what a zero would compute to.
-            reserved=reserved.get(instance_type, price),
-        )
-        for instance_type, price in ondemand.items()
-    }
+    def unit_prices(operating_system):
+        return {
+            instance_type: EC2InstanceUnitPrice(
+                ondemand=price,
+                # no reserved rate published for this type: report no saving rather than
+                # a saving of the entire hourly rate, which is what a zero would compute to.
+                reserved=reserved[operating_system].get(instance_type, price),
+            )
+            for instance_type, price in ondemand[operating_system].items()
+        }
+
+    if windows_prices is not None:
+        windows_prices.update(unit_prices('Windows'))
+    return unit_prices('Linux')
 
 
 class EC2PriceList:
@@ -150,6 +171,7 @@ class EC2PriceList:
         self._lock = threading.Lock()
         self._prices: Optional[Dict[str, EC2InstanceUnitPrice]] = None
         self._ebs_prices = {}
+        self._windows_prices: Dict[str, EC2InstanceUnitPrice] = {}
         self._loaded_at = 0.0
         self._failed_at = 0.0
         self._refreshing = False
@@ -157,13 +179,16 @@ class EC2PriceList:
     def offer_url(self) -> str:
         return f'{PRICE_LIST_BASE_URL}/AmazonEC2/current/{self._region}/index.csv'
 
-    def get(self, instance_type: str) -> Optional[EC2InstanceUnitPrice]:
+    def get(
+        self, instance_type: str, operating_system: str = 'Linux'
+    ) -> Optional[EC2InstanceUnitPrice]:
         self._start_refresh_if_due()
         with self._lock:
             prices = self._prices
+            windows = self._windows_prices
         if prices is None:
             return None
-        return prices.get(instance_type)
+        return (windows if operating_system == 'Windows' else prices).get(instance_type)
 
     def get_volume_price(self, volume_type: str) -> Optional[float]:
         self._start_refresh_if_due()
@@ -221,9 +246,13 @@ class EC2PriceList:
             # does not, so the rows arrive as bytes.
             lines = (line.decode('utf-8') for line in response.iter_lines())
             ebs_prices = {}
-            prices = parse_ec2_offer_csv(lines, self._region, ebs_prices)
+            windows_prices = {}
+            prices = parse_ec2_offer_csv(
+                lines, self._region, ebs_prices, windows_prices
+            )
             with self._lock:
                 self._ebs_prices = ebs_prices
+                self._windows_prices = windows_prices
             return prices
 
 

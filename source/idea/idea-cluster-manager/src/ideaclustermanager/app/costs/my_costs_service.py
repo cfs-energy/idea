@@ -37,6 +37,7 @@ from ideadatamodel import (
 )
 from ideadatamodel.reporting.job_cost import job_spend
 from ideasdk.aws.compute_rate import list_rate_multiplier
+from ideasdk.aws.ec2_price_list import operating_system_of
 from ideasdk.utils import Utils
 
 from boto3.dynamodb.conditions import Key
@@ -1118,7 +1119,9 @@ class MyCostsService:
             session.price_unavailable = True
             return session
 
-        price = self._ondemand_price(instance_type)
+        price = self._ondemand_price(
+            instance_type, Utils.get_value_as_string('base_os', source)
+        )
         if price is None:
             session.price_unavailable = True
         else:
@@ -1526,12 +1529,22 @@ class MyCostsService:
 
         return updated_on, True
 
-    def _ondemand_price(self, instance_type: str) -> Optional[float]:
+    def _ondemand_price(
+        self, instance_type: str, base_os: Optional[str] = None
+    ) -> Optional[float]:
+        """the hourly rate of the size running base_os: Windows desktops pay the
+        license-included Windows rate, everything else the Linux one"""
         if Utils.is_empty(instance_type):
             return None
+        operating_system = operating_system_of(base_os)
+        # a Linux read keeps the one-argument call every job and report price makes
         try:
-            unit_price = self.context.aws_util().get_ec2_instance_type_unit_price(
-                instance_type
+            unit_price = (
+                self.context.aws_util().get_ec2_instance_type_unit_price(instance_type)
+                if operating_system == 'Linux'
+                else self.context.aws_util().get_ec2_instance_type_unit_price(
+                    instance_type, operating_system
+                )
             )
         except Exception as e:
             self.logger.warning(f'failed to price instance type {instance_type}: {e}')

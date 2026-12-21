@@ -36,7 +36,7 @@ import UpdateSessionPermissionModal from "./forms/virtual-desktop-update-session
 import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-session-form";
 import VirtualDesktopUtilsClient from "../../client/virtual-desktop-utils-client";
 import {IdeaFormValidate} from "../../components/form-field/form-field";
-import {DesktopCosts, formatMoney, readDesktopCosts, windowLabel} from "./desktop-costs";
+import {DesktopCosts, formatMoney, rateKey, readDesktopCosts, windowLabel} from "./desktop-costs";
 import "./desktops.css";
 import {downloadDcvFile, getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
 
@@ -1206,7 +1206,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
     cardCost(session: VirtualDesktopSession) {
         const costs = this.state.costs
         if (!costs) return undefined
-        const rate = costs.rates.get(session.server?.instance_type ?? '')
+        const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
         const spent = costs.bySession.get(session.idea_session_id ?? '')
         return {
             rate: rate !== undefined ? formatMoney(rate, costs.currency) : undefined,

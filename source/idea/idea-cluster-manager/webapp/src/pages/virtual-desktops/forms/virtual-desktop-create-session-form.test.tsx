@@ -147,7 +147,7 @@ describe('launch panel sizes', () => {
         const {listAllowed, getRates} = await open(ONE, {}, sizes);
         await toSizes('Rocky', '^Rocky 9rocky9$');
         await waitFor(() => expect(listAllowed).toHaveBeenCalledWith({hibernation_support: false, software_stack: expect.objectContaining({stack_id: 's-lin'})}));
-        expect(getRates).toHaveBeenCalledWith({instance_types: sizes.map(t => t.InstanceType)});
+        expect(getRates).toHaveBeenCalledWith({instance_types: sizes.map(t => t.InstanceType), base_os: 'rocky9'});
         // one size per vCPU count, no GPU for a stack without one, 4 GiB per vCPU preferred
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge', 'm7i.2xlarge']));
         expect(radios('Desktop size').map(r => r.closest('label')!.textContent)).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Medium/)]);

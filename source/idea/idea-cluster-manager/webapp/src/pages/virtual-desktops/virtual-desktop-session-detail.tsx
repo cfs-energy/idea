@@ -17,7 +17,7 @@ import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {Alert, Button, ButtonDropdown, ColumnLayout, Container, Header, Link, Mono, SpaceBetween, StatusIndicator, Table, Tabs, formatMoney} from "../../ui";
 import {clusterDateTime} from "./cluster-time";
-import {DesktopCost, readDesktopCosts, windowLabel} from "./desktop-costs";
+import {DesktopCost, rateKey, readDesktopCosts, windowLabel} from "./desktop-costs";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
 import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
@@ -155,7 +155,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
         AppContext.get().client().myCosts().getUserSummary({username: session.owner}).then(summary => {
             const costs = readDesktopCosts(summary)
             const own = costs.bySession.get(session.idea_session_id ?? '')
-            const rate = costs.rates.get(session.server?.instance_type ?? '')
+            const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
             if (own || rate !== undefined) {
                 this.setState({cost: {cost: own?.cost ?? 0, hours: own?.hours ?? 0, partial: own?.partial ?? false, rate, currency: costs.currency, window: costs.window}})
             }

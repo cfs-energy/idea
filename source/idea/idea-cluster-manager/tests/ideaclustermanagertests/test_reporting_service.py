@@ -1706,7 +1706,9 @@ def test_period_bounded_read_gives_the_same_insights_as_the_full_read(monkeypatc
     from ideaclustermanager.app.reporting.insights_service import InsightsService
     from ideaclustermanager.app.costs.my_costs_service import MyCostsService
 
-    monkeypatch.setattr(MyCostsService, '_ondemand_price', lambda self, kind: 0.1)
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, kind, base_os=None: 0.1
+    )
     monkeypatch.setattr(
         MyCostsService, '_prefetch_running_hours', lambda self, *args: None
     )
@@ -1808,7 +1810,9 @@ def test_a_wrong_period_filter_changes_the_report_and_insights(monkeypatch, wron
     from ideaclustermanager.app.reporting.insights_service import InsightsService
     from ideaclustermanager.app.costs.my_costs_service import MyCostsService
 
-    monkeypatch.setattr(MyCostsService, '_ondemand_price', lambda self, kind: 0.1)
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, kind, base_os=None: 0.1
+    )
     monkeypatch.setattr(
         MyCostsService, '_prefetch_running_hours', lambda self, *args: None
     )

@@ -84,10 +84,15 @@ class MyCostsAPI(BaseAPI):
             isinstance(t, str) and INSTANCE_TYPE_PATTERN.fullmatch(t) for t in types
         ):
             raise exceptions.invalid_params('Invalid instance types')
+        base_os = request.base_os
+        if base_os is not None and not re.fullmatch(r'[a-z0-9]{1,32}', base_os):
+            raise exceptions.invalid_params('Invalid base os')
         pricing = MyCostsService(self.context)
         # the first read of a size can be a pricing api call; later ones are cached
         with ThreadPoolExecutor(max_workers=8) as pool:
-            prices = list(pool.map(pricing._ondemand_price, types))
+            prices = list(
+                pool.map(lambda kind: pricing._ondemand_price(kind, base_os), types)
+            )
         context.success(
             GetInstanceTypeRatesResult(
                 rates={t: round(p, 4) for t, p in zip(types, prices) if p}

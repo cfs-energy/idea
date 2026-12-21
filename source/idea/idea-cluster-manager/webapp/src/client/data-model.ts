@@ -1231,6 +1231,7 @@ export interface SocaInstanceTypeOptions {
 }
 export interface GetInstanceTypeRatesRequest {
   instance_types?: string[];
+  base_os?: string;
 }
 export interface GetInstanceTypeRatesResult {
   currency?: string;

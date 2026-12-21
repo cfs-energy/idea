@@ -32,7 +32,7 @@ from ideadatamodel import (
     SocaJob,
 )
 from ideasdk.aws import EC2InstanceTypesDB
-from ideasdk.aws.ec2_price_list import get_ec2_price_list
+from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS, get_ec2_price_list
 
 from typing import Dict, List, Optional, Tuple, Set, TypeVar
 import arrow
@@ -826,7 +826,7 @@ class AWSUtil(AWSUtilProtocol):
         return result
 
     def _price_list_unit_price(
-        self, instance_type: str
+        self, instance_type: str, operating_system: str = 'Linux'
     ) -> Optional[EC2InstanceUnitPrice]:
         """
         the rate from the region's public price list offer file. the map is built on a
@@ -836,7 +836,9 @@ class AWSUtil(AWSUtilProtocol):
             price_list = get_ec2_price_list(
                 region=self.aws().aws_region(), logger=self._logger
             )
-            return price_list.get(instance_type)
+            if operating_system == 'Linux':
+                return price_list.get(instance_type)
+            return price_list.get(instance_type, operating_system)
         except Exception as e:
             self._logger.warning(
                 f'failed to read the public price list for {instance_type}: {e}'
@@ -844,24 +846,33 @@ class AWSUtil(AWSUtilProtocol):
             return None
 
     def get_ec2_instance_type_unit_price(
-        self, instance_type: str
+        self, instance_type: str, operating_system: str = 'Linux'
     ) -> Optional[EC2InstanceUnitPrice]:
         """
         public on-demand and reserved hourly rates for one instance type, or None when
         there is no answer. None is not a price of zero: a caller showing money must say
-        the price is unavailable rather than show free.
+        the price is unavailable rather than show free. operating_system is 'Linux' or
+        'Windows' (license included); jobs run Linux, a Windows desktop pays the Windows
+        rate.
         """
+        if operating_system not in PRICED_OPERATING_SYSTEMS:
+            return None
         if self.aws().aws_partition() != AWS_PARTITION_COMMERCIAL:
             # the pricing api is a single commercial endpoint; the published price list
             # files are the only rates reachable from any other partition.
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
-        cache_key = f'aws.pricing.instance-type.{instance_type}'
+        # one entry per operating system: a Linux rate must never answer for Windows
+        cache_key = (
+            f'aws.pricing.instance-type.{instance_type}'
+            if operating_system == 'Linux'
+            else f'aws.pricing.instance-type.{operating_system.lower()}.{instance_type}'
+        )
 
         pricing = self._context.cache().long_term().get(key=cache_key)
         if pricing is not None:
             if pricing == PRICING_UNAVAILABLE:
-                return self._price_list_unit_price(instance_type)
+                return self._price_list_unit_price(instance_type, operating_system)
             return pricing
 
         # todo - move external / autodiscovery
@@ -922,8 +933,18 @@ class AWSUtil(AWSUtilProtocol):
             self._context.cache().long_term().set(
                 key=cache_key, value=PRICING_UNAVAILABLE, ttl=PRICING_CACHE_TTL_SECS
             )
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
+        # the description names the OS; 'windows with sql server' and 'windows byol'
+        # descriptions do not match these, nor do 'red hat enterprise linux' ones
+        ondemand_text = (
+            f'on demand {operating_system.lower()} {instance_type} instance hour'
+        )
+        reserved_text = (
+            'Windows (Amazon VPC)'
+            if operating_system == 'Windows'
+            else 'Linux/UNIX (Amazon VPC)'
+        )
         ondemand = 0.0
         reserved = 0.0
         for data in response['PriceList']:
@@ -933,10 +954,7 @@ class AWSUtil(AWSUtilProtocol):
                     for skus in v.keys():
                         for ratecode in v[skus]['priceDimensions'].keys():
                             instance_data = v[skus]['priceDimensions'][ratecode]
-                            if (
-                                f'on demand linux {instance_type} instance hour'
-                                in instance_data['description'].lower()
-                            ):
+                            if ondemand_text in instance_data['description'].lower():
                                 ondemand = float(instance_data['pricePerUnit']['USD'])
                 else:
                     for skus in v.keys():
@@ -949,21 +967,17 @@ class AWSUtil(AWSUtilProtocol):
                         ):
                             for ratecode in v[skus]['priceDimensions'].keys():
                                 instance_data = v[skus]['priceDimensions'][ratecode]
-                                if (
-                                    'Linux/UNIX (Amazon VPC)'
-                                    in instance_data['description']
-                                ):
+                                if reserved_text in instance_data['description']:
                                     reserved = float(
                                         instance_data['pricePerUnit']['USD']
                                     )
 
         if ondemand <= 0.0:
             # no on-demand rate matched: the same as a failed lookup, not a free instance
-            # (SLP-19)
             self._context.cache().long_term().set(
                 key=cache_key, value=PRICING_UNAVAILABLE, ttl=PRICING_CACHE_TTL_SECS
             )
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
         pricing = EC2InstanceUnitPrice(ondemand=ondemand, reserved=reserved)
         self._context.cache().long_term().set(key=cache_key, value=pricing)

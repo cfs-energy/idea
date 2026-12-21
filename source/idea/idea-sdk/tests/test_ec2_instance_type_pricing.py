@@ -23,9 +23,11 @@ class StubPriceList:
         self.prices = prices if prices is not None else {}
         self.lookups = []
 
-    def get(self, instance_type):
+    def get(self, instance_type, operating_system='Linux'):
         self.lookups.append(instance_type)
-        return self.prices.get(instance_type)
+        return self.prices.get((instance_type, operating_system)) or (
+            self.prices.get(instance_type) if operating_system == 'Linux' else None
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -217,3 +219,68 @@ def test_an_answer_with_no_on_demand_rate_is_unavailable_not_free(price_list):
     assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE) is None
     assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE) is None
     assert len(pricing.requests) == 1
+
+
+class AnsweringPricing(StubPricing):
+    """answers the way the pricing api does: one product per OS, matched by description"""
+
+    def __init__(self, rates):
+        super().__init__()
+        self.rates = rates
+
+    def get_products(self, **kwargs):
+        self.requests.append(kwargs)
+        products = []
+        for operating_system, rate in self.rates.items():
+            products.append(
+                repr(
+                    {
+                        'terms': {
+                            'OnDemand': {
+                                'S': {
+                                    'priceDimensions': {
+                                        'R': {
+                                            'description': f'$x per On Demand {operating_system} {INSTANCE_TYPE} Instance Hour',
+                                            'pricePerUnit': {'USD': str(rate)},
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            )
+        return {'PriceList': products}
+
+
+def test_the_windows_rate_is_read_and_cached_apart_from_linux():
+    aws_util = StubAWSUtil(AnsweringPricing({'Linux': 0.096, 'Windows': 0.188}))
+
+    linux = aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE)
+    windows = aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows')
+
+    assert linux.ondemand == 0.096
+    assert windows.ondemand == 0.188
+    assert windows.ondemand > linux.ondemand
+    cache = aws_util._context.cache().long_term().entries
+    assert cache[f'aws.pricing.instance-type.{INSTANCE_TYPE}'].ondemand == 0.096
+    assert cache[f'aws.pricing.instance-type.windows.{INSTANCE_TYPE}'].ondemand == 0.188
+
+
+def test_a_missing_windows_rate_is_unavailable_never_the_linux_one(price_list):
+    price_list.prices[INSTANCE_TYPE] = EC2InstanceUnitPrice(
+        ondemand=0.096, reserved=0.06
+    )
+    aws_util = StubAWSUtil(AnsweringPricing({'Linux': 0.096}))
+
+    assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows') is None
+    # and outside the commercial partition the price list has no windows row either
+    gov = StubAWSUtil(StubPricing(), partition='aws-us-gov')
+    assert gov.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows') is None
+
+
+def test_an_unknown_operating_system_is_not_priced():
+    pricing = StubPricing()
+    aws_util = StubAWSUtil(pricing)
+    assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'RHEL') is None
+    assert pricing.requests == []

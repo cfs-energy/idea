@@ -331,6 +331,9 @@ class GetCostTickerResult(SocaPayload):
 # anyone has run one. the same rate my costs prices a recorded desktop hour with.
 class GetInstanceTypeRatesRequest(SocaPayload):
     instance_types: List[str] = Field(default_factory=list)
+    # the desktop's base os (windows2022, rocky9, ...): Windows sizes are priced at the
+    # license-included Windows rate. empty prices them as Linux.
+    base_os: Optional[str] = Field(default=None)
 
 
 class GetInstanceTypeRatesResult(SocaPayload):

@@ -709,7 +709,7 @@ def test_instance_type_rates_price_unrun_sizes_and_leave_out_unpriced(monkeypatc
 
     prices = {'m7i.xlarge': 0.2016, 'g6.xlarge': 0.8048}
     monkeypatch.setattr(
-        MyCostsService, '_ondemand_price', lambda self, t: prices.get(t)
+        MyCostsService, '_ondemand_price', lambda self, t, base_os=None: prices.get(t)
     )
     api, _ = build_my_costs_api()
     ctx = FakeApiInvocationContext(
@@ -729,6 +729,38 @@ def test_instance_type_rates_refuse_anything_but_size_names(types):
     api, _ = build_my_costs_api()
     ctx = FakeApiInvocationContext(
         'MyCosts.GetInstanceTypeRates', 'alice', payload={'instance_types': types}
+    )
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(ctx)
+
+
+def test_instance_type_rates_price_windows_sizes_at_the_windows_rate(monkeypatch):
+    from ideaclustermanager.app.costs.my_costs_service import MyCostsService
+
+    asked = []
+
+    def price(self, kind, base_os=None):
+        asked.append(base_os)
+        return {None: 0.2016, 'windows2022': 0.3856}[base_os]
+
+    monkeypatch.setattr(MyCostsService, '_ondemand_price', price)
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge'], 'base_os': 'windows2022'},
+    )
+    api.invoke(ctx)
+    assert ctx.response_payload.rates == {'m7i.xlarge': 0.3856}
+    assert asked == ['windows2022']
+
+
+def test_instance_type_rates_refuse_a_malformed_base_os():
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge'], 'base_os': '../Windows'},
     )
     with pytest.raises(exceptions.SocaException):
         api.invoke(ctx)

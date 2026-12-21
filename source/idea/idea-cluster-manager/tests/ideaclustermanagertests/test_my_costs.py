@@ -190,9 +190,13 @@ class FakeAwsUtil:
     def __init__(self, prices):
         self.prices = prices
 
-    def get_ec2_instance_type_unit_price(self, instance_type):
+    def get_ec2_instance_type_unit_price(self, instance_type, operating_system='Linux'):
         # the shipped helper reports an unanswered lookup as 0.0, not as an error.
-        return type('Price', (), {'ondemand': self.prices.get(instance_type, 0.0)})()
+        # a windows rate is keyed 'windows:<type>'
+        key = (
+            instance_type if operating_system == 'Linux' else f'windows:{instance_type}'
+        )
+        return type('Price', (), {'ondemand': self.prices.get(key, 0.0)})()
 
 
 class FakeLogger:
@@ -566,6 +570,34 @@ def test_desktops_report_hours_without_cost_when_the_price_is_unavailable():
     assert session.cost is None
     assert session.hours == pytest.approx(1.0, abs=0.01)
     assert desktops.cost == 0.0
+
+
+def windows_session(prices):
+    now = arrow.utcnow()
+    hit = session_hit(
+        'sess-w',
+        'STOPPED',
+        'm5.large',
+        now.shift(hours=-4).int_timestamp * 1000,
+        now.shift(hours=-2).int_timestamp * 1000,
+    )
+    hit['_source']['base_os'] = 'windows2022'
+    service, _ = build_service(
+        os_responses={'user_sessions': {'hits': {'hits': [hit]}}}, prices=prices
+    )
+    return service.get_summary(USER).desktops.sessions[0]
+
+
+def test_a_windows_desktop_is_priced_at_the_windows_rate():
+    session = windows_session({'m5.large': 0.1, 'windows:m5.large': 0.19})
+    # 2 hours at the license-included windows rate, not the linux one
+    assert session.cost == pytest.approx(0.38, abs=0.01)
+
+
+def test_a_windows_desktop_without_a_windows_rate_is_unpriced_not_free():
+    session = windows_session({'m5.large': 0.1})
+    assert session.price_unavailable is True
+    assert session.cost is None
 
 
 def test_desktops_query_is_scoped_to_the_caller():

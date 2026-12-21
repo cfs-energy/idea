@@ -35,7 +35,7 @@ import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-sess
 import {withRouter} from "../../navigation/navigation-utils";
 import VirtualDesktopDCVClient from "../../client/virtual-desktop-dcv-client";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
-import {DesktopCosts, formatMoney, readRatesForOwners, windowLabel} from "./desktop-costs";
+import {DesktopCosts, formatMoney, rateKey, readRatesForOwners, windowLabel} from "./desktop-costs";
 import {RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
 
 export interface VirtualDesktopSessionsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -80,7 +80,7 @@ export async function ownerCosts(sessions: VirtualDesktopSession[]): Promise<Map
  *  head names; nothing known is a dash, never $0. */
 export function DesktopCostCell({session, costs}: {session: VirtualDesktopSession, costs?: DesktopCosts}) {
     if (!costs) return <span className="vd-quiet">—</span>
-    const rate = costs.rates.get(session.server?.instance_type ?? '')
+    const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
     const own = costs.bySession.get(session.idea_session_id ?? '')
     const running = RUNNING_STATES.includes(session.state ?? '')
     const showRate = running && rate !== undefined
@@ -476,7 +476,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
 
     costOf = (session: VirtualDesktopSession) => this.state.costs?.get(session.owner ?? '')
 
-    rateOf = (session: VirtualDesktopSession) => RUNNING_STATES.includes(session.state ?? '') ? this.costOf(session)?.rates.get(session.server?.instance_type ?? '') ?? -1 : -1
+    rateOf = (session: VirtualDesktopSession) => RUNNING_STATES.includes(session.state ?? '') ? this.costOf(session)?.rates.get(rateKey(session.server?.instance_type, session.base_os)) ?? -1 : -1
 
     // Cost is the last column, pinned at the table's right edge when the table scrolls (PRODUCT.md: cost is always in view)
     costColumn = (header: string): TableProps.ColumnDefinition<VirtualDesktopSession> => ({

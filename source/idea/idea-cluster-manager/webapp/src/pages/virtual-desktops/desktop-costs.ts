@@ -17,9 +17,12 @@ export interface DesktopCosts {
     // the summary's trailing window, e.g. "last_30_days"
     window?: string
     bySession: Map<string, DesktopCost>
-    // derived $/h by instance type; approximate because both inputs are rounded server side
+    // derived $/h by rateKey(instance type, base os); approximate because both inputs are rounded server side
     rates: Map<string, number>
 }
+
+/** Windows hours bill at the license-included rate, so a size's recorded rate is kept per OS family. */
+export const rateKey = (instanceType?: string, baseOs?: string) => `${(baseOs ?? '').startsWith('windows') ? 'windows:' : ''}${instanceType ?? ''}`;
 
 const usable = (s: MyCostsDesktopSession) => !s.price_unavailable && !s.usage_unknown && Number.isFinite(s.cost) && Number.isFinite(s.hours);
 
@@ -38,10 +41,11 @@ export function readDesktopCosts(summary: GetMyCostsSummaryResult | undefined): 
             bySession.set(record.idea_session_id, entry);
         }
         if (record.instance_type && usable(record) && record.hours! > 0 && record.cost! > 0) {
-            const parts = rateParts.get(record.instance_type) ?? {cost: 0, hours: 0};
+            const key = rateKey(record.instance_type, record.base_os);
+            const parts = rateParts.get(key) ?? {cost: 0, hours: 0};
             parts.cost += record.cost!;
             parts.hours += record.hours!;
-            rateParts.set(record.instance_type, parts);
+            rateParts.set(key, parts);
         }
     }
     const rates = new Map<string, number>();
