@@ -22,11 +22,13 @@ __all__ = (
     'ListUserCostsRequest',
     'ListUserCostsResult',
     'GetUserCostsSummaryRequest',
+    'GetInstanceTypeRatesRequest',
+    'GetInstanceTypeRatesResult',
 )
 
 from ideadatamodel import SocaPayload, SocaBaseModel
 
-from typing import Optional, List, Literal
+from typing import Dict, Optional, List, Literal
 from pydantic import Field, model_serializer
 
 
@@ -323,3 +325,15 @@ class GetCostTickerResult(SocaPayload):
     currency: Optional[str] = Field(default=None)
     as_of: Optional[str] = Field(default=None)
     incomplete: Optional[bool] = Field(default=None)
+
+
+# MyCosts.GetInstanceTypeRates: the hourly rate a desktop of each size is priced at, before
+# anyone has run one. the same rate my costs prices a recorded desktop hour with.
+class GetInstanceTypeRatesRequest(SocaPayload):
+    instance_types: List[str] = Field(default_factory=list)
+
+
+class GetInstanceTypeRatesResult(SocaPayload):
+    currency: str = Field(default='USD')
+    # a size with no price is left out: never a rate of zero
+    rates: Dict[str, float] = Field(default_factory=dict)

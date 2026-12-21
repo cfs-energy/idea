@@ -11,9 +11,12 @@
  * and limitations under the License.
  */
 
-// The docked launch panel ("New desktop"): stack, then sizes as cards by family, with price and
-// availability, the project budget and a workday estimate. Sizes come only from
-// VirtualDesktopUtils.ListAllowedInstanceTypes; the cluster deny list is applied again here.
+// The docked launch panel ("New desktop"): stack, then a few plain sizes (Small to X-Large) with
+// price and availability, the cheapest one that can start preselected, the project budget and a
+// workday estimate. Every allowed instance type stays one disclosure away. Sizes come only from
+// VirtualDesktopUtils.ListAllowedInstanceTypes; the cluster deny list is applied again here. Rates
+// are the list rates MyCosts.GetInstanceTypeRates prices a desktop hour with, else this person's
+// recorded rate for the size.
 import React, {Component} from "react";
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE} from "../../../common/form-patterns";
 import {Project, SocaMemory, SocaUserInputChoice, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from "../../../client/data-model";
@@ -22,8 +25,9 @@ import {AppContext} from "../../../common";
 import {Constants} from "../../../common/constants";
 import {listAllUsersInGroups} from "../../../common/paging";
 import {AvailabilityBars, availabilityColor, levelOf, likeForLike} from "../../../components/availability/availability";
-import {Autosuggest, Button, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
+import {Autosuggest, Badge, Button, ExpandableSection, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
 import {DesktopCosts, formatMoney} from "../desktop-costs";
+import {hasGpu, PlainSize, plainSizes} from "../desktop-sizes";
 
 export interface VirtualDesktopCreateSessionFormProps {
     projects?: Project[]
@@ -79,9 +83,12 @@ export interface VirtualDesktopCreateSessionFormState {
     sizes: any[]
     sizesLoading: boolean
     family: Family
+    // list $/h by size from the cost service; empty when it could not price them
+    rates: Map<string, number>
+    // every allowed instance type, not just the plain sizes
+    showAll: boolean
 }
 
-const hasGpu = (t: any) => (t?.GpuInfo?.Gpus?.length ?? 0) > 0
 const isGraviton = (t: any) => {
     const archs: string[] = t?.ProcessorInfo?.SupportedArchitectures ?? []
     return archs.includes('arm64') && !archs.includes('x86_64')
@@ -104,11 +111,11 @@ export function offeredSizes(listing: any[], baseOs: string, deny?: string[]): a
 
 const gib = (mib: number) => `${Utils.asNumber(mib / 1024)} GiB`
 
-function sizeFacts(t: any): string {
+function sizeFacts(t: any, detail = true): string {
     const gpus: any[] = t?.GpuInfo?.Gpus ?? []
     const gpu = gpus.map(g => `${g.Count > 1 ? `${g.Count}× ` : ''}${g.Name ?? g.Manufacturer}${g.MemoryInfo?.SizeInMiB ? ` ${Math.round(g.MemoryInfo.SizeInMiB / 1024)} GB` : ''}`)
     return [`${t?.VCpuInfo?.DefaultVCpus} vCPU`, gib(t?.MemoryInfo?.SizeInMiB ?? 0), ...gpu,
-        ...(isGraviton(t) ? ['Graviton'] : []), ...(t?.CurrentGeneration === false ? ['previous generation'] : [])].join(' · ')
+        ...(detail && isGraviton(t) ? ['Graviton'] : []), ...(detail && t?.CurrentGeneration === false ? ['previous generation'] : [])].join(' · ')
 }
 
 class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSessionFormProps, VirtualDesktopCreateSessionFormState> {
@@ -133,7 +140,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             softwareStacksByOS: {},
             sizes: [],
             sizesLoading: false,
-            family: 'compute'
+            family: 'compute',
+            rates: new Map(),
+            showAll: false
         }
     }
 
@@ -354,15 +363,24 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         const request = ++this.sizeRequest
         this.setState({sizesLoading: true})
         this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support: hibernate_instance, software_stack: stack}).then(result => {
-            if (!this.mounted || request !== this.sizeRequest) return
             const listing: any[] = result.listing ?? []
+            // prices are extra: sizes still show, and launch, when they cannot be read
+            return this.clients().myCosts().getInstanceTypeRates({instance_types: listing.map(t => t.InstanceType)})
+                .then(priced => new Map(Object.entries(priced.rates ?? {}).filter(([, rate]) => Number.isFinite(rate) && rate > 0)), () => new Map<string, number>())
+                .then(rates => ({listing, rates}))
+        }).then(({listing, rates}) => {
+            if (!this.mounted || request !== this.sizeRequest) return
             this.instanceTypesInfo = Object.fromEntries(listing.map(t => [t.InstanceType, t]))
             // g4ad sizes run only on these operating systems
             const sizes = listing.filter(t => t.InstanceType.split('.')[0] !== 'g4ad' || G4AD_OS.includes(base_os))
             const offered = offeredSizes(sizes, base_os, this.props.deniedInstanceTypes)
-            const wanted: Family = stack.gpu && stack.gpu !== 'NO_GPU' ? 'gpu' : 'compute'
+            const wanted: Family = this.wantsGpu() ? 'gpu' : 'compute'
             const present = FAMILIES.map(f => f.id).filter(id => offered.some(t => familyOf(t) === id))
-            this.setState({sizes, sizesLoading: false, family: present.includes(wanted) ? wanted : present[0] ?? wanted})
+            this.setState({sizes, rates, sizesLoading: false, family: present.includes(wanted) ? wanted : present[0] ?? wanted}, () => {
+                // the cheapest size that can start, unless one was already chosen
+                const recommended = this.plainSizes(offered).find(size => size.recommended)
+                if (recommended && !this.state.values.instance_type) this.update({instance_type: recommended.type.InstanceType})
+            })
         }).catch(this.loadFailed('The desktop sizes'))
     }
 
@@ -442,7 +460,16 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     rateOf(instanceType: string): number | undefined {
-        return this.props.costs?.rates.get(instanceType)
+        return this.state.rates.get(instanceType) ?? this.props.costs?.rates.get(instanceType)
+    }
+
+    wantsGpu(): boolean {
+        const gpu = this.getSoftwareStack(this.state.values.software_stack)?.gpu
+        return !!gpu && gpu !== 'NO_GPU'
+    }
+
+    plainSizes(offered: any[]): PlainSize[] {
+        return plainSizes(offered, type => this.rateOf(type), this.wantsGpu())
     }
 
     money(amount: number): string {
@@ -465,7 +492,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     renderSizes(offered: any[]) {
-        const {values, sizesLoading, family} = this.state
+        const {values, sizesLoading} = this.state
         if (values.allow_custom_instance_type) {
             return <FormField label="Desktop size" description="Enter any valid EC2 instance type" errorText={this.state.errors.instance_type}>
                 <Input value={values.instance_type} onChange={({detail}) => this.update({instance_type: detail.value})}/>
@@ -474,35 +501,30 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         if (sizesLoading) {
             return <Spinner ariaLabel="Loading desktop sizes"/>
         }
-        const present = FAMILIES.filter(f => offered.some(t => familyOf(t) === f.id))
-        const shown = offered.filter(t => familyOf(t) === family)
-            .sort((a, b) => Utils.compare_instance_types(a, b))
-            .sort((a, b) => (AVAILABILITY_RANK[levelOf(a) ?? ''] ?? 2) - (AVAILABILITY_RANK[levelOf(b) ?? ''] ?? 2))
+        const plain = this.plainSizes(offered)
         const selected = this.instanceTypesInfo[values.instance_type]
         const swap = selected && levelOf(selected) === 'unavailable' ? likeForLike(selected, offered) : undefined
+        // a type picked from the full list that is not one of the plain sizes keeps the list open, so the choice stays in view
+        const showAll = this.state.showAll || (!!values.instance_type && !plain.some(size => size.type.InstanceType === values.instance_type))
+        const priced = offered.some(t => this.rateOf(t.InstanceType) !== undefined)
         return <fieldset className="vd-launch__sizes">
             <legend className="ui-field__label">Desktop size</legend>
             {offered.length === 0
                 ? <div className="vd-launch__note">No sizes to show. Choose your software first, or ask your administrator.</div>
                 : <>
-                    {present.length > 1 && <SegmentedControl label="Size family" selectedId={family} options={present} onChange={({detail}) => this.setState({family: detail.selectedId as Family})}/>}
-                    <Tiles columns={1} value={values.instance_type || null} ariaLabel="Desktop size" onChange={({detail}) => this.update({instance_type: detail.value})}
-                        items={shown.map(t => {
-                            const level = levelOf(t)
-                            const rate = this.rateOf(t.InstanceType)
-                            return {
-                                value: t.InstanceType,
-                                // the type, its facts and its rate each get a line, so a long type name and a price never share a 170px row
-                                label: <Mono className="vd-launch__type">{t.InstanceType}</Mono>,
-                                description: <>
-                                    <span className="vd-launch__facts">{sizeFacts(t)}</span>
-                                    <span className="vd-launch__size-meta">
-                                        {rate !== undefined ? <Mono className="vd-launch__rate">{this.money(rate)}/h</Mono> : <span className="vd-launch__norate">No price yet</span>}
-                                        {level && <span className="vd-inline" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
-                                    </span>
-                                </>
-                            }
-                        })}/>
+                    <div className="vd-size-list"><Tiles columns={1} value={plain.some(size => size.type.InstanceType === values.instance_type) ? values.instance_type : null} ariaLabel="Desktop size"
+                        onChange={({detail}) => this.update({instance_type: detail.value})}
+                        items={plain.map(size => ({
+                            value: size.type.InstanceType,
+                            label: <span className="vd-size__head"><span className="vd-size__name">{size.name}</span>{size.recommended && <Badge color="green">Recommended</Badge>}</span>,
+                            description: <span className="vd-size__line">
+                                <span className="vd-size__facts">{sizeFacts(size.type, false)}</span>
+                                {size.rate !== undefined && <Mono className="vd-size__rate">{this.money(size.rate)}/h</Mono>}
+                                {size.level && <span className="vd-inline vd-size__level" style={{color: availabilityColor(size.level)}}><AvailabilityBars level={size.level}/>{AVAILABILITY_TEXT[size.level]}</span>}
+                            </span>
+                        }))}/></div>
+                    {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
+                    {selected && <div className="vd-launch__note">Runs on <Mono>{selected.InstanceType}</Mono></div>}
                 </>}
             {this.state.errors.instance_type && <div className="ui-field__error" role="alert">{this.state.errors.instance_type}</div>}
             {selected && levelOf(selected) === 'unavailable' && <div className="vd-launch__note" role="status">
@@ -511,8 +533,40 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     this.update({instance_type: swap.InstanceType})
                 }}>Switch to {swap.InstanceType}</Link>, the same CPU and memory or more, available now.</> : `${selected.InstanceType} is unavailable right now and will probably not start.`}
             </div>}
-            <div className="vd-launch__note"><Mono>{offered.length}</Mono> {offered.length === 1 ? 'size' : 'sizes'} allowed for this stack{(values.base_os ?? '').startsWith('windows') ? ' · Graviton sizes are hidden on Windows' : ''}</div>
+            {offered.length > 0 && <ExpandableSection headerText={`Show all instance types (${offered.length})`} expanded={showAll}
+                onChange={({detail}) => this.setState({showAll: detail.expanded})}>
+                {this.renderAllTypes(offered)}
+            </ExpandableSection>}
         </fieldset>
+    }
+
+    /** Every allowed instance type by family, for someone who knows which one they want. */
+    renderAllTypes(offered: any[]) {
+        const {values, family} = this.state
+        const present = FAMILIES.filter(f => offered.some(t => familyOf(t) === f.id))
+        const shown = offered.filter(t => familyOf(t) === family)
+            .sort((a, b) => Utils.compare_instance_types(a, b))
+            .sort((a, b) => (AVAILABILITY_RANK[levelOf(a) ?? ''] ?? 2) - (AVAILABILITY_RANK[levelOf(b) ?? ''] ?? 2))
+        return <div className="vd-launch__all">
+            {present.length > 1 && <SegmentedControl label="Size family" selectedId={family} options={present} onChange={({detail}) => this.setState({family: detail.selectedId as Family})}/>}
+            <Tiles columns={1} value={values.instance_type || null} ariaLabel="Instance type" onChange={({detail}) => this.update({instance_type: detail.value})}
+                items={shown.map(t => {
+                    const level = levelOf(t)
+                    const rate = this.rateOf(t.InstanceType)
+                    return {
+                        value: t.InstanceType,
+                        label: <Mono className="vd-launch__type">{t.InstanceType}</Mono>,
+                        description: <>
+                            <span className="vd-launch__facts">{sizeFacts(t)}</span>
+                            {(rate !== undefined || level) && <span className="vd-launch__size-meta">
+                                {rate !== undefined && <Mono className="vd-launch__rate">{this.money(rate)}/h</Mono>}
+                                {level && <span className="vd-inline" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
+                            </span>}
+                        </>
+                    }
+                })}/>
+            <div className="vd-launch__note"><Mono>{offered.length}</Mono> {offered.length === 1 ? 'type' : 'types'} allowed for this stack{(values.base_os ?? '').startsWith('windows') ? ' · Graviton types are hidden on Windows' : ''}</div>
+        </div>
     }
 
     render() {
@@ -537,12 +591,11 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 <Form errorText={this.state.error || undefined}
                     header={<div className="vd-launch__head"><h2>New desktop</h2><Button variant="icon" iconName="close" ariaLabel="Close new desktop" onClick={() => this.hideForm()}/></div>}
                     actions={<div className="vd-launch__foot">
-                        <div className="vd-launch__estimate">
+                        {/* without a rate the size list already says prices are not known; no second line here */}
+                        {rate !== undefined && <div className="vd-launch__estimate">
                             <span>About a workday, {WORKDAY_HOURS}h</span>
-                            {rate !== undefined
-                                ? <Mono className="vd-launch__total">{this.money(rate * WORKDAY_HOURS)}</Mono>
-                                : <span className="vd-launch__note">{values.instance_type ? 'No price yet' : 'No size chosen'}</span>}
-                        </div>
+                            <Mono className="vd-launch__total">{this.money(rate * WORKDAY_HOURS)}</Mono>
+                        </div>}
                         {blocker && !submitting && <div className="vd-launch__missing" id="vd-launch-missing" role="status">{blocker}</div>}
                         <Button variant="primary" formAction="submit" fullWidth disabled={!!blocker && !submitting} loading={submitting} loadingText="Requesting your desktop. This can take up to a minute.">
                             {`Launch ${values.session_name.trim() || 'desktop'}`}

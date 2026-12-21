@@ -119,6 +119,15 @@
 .vd-launch__size-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); margin-top: 2px; }
 .vd-launch__rate { color: var(--accent-text); font-size: 12px; }
 .vd-launch__norate { color: var(--text-3); font-size: 12px; }
+/* plain sizes: the name leads, the facts under it in mono, rate and availability last */
+.vd-size__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.vd-size__name { font-size: 14px; font-weight: 500; color: var(--text); }
+.vd-size__line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px var(--space-3); margin-top: 2px; }
+.vd-size__facts { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+.vd-size__rate { grid-column: 2; grid-row: 1; color: var(--accent-text); font-size: 14px; }
+.vd-size__level { grid-column: 1 / -1; font-size: 12px; }
+.vd-launch__sizes .vd-size-list .ui-tiles { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.vd-launch__all { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); }
 .vd-launch__note { font-size: 12px; color: var(--text-3); line-height: 1.5; margin-top: var(--space-1); }
 /* the estimate and Launch stay at the bottom of the panel while the fields scroll under them */
 .vd-launch .ui-form__footer { position: sticky; bottom: 0; z-index: 2; margin: 0 calc(-1 * var(--vd-launch-pad)); padding: var(--space-4) var(--vd-launch-pad) var(--vd-launch-pad); background: var(--surface); border-top: 1px solid var(--line);

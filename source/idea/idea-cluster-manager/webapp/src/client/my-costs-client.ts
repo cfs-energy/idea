@@ -2,6 +2,8 @@ import {
     GetMyCostsResult,
     GetCostTickerRequest,
     GetCostTickerResult,
+    GetInstanceTypeRatesRequest,
+    GetInstanceTypeRatesResult,
     GetMyCostsSummaryRequest,
     GetMyCostsSummaryResult,
     GetUserCostsSummaryRequest,
@@ -36,6 +38,11 @@ class MyCostsClient extends IdeaBaseClient<MyCostsClientProps> {
             'MyCosts.GetSummary',
             req
         )
+    }
+
+    // Any user: public list rates by size, priced as a recorded desktop hour is.
+    getInstanceTypeRates(req: GetInstanceTypeRatesRequest): Promise<GetInstanceTypeRatesResult> {
+        return this.apiInvoker.invoke_alt<GetInstanceTypeRatesRequest, GetInstanceTypeRatesResult>('MyCosts.GetInstanceTypeRates', req)
     }
 
     // Admin only, enforced by the server. One row per user with a measured cost in the window.

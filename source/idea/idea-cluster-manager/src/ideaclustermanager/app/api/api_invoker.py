@@ -138,6 +138,7 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
                 'MyCosts.GetCostTicker',
                 'MyCosts.GetCosts',
                 'MyCosts.GetInsights',
+                'MyCosts.GetInstanceTypeRates',
                 'MyCosts.GetSummary',
                 'MyCosts.Refresh',
                 'Portal.ReportClientError',

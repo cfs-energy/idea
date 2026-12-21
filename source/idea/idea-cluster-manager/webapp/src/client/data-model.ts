@@ -1229,6 +1229,15 @@ export interface SocaInstanceTypeOptions {
   memory?: SocaMemory;
   ebs_optimized?: boolean;
 }
+export interface GetInstanceTypeRatesRequest {
+  instance_types?: string[];
+}
+export interface GetInstanceTypeRatesResult {
+  currency?: string;
+  rates?: {
+    [k: string]: number;
+  };
+}
 export interface GetJobRequest {
   job_id?: string;
   job_uid?: string;

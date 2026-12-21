@@ -1,3 +1,5 @@
+import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import ideaclustermanager
@@ -5,6 +7,8 @@ import ideaclustermanager
 from ideasdk.api import ApiInvocationContext, BaseAPI
 from ideadatamodel import (
     exceptions,
+    GetInstanceTypeRatesRequest,
+    GetInstanceTypeRatesResult,
     GetMyCostsSummaryRequest,
     ReportingPeriodRequest,
 )
@@ -12,8 +16,13 @@ from pydantic import ValidationError
 from ideaclustermanager.app.reporting.insights_service import InsightsService
 from ideaclustermanager.app.reporting.reporting_service import resolve_period
 
+from ideaclustermanager.app.costs.my_costs_service import MyCostsService
 from ideaclustermanager.app.costs.personal_costs_collector import period_summary
 from ideaclustermanager.app.costs.personal_costs_store import StoredPersonalCostsService
+
+
+INSTANCE_TYPE_PATTERN = re.compile(r'[a-z0-9-]{1,32}\.[a-z0-9-]{1,32}')
+MAX_RATE_TYPES = 200
 
 
 def costs_period(request, context):
@@ -61,6 +70,27 @@ class MyCostsAPI(BaseAPI):
                 period,
                 lambda: self.monthly_costs.get_costs(username),
                 self.insights.job_ratio(period),
+            )
+        )
+
+    def get_instance_type_rates(self, context: ApiInvocationContext):
+        """
+        list rates are public, so any portal user may ask; the request names sizes only,
+        never a person. a size with no price is left out rather than sent as zero.
+        """
+        request = context.get_request_payload_as(GetInstanceTypeRatesRequest)
+        types = sorted(set(request.instance_types or []))
+        if len(types) > MAX_RATE_TYPES or not all(
+            isinstance(t, str) and INSTANCE_TYPE_PATTERN.fullmatch(t) for t in types
+        ):
+            raise exceptions.invalid_params('Invalid instance types')
+        pricing = MyCostsService(self.context)
+        # the first read of a size can be a pricing api call; later ones are cached
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            prices = list(pool.map(pricing._ondemand_price, types))
+        context.success(
+            GetInstanceTypeRatesResult(
+                rates={t: round(p, 4) for t, p in zip(types, prices) if p}
             )
         )
 
@@ -118,5 +148,7 @@ class MyCostsAPI(BaseAPI):
             context.success(self.monthly_costs.refresh(context.get_username()))
         elif context.namespace == 'MyCosts.GetSummary':
             self.get_summary(context)
+        elif context.namespace == 'MyCosts.GetInstanceTypeRates':
+            self.get_instance_type_rates(context)
         else:
             raise exceptions.unauthorized_access()

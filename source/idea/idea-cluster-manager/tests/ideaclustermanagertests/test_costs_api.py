@@ -702,3 +702,33 @@ def test_admin_summary_and_listing_take_a_period(period_summaries):
     assert (first.start_date, first.end_date) == ('2024-01-01', '2024-01-31')
     # no period is the trailing window, as before
     assert default is None
+
+
+def test_instance_type_rates_price_unrun_sizes_and_leave_out_unpriced(monkeypatch):
+    from ideaclustermanager.app.costs.my_costs_service import MyCostsService
+
+    prices = {'m7i.xlarge': 0.2016, 'g6.xlarge': 0.8048}
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, t: prices.get(t)
+    )
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge', 'g6.xlarge', 'x9z.huge']},
+    )
+    api.invoke(ctx)
+    assert ctx.response_payload.rates == prices
+    assert ctx.response_payload.currency == 'USD'
+
+
+@pytest.mark.parametrize(
+    'types', [['../etc'], ['M7I.XLARGE'], [f'm7i.size{i}' for i in range(201)]]
+)
+def test_instance_type_rates_refuse_anything_but_size_names(types):
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates', 'alice', payload={'instance_types': types}
+    )
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(ctx)
