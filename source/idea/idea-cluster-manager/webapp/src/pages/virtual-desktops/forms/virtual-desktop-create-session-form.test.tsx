@@ -173,6 +173,19 @@ describe('launch panel sizes', () => {
         expect(screen.getByText('$7.84')).toBeInTheDocument();
     });
 
+    it('recommends two vCPUs over a cheaper one-vCPU size, and names the type on every size', async () => {
+        const sizes = [size('m8g.medium', 1, 4, {arch: 'arm64'}), size('m8g.large', 2, 8, {arch: 'arm64'}), size('m8g.xlarge', 4, 16, {arch: 'arm64', level: 'available'})];
+        await open(ONE, {}, sizes, {'m8g.medium': 0.045, 'm8g.large': 0.09, 'm8g.xlarge': 0.18});
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(sizeNames()).toEqual(['m8g.medium', 'm8g.large', 'm8g.xlarge']));
+        expect(radios('Desktop size')[1]).toBeChecked();
+        expect(radios('Desktop size')[1].closest('label')).toHaveTextContent(/Medium\s*Recommended/);
+        for (const radio of radios('Desktop size')) expect(radio.closest('label')).toHaveTextContent(radio.value);
+        expect(screen.queryByText(/Runs on/)).not.toBeInTheDocument();
+        // availability shows only as a warning, so one card never reads as the odd one out
+        expect(screen.queryByText('available')).not.toBeInTheDocument();
+    });
+
     it('hides Graviton sizes when the stack is Windows', async () => {
         const sizes = [size('m7i.large', 2, 8), size('m7a.large', 2, 8), size('m7g.large', 2, 8, {arch: 'arm64'})];
         await open(ONE, {}, sizes);

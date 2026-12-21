@@ -50,6 +50,8 @@ const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinu
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
 const WORKDAY_HOURS = 8
 const AVAILABILITY_TEXT = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
+// availability shows only when it is a warning: most sizes have no reading, so a lone "available" reads as the odd one out
+const warning = (level?: string) => level === 'limited' || level === 'unavailable'
 
 interface Values {
     session_name: string
@@ -516,15 +518,18 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                         onChange={({detail}) => this.update({instance_type: detail.value})}
                         items={plain.map(size => ({
                             value: size.type.InstanceType,
-                            label: <span className="vd-size__head"><span className="vd-size__name">{size.name}</span>{size.recommended && <Badge color="green">Recommended</Badge>}</span>,
+                            label: <span className="vd-size__head">
+                                <span className="vd-size__name">{size.name}{size.recommended && <Badge color="green">Recommended</Badge>}</span>
+                                {size.rate !== undefined && <Mono className="vd-size__rate">{this.money(size.rate)}/h</Mono>}
+                            </span>,
+                            // the instance type is not hidden: it is what the size runs on, set as data beside the facts
                             description: <span className="vd-size__line">
                                 <span className="vd-size__facts">{sizeFacts(size.type, false)}</span>
-                                {size.rate !== undefined && <Mono className="vd-size__rate">{this.money(size.rate)}/h</Mono>}
-                                {size.level && <span className="vd-inline vd-size__level" style={{color: availabilityColor(size.level)}}><AvailabilityBars level={size.level}/>{AVAILABILITY_TEXT[size.level]}</span>}
+                                <Mono className="vd-size__type">{size.type.InstanceType}</Mono>
+                                {warning(size.level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(size.level!)}}><AvailabilityBars level={size.level!}/>{AVAILABILITY_TEXT[size.level!]}</span>}
                             </span>
                         }))}/></div>
                     {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
-                    {selected && <div className="vd-launch__note">Runs on <Mono>{selected.InstanceType}</Mono></div>}
                 </>}
             {this.state.errors.instance_type && <div className="ui-field__error" role="alert">{this.state.errors.instance_type}</div>}
             {selected && levelOf(selected) === 'unavailable' && <div className="vd-launch__note" role="status">
@@ -558,9 +563,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                         label: <Mono className="vd-launch__type">{t.InstanceType}</Mono>,
                         description: <>
                             <span className="vd-launch__facts">{sizeFacts(t)}</span>
-                            {(rate !== undefined || level) && <span className="vd-launch__size-meta">
+                            {(rate !== undefined || warning(level)) && <span className="vd-launch__size-meta">
                                 {rate !== undefined && <Mono className="vd-launch__rate">{this.money(rate)}/h</Mono>}
-                                {level && <span className="vd-inline" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
+                                {warning(level) && level && <span className="vd-inline" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
                             </span>}
                         </>
                     }
@@ -601,7 +606,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                             {`Launch ${values.session_name.trim() || 'desktop'}`}
                         </Button>
                     </div>}>
-                    <SpaceBetween size="m">
+                    <div className="vd-launch__body"><SpaceBetween size="m">
                         <FormField label="Desktop name" description={DESKTOP_NAME_RULE} errorText={errors.session_name}>
                             <Input value={values.session_name} autoFocus onChange={set('session_name')}/>
                         </FormField>
@@ -641,7 +646,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                                 <Input value={values.vpc_subnet_id} onChange={set('vpc_subnet_id')}/>
                             </FormField>
                         </>}
-                    </SpaceBetween>
+                    </SpaceBetween></div>
                 </Form>
             </form>
         </aside>

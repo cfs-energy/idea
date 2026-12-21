@@ -13,6 +13,7 @@ export interface PlainSize {
 
 const NAMES = ['Small', 'Medium', 'Large', 'X-Large']
 const BALANCED_MIB_PER_VCPU = 4096
+const MIN_RECOMMENDED_VCPUS = 2
 
 const vcpus = (t: any): number => t?.VCpuInfo?.DefaultVCpus ?? 0
 const mib = (t: any): number => t?.MemoryInfo?.SizeInMiB ?? 0
@@ -27,8 +28,8 @@ const desktopShaped = (t: any) => t?.CurrentGeneration !== false && !t?.BareMeta
 /**
  * Up to four named sizes, smallest first. GPU stacks get GPU sizes, the rest get sizes without a
  * GPU. Within a vCPU count, sizes with at least 4 GiB per vCPU are preferred, then the best
- * availability, then the lowest rate, then the newest generation. The cheapest size that is not
- * known to be scarce or unavailable is recommended.
+ * availability, then the lowest rate, then the newest generation. The cheapest size with at least
+ * two vCPUs that is not known to be scarce or unavailable is recommended.
  */
 export function plainSizes(offered: any[], rateOf: (type: string) => number | undefined, wantGpu: boolean): PlainSize[] {
     const matching = offered.filter(t => hasGpu(t) === wantGpu)
@@ -45,7 +46,11 @@ export function plainSizes(offered: any[], rateOf: (type: string) => number | un
         return {name: NAMES[i], type, rate: rateOf(type.InstanceType), level: levelOf(type), recommended: false}
     })
     const startable = sizes.filter(s => s.level === undefined || s.level === 'available')
-    const pick = (startable.length ? startable : sizes.filter(s => s.level !== 'unavailable'))
+    const choices = startable.length ? startable : sizes.filter(s => s.level !== 'unavailable')
+    // one vCPU runs a remote desktop's session, compositor and browser badly: recommend two or more when the
+    // stack offers it; a one-vCPU size stays on the list to pick
+    const roomy = choices.filter(s => vcpus(s.type) >= MIN_RECOMMENDED_VCPUS)
+    const pick = (roomy.length ? roomy : choices)
         .reduce<PlainSize | undefined>((best, s) => !best || (s.rate ?? Infinity) < (best.rate ?? Infinity) ? s : best, undefined)
     if (pick) pick.recommended = true
     return sizes

@@ -64,8 +64,9 @@ describe('desktops shared with me', () => {
 
     it('offers nothing to click on a desktop that is not running, and says who can start it', async () => {
         await renderPage([{ ...SHARE, idea_session_state: 'STOPPED' }]);
-        expect(screen.getByText('Not running. Ask someowner to start it.')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'DCV client file' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText('Ask someowner to start it')).toBeInTheDocument();
+        // no client file until it runs; Connect stays, disabled, so the card keeps its shape
+        expect(screen.queryByRole('button', { name: 'DCV client file' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Connect' })).toHaveAttribute('aria-disabled', 'true');
     });
 

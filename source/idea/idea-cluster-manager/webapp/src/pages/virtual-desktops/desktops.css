@@ -22,35 +22,46 @@
 .vd-contents { display: contents; }
 
 /* My desktops */
-/* as many card columns as the space left beside the launch panel holds */
-.vd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
+/* as many card columns as the space beside the launch panel holds; auto-fill keeps empty tracks, so one or two cards
+   keep a card's width instead of stretching across the page */
+.vd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
 .vd-grid[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms; }
 
-.vd-card { display: flex; flex-direction: column; height: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); overflow: hidden; }
+/* name, state and OS, then the preview, then connection details, cost and the actions at the foot */
+.vd-card { display: flex; flex-direction: column; gap: var(--space-4); height: 100%; box-sizing: border-box; padding: var(--space-5) 0 var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
 .vd-card:hover { border-color: var(--line-hover); }
-/* 16:9, the shape a desktop takes when you connect, whatever size the last capture was */
-.vd-card__preview { position: relative; aspect-ratio: 16 / 9; background: var(--bg-sunken); border-bottom: 1px solid var(--line); overflow: hidden; }
+.vd-card__top, .vd-card__body { padding: 0 var(--space-5); }
+/* 16:9, the shape a desktop takes when you connect, whatever size the last capture was; inset with the card's padding */
+.vd-card__preview { position: relative; margin: 0 var(--space-5); aspect-ratio: 16 / 9; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
 .vd-card__preview .virtual-desktop-placeholder-image { height: 100%; font-size: 13px; color: var(--text-2); }
 .vd-card__preview .virtual-desktop-placeholder-status { gap: 6px; padding: 0 var(--space-4); }
+/* stopped: a quiet band, not an empty screen; beside a taller card in the row it takes up the spare height */
+.vd-card__preview--rest { aspect-ratio: auto; flex: 1 1 auto; min-height: 104px; background: var(--surface-2); border-style: dashed; }
+/* failed: as tall as its reason */
+.vd-card__preview--failed { aspect-ratio: auto; flex: 1 1 auto; min-height: 104px; }
 .vd-card__shot { height: 100%; }
 .vd-card__shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
 /* preview and placeholder connect on click; they are real buttons so keyboard users get the same */
 .vd-card__connect { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .vd-card__connect:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .vd-card__live { position: absolute; top: 8px; left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface); color: var(--ok); }
-/* no live screenshot: the same 16:9 slot says what is going on, so every title in a row lines up */
-.vd-card__idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: 0 var(--space-4); text-align: center; height: 100%; background: var(--surface-2); color: var(--text-3); font-size: 13px; }
+.vd-card__idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: var(--space-3) var(--space-4); text-align: center; height: 100%; box-sizing: border-box; color: var(--text-2); font-size: 13px; }
+.vd-card__idle .ui-icon { margin-bottom: var(--space-1); color: var(--text-3); }
+.vd-card__idle-hint { color: var(--text-3); font-size: 12px; }
 .vd-card__failure { display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); height: 100%; box-sizing: border-box; padding: var(--space-3) var(--space-4); background: var(--surface-2); font-size: 13px; }
 .vd-card__reason { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .vd-card__info { padding: var(--space-3); height: 100%; overflow: auto; box-sizing: border-box; }
-.vd-card:has(.vd-card__info) .vd-card__preview { aspect-ratio: auto; max-height: 360px; }
-.vd-card__body { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5) var(--space-5); flex: 1; }
+.vd-card__preview--info { aspect-ratio: auto; max-height: 360px; }
+.vd-card__body { display: flex; flex-direction: column; gap: var(--space-3); flex: 1 0 auto; }
+/* the preview's band absorbs a row's spare height; otherwise the actions take it, so they sit at the foot */
+.vd-card:is(:has(.vd-card__preview--rest), :has(.vd-card__preview--failed)) .vd-card__body { flex: none; }
 .vd-card__head { display: flex; flex-direction: column; gap: 6px; }
 .vd-card__title-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-width: 0; }
-.vd-card__name { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.vd-card__name { margin: 0; font-size: 16px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
 .vd-card__rate { color: var(--accent-text); font-size: 13px; white-space: nowrap; }
-.vd-card__spec { color: var(--text-2); font-size: 12px; }
-.vd-card__status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.vd-card__spec { color: var(--text-2); font-size: 13px; }
+.vd-card__spec .mono { font-size: 12px; }
+.vd-card__status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); font-size: 13px; }
 .vd-card__muted { color: var(--text-3); font-size: 12px; }
 .vd-card__schedule { font-size: 12px; color: var(--text-2); }
 /* the schedule opens the week on click; it reads as a quiet line with a calendar mark, underlined only on hover and focus */
@@ -58,19 +69,22 @@
 .vd-card__schedule .ui-popover__trigger:hover, .vd-card__schedule .ui-popover__trigger:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .vd-card__schedule .ui-popover__trigger .ui-icon { flex: none; color: var(--text-3); }
 .vd-card__countdown { display: flex; align-items: center; gap: var(--space-2); margin-top: 2px; color: var(--text-3); white-space: nowrap; }
-.vd-card__month { font-size: 12px; color: var(--text-2); margin-top: auto; }
+.vd-card__month { font-size: 12px; color: var(--text-2); }
 .vd-card__money { color: var(--accent-text); }
-/* instance and IP, copyable, as two quiet mono rows */
-.vd-card__conn { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--surface-2); font-size: 12px; }
+/* instance and IP: quiet labels in one column, copyable values lined up in the next */
+.vd-card__conn { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px var(--space-3); margin: 0; font-size: 12px; }
 .vd-card__conn-row { display: contents; }
-.vd-card__conn dt { color: var(--text-3); align-self: center; }
-.vd-card__conn dd { margin: 0; min-width: 0; color: var(--text); }
+.vd-card__conn dt { color: var(--text-3); }
+.vd-card__conn dd { display: flex; align-items: center; margin: 0; min-width: 0; color: var(--text); }
 .vd-card__conn .ui-copy { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .vd-card__conn .ui-copy__text { overflow-wrap: anywhere; }
-/* two fixed rows at every width: Terminal and the primary as an equal pair; then the client file with its
-   explanation attached, and the state change and menu at the end */
-.vd-card__actions { display: flex; flex-direction: column; gap: var(--space-3); }
-.vd-card__pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-2); }
+/* the primary and Terminal as an equal pair of keys; under them Stop at the start, the client file and the menu
+   grouped at the end. With nothing for a second row, the menu ends the first. */
+.vd-card__actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
+.vd-card__pair { display: flex; gap: var(--space-2); }
+.vd-card__pair > .vd-card__key { flex: 1 1 0; min-width: 0; }
+.vd-card__pair > .ui-dropdown, .vd-card__pair > :not(.vd-card__key) { flex: none; }
+.vd-card__pair .ui-btn--icon-only { min-height: 44px; min-width: 44px; }
 .vd-card__key { min-height: 44px; font-size: 14px; }
 /* embossed: a lit top edge and a shaded bottom one, so the pair reads as keys to press, not panels */
 .vd-card__key.ui-btn--primary:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 -2px 0 rgb(0 0 0 / 0.22), 0 1px 2px rgb(0 0 0 / 0.3); }
@@ -79,18 +93,20 @@
 /* a key that cannot be pressed yet looks the same whichever it is, so a disabled pair still reads as a pair */
 .vd-card__key:disabled, .vd-card__key[aria-disabled="true"] { opacity: 1; background: var(--surface-2); border-color: var(--line); color: var(--text-3); }
 .vd-card__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
-.vd-card__dcv { display: flex; align-items: center; min-width: 0; }
-.vd-card__dcv > .ui-btn { border-start-end-radius: 0; border-end-end-radius: 0; }
-.vd-card__dcv .ui-popover__anchor .ui-btn { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
-.vd-card__manage { display: flex; align-items: center; gap: var(--space-2); }
+.vd-card__tools { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
 
-/* phone: cards stack, so a desktop that is not ready gets a 40px strip, not an empty 16:9 slot; a failed one sizes
-   to its reason */
+/* phone: cards stack, so a stopped desktop's band is a single 48px line */
 @media (max-width: 640px) {
-    .vd-card__preview--strip { aspect-ratio: auto; }
-    .vd-card__preview--strip .vd-card__idle, .vd-card__preview--strip .virtual-desktop-placeholder-image { height: 40px; flex-direction: row; justify-content: flex-start; padding: 0 var(--space-4); }
-    .vd-card__preview--strip .virtual-desktop-placeholder-status { flex-direction: row; padding: 0; }
-    .vd-card__preview--strip .vd-card__idle .ui-icon { width: 16px; height: 16px; }
+    .vd-card { padding-block: var(--space-4); gap: var(--space-3); }
+    .vd-card__top, .vd-card__body { padding-inline: var(--space-4); }
+    .vd-card__preview { margin-inline: var(--space-4); }
+    .vd-card__preview--rest { min-height: 48px; flex: none; }
+    .vd-card__preview--rest .vd-card__idle { flex-direction: row; justify-content: flex-start; gap: var(--space-2); padding-block: 0; }
+    .vd-card__preview--rest .vd-card__idle .ui-icon { width: 16px; height: 16px; margin: 0; }
+    .vd-card__preview--rest .vd-card__idle-hint::before { content: "· "; }
+    .vd-card__preview--pending { aspect-ratio: auto; }
+    .vd-card__preview--pending .virtual-desktop-placeholder-image { height: 48px; justify-content: flex-start; }
+    .vd-card__preview--pending .virtual-desktop-placeholder-status { flex-direction: row; padding: 0 var(--space-4); }
 }
 
 /* the toolbar stays in view over a long card grid, as the cards' sticky header did */
@@ -104,20 +120,27 @@
     .vd-toolbar__long { display: none; }
 }
 
-/* Launch panel: from 1200px a fixed 420px column docked right of the grid that stays in view while the grid
-   scrolls (below that the column would squeeze the cards to one narrow column); narrower, a 440px side sheet over a
-   scrim; on a phone a full-screen sheet */
+/* Launch panel: a side sheet as tall as the window. Its header stays at the top, its footer (the workday estimate
+   and Launch) at the bottom, and only the fields between them scroll. From 1200px it is docked: fixed to the
+   window's right edge under the app header, and the page column gives up its width so the cards reflow beside it.
+   Narrower, the same sheet slides over a scrim; on a phone it is full screen. */
 .vd-launch-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-.vd-launch { --vd-launch-pad: var(--space-6); min-width: 0; padding: var(--vd-launch-pad); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+:root { --vd-launch-w: clamp(400px, 26vw, 480px); }
+.vd-launch { --vd-launch-pad: var(--space-6); position: fixed; z-index: 950; display: flex; flex-direction: column; min-width: 0; background: var(--surface); box-sizing: border-box; overscroll-behavior: contain; }
+.vd-launch > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.vd-launch .ui-form { flex: 1; min-height: 0; gap: 0; }
+.vd-launch .ui-form__header { flex: none; padding: var(--space-3) var(--space-3) var(--space-3) var(--vd-launch-pad); border-bottom: 1px solid var(--line); }
+.vd-launch__body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-5) var(--vd-launch-pad) var(--space-6); scrollbar-gutter: stable; }
+.vd-launch .ui-form__error { flex: none; margin: 0 var(--vd-launch-pad) var(--space-3); }
+.vd-launch .ui-form__footer { flex: none; padding: var(--space-4) var(--vd-launch-pad) calc(var(--space-5) + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
 @media (min-width: 1200px) {
-    .vd-launch-layout:has(> .vd-launch) { grid-template-columns: minmax(0, 1fr) 420px; }
-    .vd-launch { padding-bottom: 0; position: sticky; top: calc(var(--idea-header-h, 0px) + var(--space-4)); max-height: calc(100vh - var(--idea-header-h, 0px) - 2 * var(--space-4)); overflow-y: auto; }
+    .vd-launch { top: var(--idea-header-h, 57px); right: 0; bottom: 0; width: var(--vd-launch-w); z-index: 800; border-inline-start: 1px solid var(--line); }
+    /* the page column (header row, cards and footer) ends where the sheet starts */
+    .idea-shell__column:has(.vd-launch) { padding-inline-end: var(--vd-launch-w); }
 }
-/* under 1200px: a sheet above the app header (900) and below the jump box and toasts;
-   full screen on phones, a 440px side sheet on tablets and laptops */
+/* under 1200px: a sheet above the app header (900) and below the jump box and toasts */
 @media (max-width: 1199px) {
-    .vd-launch { --vd-launch-pad: var(--space-4); padding-bottom: 0; position: fixed; inset: 0; z-index: 950; border: 0; border-radius: 0; overflow-y: auto; overscroll-behavior: contain; }
-    .vd-launch .ui-form__header { position: sticky; top: calc(-1 * var(--vd-launch-pad)); z-index: 2; margin: calc(-1 * var(--vd-launch-pad)) calc(-1 * var(--vd-launch-pad)) 0; padding: var(--space-2) var(--vd-launch-pad); background: var(--surface); border-bottom: 1px solid var(--line); }
+    .vd-launch { --vd-launch-pad: var(--space-4); inset: 0; }
 }
 .vd-launch__scrim { display: none; }
 @media (min-width: 640px) and (max-width: 1199px) {
@@ -127,6 +150,7 @@
 }
 .vd-launch__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); min-height: 44px; }
 .vd-launch__head h2 { margin: 0; font-size: 18px; font-weight: 500; }
+.vd-launch__sizes > legend { padding: 0; }
 .vd-launch__sizes { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 /* size cards two to a row when they fit (the 420px panel holds two) */
 .vd-launch__sizes .ui-tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
@@ -137,21 +161,18 @@
 .vd-launch__size-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); margin-top: 2px; }
 .vd-launch__rate { color: var(--accent-text); font-size: 12px; }
 .vd-launch__norate { color: var(--text-3); font-size: 12px; }
-/* plain sizes: the name leads, the facts under it in mono, rate and availability last */
-.vd-size__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
-.vd-size__name { font-size: 14px; font-weight: 500; color: var(--text); }
-.vd-size__line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px var(--space-3); margin-top: 2px; }
-.vd-size__facts { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
-.vd-size__rate { grid-column: 2; grid-row: 1; color: var(--accent-text); font-size: 14px; }
-.vd-size__level { grid-column: 1 / -1; font-size: 12px; }
+/* plain sizes: name (and Recommended) with the hourly rate across from it; under them the facts and, across from
+   those, the instance type the size runs on; a scarce or unavailable reading last, only when there is one */
+.vd-size__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.vd-size__name { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 14px; font-weight: 500; color: var(--text); }
+.vd-size__rate { color: var(--accent-text); font-size: 14px; white-space: nowrap; }
+.vd-size__line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--space-3); margin-top: 2px; }
+.vd-size__facts { font-size: 13px; color: var(--text-2); }
+.vd-size__type { font-size: 12px; color: var(--text-3); }
+.vd-size__level { flex-basis: 100%; font-size: 12px; }
 .vd-launch__sizes .vd-size-list .ui-tiles { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .vd-launch__all { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); }
 .vd-launch__note { font-size: 12px; color: var(--text-3); line-height: 1.5; margin-top: var(--space-1); }
-/* the estimate and Launch stay at the bottom of the panel while the fields scroll under them */
-.vd-launch .ui-form__footer { position: sticky; bottom: 0; z-index: 2; margin: 0 calc(-1 * var(--vd-launch-pad)); padding: var(--space-4) var(--vd-launch-pad) var(--vd-launch-pad); background: var(--surface); border-top: 1px solid var(--line);
-    /* paints past its own bottom edge, so no sliver of the fields scrolling under it shows below Launch */
-    box-shadow: 0 var(--vd-launch-pad) 0 var(--surface); }
-.vd-launch .ui-form__footer::before { content: ""; position: absolute; inset: auto 0 100% 0; height: 24px; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
 .vd-launch .ui-form__footer > :first-child:empty { display: none; }
 .vd-launch .ui-form__actions { flex: 1; }
 .vd-launch__foot { display: flex; flex-direction: column; gap: var(--space-3); width: 100%; }

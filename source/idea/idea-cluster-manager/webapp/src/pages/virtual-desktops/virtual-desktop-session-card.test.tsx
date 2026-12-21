@@ -196,14 +196,19 @@ describe('virtual desktop session card', () => {
         expect(handlers.onLaunchSession).toHaveBeenCalled();
     });
 
-    it('labels the DCV client file button and explains it in a popover', async () => {
-        const handlers = renderCard('READY');
-        const user = userEvent.setup();
-        expect(screen.getByRole('button', {name: 'DCV client file'})).toBeEnabled();
-        await user.click(screen.getByRole('button', {name: 'About the DCV client file'}));
-        expect(screen.getByRole('dialog', {name: 'DCV client file'})).toHaveTextContent('Opens this desktop in the Amazon DCV client app instead of the browser.');
-        await user.click(screen.getByRole('button', {name: 'Get the client and setup steps'}));
-        expect(handlers.onConnectHelp).toHaveBeenCalled();
+    it('groups the client file with the menu, and leaves it out until the desktop runs', async () => {
+        renderCard('READY');
+        const file = screen.getByRole('button', {name: 'DCV client file'});
+        expect(file.closest('.vd-card__tools')).toContainElement(screen.getByRole('button', {name: 'Actions'}));
+        expect(screen.queryByRole('button', {name: 'About the DCV client file'})).not.toBeInTheDocument();
+    });
+
+    it('gives a stopped desktop one row: Start, then the menu', () => {
+        renderCard('STOPPED');
+        const start = screen.getByRole('button', {name: 'Start'});
+        expect(start.closest('.vd-card__pair')).toContainElement(screen.getByRole('button', {name: 'Actions'}));
+        expect(screen.queryByRole('button', {name: 'DCV client file'})).not.toBeInTheDocument();
+        expect(document.querySelector('.vd-card__row')).toBeNull();
     });
 
     it('groups the state actions in an expandable menu group', async () => {
@@ -224,10 +229,14 @@ describe('virtual desktop session card', () => {
         expect(screen.getAllByText('Stopped').length).toBe(1);
     });
 
-    it('keeps the preview slot on a stopped desktop, so every title in a row lines up', () => {
+    it('gives a stopped desktop a quiet band under its name, not an empty screen', () => {
         renderCard('STOPPED', { session: { ...BASE, state: 'STOPPED', hibernation_enabled: true } });
         expect(screen.getByText('Stopped · hibernated')).toBeInTheDocument();
-        expect(screen.getByText('Not running').closest('.vd-card__preview')).not.toBeNull();
+        const band = screen.getByText('Not running').closest('.vd-card__preview')!;
+        expect(band).toHaveClass('vd-card__preview--rest');
+        // name, state and OS come first
+        expect(document.querySelector('.vd-card__top')!.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(screen.getByText('Start it to connect')).toBeInTheDocument();
     });
 
     it('has the same preview slot in every state', () => {
@@ -434,12 +443,12 @@ describe('Terminal action', () => {
         expect(shellStore.get().active).toBe('desktop:session-1');
     });
 
-    it('pairs with the primary button: copper, the same size, right before it', async () => {
+    it('pairs with the primary button: copper, the same size, right after it', async () => {
         await terminal({ state: 'READY' });
         const shell = await screen.findByRole('button', { name: SHELL });
         const connect = screen.getByRole('button', { name: 'Connect' });
         expect(shell.textContent).toBe('Terminal');
-        expect(shell.nextElementSibling).toBe(connect);
+        expect(connect.nextElementSibling).toBe(shell);
         expect(shell).toHaveClass('ui-btn--primary', 'vd-card__key');
         expect(connect).toHaveClass('vd-card__key');
     });
@@ -453,6 +462,15 @@ describe('Terminal action', () => {
     it.each([
         ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Terminal.'],
         ['a broken desktop', { state: 'ERROR' }, 'This desktop is in an error or deleting state.'],
+    ])('leaves the shell button off %s and says why in the menu', async (_name, session, reason) => {
+        await terminal(session);
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
+        expect(screen.getByRole('menuitem', { name: 'Terminal' })).toHaveAttribute('aria-disabled', 'true');
+        expect(desktopTerminalReason({ ...BASE, ...session } as any, shellStore.get())).toBe(reason);
+    });
+
+    it.each([
         ['a starting desktop', { state: 'RESUMING' }, 'Terminal opens when the desktop is ready.'],
         ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Terminal becomes available after this desktop next starts.'],
     ])('disables the shell button with its reason in the tooltip for %s', async (_name, session, reason) => {

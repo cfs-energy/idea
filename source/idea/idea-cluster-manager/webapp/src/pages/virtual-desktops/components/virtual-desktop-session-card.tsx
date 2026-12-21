@@ -16,7 +16,7 @@ import {VirtualDesktopSchedule, VirtualDesktopSession, VirtualDesktopWeekSchedul
 import React, {Component} from "react";
 import Utils from "../../../common/utils";
 import {AppContext} from "../../../common";
-import {Box, Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, ExpandableSection, Icon, KeyValuePairs, Link, Popover, SpaceBetween, Spinner, StatusIndicator} from "../../../ui";
+import {Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, ExpandableSection, Icon, KeyValuePairs, Popover, SpaceBetween, Spinner, StatusIndicator} from "../../../ui";
 import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
 import ScarceSizeNotice from "./scarce-size-notice";
 import {desktopTerminalReason, shellStore, terminalEnabled} from "../../home/terminal/shell-store";
@@ -165,6 +165,8 @@ export function primaryAction(session: VirtualDesktopSession, canStart: boolean,
     return {label: 'Connect'}
 }
 
+// on the way to ready: the pair keeps Terminal, disabled, so it holds its shape when the desktop gets there
+const TOWARD_READY = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING']
 const TRANSITION_STATES = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING', 'STOPPING', 'DELETING', 'DELETED']
 
 class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps, VirtualDesktopSessionCardState> {
@@ -430,7 +432,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
                 </div>)
             }
             if (session.state !== 'READY') {
-                return <div className="vd-card__idle"><Icon name="desktop"/><span>{this.props.isSharedSession ? `Not running. Ask ${session.owner} to start it.` : 'Not running'}</span></div>
+                return <div className="vd-card__idle"><Icon name="desktop"/><span>Not running</span>
+                    <span className="vd-card__idle-hint">{this.props.isSharedSession ? `Ask ${session.owner} to start it` : 'Start it to connect'}</span></div>
             }
             const ready = typeof this.props.previewFailed === 'string' ? this.props.previewFailed
                 : this.props.previewFailed ? 'Preview unavailable. You can still connect.' : 'Preview not captured yet'
@@ -574,80 +577,73 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         }
     }
 
-    // the second button: the state change a person reaches for most from here
+    // Stop sits under the pair while the desktop runs; Terminate stays in the Actions menu, so a destructive action
+    // never sits beside Start
     buildSecondary() {
-        if (this.props.isSharedSession) return null
-        if (this.canStop() && this.props.onStopSession) {
-            return <Button onClick={() => this.onMenuItem('stop')}>{this.stopLabel()}</Button>
-        }
-        // Terminate stays in the Actions menu: a destructive action never sits beside Start
-        return null
+        if (this.props.isSharedSession || !this.canStop() || !this.props.onStopSession) return null
+        return <Button onClick={() => this.onMenuItem('stop')}>{this.stopLabel()}</Button>
     }
+
+    // Terminal joins the primary while the desktop runs or is on its way there, so the pair holds its shape when
+    // it gets there; a stopped, stopping or failed desktop has no shell to open, and the menu says why
+    showTerminalKey = () => this.showTerminal() && ['READY', ...TOWARD_READY].includes(this.getSession().state ?? '')
 
     buildActions() {
         const session = this.getSession()
         const primary = primaryAction(session, !this.props.isSharedSession && !!this.props.onStartSession, this.state.view === 'info',
             !this.props.isSharedSession && !!this.props.onRebootSession && this.canReboot())
         const name = session.name || 'My desktop'
+        const secondary = this.buildSecondary()
+        const dcv = this.canDownloadDcvSessionFile()
+        // a shared desktop is the owner's to manage: no menu
+        const menu = !this.props.isSharedSession && <ButtonDropdown variant="icon" ariaLabel="Actions" expandableGroups
+            onItemClick={(event) => this.onMenuItem(event.detail.id)} items={this.buildActionDropDownItems()}/>
+        // nothing else to say on a second row: the menu ends the first
+        const oneRow = !secondary && !dcv
         return <div className="vd-card__actions">
-            {/* Terminal and the primary are a pair: the same size and weight, side by side, Terminal always rendered while it applies so nothing shifts */}
             <div className="vd-card__pair">
-                {this.showTerminal() && <Button variant="primary" className="vd-card__key" iconName="command-prompt"
-                    ariaLabel={`Open a shell on ${name}`}
-                    disabled={!!this.terminalReason()}
-                    disabledReason={this.terminalReason()}
-                    onClick={this.openTerminal}>Terminal</Button>}
                 <Button
-                    // copper only for Connect: the one action that opens a running desktop
+                    // copper for Connect, the action that opens a running desktop, and for Terminal beside it
                     variant={primary.action === 'connect' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}
                     loading={this.state.pending === 'primary'}
                     onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>
+                {this.showTerminalKey() && <Button variant="primary" className="vd-card__key" iconName="command-prompt"
+                    ariaLabel={`Open a shell on ${name}`}
+                    disabled={!!this.terminalReason()}
+                    disabledReason={this.terminalReason()}
+                    onClick={this.openTerminal}>Terminal</Button>}
+                {oneRow && menu}
             </div>
-            <div className="vd-card__row">
-                {/* the client file and what it is for, attached to each other */}
-                <div className="vd-card__dcv">
-                    <Button iconName="download"
-                            disabled={!this.canDownloadDcvSessionFile()}
-                            disabledReason={this.connectDisabledReason()}
-                            loading={this.state.pending === 'download'}
-                            onClick={() => this.runOnce('download', () => this.props.onDownloadDcvSessionFile(this.getSession()))}>DCV client file</Button>
-                    <Popover
-                        dismissAriaLabel="Close"
-                        header="DCV client file"
-                        triggerType="custom"
-                        content={<SpaceBetween size="xs">
-                            <Box>Opens this desktop in the Amazon DCV client app instead of the browser. Download the file, then open it with the client.</Box>
-                            <Link onFollow={() => this.props.onConnectHelp(this.getSession()).finally()}>Get the client and setup steps</Link>
-                        </SpaceBetween>}
-                    >
-                        <Button iconName="status-info" ariaLabel="About the DCV client file"/>
-                    </Popover>
+            {!oneRow && <div className="vd-card__row">
+                {secondary ?? <span/>}
+                <div className="vd-card__tools">
+                    {dcv && <Button iconName="download"
+                        loading={this.state.pending === 'download'}
+                        onClick={() => this.runOnce('download', () => this.props.onDownloadDcvSessionFile(this.getSession()))}>DCV client file</Button>}
+                    {menu}
                 </div>
-                <div className="vd-card__manage">
-                    {this.buildSecondary()}
-                    {/* a shared desktop is the owner's to manage: no menu */}
-                    {!this.props.isSharedSession && <ButtonDropdown variant="icon" ariaLabel="Actions" expandableGroups
-                                    onItemClick={(event) => this.onMenuItem(event.detail.id)}
-                                    items={this.buildActionDropDownItems()}/>}
-                </div>
-            </div>
+            </div>}
         </div>
     }
 
     render() {
         const session = this.getSession()
         const info = this.state.view === 'info'
-        // every card has the same 16:9 slot on top, the shape the desktop takes when you connect, so titles in a row
-        // line up whatever the state; on a phone a desktop that is not ready gets a 40px strip instead (a failed one
-        // keeps its reason), since cards stack there
-        const strip = !info && session.state !== 'READY'
+        // name, state and OS lead, so titles line up across a row whatever the preview holds. A running desktop
+        // (or one on its way) keeps a 16:9 slot, the shape it takes when you connect; a stopped one gets a quiet
+        // band that only grows to fill a row beside a taller card
+        const rest = !info && !session.recovering && session.state === 'STOPPED'
+        // on its way somewhere: 16:9 beside other cards, a one-line strip on a phone where cards stack
+        const pending = !info && (session.recovering || TRANSITION_STATES.includes(session.state ?? ''))
         return <article className="vd-card" aria-label={session.name || 'Desktop'}>
-            <div className={`vd-card__preview${strip ? ' vd-card__preview--strip' : ''}`}>{info ? this.buildSessionInfo() : this.buildScreenShotImage()}</div>
+            <div className="vd-card__top">{this.buildHeader()}</div>
+            <div className={`vd-card__preview${rest ? ' vd-card__preview--rest' : ''}${info ? ' vd-card__preview--info' : ''}${session.state === 'ERROR' && !info ? ' vd-card__preview--failed' : ''}${pending ? ' vd-card__preview--pending' : ''}`}>
+                {info ? this.buildSessionInfo() : this.buildScreenShotImage()}
+            </div>
             <div className="vd-card__body">
-                {this.buildHeader()}
                 {!info && this.buildConnection()}
                 {this.props.cost && <div className="vd-card__month">{this.props.cost.window
                     ? <><span className="vd-card__money mono">{this.props.cost.window}</span> {this.props.cost.windowLabel}</>
