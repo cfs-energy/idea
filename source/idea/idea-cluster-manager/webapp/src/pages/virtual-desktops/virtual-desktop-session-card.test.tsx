@@ -426,7 +426,6 @@ describe('Terminal action', () => {
         await terminal({ state: 'READY' });
         const button = await screen.findByRole('button', { name: SHELL });
         await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
-        expect(button.closest('[title]')).toHaveAttribute('title', SHELL);
         fireEvent.click(button);
         expect(shellStore.get().tabs).toEqual([{ target: 'desktop:session-1', label: 'my-desktop' }]);
         shellStore.close('desktop:session-1');
@@ -435,18 +434,23 @@ describe('Terminal action', () => {
         expect(shellStore.get().active).toBe('desktop:session-1');
     });
 
-    it('sits immediately before the primary button, icon only', async () => {
+    it('pairs with the primary button: copper, the same size, right before it', async () => {
         await terminal({ state: 'READY' });
         const shell = await screen.findByRole('button', { name: SHELL });
         const connect = screen.getByRole('button', { name: 'Connect' });
-        expect(shell.textContent).toBe('');
-        // the shell, then the primary button, on one line
-        expect(shell.closest('[title]')!.nextElementSibling).toBe(connect);
-        expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument();
+        expect(shell.textContent).toBe('Terminal');
+        expect(shell.nextElementSibling).toBe(connect);
+        expect(shell).toHaveClass('ui-btn--primary', 'vd-card__key');
+        expect(connect).toHaveClass('vd-card__key');
+    });
+
+    it('leaves Windows desktops without one, so Connect has the row', async () => {
+        await terminal({ state: 'READY', base_os: 'windows2022' });
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
     });
 
     it.each([
-        ['a Windows desktop', { state: 'READY', base_os: 'windows' }, 'Terminal is for Linux desktops.'],
         ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Terminal.'],
         ['a broken desktop', { state: 'ERROR' }, 'This desktop is in an error or deleting state.'],
         ['a starting desktop', { state: 'RESUMING' }, 'Terminal opens when the desktop is ready.'],
