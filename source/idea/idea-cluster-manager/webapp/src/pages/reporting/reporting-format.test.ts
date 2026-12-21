@@ -1,4 +1,4 @@
-import {budgetPresentation, bytes, cappedSeries, colorByName, COMPUTE_NOTE, computeNote, partsLine, COSTS_DESCRIPTION, rankedColors, palette, calendarDays, date, efficiencyLabel, efficiencyStatus, hours, columnHours, measuredTierPoints, money, percent, updated} from './reporting-format';
+import {budgetPresentation, bytes, cappedSeries, colorByName, COMPUTE_NOTE, computeNote, partsLine, COSTS_DESCRIPTION, rankedColors, palette, calendarDays, steadyFirst, date, efficiencyLabel, efficiencyStatus, hours, columnHours, measuredTierPoints, money, percent, updated} from './reporting-format';
 
 describe('human-readable report values', () => {
     it('formats decimal strings, zero and missing numbers', () => {
@@ -117,4 +117,19 @@ describe('compute note', () => {
             .toBe('Jobs $27,847 · Desktops $300 + $424 other');
         expect(partsLine([{label: 'Jobs', value: 10}, {label: 'AI', value: 0}])).toBe('Jobs $10.00');
     });
+});
+
+it('stacks the steady series at the bottom, biggest first, then the rest by what they reliably add', () => {
+    const series = (title: string, ys: number[]) => ({title, data: ys.map(y => ({y}))});
+    // jobs and desktops cost more but swing with the week; storage and AI are the same every day
+    const jobs = series('Jobs', [700, 900, 300, 1100, 650, 200, 0]);
+    const desktops = series('Desktops', [400, 420, 380, 410, 150, 140, 0]);
+    const storage = series('Storage', [100, 101, 99, 100, 100, 101, 0]);
+    const ai = series('AI', [5, 5, 5, 5, 5, 5, 0]);
+    // the last day has no spend anywhere (a day not reached yet), so it does not count against the steady series;
+    // jobs (mean 642, sd 304) reliably add more than desktops (mean 317, sd 119), so they sit lower among the swingy ones
+    expect(steadyFirst([desktops, jobs, ai, storage]).map(item => item.title)).toEqual(['Storage', 'AI', 'Jobs', 'Desktops']);
+    // a series with nothing in it is never steady; nothing at all keeps the given order
+    expect(steadyFirst([series('a', [0, 1]), series('b', [0, 0])]).map(item => item.title)).toEqual(['a', 'b']);
+    expect(steadyFirst([series('a', [0, 0]), series('b', [0, 0])]).map(item => item.title)).toEqual(['a', 'b']);
 });

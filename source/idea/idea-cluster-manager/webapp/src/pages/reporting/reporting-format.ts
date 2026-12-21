@@ -77,6 +77,26 @@ export function cappedSeries(points: NamedPoint[], ranks = rankedColors(points),
     const colors = chartColors(kept, ranks);
     return [...kept, ...(grouped.has('Other') ? ['Other'] : [])].map(title => ({title, color: colors.get(title) ?? OTHER_COLOR, data: xs.map(x => ({x, y: grouped.get(title)?.get(x) ?? 0}))}));
 }
+/** a series whose daily amounts stay within a fifth of their mean (coefficient of variation) reads as flat in a bar */
+export const STEADY_CV = 0.2;
+/**
+ * Stacked series ordered bottom-up so the floor of the stack is flat: first the steady series (coefficient of
+ * variation at most STEADY_CV over the days with any spend), biggest mean lowest; then the rest by how much each
+ * reliably adds a day, its mean minus one standard deviation (floored at 0), then by mean. Storage, the same every
+ * day, sits under spiky job spend even when jobs cost more, and the day-to-day change rides on top.
+ */
+export function steadyFirst<T extends {data: {y: number | null}[]}>(series: T[]): T[] {
+    const days = (series[0]?.data ?? []).map((_, i) => i).filter(i => series.some(item => (item.data[i]?.y ?? 0) !== 0));
+    const level = (item: T) => {
+        const values = days.map(i => item.data[i]?.y ?? 0);
+        const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+        const sd = values.length ? Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length) : 0;
+        return {steady: mean > 0 && sd / mean <= STEADY_CV, floor: Math.max(0, mean - sd), mean};
+    };
+    const levels = new Map(series.map(item => [item, level(item)]));
+    return series.map((item, index) => ({item, index, ...levels.get(item)!})).sort((a, b) => Number(b.steady) - Number(a.steady)
+        || (a.steady ? 0 : b.floor - a.floor) || b.mean - a.mean || a.index - b.index).map(entry => entry.item);
+}
 // A name keeps its page-wide color when that color is free in this chart; the rest take the colors
 // this chart has not used, so no two series in one chart ever share a color.
 export function chartColors(names: string[], ranks: Map<string, number>): Map<string, string> {

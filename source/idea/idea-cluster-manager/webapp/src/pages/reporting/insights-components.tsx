@@ -1,7 +1,7 @@
 import {createContext, ReactNode, useContext} from 'react';
 import {Alert, BarChart, Box, Link, LineChart, Spinner, StatusIndicator} from '../../ui';
 import {DesktopRow, JobRow, Ranked, ReportingInsights, ReportingNumber} from '../../client/reporting-model';
-import {axisMoney, sig3, palette, calendarDays, cappedSeries, date, efficiencyLabel, efficiencyStatus, FACET_COLORS, columnHours, hours, measuredTierPoints, money, NamedPoint, numeric, percent, signedMoney, stableColors, storageCategory, wholeMoney, ADJUSTMENT_LABEL} from './reporting-format';
+import {axisMoney, sig3, palette, calendarDays, cappedSeries, date, efficiencyLabel, efficiencyStatus, FACET_COLORS, columnHours, hours, measuredTierPoints, money, NamedPoint, numeric, percent, signedMoney, stableColors, steadyFirst, storageCategory, wholeMoney, ADJUSTMENT_LABEL} from './reporting-format';
 import InsightsTable, {InsightColumn, ReportLoading} from './insights-table';
 import {ChartPanel, InfoTitle, Missing, ShareBars} from './costs-ui';
 
@@ -205,7 +205,8 @@ export function DailySpend({insights, title = 'Daily spend', onDay, footer}: {in
         {title: 'Storage', color: FACET_COLORS.storage, totals: sumBy(insights.storage.daily_by_category ?? [], row => row.date, row => Number(row.cost) || 0)},
         {title: 'AI', color: FACET_COLORS.ai, totals: sumBy((insights.daily_by_facet ?? []).filter(row => row.facet === 'ai'), row => row.date, row => Number(row.cost) || 0)}
     ].filter(part => part.totals.size > 0);
-    const named = parts.map(part => ({title: part.title, color: part.color, data: days.map(day => ({x: day, y: part.totals.get(day) ?? 0}))}));
+    // the steadiest big series is the floor of the stack; the legend and table read in the same order, bottom first
+    const named = steadyFirst(parts.map(part => ({title: part.title, color: part.color, data: days.map(day => ({x: day, y: part.totals.get(day) ?? 0}))})));
     const format = (value: number) => money(value, currency);
     const billed = insights.billed_through ?? undefined;
     const pending = billed ? days.filter(day => day > billed) : [];
