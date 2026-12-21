@@ -3353,6 +3353,14 @@ _ROWS = [
         False,
     ),
     (
+        'scheduler.job_provisioning.held_job_expiry_days',
+        'integer',
+        'runtime',
+        'job-placement',
+        True,
+        False,
+    ),
+    (
         'scheduler.job_provisioning.job_provisioning_interval_seconds',
         'integer',
         'runtime',
@@ -5710,6 +5718,7 @@ _LABELS = {
     'directoryservice.users.ou': 'User OU',
     'scheduler.job_provisioning.max_nodes_per_job': 'Maximum nodes per job',
     'scheduler.job_provisioning.max_provisioning_retries': 'Maximum provisioning retries',
+    'scheduler.job_provisioning.held_job_expiry_days': 'Delete held jobs after (days)',
     'scheduler.opensearch.jobs.index_suffix': 'Node index suffix',
     'scheduler.opensearch.jobs_index.suffix': 'Job index suffix',
     'virtual-desktop-controller.controller.enforce_project_budgets': 'Block desktops for projects over budget',
@@ -5939,6 +5948,7 @@ _DESCRIPTIONS = {
     'cluster-manager.maintenance.message': 'Plain-text notice shown to users and when new jobs are blocked.',
     'scheduler.job_provisioning.max_nodes_per_job': 'Maximum nodes per job; zero removes the limit and queue overrides take precedence.',
     'scheduler.job_provisioning.max_provisioning_retries': 'Maximum failed provisioning attempts before holding a job; zero or negative disables the limit.',
+    'scheduler.job_provisioning.held_job_expiry_days': 'Days a job held after its last provisioning attempt is kept before it is deleted. Jobs held for any other reason are left alone; zero keeps them until someone deletes them.',
     'directoryservice.ldap_options': 'LDAP option dictionaries encoded as strings, each with an integer code and a value.',
     'virtual-desktop-controller.server.usb_remotization': 'USB device rules used when configuring new desktop hosts.',
     'global-settings.custom_tags': 'Resource tags as Key=tag,Value=value strings; project tags can override these.',
@@ -6276,6 +6286,7 @@ def _definition(row):
     if key in (
         'scheduler.job_provisioning.max_nodes_per_job',
         'scheduler.job_provisioning.max_provisioning_retries',
+        'scheduler.job_provisioning.held_job_expiry_days',
     ):
         advanced = False
     if (

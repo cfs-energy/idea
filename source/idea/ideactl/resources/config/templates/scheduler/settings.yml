@@ -127,6 +127,12 @@ job_provisioning:
   # 0 or any negative value disables the cap: the job is retried indefinitely, never held.
   max_provisioning_retries: 3
 
+  # days a job held at the provisioning retry cap stays before the node housekeeper deletes it
+  # (never releases it). only that hold counts: owner, administrator and other holds are left
+  # alone. a job held before this setting existed counts from the first housekeeping cycle
+  # that sees it. 0 keeps held jobs until someone deletes them.
+  held_job_expiry_days: 14
+
   # the interval at which node housekeeping session is executed.
   # housekeeping cycles ensure new ec2 instances (nodes) join the cluster and old nodes are deleted.
   # additionally, custom metrics are published at below frequency for cluster monitoring

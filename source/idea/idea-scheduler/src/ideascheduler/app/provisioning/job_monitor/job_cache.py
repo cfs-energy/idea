@@ -24,6 +24,7 @@ from ideascheduler.app.provisioning.lifecycle_events import (
     SYSTEM_DELETION,
     OWNER_CANCELLATION,
     ADMINISTRATOR_DELETION,
+    HELD_JOB_EXPIRY,
 )
 from ideadatamodel.model_utils import ModelUtils
 from ideasdk.utils import Utils
@@ -96,6 +97,8 @@ TABLE_COLUMNS = {
         'job_id': 'TEXT',
         'error_code': 'TEXT',
         'message': 'TEXT',
+        # epoch ms the held-job expiry first saw this error; see JobsDB.held_since
+        'held_on': 'INTEGER',
     },
     JOB_PROVISIONING_RETRIES: {
         'job_id': 'TEXT',
@@ -935,6 +938,7 @@ class JobsDB:
                         SYSTEM_DELETION,
                         OWNER_CANCELLATION,
                         ADMINISTRATOR_DELETION,
+                        HELD_JOB_EXPIRY,
                     ):
                         job.disposition = 'deleted'
                         job.status_reason = error_message
@@ -973,6 +977,25 @@ class JobsDB:
         with self._db_lock:
             with self.db as tx:
                 return tx[JOB_PROVISIONING_ERRORS].delete(job_id=job_id)
+
+    def held_since(self, error_code: str, now_ms: int) -> Dict[str, int]:
+        """
+        job id -> epoch ms its error with this code was first seen. a row not seen yet is
+        stamped now_ms, so a job held before this column existed starts its clock here.
+        the row goes when the job is released or leaves the cache, and the clock with it.
+        """
+        result = {}
+        with self._db_lock:
+            with self.db as tx:
+                table = tx[JOB_PROVISIONING_ERRORS]
+                for row in table.find(error_code=error_code):
+                    job_id = row['job_id']
+                    since = Utils.get_value_as_int('held_on', row)
+                    if since is None:
+                        since = now_ms
+                        table.update({'job_id': job_id, 'held_on': since}, ['job_id'])
+                    result[job_id] = since
+        return result
 
     def increment_job_provisioning_retry(
         self, job_id: str, stack_id: Optional[str] = None
@@ -1248,6 +1271,9 @@ class JobCache(JobCacheProtocol):
 
     def get_job_provisioning_retry_count(self, job_id: str) -> int:
         return self._jobs_db.get_job_provisioning_retry_count(job_id)
+
+    def held_since(self, error_code: str, now_ms: int) -> Dict[str, int]:
+        return self._jobs_db.held_since(error_code, now_ms)
 
     def clear_job_provisioning_retries(self, job_id: str):
         self._jobs_db.clear_job_provisioning_retries(job_id)

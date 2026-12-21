@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import {ActiveJobs, ActiveJobsEmpty, AdminActiveJobs, AdminCompletedJobs, CompletedJobs, droppedColumns, jobColumns, MY_JOBS_PREFERENCES_KEY} from './jobs';
@@ -258,5 +258,59 @@ describe('job columns by screen width', () => {
         expect(formatColumnMoney(113)).toBe('$113.00');
         expect(formatColumnMoney(24.871)).toBe('$24.87');
         expect(formatColumnMoney(1524)).toBe('$1,524.00');
+    });
+});
+
+describe('a job held after its last provisioning attempt', () => {
+    const exhausted = {job_id: '3101', name: 'Stuck mesh', state: 'held', owner: 'scientist-a', queue: 'normal', reason_class: 'retries_exhausted',
+        status_reason: 'Held after attempt 3 of 3: provisioning failed. Delete this job and resubmit with changes, or contact an administrator.', params: {compute_stack: 'tbd'}};
+    const ownerHold = {...exhausted, job_id: '3102', name: 'Owner hold', reason_class: undefined, status_reason: 'Job held'};
+
+    it('gets Delete on its row; holds for any other reason and other states do not', async () => {
+        const onDelete = vi.fn();
+        const status = jobColumns('active', undefined, [], onDelete).find(column => column.id === 'status')!;
+        const show = (job: SocaJob) => render(<>{status.cell(job)}</>);
+        for (const job of [ownerHold, {...exhausted, reason_class: 'stack_timeout'}, {...exhausted, state: 'queued'}] as SocaJob[]) {
+            const {unmount} = show(job);
+            expect(screen.queryByRole('button', {name: /Delete/})).toBeNull();
+            unmount();
+        }
+        show(exhausted as SocaJob);
+        await userEvent.click(screen.getByRole('button', {name: 'Delete job 3101'}));
+        expect(onDelete).toHaveBeenCalledWith(exhausted);
+        // completed views never carry it
+        cleanup();
+        render(<>{jobColumns('completed', undefined, [], onDelete).find(column => column.id === 'status')!.cell(exhausted as SocaJob)}</>);
+        expect(screen.queryByRole('button', {name: /Delete/})).toBeNull();
+    });
+
+    it('deletes through the usual confirmation from the desktop row', async () => {
+        const context = initTestAppContext();
+        vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [exhausted, ownerHold], paginator: request.paginator}) as any);
+        vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
+        const remove = vi.spyOn(context.client().scheduler(), 'deleteJob').mockResolvedValue({} as any);
+        render(<MemoryRouter><ActiveJobs {...props}/></MemoryRouter>);
+        await screen.findByText('Stuck mesh');
+        expect(screen.getAllByRole('button', {name: /^Delete job \d+$/})).toHaveLength(1);
+        await userEvent.click(screen.getByRole('button', {name: 'Delete job 3101'}));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText('Stuck mesh')).toBeInTheDocument();
+        await userEvent.click(within(dialog).getByRole('button', {name: 'Delete job'}));
+        await waitFor(() => expect(remove).toHaveBeenCalledWith({job_id: '3101'}));
+    });
+
+    it('gets Delete on its phone card too', async () => {
+        const restore = mockViewport(390);
+        try {
+            const context = initTestAppContext();
+            vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [exhausted, ownerHold], paginator: request.paginator}) as any);
+            vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
+            render(<MemoryRouter><ActiveJobs {...props}/></MemoryRouter>);
+            const card = (await screen.findByText('Stuck mesh')).closest('li')!;
+            expect(within(card).getByRole('button', {name: 'Delete job 3101'})).toBeInTheDocument();
+            expect(within(screen.getByText('Owner hold').closest('li')!).queryByRole('button', {name: /Delete/})).toBeNull();
+        } finally {
+            restore();
+        }
     });
 });

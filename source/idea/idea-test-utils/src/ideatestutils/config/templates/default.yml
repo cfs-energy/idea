@@ -105,6 +105,7 @@ scheduler:
     job_submission_queue_interval_seconds: 1
     mixed_instances_policy:
       on_demand_allocation_strategy: prioritized
+    held_job_expiry_days: 14
     max_provisioning_retries: 3
     node_housekeeping_interval_seconds: 60
     node_unavailable_timeout_seconds: 1800

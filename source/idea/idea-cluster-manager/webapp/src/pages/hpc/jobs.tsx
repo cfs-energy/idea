@@ -155,6 +155,24 @@ export function JobStatus({job, now, detail}: {job: SocaJob, now?: Date, detail?
     </div>
 }
 
+/** A job held after its last provisioning attempt never starts on its own: Delete sits on its row.
+ * An owner's or an administrator's hold carries no such reason and is not offered it. */
+export function isHeldAfterLastAttempt(job: SocaJob): boolean {
+    return job.state === 'held' && job.reason_class === 'retries_exhausted'
+}
+
+/** The scheduler's next step for such a job; the row's reason is cut to one line, so it rides beside Delete. */
+export const HELD_JOB_NEXT_STEP = 'Delete this job and resubmit with changes, or contact an administrator.'
+
+/** Delete on the row of a job held after its last attempt; the click opens the usual delete confirmation. */
+export function HeldJobDelete({job, onDelete}: {job: SocaJob, onDelete: (job: SocaJob) => void}) {
+    // the row or card selects on click: this one only opens the confirmation
+    return <div className="hpc-status__action" onClick={event => event.stopPropagation()}>
+        <Button onClick={() => onDelete(job)} ariaLabel={`Delete job ${displayJobId(job.job_id ?? '')}`}>Delete</Button>
+        <span className="hpc-status__next">{HELD_JOB_NEXT_STEP}</span>
+    </div>
+}
+
 /** What a job asked for: array size, nodes and instance types. */
 export function jobShape(job: SocaJob): string {
     const types = job.params?.instance_types?.join('+')
@@ -331,12 +349,16 @@ export function useJobsWidth(): 'narrow' | 'medium' | 'wide' {
 /** Completed views add cost estimate and exit status. Active views show a cost-so-far estimate and the
  * age of each job; their run time is already under the status, so that column starts hidden.
  * hidden: column ids that start hidden on this screen (droppedColumns). */
-export function jobColumns(type: string, rates?: JobRates, hidden: string[] = []): IdeaListViewColumn<SocaJob>[] {
+export function jobColumns(type: string, rates?: JobRates, hidden: string[] = [], onDelete?: (job: SocaJob) => void): IdeaListViewColumn<SocaJob>[] {
     const hide = (columns: IdeaListViewColumn<SocaJob>[]) => columns.map(column => hidden.includes(column.id as string) ? {...column, hiddenByDefault: true} : column)
     if (type !== 'completed') {
         return hide([
             ...JOB_TABLE_COLUMN_DEFINITIONS.map(column => column.id === 'runtime' ? {...column, hiddenByDefault: true}
-                : column.id === 'queued-on' ? {...column, cell: (job: SocaJob) => <DateCell value={job.queue_time} relative={true}/>} : column),
+                : column.id === 'queued-on' ? {...column, cell: (job: SocaJob) => <DateCell value={job.queue_time} relative={true}/>}
+                : column.id === 'status' && onDelete ? {...column, cell: (job: SocaJob) => <>
+                    {column.cell(job)}
+                    {isHeldAfterLastAttempt(job) && <HeldJobDelete job={job} onDelete={onDelete}/>}
+                </>} : column),
             {
                 id: 'cost',
                 header: 'Cost so far',
@@ -600,6 +622,12 @@ class Jobs extends Component<JobsProps, JobsState> {
         })
     }
 
+    /** Select the job, as a click on its row does, then ask to delete it. */
+    confirmDeleteJob(job: SocaJob) {
+        this.selectedJobId = job.job_id ?? null
+        this.getListing().setSelectedItems([job], () => this.setState({jobSelected: true}, () => this.getDeleteJobConfirmModal().show()))
+    }
+
     buildDeleteJobConfirmModal() {
         return (
             <IdeaConfirm ref={this.deleteJobConfirmModal}
@@ -615,7 +643,8 @@ class Jobs extends Component<JobsProps, JobsState> {
 
     buildListing() {
         // a phone shows cards of its own fields, so only a desktop table drops columns
-        const columnDefinitions = jobColumns(this.props.type, this.state.rates, this.props.phone ? [] : droppedColumns(this.props.type, this.props.scope, this.props.width ?? 'wide'))
+        const columnDefinitions = jobColumns(this.props.type, this.state.rates, this.props.phone ? [] : droppedColumns(this.props.type, this.props.scope, this.props.width ?? 'wide'),
+            job => this.confirmDeleteJob(job))
         return (
             <IdeaListView
                 ref={this.listing}

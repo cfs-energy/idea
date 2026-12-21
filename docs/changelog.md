@@ -12,6 +12,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 * The web portal has a new interface and a Home page. Home lists your desktops and your running and queued jobs next to this month's spend. The portal opens Home after sign-in unless you or your administrator chose another landing page.
 * Cost pages now show what AWS billed. Job, desktop and shared-storage totals come from Cost Explorer amortized cost, so savings plans and reserved instances are counted, and storage now includes FSx backups, Lustre scratch and data transfer. AWS bills about a day behind, so the newest day shows as pending until it is billed. Each job and desktop row is still an estimate, scaled so the rows add up to the billed total. On a cluster without Cost Explorer collection, such as GovCloud, cost pages show list-price estimates as before, labelled "Estimate: Cost Explorer data unavailable".
+* A job that could not get its compute nodes after every attempt has a **Delete** button on its row in Active jobs. If it is left held, it is deleted after 14 days (your administrator can change this). Resubmit it with changes, or ask an administrator.
 
 ### Changed
 
@@ -37,6 +38,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Distributed locks** are kept by `ideasdk.distributed_lock.dynamodb_lock`, on the same table, item attributes and lease rules, so nodes on either side of the upgrade honour each other's locks.
 * **Upgrades** move Ubuntu DCV rows still on the 26.11 pin (DCV 25174) to the current pin; other values are still left and named.
 * **ideactl tests** run in CI against a committed sample cluster (`test/fixtures/sample-cluster`), so the stack, policy and config tests no longer skip on a public checkout. 36 test files that never ran in CI now run; their stale expectations were updated to what ideactl does today. `tools/day-zero/rehearse.ts --emit-inputs` also writes the cluster's settings after the last stack. Nothing changes for operators.
+* **Held jobs**: a job held after its last provisioning attempt shows **Delete** on its Active jobs row and phone card, beside the next step, and opens the usual delete confirmation. Other holds get no row button. The node housekeeper deletes such a job, never releases it, once it has been held `scheduler.job_provisioning.held_job_expiry_days` (default 14, 0 keeps it), logging the job id and age; upgrades add the setting with its default, and it is under **Job limits and placement** in settings. A job held before the upgrade counts from the first housekeeping cycle after it.
 
 ### Fixed
 

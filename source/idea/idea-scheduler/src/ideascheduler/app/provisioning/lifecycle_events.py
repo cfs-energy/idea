@@ -60,6 +60,8 @@ REASON_CLASS_UNKNOWN = 'unknown'
 SYSTEM_DELETION = 'JOB_DELETED_DISABLED_OWNER'
 OWNER_CANCELLATION = 'JOB_CANCELLED_BY_OWNER'
 ADMINISTRATOR_DELETION = 'JOB_DELETED_BY_ADMINISTRATOR'
+# a job held at the provisioning retry cap for scheduler.job_provisioning.held_job_expiry_days
+HELD_JOB_EXPIRY = 'JOB_DELETED_HELD_EXPIRED'
 
 # maps provisioning error codes to a stable reason class, so consumers do not
 # need to track the full (and growing) set of error codes.
@@ -67,6 +69,7 @@ ERROR_CODE_REASON_CLASSES = {
     SYSTEM_DELETION: REASON_CLASS_ACCESS,
     OWNER_CANCELLATION: 'cancelled',
     ADMINISTRATOR_DELETION: 'administrator',
+    HELD_JOB_EXPIRY: REASON_CLASS_RETRIES_EXHAUSTED,
     errorcodes.INVALID_PARAMS: 'invalid_request',
     errorcodes.BUDGET_NOT_FOUND: REASON_CLASS_BUDGET,
     errorcodes.BUDGETS_PROJECT_IS_REQUIRED: REASON_CLASS_BUDGET,

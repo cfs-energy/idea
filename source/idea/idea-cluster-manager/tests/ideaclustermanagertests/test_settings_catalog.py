@@ -281,6 +281,7 @@ def test_catalog_count_contract_and_explicit_dispositions():
         'scheduler.scratch_cleanup.max_run_share_percent',
         'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.x86_64',
         'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.arm64',
+        'scheduler.job_provisioning.held_job_expiry_days',
     }
     baseline = [item for item in CATALOG if item['key'] not in post_review_keys]
     assert len(DESTINATION_SECTIONS) == 39
@@ -288,7 +289,7 @@ def test_catalog_count_contract_and_explicit_dispositions():
     assert post_review_keys <= set(BY_KEY)
     assert (
         hashlib.sha256('\n'.join(sorted(BY_KEY)).encode()).hexdigest()
-        == 'a1de078210fcfcdd8e888562eb1d25fe94d14402fdafe8bd90797992375184f8'
+        == '55a2fd1f2084a3fd23eb3a5a1d08339432973f67e154a2926be27476c8794429'
     )
     dispositions = Counter(
         'hidden' if item['hidden'] else 'read_only' if item['read_only'] else 'editable'
@@ -462,6 +463,7 @@ def test_misfiled_policy_and_limit_fields_have_curated_destinations():
     for key in (
         'scheduler.job_provisioning.max_nodes_per_job',
         'scheduler.job_provisioning.max_provisioning_retries',
+        'scheduler.job_provisioning.held_job_expiry_days',
     ):
         assert BY_KEY[key]['section'] == 'Job limits and placement'
         assert BY_KEY[key]['advanced'] is False

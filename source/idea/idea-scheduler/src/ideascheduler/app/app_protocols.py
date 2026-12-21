@@ -175,6 +175,9 @@ class JobCacheProtocol(SocaBaseProtocol):
     @abstractmethod
     def clear_job_provisioning_retries(self, job_id: str): ...
 
+    @abstractmethod
+    def held_since(self, error_code: str, now_ms: int) -> Dict[str, int]: ...
+
 
 JobCacheType = TypeVar('JobCacheType', bound=JobCacheProtocol)
 

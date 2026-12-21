@@ -31,6 +31,9 @@
 .ui-table__card .hpc-status .hpc-bar { max-width: none; }
 .hpc-status__reason { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
 .hpc-status__reason--held { color: var(--warn); }
+/* a job held after its last attempt: Delete and the next step on the row itself */
+.hpc-status__action { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.hpc-status__next { font-size: 12px; color: var(--text-2); }
 .hpc-status .hpc-state-line { margin-top: 0; }
 .hpc-status__line { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: var(--space-2); min-width: 0; }
 .hpc-status__wait { font-size: 11px; color: var(--text-3); }
