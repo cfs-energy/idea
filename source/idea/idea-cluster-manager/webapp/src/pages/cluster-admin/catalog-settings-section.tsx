@@ -296,31 +296,8 @@ const displayValue = (setting: SettingDefinition, value: any): React.ReactNode =
         ? <span className={String(value).length <= 32 ? 'mono settings-id' : 'mono'}>{String(value)}</span> : String(value);
 };
 
-// the settings landing shows these few values per group, formatted as the group page shows them
-export const GLANCE: Record<string, string[]> = {
-    appearance: ['cluster-manager.web_portal.default_landing_page', 'cluster-manager.maintenance.enabled', 'cluster-manager.web_portal.cost_ticker.enabled'],
-    'desktop-lifecycle': ['virtual-desktop-controller.dcv_session.allowed_sessions_per_user', 'virtual-desktop-controller.dcv_session.idle_autostop_delay', 'virtual-desktop-controller.controller.enforce_project_budgets'],
-    'job-placement': ['scheduler.compute_node_os', 'scheduler.job_provisioning.max_nodes_per_job', 'scheduler.scratch_cleanup.enabled'],
-    'ai-access': ['cluster-manager.bedrock.enabled', 'cluster-manager.bedrock.budgets.enabled', 'cluster-manager.bedrock.budgets.action'],
-    email: ['cluster.ses.enabled', 'cluster.ses.sender_email', 'cluster-manager.notifications.email.enabled'],
-    'sign-in': ['cluster-manager.accounts.reconcile.enabled', 'cluster-manager.oauth2_client.refresh_token_validity_hours'],
-    'cost-collection': ['cluster-manager.metrics.cost.enabled', 'cluster-manager.metrics.storage.enabled', 'cluster.costs.compute_rate_multiplier'],
-    network: ['cluster.kms.key_type', 'cluster.load_balancers.external_alb.waf.enabled'],
-    backup: ['cluster.backups.enabled', 'cluster.backups.backup_plan.rules.default.schedule_expression', 'cluster.backups.enable_restore'],
-    monitoring: ['metrics.provider', 'metrics.health.enabled'],
-};
-/** One value for the landing: units, durations and cron in words ("30 min", "Daily at 05:00 UTC"), never a raw "1800". */
 /** Under a budget setting that does nothing while enforcement is off. */
 export const BUDGET_NOTE = 'Takes effect when budget enforcement is on';
-export const glanceText = (setting: SettingDefinition, value: any): string | undefined => {
-    const text = settingText(setting, value);
-    if (text == null) return undefined;
-    if (/schedule_expression$/.test(setting.path)) return cronReading(String(value)) ?? text;
-    if (/\(seconds\)$/.test(setting.label) && Number.isInteger(Number(value))) return seconds(Number(value));
-    const unit = labelUnit(setting);
-    return unit && !Array.isArray(value) ? unit[1](number(value)) : text;
-};
-
 // a switch before what it governs, pairs side by side (catalog order is alphabetical): Bedrock, Email delivery, Scratch cleanup
 const KEY_ORDER = ['cluster-manager.bedrock.enabled', 'cluster-manager.bedrock.model_ids', 'cluster-manager.bedrock.budgets.enabled', 'cluster-manager.bedrock.budgets.action', 'cluster-manager.bedrock.budgets.warning_percent',
     'cluster.ses.enabled', 'cluster.ses.sender_email', 'cluster.ses.region', 'cluster.ses.max_sending_rate', 'cluster.ses.account_id',

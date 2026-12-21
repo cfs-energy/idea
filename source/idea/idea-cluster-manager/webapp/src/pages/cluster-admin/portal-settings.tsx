@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Alert, Box, ExpandableSection, Header, Input, KeyValuePairs, Link, SpaceBetween, Table} from '../../ui';
+import {Alert, Box, ExpandableSection, Header, Icon, Input, KeyValuePairs, Link, SpaceBetween, Table} from '../../ui';
 import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {AppContext} from '../../common';
 import IdeaAppLayout from '../../components/app-layout';
@@ -12,10 +12,11 @@ import EmailTemplates from './email-templates';
 import {DesktopScheduleTable, NotificationsTable} from './settings-tables';
 import {EMPTY_SETTINGS, SettingsSource} from './settings-sections';
 import {SettingDefinition} from '../../client/data-model';
-import CatalogSettingsSection, {BUDGET_NOTE, choiceLabel, GLANCE, glanceText, isHidden, labelUnit, moduleTitle, settingAnchor, settingValue, unitValue} from './catalog-settings-section';
+import CatalogSettingsSection, {choiceLabel, isHidden, moduleTitle, settingAnchor} from './catalog-settings-section';
 import CostEstimationSettings from './cost-estimation-settings';
 import InstanceTypeCatalog from '../virtual-desktops/instance-type-catalog';
-import StorageMeasurementSettings, {storageMeasurementWarning} from './storage-measurement-settings';
+import StorageMeasurementSettings from './storage-measurement-settings';
+import SettingsTasks from './settings-tasks';
 import {MetricsHistorySettings} from './metrics-history-settings';
 import './admin.css';
 
@@ -47,12 +48,12 @@ export const SETTINGS_CARDS: Record<string, string[]> = {
 };
 // One line per group for the settings overview: what a person comes to change there.
 const GROUP_DESCRIPTIONS: Record<string, string> = {
-    appearance: 'Portal name and logo, the cost header, regional defaults and the maintenance notice.',
-    'desktop-lifecycle': 'Which desktops people can launch, how long they run, and when they stop.',
-    'job-placement': 'Job limits, fair-share scheduling and scratch storage.',
-    'ai-access': 'Amazon Bedrock models and who can use them.',
-    email: 'How the portal sends email, which events notify people, and the templates.',
-    'sign-in': 'Sign-in, the directory connection and account synchronization.',
+    appearance: 'Portal name and logo, the home page, time zone and the maintenance notice.',
+    'desktop-lifecycle': 'Which desktops people can launch, how long they run and when they stop.',
+    'job-placement': 'How big jobs can be, how fairly they share the cluster, and scratch space cleanup.',
+    'ai-access': 'Which AI models projects can use, and AI budgets.',
+    email: 'How the portal sends email, who hears about what, and the message wording.',
+    'sign-in': 'How people sign in, and keeping accounts in step with the company directory.',
     'cost-collection': 'Where cost figures come from and how storage and compute are priced.',
     network: 'Load balancers, certificates, encryption and connectivity.',
     storage: 'The shared file systems mounted on desktops and compute nodes.',
@@ -201,7 +202,15 @@ export function SettingsGroups({cluster = EMPTY_SETTINGS, desktop = EMPTY_SETTIN
         if (title === 'Desktop schedule') return canDesktop && values['virtual-desktop-controller'] && <DesktopScheduleTable key={identity} {...edit} values={values['virtual-desktop-controller']} moduleId={moduleId('virtual-desktop-controller')!}
             timezone={values.cluster?.timezone ?? cluster.values.cluster?.timezone} onSaved={patch => saved('virtual-desktop-controller', {'dcv_session.schedule': patch.dcv_session.schedule, 'dcv_session.working_hours': patch.dcv_session.working_hours})}/>;
         if (title === 'Notifications') return <NotificationsTable key={identity} {...edit} values={values} settings={catalog.filter(item => !isHidden(item) && item.module in values && (item.section === title || item.path === 'dcv_session.stopped_session_cleanup.email_template'))} moduleId={module => moduleId(module)!} onSaved={saved}/>;
-        if (title === 'Maintenance notice') return canCluster && section(cluster, 'maintenance');
+        if (title === 'Maintenance notice') {
+            // the landing's switch and this card write the same keys: both read the hub's values, so neither shows a stale state
+            const [notice] = section(cluster, 'maintenance');
+            const live = values['cluster-manager']?.maintenance;
+            return canCluster && (React.isValidElement<any>(notice) && live ? React.cloneElement<any>(notice, {
+                saved: {enabled: live.enabled === true, message: String(live.message ?? ''), ends_at: String(live.ends_at ?? '')},
+                onSaved: (next: {enabled: boolean; message: string; ends_at: string}) => {(notice.props as any).onSaved?.(next); saved('cluster-manager', {'maintenance.enabled': next.enabled, 'maintenance.message': next.message, 'maintenance.ends_at': next.ends_at});},
+            }) : notice);
+        }
         if (title === 'Account synchronization') return canCluster && <div key={identity}>{entries.filter(item => item.path.startsWith('accounts.reconcile.')).map(item => <span key={item.key} id={settingAnchor(item.key)}/>)}{section(cluster, 'account-reconciliation')}</div>;
         const settings = entries.filter(item => item.section === title && item.module in values && !isHidden(item)
             && !item.path.startsWith('accounts.reconcile.') && item.path !== 'dcv_session.stopped_session_cleanup.email_template');
@@ -222,35 +231,26 @@ export function SettingsGroups({cluster = EMPTY_SETTINGS, desktop = EMPTY_SETTIN
     const groupLink = (id: string, name: string) => <li key={id}><a className="portal-settings__group" href={`#${destination(id)}`} aria-current={id === selected ? 'page' : undefined}
         onClick={event => {if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); navigate(destination(id));}}>{name}</a></li>;
     const allErrors = [...errors, ...(cluster.errors ?? []), ...(desktop.errors ?? []), ...(scheduler.errors ?? [])];
-    // a few current values per group, so the overview says what is set without opening the group
-    // a curated few per group, in the group page's own words and units; a dependent value says when it is not enforced
-    // Storage and Deployment have no headline setting: their tiles name the file systems, and the version and Region
-    const fileSystems = Object.keys(catalog.filter(item => item.module === 'shared-storage').reduce((names, item) => ({...names, [item.path.split('.')[0]]: true}), {} as Record<string, boolean>));
-    const extraGlance = (id: string) => id === 'storage' ? (fileSystems.length ? [{label: 'File systems', text: fileSystems.join(', ')}] : [])
-        : id === 'deployment' ? [{label: 'Version', text: AppContext.get().releaseVersion()}, {label: 'Region', text: AppContext.get().auth().getAwsRegion()}].filter(item => !!item.text) : [];
-    const glance = (id: string) => (GLANCE[id] ?? []).map(key => catalog.find(item => item.key === key && item.module in values && !isHidden(item))).filter((item): item is SettingDefinition => !!item)
-        .map(item => {
-            const text = glanceText(item, settingValue(values[item.module], item.path));
-            const off = /^cluster-manager\.bedrock\.budgets\.(action|warning_percent)$/.test(item.key) && settingValue(values['cluster-manager'], 'bedrock.budgets.enabled') !== true;
-            // the section badge reads "On, needs credentials"; the index says the same, in the same tone
-            const warn = item.key === 'cluster-manager.metrics.storage.enabled' && text === 'On' ? storageMeasurementWarning(values) : undefined;
-            return {label: labelUnit(item)?.[0] ?? item.label, text: warn ? `On, ${warn}` : text, warn: !!warn, note: text && off ? BUDGET_NOTE : undefined};
-        })
-        .filter((item): item is {label: string; text: string; warn: boolean; note: string | undefined} => !!item.text)
-        .concat(extraGlance(id).map(item => ({...item, warn: false, note: undefined})));
-    const overview = <section aria-label="All settings" className="portal-settings__overview">
-        {[groups.filter(([id]) => !ADVANCED_GROUPS.has(id)), groups.filter(([id]) => ADVANCED_GROUPS.has(id))].map((list, index) => list.length > 0 && <div key={index}>
-            {index === 1 && <h2 className="portal-settings__caps">Advanced settings</h2>}
-            <ul className="portal-settings__cards">{list.map(([id, name]) => <li key={id}>
-                <a className="portal-settings__card" href={`#${destination(id)}`}
-                    onClick={event => {if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); navigate(destination(id));}}>
-                    <span className="portal-settings__card-title">{name}</span>
-                    <span className="portal-settings__card-text">{GROUP_DESCRIPTIONS[id]}</span>
-                    {glance(id).length > 0 && <dl className="portal-settings__glance">{glance(id).map(item => <div key={item.label}><dt>{item.label}</dt><dd className={item.warn ? 'settings-state--warn' : /\d|^[\w.-]+$/.test(item.text) && !/^[A-Z][a-z ]+$/.test(item.text) && !/ of budget$/.test(item.text) ? 'mono' : undefined}>{/ of budget$/.test(item.text) ? unitValue(item.text) : item.text}</dd>{item.note && <dd className="settings-note portal-settings__glance-note">{item.note}</dd>}</div>)}</dl>}
-                </a>
-            </li>)}</ul>
-        </div>)}
-    </section>;
+    const follow = (group: string, key?: string) => ({href: `#${destination(group, key)}`, onFollow: (event: any) => {event.preventDefault(); navigate(destination(group, key));}});
+    // the landing leads with the few settings an admin changes, then every group as one plain line each; the rarely changed ones fold under Advanced
+    const indexRow = ([id, name]: readonly [string, string, string]) => <li key={id}><a className="settings-index__item" href={`#${destination(id)}`}
+        onClick={event => {if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); navigate(destination(id));}}>
+        <span className="settings-index__name">{name}</span>
+        <span className="settings-index__text">{GROUP_DESCRIPTIONS[id]}</span>
+        <Icon name="angle-right" className="settings-index__chevron"/>
+    </a></li>;
+    const advancedGroups = groups.filter(([id]) => ADVANCED_GROUPS.has(id));
+    const overview = <div className="portal-settings__overview">
+        {!loading && <SettingsTasks catalog={catalog} values={values} moduleId={module => moduleId(module)!} onSaved={saved} link={follow}/>}
+        <section aria-label="All settings" className="settings-index">
+            <h2 className="settings-index__heading">All settings</h2>
+            <ul className="settings-index__list">{groups.filter(([id]) => !ADVANCED_GROUPS.has(id)).map(indexRow)}</ul>
+            {advancedGroups.length > 0 && <ExpandableSection headerText="Advanced" defaultExpanded={false}
+                headerDescription={`${advancedGroups.map(([, name], index) => index ? name.toLowerCase() : name).join(', ').replace(/, ([^,]+)$/, ' and $1')}. Set up with the cluster and rarely changed.`}>
+                <ul className="settings-index__list">{advancedGroups.map(indexRow)}</ul>
+            </ExpandableSection>}
+        </section>
+    </div>;
     return <div className={selected ? 'portal-settings portal-settings--group' : 'portal-settings portal-settings--landing'}>
         <nav aria-label="Settings groups" className="portal-settings__nav">
             {/* a way back from a group; the landing does not link to itself */}

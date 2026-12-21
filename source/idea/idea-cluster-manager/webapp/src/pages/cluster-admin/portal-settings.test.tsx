@@ -51,9 +51,11 @@ it('lists every group and opens only the selected nested subpage', async () => {
     await renderGroups('/cluster/settings?project=sample');
     const nav = screen.getByRole('navigation', {name: 'Settings groups'});
     for (const [, title] of SETTINGS_GROUPS) expect(within(nav).getByRole('link', {name: title})).toBeInTheDocument();
-    // the landing is an overview of every group, each saying what it covers
+    // the landing lists every group, each saying what it covers; the rarely changed ones open under Advanced
     const overview = screen.getByRole('region', {name: 'All settings'});
-    for (const [, title] of SETTINGS_GROUPS) expect(within(overview).getByRole('link', {name: new RegExp(`^${title}`)})).toBeInTheDocument();
+    expect(within(overview).queryByRole('link', {name: /^Network/})).toBeNull();
+    await userEvent.click(within(overview).getByRole('button', {name: 'Advanced'}));
+    for (const [, title] of SETTINGS_GROUPS) expect(within(overview).getByRole('link', {name: new RegExp(`^${title}`)})).toBeVisible();
     expect(screen.queryByRole('region', {name: 'Notifications'})).not.toBeInTheDocument();
     await userEvent.click(within(nav).getByRole('link', {name: 'Notifications'}));
     expect(screen.getByTestId('location')).toHaveTextContent('/cluster/settings/email?project=sample');
