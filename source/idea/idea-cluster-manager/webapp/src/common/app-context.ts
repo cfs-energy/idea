@@ -374,7 +374,7 @@ class AppContext {
         if (this.props.app.copyright_text) {
             return this.props.app.copyright_text
         } else {
-            return `Copyright ${new Date().getFullYear()} Amazon.com, Inc. or its affiliates. All Rights Reserved.`
+            return `Copyright ${new Date().getFullYear()} Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc. or its affiliates.`
         }
     }
 

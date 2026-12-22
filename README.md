@@ -37,6 +37,8 @@ Refer to [IDEA Installation](https://docs.idea-hpc.com/first-time-users/install-
 
 Copyright 2022 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
+Modifications copyright Commonwealth Fusion Systems.
+
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at

@@ -153,7 +153,10 @@ class WebPortal:
             'cluster-manager.web_portal.copyright_text'
         )
 
-        if Utils.is_empty(copyright_text):
+        if (
+            Utils.is_empty(copyright_text)
+            or copyright_text.strip() in constants.FORMER_DEFAULT_COPYRIGHT_TEXTS
+        ):
             copyright_text = constants.DEFAULT_COPYRIGHT_TEXT
 
         copyright_text = copyright_text.replace('{year}', str(datetime.now().year))

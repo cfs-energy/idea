@@ -248,6 +248,7 @@ RUN set -eux; \
     cd /opt/idea/ideactl; \
     node /opt/idea/ideactl/dist/src/cli/main.js about
 
+COPY LICENSE.txt NOTICE.txt THIRD_PARTY_LICENSES.txt /opt/idea/licenses/
 COPY deployment/ecr/idea-control-plane/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deployment/ecr/idea-control-plane/entrypoint.sh /opt/idea/entrypoint.sh
 COPY deployment/ecr/idea-control-plane/roles /opt/idea/roles

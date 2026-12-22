@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ideaclustermanager.app.web_portal import WebPortal
-from ideadatamodel import InitiateAuthRequest, errorcodes, exceptions
+from ideadatamodel import InitiateAuthRequest, constants, errorcodes, exceptions
 from ideasdk.config.soca_config import SocaConfig
 
 
@@ -515,3 +515,24 @@ def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
     # a missing file is never marked to keep
     missing = served(f'{prefix}/static/js/gone.js', sanic.response.text('', status=404))
     assert 'Cache-Control' not in missing.headers
+
+
+@pytest.mark.parametrize(
+    'stored, shown',
+    [
+        (None, 'Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc.'),
+        *(
+            (text, 'Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc.')
+            for text in constants.FORMER_DEFAULT_COPYRIGHT_TEXTS
+        ),
+        ('Copyright {year} Sample Organization.', 'Sample Organization.'),
+    ],
+)
+def test_a_former_default_footer_reads_as_the_current_one(stored, shown):
+    context = MagicMock()
+    context.config.return_value.get_string.return_value = stored
+    portal = WebPortal.__new__(WebPortal)
+    portal.context = context
+    text = portal.get_copyright_text()
+    assert shown in text
+    assert '{year}' not in text

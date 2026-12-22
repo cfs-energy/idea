@@ -400,7 +400,13 @@ ALL_GROUP_TYPES = [
 DEFAULT_PROJECT = 'default'
 
 DEFAULT_COPYRIGHT_TEXT = (
-    'Copyright {year} Amazon.com, Inc. or its affiliates. All Rights Reserved.'
+    'Copyright {year} Commonwealth Fusion Systems. '
+    'Portions copyright Amazon.com, Inc. or its affiliates.'
+)
+# defaults that earlier releases wrote into cluster settings, read as unset
+FORMER_DEFAULT_COPYRIGHT_TEXTS = (
+    'Copyright {year} Amazon Inc. or its affiliates. All Rights Reserved.',
+    'Copyright {year} Amazon.com, Inc. or its affiliates. All Rights Reserved.',
 )
 
 # metrics
