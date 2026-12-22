@@ -82,7 +82,8 @@
 .vd-card__actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
 .vd-card__pair { display: flex; gap: var(--space-2); }
 .vd-card__pair > .vd-card__key { flex: 1 1 0; min-width: 0; }
-.vd-card__pair > .ui-dropdown, .vd-card__pair > :not(.vd-card__key) { flex: none; }
+.vd-card__pair > .vd-card__waiting { flex: 1 1 0; align-self: center; margin: 0; font-size: 13px; color: var(--text-2); }
+.vd-card__pair > .ui-dropdown, .vd-card__pair > :not(.vd-card__key, .vd-card__waiting) { flex: none; }
 .vd-card__pair .ui-btn--icon-only { min-height: 44px; min-width: 44px; }
 .vd-card__key { min-height: 44px; font-size: 14px; }
 /* embossed: a lit top edge and a shaded bottom one, so the pair reads as keys to press, not panels */

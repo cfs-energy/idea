@@ -48,7 +48,7 @@ Shared wrappers keep their names and props: IdeaAppLayout, IdeaListView, IdeaTab
 
 ## Layout rules
 - Peers in one row share its height: cards, tiles and panels side by side in a Grid or ColumnLayout fill the row, content from the top and actions at the bottom. A side panel beside a form or editor (the launch summary, the script workbench) aligns to the top instead, because it is not a peer.
-- Width: list and dashboard pages stop at 1440px of content; forms and wizards at 1200px; a settings group page at 960px beside its 232px group nav. Prose stops at 72ch. Content sits at the left, next to the nav.
+- Width: list and dashboard pages fill the window, up to 2240px of content; Home stands the month's spend beside the desktops from 1800px; forms and wizards at 1200px; a settings group page at 960px beside its 232px group nav. Prose stops at 72ch. Content sits at the left, next to the nav.
 - Tables: numbers end-aligned in the mono face (`align: 'end'`, never wraps). A sortable end-aligned header puts its sort icon before the label, so the label's edge lines up with the numbers under it.
 - Table width: one column takes the spare width (`grow`, else the row header); the others sit at their content width. Short values (`nowrap`) never wrap. Wrapping text breaks between words, never inside one.
 - Table height: the page scrolls, not the table. Column heads stick under the app header. A list pages with its pager; it never also scrolls inside a box.
@@ -57,7 +57,8 @@ Shared wrappers keep their names and props: IdeaAppLayout, IdeaListView, IdeaTab
 - Touch: text links, breadcrumbs and inline triggers get a 44px hit area from padding cancelled by a negative margin, so nothing moves.
 - One primary (copper) button per page. Page-level links to other tasks are normal buttons. Desktop cards are the exception: each card's next step (Start when stopped, Connect and Shell when running) is copper, on My desktops and on Home, and Launch desktop gives up its copper there.
 - The word for powering a desktop on is Start everywhere, never Power on or Resume. The word for a terminal is Shell everywhere, never Terminal.
-- Shell sits beside every Connect, Start and Stop on a person's own Linux desktop (`DesktopShellButton`): disabled with its reason while the desktop is not running.
+- Shell sits beside every Connect, Start and Stop on a person's own Linux desktop (`DesktopShellButton`): disabled with its reason while the desktop is stopped.
+- While a desktop starts or stops, its card draws no Connect, Start or Shell: one line says what opens when it gets there.
 - A control that can never work for what is on screen is left out (Hibernate on a system that cannot, Shell on Windows). One that will work later is shown disabled with its reason.
 - Desktop cards are landscape: the 16:9 screen on the left, name and state beside it, one row of actions under both. On a phone they are one column.
 

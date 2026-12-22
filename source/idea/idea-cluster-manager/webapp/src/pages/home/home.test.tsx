@@ -97,6 +97,9 @@ it('starts a stopped desktop from its card, in copper beside Manage', async () =
     expect(await screen.findByText('Starting')).toBeInTheDocument();
     expect(screen.getByText('old-box')).toBeInTheDocument();
     expect(screen.queryByRole('button', {name: 'Start old-box'})).toBeNull();
+    // nothing to press until it is up: a line of text, not a disabled Shell
+    expect(screen.getByText(/open(s)? when it's ready\.$/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Open a shell on old-box'})).toBeNull();
 });
 
 it('says why a desktop could not be started, and keeps Start', async () => {
@@ -183,6 +186,8 @@ it('words the summary for what is deployed, and says nothing for zero', () => {
     expect(summaryLine([], null)).toBe('');
     expect(summaryLine([], [])).toBe('Nothing running');
     expect(summaryLine(null, null)).toBe('');
+    expect(summaryLine([{state: 'RESUMING'}, {state: 'RESUMING'}] as any, [])).toBe('2 desktops starting');
+    expect(summaryLine([{state: 'READY'}, {state: 'RESUMING'}] as any, [])).toBe('1 desktop running · 1 starting');
 });
 
 it('shows a PBS array id as words', () => {

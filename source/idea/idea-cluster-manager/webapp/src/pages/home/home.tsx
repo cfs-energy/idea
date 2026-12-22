@@ -11,7 +11,7 @@ import {HomeSpend} from "../../components/home-spend";
 import {hasAccess} from "../../navigation/task-navigation";
 import type {IdeaAppNavigationProps} from "../../navigation/navigation-utils";
 import {desktopStatus} from "./desktop-status";
-import {DesktopShellButton} from "../virtual-desktops/components/desktop-shell-button";
+import {DesktopShellButton, isWaiting, waitingText} from "../virtual-desktops/components/desktop-shell-button";
 import {isBlackFrame} from "../virtual-desktops/components/black-frame";
 import {COST_SO_FAR_MIN_WIDTH, JobCostSoFar, jobStatusLabel} from "../hpc/jobs";
 import {JobRates, readJobRates} from "../hpc/hpc-utils";
@@ -57,6 +57,8 @@ export function summaryLine(desktops: VirtualDesktopSession[] | null, jobs: Soca
     const parts: string[] = []
     const running = desktops?.filter(desktop => desktop.state === 'READY').length ?? 0
     if (running) parts.push(`${running} ${running === 1 ? 'desktop' : 'desktops'} running`)
+    const starting = desktops?.filter(desktop => desktopStatus(desktop.state).text === 'Starting').length ?? 0
+    if (starting) parts.push(running ? `${starting} starting` : `${starting} ${starting === 1 ? 'desktop' : 'desktops'} starting`)
     if (jobs?.length) {
         const buckets = new Map<string, number>()
         jobs.forEach(job => buckets.set(bucketOf(job), (buckets.get(bucketOf(job)) ?? 0) + 1))
@@ -219,6 +221,7 @@ function DesktopCard({desktop, preview, onError, onStarted}: {desktop: VirtualDe
                 && <Button variant="primary" loading={connecting} ariaLabel={`Connect to ${desktop.name}`} onClick={connect}>Connect</Button>}
             {stopped && <Button variant="primary" loading={starting} ariaLabel={`Start ${desktop.name}`} onClick={start}>Start</Button>}
             <DesktopShellButton session={desktop} variant="primary"/>
+            {isWaiting(desktop) && <p className="idea-desk__waiting">{waitingText(desktop)}</p>}
             <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>
         </div>
     </li>
@@ -337,8 +340,8 @@ export function HomeCockpit(props: HomeCockpitProps) {
         {/* a toggle, so a native button: the kit Button has no pressed state */}
         {panelShell && shellButton}
         {jobsOn && <Button href="#/soca/jobs/submit-job">Submit job</Button>}
-        {/* copper stays with the desktops while one can be connected to or started, as on My desktops */}
-        {desktopsOn && <Button variant={ordered.some(desktop => desktop.state === 'READY' || desktop.state === 'STOPPED') ? 'normal' : 'primary'} href={LAUNCH_PATH}>Launch desktop</Button>}
+        {/* copper stays with the desktops while one can be connected to or started, or is on its way there */}
+        {desktopsOn && <Button variant={ordered.some(desktop => desktop.state === 'READY' || desktop.state === 'STOPPED' || isWaiting(desktop)) ? 'normal' : 'primary'} href={LAUNCH_PATH}>Launch desktop</Button>}
     </>}>Home</Header>
 
     const content = <div className="idea-home">
@@ -351,7 +354,7 @@ export function HomeCockpit(props: HomeCockpitProps) {
                 {desktopsOn && desktops?.length === 0 && <EmptyState title="No desktops running" level={3}>
                     Launch one to work in a full session with your applications.
                 </EmptyState>}
-                {shown.length > 0 && <ul className="idea-desks" style={columns ? {gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`} : undefined}>
+                {shown.length > 0 && <ul className="idea-desks" style={columns ? {gridTemplateColumns: `repeat(${Math.min(columns, shown.length)}, minmax(0, 560px))`} : undefined}>
                     {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} preview={previews.get(desktop.dcv_session_id ?? '')} onError={setProblem}
                         onStarted={started => setDesktops(list => (list ?? []).map(d => d.idea_session_id === started.idea_session_id ? started : d))}/>)}
                 </ul>}
@@ -387,7 +390,7 @@ export function HomeCockpit(props: HomeCockpitProps) {
                 />}
         </Container>}
 
-        <HomeSpend/>
+        <div className="idea-home__spend"><HomeSpend/></div>
     </div>
 
     return <IdeaAppLayout

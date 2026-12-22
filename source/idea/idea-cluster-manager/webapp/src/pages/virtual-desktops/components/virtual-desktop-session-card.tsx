@@ -20,7 +20,7 @@ import {Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, Expandable
 import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
 import ScarceSizeNotice from "./scarce-size-notice";
 import {desktopTerminalReason, SHELL_LABEL, shellStore} from "../../home/terminal/shell-store";
-import {DesktopShellButton, offersShell, openDesktopShell} from "./desktop-shell-button";
+import {DesktopShellButton, isWaiting, offersShell, openDesktopShell, waitingText} from "./desktop-shell-button";
 import {isBlackFrame} from "./black-frame";
 import {clusterMinutes, clusterWeekday, clusterZoneAbbr, hhmm, spanText} from "../cluster-time";
 import "../desktops.css";
@@ -149,7 +149,7 @@ export interface PrimaryAction {
 
 /**
  * The one button a card leads with: the next thing the user can do. While a desktop is on its way
- * there the button already names that action, disabled, so the row keeps its shape when it is ready.
+ * there it has no action, and the card says what it waits for in place of the button.
  */
 export function primaryAction(session: VirtualDesktopSession, canStart: boolean, infoShown: boolean, canReboot = false): PrimaryAction {
     if (session.recovering) return {label: 'Connect'}
@@ -573,14 +573,14 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         const oneRow = !secondary && !dcv
         return <div className="vd-card__actions">
             <div className="vd-card__pair">
-                <Button
+                {isWaiting(session) ? <p className="vd-card__waiting">{waitingText(session, !this.props.isSharedSession)}</p> : <Button
                     // copper for the next step on a desktop: Start when it is stopped, Connect (and Shell beside it) when it runs
                     variant={primary.action === 'connect' || primary.action === 'start' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}
                     loading={this.state.pending === 'primary'}
-                    onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>
+                    onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>}
                 {!this.props.isSharedSession && <DesktopShellButton session={session} variant="primary" className="vd-card__key"/>}
                 {oneRow && menu}
             </div>

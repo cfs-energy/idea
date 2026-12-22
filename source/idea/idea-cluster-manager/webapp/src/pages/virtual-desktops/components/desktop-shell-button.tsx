@@ -17,9 +17,21 @@ export function offersShell(session: VirtualDesktopSession): boolean {
 
 export const openDesktopShell = (session: VirtualDesktopSession) => shellStore.open(`desktop:${session.idea_session_id}`, session.name || 'My desktop')
 
+const WAITING_STATES = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING', 'STOPPING', 'DELETING', 'DELETED']
+
+/** On its way somewhere: nothing to connect to, open or start until it gets there. */
+export const isWaiting = (session: VirtualDesktopSession) => !!session.recovering || WAITING_STATES.includes(session.state ?? '')
+
+/** What stands where Connect, Start and Shell go once the desktop gets there. Text, because there is nothing to press yet. */
+export function waitingText(session: VirtualDesktopSession, canStart = true): string {
+    if (session.state === 'DELETING' || session.state === 'DELETED') return 'This desktop is being terminated.'
+    if (session.state === 'STOPPING' && !session.recovering) return canStart ? 'You can start it again once it has stopped.' : 'You can connect again after its owner starts it.'
+    return offersShell(session) ? "Connect and Shell open when it's ready." : "Connect opens when it's ready."
+}
+
 /**
- * The Shell button beside every Connect, Start and Stop. Off, with the reason, while the desktop is not
- * running; absent where there is never a shell to open.
+ * The Shell button beside every Connect, Start and Stop. Off, with the reason, while the desktop is
+ * stopped; absent while it starts or stops, and where there is never a shell to open.
  */
 export function DesktopShellButton({session, variant, className}: {session: VirtualDesktopSession, variant?: 'primary' | 'normal' | 'inline-link', className?: string}) {
     const shell = useShell()
@@ -32,7 +44,7 @@ export function DesktopShellButton({session, variant, className}: {session: Virt
         previous.current = session.state
         void shellStore.loadTargets(AppContext.get().client().terminal(), becameReady)
     }, [offered, session.state])
-    if (!offered) return null
+    if (!offered || isWaiting(session)) return null
     const reason = desktopTerminalReason(session, shell)
     return <Button variant={variant ?? 'normal'} className={className} iconName={variant === 'inline-link' ? undefined : 'command-prompt'} ariaLabel={`Open a shell on ${session.name || 'My desktop'}`}
         disabled={!!reason} disabledReason={reason} onClick={() => openDesktopShell(session)}>{SHELL_LABEL}</Button>

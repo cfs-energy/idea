@@ -40,7 +40,7 @@ describe('primaryAction', () => {
         ['READY', 'Connect', 'connect'],
         ['STOPPED', 'Start', 'start'],
         ['ERROR', 'Show info', 'info'],
-        // on its way: the next action, disabled, so the row keeps its shape when the desktop gets there
+        // on its way: nothing to do yet, so no action
         ['PROVISIONING', 'Connect', undefined],
         ['RESUMING', 'Connect', undefined],
         ['STOPPING', 'Start', undefined],
@@ -162,9 +162,10 @@ describe('virtual desktop session card', () => {
         expect(request).toHaveBeenCalledTimes(1);
     });
 
-    it('disables the primary button while a desktop is changing state', () => {
+    it('draws no Start or Connect while a desktop is stopping, and says when Start comes back', () => {
         renderCard('STOPPING');
-        expect(screen.getByRole('button', { name: 'Start' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.queryByRole('button', { name: /^(Start|Connect)$/ })).not.toBeInTheDocument();
+        expect(screen.getByText('You can start it again once it has stopped.')).toBeInTheDocument();
     });
 
     it('shows a placeholder that matches the state', () => {
@@ -367,14 +368,14 @@ describe('preview placeholder', () => {
     });
 
     it.each([
-        ['PROVISIONING', 'Setting up', 'Connect'],
-        ['RESUMING', 'Starting', 'Connect'],
-        ['STOPPING', 'Stopping', 'Start'],
-        ['DELETING', 'Terminating', 'Connect']
-    ])('%s says its state once, on the status line, and names the next action on the disabled button', (state, status, button) => {
+        ['PROVISIONING', 'Setting up', "Connect opens when it's ready."],
+        ['RESUMING', 'Starting', "Connect opens when it's ready."],
+        ['STOPPING', 'Stopping', 'You can start it again once it has stopped.'],
+        ['DELETING', 'Terminating', 'This desktop is being terminated.']
+    ])('%s says its state once, on the status line, and says what it waits for in place of the buttons', (state, status, waiting) => {
         renderCard(state, { session: { ...BASE, state } });
-        // aria-disabled, so the reason it is unavailable can still be read
-        expect(screen.getByRole('button', { name: button })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText(waiting)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^(Start|Connect)$|shell/i })).not.toBeInTheDocument();
         expect(screen.getAllByText(status).length).toBe(1);
         expect(screen.queryByText(/Provisioning|Initializing|Creating|Resuming|Deleting/)).not.toBeInTheDocument();
     });
@@ -401,7 +402,8 @@ describe('desktop recovery', () => {
         renderCard('INITIALIZING', { session: { ...BASE, state: 'INITIALIZING', recovering: true } });
         expect(screen.getByText('Restarting')).toBeInTheDocument();
         expect(screen.getByText('Try again in a few minutes.').closest('.virtual-desktop-placeholder-status')!.querySelector('.ui-spinner')).not.toBeNull();
-        expect(screen.getByRole('button', { name: 'Connect' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByText("Connect opens when it's ready.")).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
         expect(screen.queryByText('Preview not captured yet')).not.toBeInTheDocument();
     });
 
@@ -473,7 +475,6 @@ describe('Shell action', () => {
     });
 
     it.each([
-        ['a starting desktop', { state: 'RESUMING' }, 'Shell opens when the desktop is ready.'],
         ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Shell becomes available after this desktop next starts.'],
     ])('disables the shell button with its reason in the tooltip for %s', async (_name, session, reason) => {
         await terminal(session);
@@ -485,6 +486,13 @@ describe('Shell action', () => {
         expect(desktopTerminalReason({ ...BASE, ...session } as any, shellStore.get())).toBe(reason);
         fireEvent.focus(button);
         expect((await screen.findAllByText(reason))[0]).toBeInTheDocument();
+    });
+
+    it('waits with Connect while the desktop starts: one line, no buttons', async () => {
+        await terminal({ state: 'RESUMING' });
+        expect(screen.getByText("Connect and Shell open when it's ready.")).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
     });
 
     it('opens once the refresh has published the desktop as a target', async () => {

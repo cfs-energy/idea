@@ -10,6 +10,19 @@
     .idea-home__foot {font-size: 12px; color: var(--text-3);}
 }
 
+/* a wide window: the month's spend stands beside the desktops and jobs instead of under them */
+@media (min-width: 1800px) {
+    .idea-home:has(> :nth-child(2)) {display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); align-items: start;}
+    .idea-home > * {grid-column: 1;}
+    .idea-home > .ui-alert {grid-column: 1 / -1;}
+    .idea-home > .idea-home__spend {grid-column: 2; grid-row: 1 / span 9;}
+    /* its column is already narrower than the page, so the four-column table fills it */
+    .idea-home .ui-table--few table {max-inline-size: none;}
+    .idea-home .costs-legend {grid-template-columns: 1fr;}
+    .idea-home .costs-legend > div {display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);}
+    .idea-home .costs-legend__amount {margin-top: 0; font-size: 14px;}
+}
+
 /* desktop cards: one anatomy at every width. The screen on the left, name, state and what it runs beside it, then the actions. */
 .idea-desks {
     list-style: none; margin: 0; padding: 0;
@@ -31,6 +44,8 @@
     .idea-desk__actions {grid-area: actions; display: flex; gap: var(--space-2);}
     /* the next step and Shell share the row; Manage keeps its own width */
     .idea-desk__actions > :not(:last-child) {flex: 1 1 0; min-width: 0;}
+    .idea-desk__waiting {align-self: center; margin: 0; font-size: 13px; color: var(--text-2);}
+    .idea-desk__actions .ui-btn {align-self: center;}
     .idea-desk__up {font-size: 12px; color: var(--text-3);}
 }
 
