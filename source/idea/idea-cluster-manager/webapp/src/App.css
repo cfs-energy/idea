@@ -12,30 +12,6 @@
  */
 
 
-.virtual-desktop-placeholder-image {
-    width: 100%;
-    height: 300px;
-    background-color: var(--bg-sunken);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    color: var(--text);
-    font-size: 18px;
-}
-
-.virtual-desktop-placeholder-status {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-    box-sizing: border-box;
-    max-width: 100%;
-    padding: 0 24px;
-    text-align: center;
-    overflow-wrap: anywhere;
-}
-
-
 .soca-key-value-group-section {
     > .soca-key-value-group:nth-child(odd) {
         border-right: 1px dashed var(--line);

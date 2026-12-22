@@ -21,33 +21,6 @@
     .idea-home .costs-legend__amount {margin-top: 0; font-size: 14px;}
 }
 
-/* desktop cards: one anatomy at every width. The screen on the left, name, state and what it runs beside it, then the actions. */
-.idea-desks {
-    list-style: none; margin: 0; padding: 0;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--space-3);
-}
-.idea-desk {
-    display: grid; grid-template: "preview text" 1fr "actions actions" auto / minmax(0, min(46%, 480px)) minmax(0, 1fr); gap: var(--space-3) var(--space-4); min-width: 0;
-    padding: var(--space-4);
-    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2);
-    .idea-desk__preview {grid-area: preview; align-self: start; aspect-ratio: 16 / 9; display: grid; place-items: center; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-sunken); color: var(--text-3); font-size: 12px; overflow: hidden;}
-    .idea-desk__preview--off {border-style: dashed; background: none;}
-    .idea-desk__preview img {display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center;}
-    .idea-desk__text {grid-area: text; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;}
-    .idea-desk__state {display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2);}
-    .idea-desk__name {font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-    .idea-desk__meta {display: flex; flex-direction: column; margin: 0; font-size: 13px; color: var(--text-2);}
-    .idea-desk__meta > span {overflow-wrap: anywhere;}
-    .idea-desk__meta .mono {font-size: 12px;}
-    .idea-desk__actions {grid-area: actions; display: flex; gap: var(--space-2);}
-    /* Connect or Start leads, Shell is half of it and never narrower than its label; Manage keeps its own width at the end */
-    .idea-desk__actions > :not(:last-child) {flex: 2 1 0; min-width: 0; max-width: 320px;}
-    .idea-desk__actions > .idea-desk__shell {flex-grow: 1; min-width: max-content; max-width: 160px;}
-    .idea-desk__actions > :last-child {margin-inline-start: auto;}
-    .idea-desk__waiting {align-self: center; margin: 0; font-size: 13px; color: var(--text-2);}
-    .idea-desk__actions .ui-btn {align-self: center;}
-}
-
 /* jobs on a phone: two lines each, so the estimated cost never drops off */
 .idea-joblist {
     list-style: none; margin: 0; padding: 0;

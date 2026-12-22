@@ -1,5 +1,5 @@
 import {Fragment, RefObject, useEffect, useLayoutEffect, useRef, useState} from "react";
-import {Alert, Button, Container, EmptyState, Header, Icon, Link, Spinner, StatusIndicator, Table, usePhone} from "../../ui";
+import {Alert, Button, Container, EmptyState, Header, Icon, Link, StatusIndicator, Table, usePhone} from "../../ui";
 import type {StatusIndicatorProps} from "../../ui";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
@@ -11,8 +11,8 @@ import {HomeSpend} from "../../components/home-spend";
 import {hasAccess} from "../../navigation/task-navigation";
 import type {IdeaAppNavigationProps} from "../../navigation/navigation-utils";
 import {desktopStatus} from "./desktop-status";
-import {DesktopShellButton, isWaiting, waitingText} from "../virtual-desktops/components/desktop-shell-button";
-import {isBlackFrame} from "../virtual-desktops/components/black-frame";
+import {isWaiting} from "../virtual-desktops/components/desktop-shell-button";
+import VirtualDesktopSessionCard from "../virtual-desktops/components/virtual-desktop-session-card";
 import {COST_SO_FAR_MIN_WIDTH, JobCostSoFar, jobStatusLabel} from "../hpc/jobs";
 import {JobRates, readJobRates} from "../hpc/hpc-utils";
 import "./home.css";
@@ -152,72 +152,6 @@ function usePreviews(desktops: VirtualDesktopSession[]): Map<string, string> {
     return previews
 }
 
-/** The desktop's screen, or an icon in the same frame: the state beside it says why there is none. */
-function Preview({desktop, image}: {desktop: VirtualDesktopSession, image?: string}) {
-    const [black, setBlack] = useState<string>()
-    const live = desktop.state === 'READY' && !desktop.recovering
-    if (live && image && black !== image) return <div className="idea-desk__preview">
-        <img alt={`Screen of ${desktop.name}`} src={`data:image/jpeg;base64,${image}`} onLoad={event => isBlackFrame(event.currentTarget) && setBlack(image)}/>
-    </div>
-    const pending = desktopStatus(desktop.state).type === 'pending' || desktop.recovering
-    return <div className={`idea-desk__preview${live ? '' : ' idea-desk__preview--off'}`} aria-hidden="true">
-        {pending ? <Spinner/> : live && image ? 'Screen locked' : <Icon name="desktop"/>}
-    </div>
-}
-
-function DesktopCard({desktop, preview, onError, onStarted}: {desktop: VirtualDesktopSession, preview?: string, onError: (message: string) => void, onStarted: (desktop: VirtualDesktopSession) => void}) {
-    const [connecting, setConnecting] = useState(false)
-    const [starting, setStarting] = useState(false)
-    const start = () => {
-        setStarting(true)
-        AppContext.get().client().virtualDesktop().resumeSessions({
-            sessions: [{idea_session_id: desktop.idea_session_id, dcv_session_id: desktop.dcv_session_id}]
-        }).then(result => {
-            // a refused start comes back in a successful answer
-            const failed = result.failed?.[0]
-            if (failed) onError(`Could not start ${desktop.name}: ${failed.failure_reason || 'no reason was returned, contact your administrator.'}`)
-            else onStarted({...desktop, state: 'RESUMING', ...result.success?.[0]})
-        }).catch(error => onError(`Could not start ${desktop.name}: ${error?.message ?? 'unknown error'}`))
-            .finally(() => setStarting(false))
-    }
-    const status = desktopStatus(desktop.state)
-    const os = desktop.software_stack?.name ?? desktop.base_os
-    const meta = [desktop.server?.instance_type, os].filter(Boolean).join(' · ')
-    const connect = () => {
-        setConnecting(true)
-        getConnectionInfo(AppContext.get().client().virtualDesktop(), {
-            idea_session_id: desktop.idea_session_id,
-            idea_session_owner: desktop.owner,
-            dcv_session_id: desktop.dcv_session_id
-        }).then(info => {
-            if (!openInNewTab(info)) onError(POPUP_BLOCKED_MESSAGE)
-        }).catch(error => onError(`Could not connect to ${desktop.name}: ${error?.message ?? 'unknown error'}`))
-            .finally(() => setConnecting(false))
-    }
-    const stopped = desktop.state === 'STOPPED'
-    return <li className="idea-desk">
-        <Preview desktop={desktop} image={preview}/>
-        <div className="idea-desk__text">
-            <span className="idea-desk__name" title={desktop.name}>{desktop.name}</span>
-            <div className="idea-desk__state">
-                <StatusIndicator type={status.type}>{status.text}</StatusIndicator>
-            </div>
-            <p className="idea-desk__meta" title={meta}>
-                {os && <span>{os}</span>}
-                {desktop.server?.instance_type && <span className="mono">{desktop.server.instance_type}</span>}
-            </p>
-        </div>
-        <div className="idea-desk__actions">
-            {desktop.state === 'READY' && !desktop.recovering
-                && <Button variant="primary" loading={connecting} ariaLabel={`Connect to ${desktop.name}`} onClick={connect}>Connect</Button>}
-            {stopped && <Button variant="primary" loading={starting} ariaLabel={`Start ${desktop.name}`} onClick={start}>Start</Button>}
-            <DesktopShellButton session={desktop} className="idea-desk__shell"/>
-            {isWaiting(desktop) && <p className="idea-desk__waiting">{waitingText(desktop)}</p>}
-            <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>
-        </div>
-    </li>
-}
-
 /** PBS writes an array job as "31230[]"; people read "31230 · array". */
 export const jobIdText = (id?: string) => id?.endsWith('[]') ? `${id.slice(0, -2)} · array` : id ?? ''
 
@@ -335,6 +269,36 @@ export function HomeCockpit(props: HomeCockpitProps) {
         {desktopsOn && <Button variant={ordered.some(desktop => desktop.state === 'READY' || desktop.state === 'STOPPED' || isWaiting(desktop)) ? 'normal' : 'primary'} href={LAUNCH_PATH}>Launch desktop</Button>}
     </>}>Home</Header>
 
+    const connectDesktop = (desktop: VirtualDesktopSession): Promise<boolean> =>
+        getConnectionInfo(context.client().virtualDesktop(), {
+            idea_session_id: desktop.idea_session_id,
+            idea_session_owner: desktop.owner,
+            dcv_session_id: desktop.dcv_session_id
+        }).then(info => {
+            if (!openInNewTab(info)) setProblem(POPUP_BLOCKED_MESSAGE)
+            return true
+        }).catch(error => {
+            setProblem(`Could not connect to ${desktop.name}: ${error?.message ?? 'unknown error'}`)
+            return false
+        })
+
+    const startDesktop = (desktop: VirtualDesktopSession): Promise<boolean> =>
+        context.client().virtualDesktop().resumeSessions({
+            sessions: [{idea_session_id: desktop.idea_session_id, dcv_session_id: desktop.dcv_session_id}]
+        }).then(result => {
+            const failed = result.failed?.[0]
+            if (failed) {
+                setProblem(`Could not start ${desktop.name}: ${failed.failure_reason || 'no reason was returned, contact your administrator.'}`)
+                return false
+            }
+            const started: VirtualDesktopSession = {...desktop, state: 'RESUMING', ...result.success?.[0]}
+            setDesktops(list => (list ?? []).map(d => d.idea_session_id === started.idea_session_id ? started : d))
+            return true
+        }).catch(error => {
+            setProblem(`Could not start ${desktop.name}: ${error?.message ?? 'unknown error'}`)
+            return false
+        })
+
     const content = <div className="idea-home">
         {problem && <Alert type="error" dismissible onDismiss={() => setProblem(null)}>{problem}</Alert>}
 
@@ -345,9 +309,12 @@ export function HomeCockpit(props: HomeCockpitProps) {
                 {desktopsOn && desktops?.length === 0 && <EmptyState title="No desktops running" level={3}>
                     Launch one to work in a full session with your applications.
                 </EmptyState>}
-                {shown.length > 0 && <ul className="idea-desks" style={columns ? {gridTemplateColumns: `repeat(${Math.min(columns, shown.length)}, minmax(0, 1fr))`} : undefined}>
-                    {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} preview={previews.get(desktop.dcv_session_id ?? '')} onError={setProblem}
-                        onStarted={started => setDesktops(list => (list ?? []).map(d => d.idea_session_id === started.idea_session_id ? started : d))}/>)}
+                {shown.length > 0 && <ul className="vd-grid vd-grid--compact" style={columns ? {gridTemplateColumns: `repeat(${Math.min(columns, shown.length)}, minmax(0, 1fr))`} : undefined}>
+                    {shown.map(desktop => <li key={desktop.idea_session_id}>
+                        <VirtualDesktopSessionCard compact manageHref={DESKTOPS_PATH} session={desktop}
+                            screenshot={previews.get(desktop.dcv_session_id ?? '')}
+                            onLaunchSession={connectDesktop} onStartSession={startDesktop}/>
+                    </li>)}
                 </ul>}
             </div>
         </Container>}

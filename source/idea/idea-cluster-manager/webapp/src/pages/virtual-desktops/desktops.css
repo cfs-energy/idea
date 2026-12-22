@@ -21,126 +21,6 @@
 .vd-offer__table { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 2px 14px; }
 .vd-contents { display: contents; }
 
-/* My desktops */
-/* landscape cards, as many columns as the space beside the launch panel holds; together they fill the row at any width */
-.vd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
-.vd-grid > li { container-type: inline-size; min-width: 0; }
-/* an open info panel is taller than any card: its neighbour keeps its own height */
-.vd-grid:has(.vd-card--info) { align-items: start; }
-.vd-grid[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms; }
-
-/* narrow: one column, name first, then the preview, connection details, cost and the actions */
-.vd-card { display: flex; flex-direction: column; gap: var(--space-4); height: 100%; box-sizing: border-box; padding: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
-.vd-card:hover { border-color: var(--line-hover); }
-/* 16:9, the shape a desktop takes when you connect, whatever size the last capture was; inset with the card's padding */
-.vd-card__preview { position: relative; aspect-ratio: 16 / 9; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
-.vd-card__preview .virtual-desktop-placeholder-image { height: 100%; font-size: 13px; color: var(--text-2); }
-.vd-card__preview .virtual-desktop-placeholder-status { gap: 6px; padding: 0 var(--space-4); }
-/* stopped: a quiet band, not an empty screen; beside a taller card in the row it takes up the spare height */
-.vd-card__preview--rest { aspect-ratio: auto; flex: 1 1 auto; min-height: 104px; background: var(--surface-2); border-style: dashed; }
-/* failed: as tall as its reason */
-.vd-card__preview--failed { aspect-ratio: auto; flex: 1 1 auto; min-height: 104px; }
-.vd-card__shot { height: 100%; }
-.vd-card__shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-/* preview and placeholder connect on click; they are real buttons so keyboard users get the same */
-.vd-card__connect { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.vd-card__connect:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-.vd-card__live { position: absolute; top: 8px; left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface); color: var(--ok); }
-.vd-card__idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: var(--space-3) var(--space-4); text-align: center; height: 100%; box-sizing: border-box; color: var(--text-2); font-size: 13px; }
-.vd-card__idle .ui-icon { margin-bottom: var(--space-1); color: var(--text-3); }
-.vd-card__idle-hint { color: var(--text-3); font-size: 12px; }
-.vd-card__failure { display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); height: 100%; box-sizing: border-box; padding: var(--space-3) var(--space-4); background: var(--surface-2); font-size: 13px; }
-.vd-card__reason { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.vd-card__info { padding: var(--space-3); height: 100%; overflow: auto; box-sizing: border-box; }
-.vd-card__preview--info { aspect-ratio: auto; max-height: 360px; }
-.vd-card__head { display: flex; flex-direction: column; gap: 6px; }
-.vd-card__title-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-width: 0; }
-.vd-card__name { margin: 0; font-size: 16px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
-.vd-card__rate { color: var(--accent-text); font-size: 13px; white-space: nowrap; }
-.vd-card__spec { color: var(--text-2); font-size: 13px; }
-.vd-card__spec .mono { font-size: 12px; }
-.vd-card__status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); font-size: 13px; }
-.vd-card__muted { color: var(--text-3); font-size: 12px; }
-.vd-card__schedule { font-size: 12px; color: var(--text-2); }
-/* the schedule opens the week on click; it reads as a quiet line with a calendar mark, underlined only on hover and focus */
-.vd-card__schedule .ui-popover__trigger { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; text-align: start; }
-.vd-card__schedule .ui-popover__trigger:hover, .vd-card__schedule .ui-popover__trigger:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-.vd-card__schedule .ui-popover__trigger .ui-icon { flex: none; color: var(--text-3); }
-.vd-card__countdown { display: flex; align-items: center; gap: var(--space-2); margin-top: 2px; color: var(--text-3); white-space: nowrap; }
-.vd-card__month { font-size: 12px; color: var(--text-2); }
-.vd-card__money { color: var(--accent-text); }
-/* instance and IP: quiet labels in one column, copyable values lined up in the next */
-.vd-card__conn { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px var(--space-3); margin: 0; font-size: 12px; }
-.vd-card__conn-row { display: contents; }
-.vd-card__conn dt { color: var(--text-3); }
-.vd-card__conn dd { display: flex; align-items: center; margin: 0; min-width: 0; color: var(--text); }
-.vd-card__conn .ui-copy { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
-.vd-card__conn .ui-copy__text { overflow-wrap: anywhere; }
-/* the primary and Terminal as an equal pair of keys; under them Stop at the start, the client file and the menu
-   grouped at the end. With nothing for a second row, the menu ends the first. */
-.vd-card__actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); }
-.vd-card__pair { display: flex; gap: var(--space-2); }
-.vd-card__pair > .vd-card__key { flex: 1 1 0; min-width: 0; }
-/* Shell is half of the step beside it, and never narrower than its label */
-.vd-card__pair > .vd-card__key:has(+ .vd-card__key--half) { flex-grow: 2; }
-.vd-card__pair > .vd-card__key--half { min-width: max-content; }
-.vd-card__pair > .vd-card__waiting { flex: 1 1 0; align-self: center; margin: 0; font-size: 13px; color: var(--text-2); }
-.vd-card__pair > .ui-dropdown, .vd-card__pair > :not(.vd-card__key, .vd-card__waiting) { flex: none; }
-.vd-card__pair .ui-btn--icon-only { min-height: 44px; min-width: 44px; }
-.vd-card__key { min-height: 44px; font-size: 14px; }
-/* embossed: a lit top edge and a shaded bottom one, so the pair reads as keys to press, not panels */
-.vd-card__key.ui-btn--primary:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), inset 0 -2px 0 rgb(0 0 0 / 0.22), 0 1px 2px rgb(0 0 0 / 0.3); }
-.vd-card__key.ui-btn--primary:not(:disabled):not([aria-disabled="true"]):active { box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.3); }
-.vd-card__key .ui-icon { width: 18px; height: 18px; }
-/* a key that cannot be pressed yet looks the same whichever it is, so a disabled pair still reads as a pair */
-.vd-card__key:disabled, .vd-card__key[aria-disabled="true"] { opacity: 1; background: var(--surface-2); border-color: var(--line); color: var(--text-3); }
-.vd-card__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
-.vd-card__row > span:empty { display: none; }
-.vd-card__tools { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
-
-/* landscape: the preview and what to copy on the left, name, state and cost on the right, then one row of actions */
-@container (min-width: 480px) {
-    .vd-card:not(.vd-card--info) { display: grid; grid-template: "preview head" auto "conn month" auto "actions actions" 1fr / minmax(0, min(50%, 480px)) minmax(0, 1fr); gap: var(--space-3) var(--space-5); }
-    .vd-card:not(.vd-card--info) > .vd-card__head { grid-area: head; }
-    .vd-card:not(.vd-card--info) > .vd-card__preview { grid-area: preview; align-self: start; aspect-ratio: 16 / 9; min-height: 0; }
-    .vd-card:not(.vd-card--info) > .vd-card__conn { grid-area: conn; align-self: start; }
-    .vd-card:not(.vd-card--info) > .vd-card__month { grid-area: month; align-self: start; line-height: 24px; }
-    .vd-card__actions { grid-area: actions; flex-direction: row; align-items: center; }
-    .vd-card:not(.vd-card--info) > .vd-card__actions { align-self: end; }
-    .vd-card__pair { flex: 1 1 auto; min-width: 0; }
-    .vd-card__pair > .vd-card__key { max-width: 320px; }
-    .vd-card__pair > .vd-card__key--half { max-width: 160px; }
-    .vd-card__row { flex: none; }
-    .vd-card__actions .ui-btn, .vd-card__pair .ui-btn--icon-only { min-height: 40px; }
-}
-/* room for everything to copy and the cost beside the preview, so only the actions sit under it */
-@container (min-width: 720px) {
-    .vd-card:not(.vd-card--info) { grid-template: "preview head" auto "preview conn" auto "preview month" 1fr "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr); }
-}
-/* and here the actions too: the screen is as tall as the column beside it, with nothing under either. Both stop
-   growing where a lone desktop fills a 2300px window: past that the picture blurs and the buttons get silly */
-@container (min-width: 860px) {
-    .vd-card:not(.vd-card--info) { grid-template: "preview head" auto "preview conn" auto "preview month" auto "preview actions" 1fr / minmax(0, min(56%, 1120px)) minmax(0, 1fr); }
-    .vd-card:not(.vd-card--info) > .vd-card__actions { flex-direction: column; align-items: stretch; box-sizing: border-box; width: 100%; max-width: 860px; }
-    .vd-card:not(.vd-card--info) .vd-card__pair > .vd-card__key { max-width: none; }
-    .vd-card:not(.vd-card--info) > .vd-card__head { max-width: 860px; }
-    .vd-card:not(.vd-card--info) .vd-card__row > .ui-btn { flex: 1 1 0; }
-    .vd-card:not(.vd-card--info) .vd-card__tools { flex: 2 1 0; }
-    .vd-card:not(.vd-card--info) .vd-card__tools > .ui-btn { flex: 1 1 auto; }
-}
-
-/* phone: cards stack, so a stopped desktop's band is a single 48px line */
-@media (max-width: 640px) {
-    .vd-card { padding: var(--space-4); gap: var(--space-3); }
-    .vd-card__preview--rest { min-height: 48px; flex: none; }
-    .vd-card__preview--rest .vd-card__idle { flex-direction: row; justify-content: flex-start; gap: var(--space-2); padding-block: 0; }
-    .vd-card__preview--rest .vd-card__idle .ui-icon { width: 16px; height: 16px; margin: 0; }
-    .vd-card__preview--rest .vd-card__idle-hint::before { content: "· "; }
-    .vd-card__preview--pending { aspect-ratio: auto; }
-    .vd-card__preview--pending .virtual-desktop-placeholder-image { height: 48px; justify-content: flex-start; }
-    .vd-card__preview--pending .virtual-desktop-placeholder-status { flex-direction: row; padding: 0 var(--space-4); }
-}
-
 /* the toolbar stays in view over a long card grid, as the cards' sticky header did */
 .vd-toolbar { position: sticky; top: var(--idea-header-h, 0px); z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-2) 0; background: var(--bg); }
 
@@ -298,7 +178,6 @@
 .vd-diag__panel .ui-table__cell { padding-block: var(--space-2); }
 .vd-nowrap { white-space: nowrap; }
 .vd-launch__missing { font-size: 13px; color: var(--text-2); }
-.vd-card__soon { color: var(--warn); }
 /* phone: the JSON tree's toggles and the server-id Decode get a 44px hit area that moves nothing */
 @media (max-width: 640px) {
     .vd-json summary { padding-block: 13px; margin-block: -12px; }

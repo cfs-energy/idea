@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import VirtualDesktopSessionCard, { describeSchedule, primaryAction } from './components/virtual-desktop-session-card';
+import VirtualDesktopSessionCard, { describeSchedule, primaryAction, stoppedAgo } from './components/virtual-desktop-session-card';
 import { initTestAppContext } from '../../test-support';
 import { desktopTerminalReason, shellStore } from '../home/terminal/shell-store';
 
@@ -231,14 +231,17 @@ describe('virtual desktop session card', () => {
         expect(screen.getAllByText('Stopped').length).toBe(1);
     });
 
-    it('gives a stopped desktop a quiet band under its name, not an empty screen', () => {
-        renderCard('STOPPED', { session: { ...BASE, state: 'STOPPED', hibernation_enabled: true } });
+    it('gives a stopped desktop a resting screen that starts on click', async () => {
+        const fourDaysAgo = new Date(Date.now() - 4 * 86400e3).toISOString();
+        const handlers = renderCard('STOPPED', { session: { ...BASE, state: 'STOPPED', hibernation_enabled: true, stopped_on: fourDaysAgo, updated_on: new Date().toISOString() } });
         expect(screen.getByText('Stopped · hibernated')).toBeInTheDocument();
-        const band = screen.getByText('Not running').closest('.vd-card__preview')!;
-        expect(band).toHaveClass('vd-card__preview--rest');
+        const slot = screen.getByText('Memory saved').closest('.vd-card__preview')!;
+        expect(slot).toHaveClass('vd-card__preview--rest');
+        expect(screen.getByText('Stopped 4 days ago')).toBeInTheDocument();
         // name, state and OS come first
-        expect(document.querySelector('.vd-card__head')!.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(screen.getByText('Start it to connect')).toBeInTheDocument();
+        expect(document.querySelector('.vd-card__head')!.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Start my-desktop' }));
+        expect(handlers.onStartSession).toHaveBeenCalled();
     });
 
     it('has the same preview slot in every state', () => {
@@ -351,9 +354,9 @@ describe('a failed desktop', () => {
 
 describe('preview placeholder', () => {
     const preview = (text: string) => {
-        const status = screen.getByText(text).closest('.virtual-desktop-placeholder-status');
+        const status = screen.getByText(text).closest('.vd-card__placeholder-body');
         expect(status).not.toBeNull();
-        expect(status!.closest('.virtual-desktop-placeholder-image')).not.toBeNull();
+        expect(status!.closest('.vd-card__placeholder')).not.toBeNull();
         return status as HTMLElement;
     };
 
@@ -384,7 +387,7 @@ describe('preview placeholder', () => {
         ['READY', {}, 'Preview not captured yet']
     ])('%s %o shows a line without a spinner', (state, extra, text) => {
         renderCard(state, { session: { ...BASE, state, ...extra } });
-        const status = screen.getAllByText(text).map(node => node.closest('.virtual-desktop-placeholder-status')).find(Boolean) as HTMLElement;
+        const status = screen.getAllByText(text).map(node => node.closest('.vd-card__placeholder-body')).find(Boolean) as HTMLElement;
         expect(status).toBeTruthy();
         expect(status.querySelector('.ui-spinner')).toBeNull();
     });
@@ -401,7 +404,7 @@ describe('desktop recovery', () => {
     it('explains why Connect is unavailable while the session restarts', () => {
         renderCard('INITIALIZING', { session: { ...BASE, state: 'INITIALIZING', recovering: true } });
         expect(screen.getByText('Restarting')).toBeInTheDocument();
-        expect(screen.getByText('Try again in a few minutes.').closest('.virtual-desktop-placeholder-status')!.querySelector('.ui-spinner')).not.toBeNull();
+        expect(screen.getByText('Try again in a few minutes.').closest('.vd-card__placeholder-body')!.querySelector('.ui-spinner')).not.toBeNull();
         expect(screen.getByText("Connect opens when it's ready.")).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
         expect(screen.queryByText('Preview not captured yet')).not.toBeInTheDocument();
@@ -520,5 +523,23 @@ describe('Shell action', () => {
         render(<VirtualDesktopSessionCard virtualDesktopClient={{} as any} isActiveDirectory={false} session={{ ...BASE, state: 'READY' }}
             onLaunchSession={vi.fn()} onDownloadDcvSessionFile={vi.fn()} onConnectHelp={vi.fn()}/>);
         expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+    });
+});
+
+describe('stoppedAgo and compact Home form', () => {
+    it('formats how long ago a desktop stopped', () => {
+        const now = Date.parse('2026-12-22T12:00:00Z');
+        expect(stoppedAgo('2026-12-22T11:59:30Z', now)).toBe('Stopped just now');
+        expect(stoppedAgo('2026-12-18T12:00:00Z', now)).toBe('Stopped 4 days ago');
+        expect(stoppedAgo(undefined, now)).toBeUndefined();
+    });
+
+    it('keeps Home compact: project and Manage stay, addresses, cost and menu stay out', () => {
+        renderCard('READY', { compact: true, manageHref: '#/home/virtual-desktops', cost: { rate: '$0.90', window: '$116', windowLabel: 'this month' } });
+        expect(screen.getByText('Project A')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Manage my-desktop' })).toHaveAttribute('href', '#/home/virtual-desktops');
+        expect(screen.queryByLabelText('Connection details')).not.toBeInTheDocument();
+        expect(screen.queryByText('$0.90/h')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument();
     });
 });
