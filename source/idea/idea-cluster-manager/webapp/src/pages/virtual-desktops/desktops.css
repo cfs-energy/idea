@@ -95,6 +95,7 @@
 /* a key that cannot be pressed yet looks the same whichever it is, so a disabled pair still reads as a pair */
 .vd-card__key:disabled, .vd-card__key[aria-disabled="true"] { opacity: 1; background: var(--surface-2); border-color: var(--line); color: var(--text-3); }
 .vd-card__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.vd-card__row > span:empty { display: none; }
 .vd-card__tools { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
 
 /* landscape: the preview and what to copy on the left, name, state and cost on the right, then one row of actions */
@@ -111,6 +112,21 @@
     .vd-card__pair > .vd-card__key--half { max-width: 160px; }
     .vd-card__row { flex: none; }
     .vd-card__actions .ui-btn, .vd-card__pair .ui-btn--icon-only { min-height: 40px; }
+}
+/* room for everything to copy and the cost beside the preview, so only the actions sit under it */
+@container (min-width: 720px) {
+    .vd-card:not(.vd-card--info) { grid-template: "preview head" auto "preview conn" auto "preview month" 1fr "actions actions" auto / minmax(0, 1fr) minmax(0, 1fr); }
+}
+/* and here the actions too: the screen is as tall as the column beside it, with nothing under either. Both stop
+   growing where a lone desktop fills a 2300px window: past that the picture blurs and the buttons get silly */
+@container (min-width: 860px) {
+    .vd-card:not(.vd-card--info) { grid-template: "preview head" auto "preview conn" auto "preview month" auto "preview actions" 1fr / minmax(0, min(56%, 1120px)) minmax(0, 1fr); }
+    .vd-card:not(.vd-card--info) > .vd-card__actions { flex-direction: column; align-items: stretch; box-sizing: border-box; width: 100%; max-width: 860px; }
+    .vd-card:not(.vd-card--info) .vd-card__pair > .vd-card__key { max-width: none; }
+    .vd-card:not(.vd-card--info) > .vd-card__head { max-width: 860px; }
+    .vd-card:not(.vd-card--info) .vd-card__row > .ui-btn { flex: 1 1 0; }
+    .vd-card:not(.vd-card--info) .vd-card__tools { flex: 2 1 0; }
+    .vd-card:not(.vd-card--info) .vd-card__tools > .ui-btn { flex: 1 1 auto; }
 }
 
 /* phone: cards stack, so a stopped desktop's band is a single 48px line */

@@ -60,7 +60,7 @@ Shared wrappers keep their names and props: IdeaAppLayout, IdeaListView, IdeaTab
 - Shell sits beside every Connect, Start and Stop on a person's own Linux desktop (`DesktopShellButton`): disabled with its reason while the desktop is stopped.
 - While a desktop starts or stops, its card draws no Connect, Start or Shell: one line says what opens when it gets there.
 - A control that can never work for what is on screen is left out (Hibernate on a system that cannot, Shell on Windows). One that will work later is shown disabled with its reason.
-- Desktop cards are landscape: the 16:9 screen on the left, name and state beside it, one row of actions under both. On a phone they are one column.
+- Desktop cards are landscape: the 16:9 screen on the left, name and state beside it. The wider the card, the more moves up beside the screen: first the addresses and cost, then the actions, so no space is left empty under or beside it. On a phone they are one column.
 
 ## App shell
 - Header: logo (app.logo or /logo.png) + IDEA, cluster name as plain text (no switcher), ⌘K jump box, cost lens pill (MyCosts.GetCostTicker, same refresh rules), notifications bell, Shell button, user menu (account, preferences, sign out).
