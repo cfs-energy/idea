@@ -42,13 +42,15 @@
 /* anchors (?operation=email-templates, backfill, ?key=) land clear of the sticky app header */
 #email-templates, #backfill-history, [id^="setting-"] { scroll-margin-top: calc(var(--idea-header-h, 57px) + var(--space-4)); }
 /* the landing: search, the common settings, then every group as a line. No group list beside it: the index is the list */
-.portal-settings.portal-settings--landing { grid-template-columns: minmax(0, 1fr); max-width: 880px; }
+.portal-settings.portal-settings--landing { grid-template-columns: minmax(0, 1fr); }
 /* the search box is a field's width; its results use the page's */
 .portal-settings.portal-settings--landing .portal-settings__nav { position: static; }
 .portal-settings.portal-settings--landing .portal-settings__nav > .ui-input { max-width: 420px; }
 .portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__groups,
 .portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__caps { display: none; }
 .portal-settings__overview { display: grid; gap: var(--space-7); }
+/* wide: the common settings and the index of every group stand side by side */
+@media (min-width: 1500px) { .portal-settings__overview { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
 .settings-index__heading { font-size: 18px; font-weight: 500; margin: 0 0 var(--space-1); }
 .settings-index__lead { margin: 0 0 var(--space-3); color: var(--text-2); }
 .settings-index > .settings-index__heading { margin-bottom: var(--space-3); }

@@ -447,13 +447,13 @@ describe('Shell action', () => {
         expect(shellStore.get().active).toBe('desktop:session-1');
     });
 
-    it('pairs with the primary button: copper, the same size, right after it', async () => {
+    it('pairs with the primary button: outlined in copper, right after it', async () => {
         await terminal({ state: 'READY' });
         const shell = await screen.findByRole('button', { name: SHELL });
         const connect = screen.getByRole('button', { name: 'Connect' });
         expect(shell.textContent).toBe('Shell');
         expect(connect.nextElementSibling).toBe(shell);
-        expect(shell).toHaveClass('ui-btn--primary', 'vd-card__key');
+        expect(shell).toHaveClass('ui-btn--accent', 'vd-card__key');
         expect(connect).toHaveClass('vd-card__key');
     });
 

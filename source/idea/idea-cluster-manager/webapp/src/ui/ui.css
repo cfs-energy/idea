@@ -131,6 +131,10 @@
 .ui-btn:hover { border-color: var(--line-hover); background: var(--selected); text-decoration: none; }
 .ui-btn--primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .ui-btn--primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* the second next step beside a primary: its negative, a copper edge and icon on the neutral body */
+.ui-btn--accent { border-color: var(--accent); }
+.ui-btn--accent:hover { border-color: var(--accent-hover); }
+.ui-btn--accent .ui-icon { color: var(--accent-text); }
 /* the confirm button of an action that destroys something */
 .ui-btn--danger, .ui-btn--danger:hover { background: var(--danger-line); border-color: var(--danger-line); color: #fff; }
 .ui-btn--danger:hover { filter: brightness(0.92); }
@@ -152,7 +156,8 @@ input[type="file"]:hover::file-selector-button { border-color: var(--line-hover)
 .ui-btn:disabled, .ui-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; background: var(--surface-raised); border-color: var(--line); }
 /* a primary that is not ready yet gives up its copper (copper is a live action): a quiet neutral button whose
    label still reads at full contrast, in both themes; dimmed copper read as broken, white on pale copper in light */
-.ui-btn--primary:disabled, .ui-btn--primary[aria-disabled="true"], .ui-btn--danger:disabled, .ui-btn--danger[aria-disabled="true"] { background: var(--surface-2); border-color: var(--line-strong); color: var(--text-3); opacity: 1; filter: none; }
+.ui-btn--primary:disabled, .ui-btn--primary[aria-disabled="true"], .ui-btn--accent:disabled, .ui-btn--accent[aria-disabled="true"], .ui-btn--danger:disabled, .ui-btn--danger[aria-disabled="true"] { background: var(--surface-2); border-color: var(--line-strong); color: var(--text-3); opacity: 1; filter: none; }
+.ui-btn--accent:disabled .ui-icon, .ui-btn--accent[aria-disabled="true"] .ui-icon { color: inherit; }
 .ui-btn--link:disabled, .ui-btn--icon:disabled, .ui-btn--inline-link:disabled, .ui-btn--inline-icon:disabled { background: none; border-color: transparent; }
 .ui-btn__reason { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: min(260px, calc(100vw - 16px)); white-space: normal; padding: 6px 10px; border-radius: var(--radius-control); background: var(--surface-raised); border: 1px solid var(--line-strong); color: var(--text); font-weight: 400; font-size: 12px; box-shadow: var(--shadow); display: none; pointer-events: none; }
 /* hidden with display, not opacity: a hidden reason near the right edge must not widen the page */
@@ -482,8 +487,6 @@ input[type="file"]:hover::file-selector-button { border-color: var(--line-hover)
 .ui-table__scroll--sticky:not(.ui-table__scroll--x) thead th { top: var(--ui-table-sticky-top, 0px); }
 .ui-modal .ui-table__scroll--sticky thead th { top: 0; }
 .ui-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-/* a table of four columns or fewer stops at a reading width on wide screens: at 1920 a full-width one left ~800px of air between Job and State */
-@media (min-width: 1600px) { .ui-table--few table { max-inline-size: 1160px; } }
 .ui-table th, .ui-table td { padding: 0 14px; height: var(--row-h); border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
 .ui-table--compact th, .ui-table--compact td { height: 32px; }
 /* spare width leans to one column (column.grow, else the row header). A share, not 100%: at 100% every other

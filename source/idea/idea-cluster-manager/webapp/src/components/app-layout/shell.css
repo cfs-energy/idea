@@ -66,29 +66,18 @@
 .idea-shell__help .ui-link { color: var(--text-2); }
 .idea-shell__help .ui-link:hover { color: var(--text); }
 .idea-shell__content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); outline: none; }
-/* list and dashboard pages fill the window; only an ultrawide stops them, at 2240px of content (DESIGN.md "Layout rules") */
-.idea-shell__page { max-width: calc(2240px + 2 * var(--space-7)); }
 /* no breadcrumb: Help sits at the end of the page title row instead of on a row of its own */
 .idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); align-content: start; }
 .idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > * { grid-column: 1 / -1; }
 .idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > .idea-shell__header { grid-column: 1; grid-row: 1; }
 /* Help sits on the line of the title row's buttons (they hang from the row's foot), not up at the h1's cap height */
 .idea-shell__page:has(> .idea-shell__bar--help-only):has(> .idea-shell__header) > .idea-shell__bar { grid-column: 2; grid-row: 1; align-self: end; }
-.idea-shell[data-content-type="form"] .idea-shell__content { max-width: 1200px; }
-/* a form or wizard page stops at its column: the breadcrumb and Help row, the tab rule and the footer end where the fields do */
-.idea-shell[data-content-type="form"] :is(.idea-shell__page, .idea-shell__foot) { max-width: calc(1200px + 2 * var(--space-7)); }
-.idea-shell[data-content-type="wizard"] :is(.idea-shell__page, .idea-shell__foot) { max-width: calc(960px + 2 * var(--space-7)); }
-/* a settings group page is its 232px group nav and a 960px column: the bar with Help and the footer stop there too */
-.idea-shell__page:has(.portal-settings--group) { max-width: calc(232px + var(--space-6) + 960px + 2 * var(--space-7)); }
-/* a wizard is a step rail and one column of fields: past 960px its panels are mostly empty */
-.idea-shell[data-content-type="wizard"] .idea-shell__content { max-width: 960px; }
 
 .idea-shell__notice { margin-bottom: var(--space-4); }
 /* a tab's own h2 (and description) stands 16px clear of the first panel under it */
 .idea-shell__tab-header { margin-bottom: var(--space-4); }
 /* the footer closes the column: under the split panel, at the page's width and inset */
-.idea-shell__foot { max-width: calc(2240px + 2 * var(--space-7)); padding: 0 var(--space-7) var(--space-5); }
-.idea-shell__column:has(.portal-settings--group) > .idea-shell__foot { max-width: calc(232px + var(--space-6) + 960px + 2 * var(--space-7)); }
+.idea-shell__foot { padding: 0 var(--space-7) var(--space-5); }
 .idea-shell__page:has(+ .idea-shell__foot) { padding-bottom: 0; }
 
 /* the 404 sits in the middle of the content area, a little above centre, not in its top corner */

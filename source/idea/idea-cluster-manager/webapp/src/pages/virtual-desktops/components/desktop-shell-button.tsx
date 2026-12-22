@@ -33,7 +33,7 @@ export function waitingText(session: VirtualDesktopSession, canStart = true): st
  * The Shell button beside every Connect, Start and Stop. Off, with the reason, while the desktop is
  * stopped; absent while it starts or stops, and where there is never a shell to open.
  */
-export function DesktopShellButton({session, variant, className}: {session: VirtualDesktopSession, variant?: 'primary' | 'normal' | 'inline-link', className?: string}) {
+export function DesktopShellButton({session, variant, className}: {session: VirtualDesktopSession, variant?: 'inline-link', className?: string}) {
     const shell = useShell()
     const offered = offersShell(session)
     const previous = useRef(session.state)
@@ -46,6 +46,6 @@ export function DesktopShellButton({session, variant, className}: {session: Virt
     }, [offered, session.state])
     if (!offered || isWaiting(session)) return null
     const reason = desktopTerminalReason(session, shell)
-    return <Button variant={variant ?? 'normal'} className={className} iconName={variant === 'inline-link' ? undefined : 'command-prompt'} ariaLabel={`Open a shell on ${session.name || 'My desktop'}`}
+    return <Button variant={variant ?? 'accent'} className={className} iconName={variant === 'inline-link' ? undefined : 'command-prompt'} ariaLabel={`Open a shell on ${session.name || 'My desktop'}`}
         disabled={!!reason} disabledReason={reason} onClick={() => openDesktopShell(session)}>{SHELL_LABEL}</Button>
 }

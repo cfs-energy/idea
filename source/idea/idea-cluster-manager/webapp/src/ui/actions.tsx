@@ -3,7 +3,7 @@ import {CancelableEventHandler, cx, fire, NonCancelableEventHandler, step, typea
 import {Icon, IconName} from './icons';
 
 export declare namespace ButtonProps {
-    type Variant = 'normal' | 'primary' | 'danger' | 'link' | 'icon' | 'inline-icon' | 'inline-link';
+    type Variant = 'normal' | 'primary' | 'accent' | 'danger' | 'link' | 'icon' | 'inline-icon' | 'inline-link';
     interface Ref {focus(): void}
     interface ClickDetail {button: number; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean}
 }

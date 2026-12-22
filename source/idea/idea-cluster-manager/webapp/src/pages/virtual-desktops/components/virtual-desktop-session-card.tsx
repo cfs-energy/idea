@@ -574,14 +574,14 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <div className="vd-card__actions">
             <div className="vd-card__pair">
                 {isWaiting(session) ? <p className="vd-card__waiting">{waitingText(session, !this.props.isSharedSession)}</p> : <Button
-                    // copper for the next step on a desktop: Start when it is stopped, Connect (and Shell beside it) when it runs
+                    // copper for the next step on a desktop: Start when it is stopped, Connect when it runs
                     variant={primary.action === 'connect' || primary.action === 'start' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}
                     loading={this.state.pending === 'primary'}
                     onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>}
-                {!this.props.isSharedSession && <DesktopShellButton session={session} variant="primary" className="vd-card__key"/>}
+                {!this.props.isSharedSession && <DesktopShellButton session={session} className="vd-card__key vd-card__key--half"/>}
                 {oneRow && menu}
             </div>
             {!oneRow && <div className="vd-card__row">

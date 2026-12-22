@@ -340,7 +340,7 @@ export function Table<T>(props: TableProps<T>) {
     // a list longer than a screen ends with its pager too, so the next page is not a scroll back up away
     const endPager = !!pagination && items.length > (cardFields ? 5 : 15);
     const selecting = !!phoneSelectionBar && !!cardFields && selectedItems.length > 0;
-    return <div ref={root} className={cx('ui-table', `ui-table--${variant}`, selecting && 'ui-table--selecting', !filter && !!header && !!tools && !cardFields && 'ui-table--tools-beside', cardFields && 'ui-table--cards', wrapLines ? 'ui-table--wrap' : 'ui-table--nowrap', stripedRows && 'ui-table--striped', contentDensity === 'compact' && 'ui-table--compact', columns.length <= 4 && 'ui-table--few')}>
+    return <div ref={root} className={cx('ui-table', `ui-table--${variant}`, selecting && 'ui-table--selecting', !filter && !!header && !!tools && !cardFields && 'ui-table--tools-beside', cardFields && 'ui-table--cards', wrapLines ? 'ui-table--wrap' : 'ui-table--nowrap', stripedRows && 'ui-table--striped', contentDensity === 'compact' && 'ui-table--compact')}>
         {header && <div className="ui-table__header">{header}</div>}
         {tools && <div className="ui-table__tools">
             <div className="ui-table__filter">{filter}</div>

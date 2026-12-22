@@ -48,14 +48,14 @@ Shared wrappers keep their names and props: IdeaAppLayout, IdeaListView, IdeaTab
 
 ## Layout rules
 - Peers in one row share its height: cards, tiles and panels side by side in a Grid or ColumnLayout fill the row, content from the top and actions at the bottom. A side panel beside a form or editor (the launch summary, the script workbench) aligns to the top instead, because it is not a peer.
-- Width: list and dashboard pages fill the window, up to 2240px of content; Home stands the month's spend beside the desktops from 1800px; forms and wizards at 1200px; a settings group page at 960px beside its 232px group nav. Prose stops at 72ch. Content sits at the left, next to the nav.
+- Width: every page fills the window, from a phone to 4K; no page has a maximum. What stays bounded is what is read or typed: prose at 72ch, form fields at 640px, a desktop preview at 480px. Spare width goes to more columns: Home stands the month's spend beside the desktops from 1800px, the Settings landing goes to two columns from 1500px.
 - Tables: numbers end-aligned in the mono face (`align: 'end'`, never wraps). A sortable end-aligned header puts its sort icon before the label, so the label's edge lines up with the numbers under it.
 - Table width: one column takes the spare width (`grow`, else the row header); the others sit at their content width. Short values (`nowrap`) never wrap. Wrapping text breaks between words, never inside one.
 - Table height: the page scrolls, not the table. Column heads stick under the app header. A list pages with its pager; it never also scrolls inside a box.
 - Narrow tables: a table wider than its box fades at the right edge; a cost or actions column can stay pinned at the end (`stickyColumns.last`); columns that matter less leave first (`hideBelow`, in px of table width). Phones get cards, with the pager repeated under a long list.
 - Loading: skeleton rows at row height (cards on phone), never a lone spinner. A list that failed to load says so once, in the alert with Try again.
 - Touch: text links, breadcrumbs and inline triggers get a 44px hit area from padding cancelled by a negative margin, so nothing moves.
-- One primary (copper) button per page. Page-level links to other tasks are normal buttons. Desktop cards are the exception: each card's next step (Start when stopped, Connect and Shell when running) is copper, on My desktops and on Home, and Launch desktop gives up its copper there.
+- One primary (copper) button per page. Page-level links to other tasks are normal buttons. Desktop cards are the exception: each card's next step (Start when stopped, Connect when running) is copper, with Shell beside it as its negative (`accent`: copper edge and icon, neutral body, half the width), on My desktops and on Home, and Launch desktop gives up its copper there.
 - The word for powering a desktop on is Start everywhere, never Power on or Resume. The word for a terminal is Shell everywhere, never Terminal.
 - Shell sits beside every Connect, Start and Stop on a person's own Linux desktop (`DesktopShellButton`): disabled with its reason while the desktop is stopped.
 - While a desktop starts or stops, its card draws no Connect, Start or Shell: one line says what opens when it gets there.
