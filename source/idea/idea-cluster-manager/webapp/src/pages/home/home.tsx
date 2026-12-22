@@ -1,5 +1,5 @@
 import {Fragment, RefObject, useEffect, useLayoutEffect, useRef, useState} from "react";
-import {Alert, Button, Container, EmptyState, Header, Icon, Link, StatusIndicator, Table, usePhone} from "../../ui";
+import {Alert, Button, Container, EmptyState, Header, Icon, Link, Spinner, StatusIndicator, Table, usePhone} from "../../ui";
 import type {StatusIndicatorProps} from "../../ui";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
@@ -11,6 +11,8 @@ import {HomeSpend} from "../../components/home-spend";
 import {hasAccess} from "../../navigation/task-navigation";
 import type {IdeaAppNavigationProps} from "../../navigation/navigation-utils";
 import {desktopStatus} from "./desktop-status";
+import {DesktopShellButton} from "../virtual-desktops/components/desktop-shell-button";
+import {isBlackFrame} from "../virtual-desktops/components/black-frame";
 import {COST_SO_FAR_MIN_WIDTH, JobCostSoFar, jobStatusLabel} from "../hpc/jobs";
 import {JobRates, readJobRates} from "../hpc/hpc-utils";
 import "./home.css";
@@ -27,9 +29,13 @@ const LAUNCH_PATH = `${DESKTOPS_PATH}?launch=1`
 /** How often Home reads the desktops again while one is starting or stopping. */
 const DESKTOPS_POLL_MS = 15000
 const JOBS_PATH = '#/home/active-jobs'
+/** Previews are asked for a few at a time; a desktop that has just started has none yet, so it is asked again a few times. */
+const PREVIEWS_PER_CALL = 3
+const PREVIEW_TRIES = 5
+const PREVIEW_RETRY_MS = 15000
 
 /** Desktop cards: the narrowest a card gets, the grid gap (--space-3), and the most across (wider cards keep the meta whole). */
-const CARD_MIN = 280
+const CARD_MIN = 300
 const CARD_GAP = 12
 const CARD_COLUMNS = 4
 
@@ -72,12 +78,13 @@ function Summary({text}: {text: string}) {
 }
 
 /**
- * How many desktop cards to show: whole rows only, at most two (three cards on a one-column phone).
+ * How many desktop cards to show: at most two rows (three cards on a one-column phone).
  * Columns 0 means not measured yet, so everything shows.
  */
 export function visibleDesktops(count: number, columns: number): number {
     if (!columns || count <= columns) return count
     const shown = Math.min(count, (columns === 1 ? 3 : 2) * columns)
+    if (shown === count) return count
     return columns === 1 ? shown : shown - shown % columns
 }
 
@@ -112,7 +119,58 @@ function uptime(created?: string): string {
     return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 1440)}d`
 }
 
-function DesktopCard({desktop, onError, onStarted}: {desktop: VirtualDesktopSession, onError: (message: string) => void, onStarted: (desktop: VirtualDesktopSession) => void}) {
+/** The running desktops' screens, by remote session id. A preview that cannot be read is left out: the card still connects. */
+function usePreviews(desktops: VirtualDesktopSession[]): Map<string, string> {
+    const [previews, setPreviews] = useState<Map<string, string>>(new Map())
+    // the ids in one string, so a re-read list that names the same desktops asks for nothing
+    const ready = desktops.filter(desktop => desktop.state === 'READY' && !desktop.recovering && desktop.dcv_session_id)
+    const key = ready.map(desktop => desktop.dcv_session_id).join(',')
+    const latest = useRef(ready)
+    latest.current = ready
+    useEffect(() => {
+        if (!key) return
+        let live = true
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const read = async (wanted: VirtualDesktopSession[], tries: number) => {
+            const got = new Map<string, string>()
+            for (let i = 0; live && i < wanted.length; i += PREVIEWS_PER_CALL) {
+                const result = await AppContext.get().client().virtualDesktop().getSessionScreenshot({
+                    screenshots: wanted.slice(i, i + PREVIEWS_PER_CALL).map(desktop => ({
+                        idea_session_owner: desktop.owner ?? AppContext.get().auth().getUsername(),
+                        idea_session_id: desktop.idea_session_id,
+                        dcv_session_id: desktop.dcv_session_id,
+                        create_time: desktop.created_on
+                    }))
+                }).catch(() => undefined)
+                result?.success?.forEach(shot => shot.image_data && got.set(shot.dcv_session_id!, shot.image_data))
+                if (live && got.size) setPreviews(known => new Map([...known, ...got]))
+            }
+            const missing = wanted.filter(desktop => !got.has(desktop.dcv_session_id!))
+            if (live && missing.length && tries > 1) timer = setTimeout(() => void read(missing, tries - 1), PREVIEW_RETRY_MS)
+        }
+        void read(latest.current, PREVIEW_TRIES)
+        return () => {
+            live = false
+            clearTimeout(timer)
+        }
+    }, [key])
+    return previews
+}
+
+/** The desktop's screen, or an icon in the same frame: the state beside it says why there is none. */
+function Preview({desktop, image}: {desktop: VirtualDesktopSession, image?: string}) {
+    const [black, setBlack] = useState<string>()
+    const live = desktop.state === 'READY' && !desktop.recovering
+    if (live && image && black !== image) return <div className="idea-desk__preview">
+        <img alt={`Screen of ${desktop.name}`} src={`data:image/jpeg;base64,${image}`} onLoad={event => isBlackFrame(event.currentTarget) && setBlack(image)}/>
+    </div>
+    const pending = desktopStatus(desktop.state).type === 'pending' || desktop.recovering
+    return <div className={`idea-desk__preview${live ? '' : ' idea-desk__preview--off'}`} aria-hidden="true">
+        {pending ? <Spinner/> : <Icon name="desktop"/>}
+    </div>
+}
+
+function DesktopCard({desktop, preview, onError, onStarted}: {desktop: VirtualDesktopSession, preview?: string, onError: (message: string) => void, onStarted: (desktop: VirtualDesktopSession) => void}) {
     const [connecting, setConnecting] = useState(false)
     const [starting, setStarting] = useState(false)
     const start = () => {
@@ -142,24 +200,26 @@ function DesktopCard({desktop, onError, onStarted}: {desktop: VirtualDesktopSess
         }).catch(error => onError(`Could not connect to ${desktop.name}: ${error?.message ?? 'unknown error'}`))
             .finally(() => setConnecting(false))
     }
+    const stopped = desktop.state === 'STOPPED'
     return <li className="idea-desk">
-        <div className="idea-desk__head">
+        <Preview desktop={desktop} image={preview}/>
+        <div className="idea-desk__text">
             <span className="idea-desk__name" title={desktop.name}>{desktop.name}</span>
-            <StatusIndicator type={status.type}>{status.text}</StatusIndicator>
+            <div className="idea-desk__state">
+                <StatusIndicator type={status.type}>{status.text}</StatusIndicator>
+                {up && <span className="idea-desk__up mono">up {up}</span>}
+            </div>
+            <p className="idea-desk__meta" title={meta}>
+                {os && <span>{os}</span>}
+                {desktop.server?.instance_type && <span className="mono">{desktop.server.instance_type}</span>}
+            </p>
         </div>
-        <p className="idea-desk__meta" title={meta}>
-            {desktop.server?.instance_type && <span className="mono">{desktop.server.instance_type}</span>}
-            {desktop.server?.instance_type && os && ' · '}
-            {os}
-        </p>
-        <div className="idea-desk__foot">
+        <div className="idea-desk__actions">
             {desktop.state === 'READY' && !desktop.recovering
-                ? <Button loading={connecting} ariaLabel={`Connect to ${desktop.name}`} onClick={connect}>Connect</Button>
-                : <span className="idea-desk__actions">
-                    {desktop.state === 'STOPPED' && <Button variant="primary" loading={starting} ariaLabel={`Start ${desktop.name}`} onClick={start}>Start</Button>}
-                    <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>
-                </span>}
-            {up && <span className="idea-desk__up mono">up {up}</span>}
+                && <Button variant="primary" loading={connecting} ariaLabel={`Connect to ${desktop.name}`} onClick={connect}>Connect</Button>}
+            {stopped && <Button variant="primary" loading={starting} ariaLabel={`Start ${desktop.name}`} onClick={start}>Start</Button>}
+            <DesktopShellButton session={desktop} variant="primary"/>
+            <Button href={DESKTOPS_PATH} ariaLabel={`Manage ${desktop.name}`}>Manage</Button>
         </div>
     </li>
 }
@@ -262,6 +322,7 @@ export function HomeCockpit(props: HomeCockpitProps) {
     const ordered = desktops ? orderDesktops(desktops) : []
     const shown = ordered.slice(0, visibleDesktops(ordered.length, columns))
     const hidden = ordered.length - shown.length
+    const previews = usePreviews(shown)
     const jobsShown = (jobs ?? []).slice(0, phone ? JOBS_SHOWN_PHONE : JOBS_SHOWN)
 
     const shellButton = canShell && <button type="button" title="Opens a shell on the login node, docked below the page"
@@ -276,7 +337,8 @@ export function HomeCockpit(props: HomeCockpitProps) {
         {/* a toggle, so a native button: the kit Button has no pressed state */}
         {panelShell && shellButton}
         {jobsOn && <Button href="#/soca/jobs/submit-job">Submit job</Button>}
-        {desktopsOn && <Button variant="primary" href={LAUNCH_PATH}>Launch desktop</Button>}
+        {/* copper stays with the desktops while one can be connected to or started, as on My desktops */}
+        {desktopsOn && <Button variant={ordered.some(desktop => desktop.state === 'READY' || desktop.state === 'STOPPED') ? 'normal' : 'primary'} href={LAUNCH_PATH}>Launch desktop</Button>}
     </>}>Home</Header>
 
     const content = <div className="idea-home">
@@ -290,7 +352,7 @@ export function HomeCockpit(props: HomeCockpitProps) {
                     Launch one to work in a full session with your applications.
                 </EmptyState>}
                 {shown.length > 0 && <ul className="idea-desks" style={columns ? {gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`} : undefined}>
-                    {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} onError={setProblem}
+                    {shown.map(desktop => <DesktopCard key={desktop.idea_session_id} desktop={desktop} preview={previews.get(desktop.dcv_session_id ?? '')} onError={setProblem}
                         onStarted={started => setDesktops(list => (list ?? []).map(d => d.idea_session_id === started.idea_session_id ? started : d))}/>)}
                 </ul>}
             </div>

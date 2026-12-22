@@ -1,4 +1,4 @@
-/* Home cockpit. Tokens only; copper only on money and the primary action. */
+/* Home cockpit. Tokens only; copper only on money and the next step on a desktop. */
 
 .idea-home {
     display: flex; flex-direction: column; gap: var(--space-5);
@@ -10,22 +10,27 @@
     .idea-home__foot {font-size: 12px; color: var(--text-3);}
 }
 
-/* desktop cards: one anatomy at every width. Name and status, then size and OS on one line, then the action. */
+/* desktop cards: one anatomy at every width. The screen on the left, name, state and what it runs beside it, then the actions. */
 .idea-desks {
     list-style: none; margin: 0; padding: 0;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-3);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--space-3);
 }
 .idea-desk {
-    display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;
-    padding: var(--space-3) var(--space-4) var(--space-4);
+    display: grid; grid-template: "preview text" 1fr "actions actions" auto / minmax(0, 11fr) minmax(0, 12fr); gap: var(--space-3) var(--space-4); min-width: 0;
+    padding: var(--space-4);
     border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2);
-    .idea-desk__head {display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0;}
-    .idea-desk__head .ui-status {flex: none;}
-    .idea-desk__name {min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
-    .idea-desk__meta {margin: 0; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+    .idea-desk__preview {grid-area: preview; align-self: start; aspect-ratio: 16 / 9; display: grid; place-items: center; box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-sunken); color: var(--text-3); overflow: hidden;}
+    .idea-desk__preview--off {border-style: dashed; background: none;}
+    .idea-desk__preview img {display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center;}
+    .idea-desk__text {grid-area: text; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;}
+    .idea-desk__state {display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2);}
+    .idea-desk__name {font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+    .idea-desk__meta {display: flex; flex-direction: column; margin: 0; font-size: 13px; color: var(--text-2);}
+    .idea-desk__meta > span {overflow-wrap: anywhere;}
     .idea-desk__meta .mono {font-size: 12px;}
-    .idea-desk__foot {display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: auto; padding-top: var(--space-3);}
-    .idea-desk__actions {display: flex; gap: var(--space-2);}
+    .idea-desk__actions {grid-area: actions; display: flex; gap: var(--space-2);}
+    /* the next step and Shell share the row; Manage keeps its own width */
+    .idea-desk__actions > :not(:last-child) {flex: 1 1 0; min-width: 0;}
     .idea-desk__up {font-size: 12px; color: var(--text-3);}
 }
 
@@ -49,7 +54,7 @@
 /* the narrowest phones cannot hold Shell, Submit job and Launch desktop on one line: two share the first row, the primary takes the second */
 @media (max-width: 389px) {
     .ui-header__actions:has(.idea-home__shell) {display: grid; grid-template-columns: 1fr 1fr; width: 100%;}
-    .ui-header__actions:has(.idea-home__shell) > .ui-btn--primary {grid-column: 1 / -1;}
+    .ui-header__actions:has(.idea-home__shell) > :last-child:nth-child(3) {grid-column: 1 / -1;}
 }
 
 .idea-home__clause .mono {font-size: 12px; color: var(--text);}

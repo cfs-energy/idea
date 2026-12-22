@@ -8,6 +8,7 @@ to ask about whom, which is the whole reason the admin API is a separate class.
 
 from ideaclustermanager.app.api.costs_api import CostsAPI
 from ideaclustermanager.app.api.my_costs_api import MyCostsAPI
+from types import SimpleNamespace
 from unittest.mock import Mock
 from pydantic import ValidationError
 from ideadatamodel import (
@@ -44,6 +45,12 @@ class FakeAppContext:
 
     def logger(self, _name=None):
         return FakeLogger()
+
+    def aws_util(self):
+        return SimpleNamespace(read_ec2_unit_prices=self.listings.append)
+
+    def __init__(self):
+        self.listings = []
 
 
 class FakeApiInvocationContext:
@@ -753,6 +760,8 @@ def test_instance_type_rates_price_windows_sizes_at_the_windows_rate(monkeypatch
     api.invoke(ctx)
     assert ctx.response_payload.rates == {'m7i.xlarge': 0.3856}
     assert asked == ['windows2022']
+    # one listing for the whole request, for the OS the desktop runs
+    assert api.context.listings == ['Windows']
 
 
 def test_instance_type_rates_refuse_a_malformed_base_os():

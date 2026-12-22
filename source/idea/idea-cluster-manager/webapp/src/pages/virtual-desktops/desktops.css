@@ -22,17 +22,19 @@
 .vd-contents { display: contents; }
 
 /* My desktops */
-/* as many card columns as the space beside the launch panel holds; auto-fill keeps empty tracks, so one or two cards
-   keep a card's width instead of stretching across the page */
-.vd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
+/* landscape cards, as many columns as the space beside the launch panel holds; auto-fill keeps empty tracks, so one card
+   keeps a card's width instead of stretching across the page */
+.vd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
+.vd-grid > li { container-type: inline-size; min-width: 0; }
+/* an open info panel is taller than any card: its neighbour keeps its own height */
+.vd-grid:has(.vd-card--info) { align-items: start; }
 .vd-grid[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms; }
 
-/* name, state and OS, then the preview, then connection details, cost and the actions at the foot */
-.vd-card { display: flex; flex-direction: column; gap: var(--space-4); height: 100%; box-sizing: border-box; padding: var(--space-5) 0 var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+/* narrow: one column, name first, then the preview, connection details, cost and the actions */
+.vd-card { display: flex; flex-direction: column; gap: var(--space-4); height: 100%; box-sizing: border-box; padding: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
 .vd-card:hover { border-color: var(--line-hover); }
-.vd-card__top, .vd-card__body { padding: 0 var(--space-5); }
 /* 16:9, the shape a desktop takes when you connect, whatever size the last capture was; inset with the card's padding */
-.vd-card__preview { position: relative; margin: 0 var(--space-5); aspect-ratio: 16 / 9; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
+.vd-card__preview { position: relative; aspect-ratio: 16 / 9; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
 .vd-card__preview .virtual-desktop-placeholder-image { height: 100%; font-size: 13px; color: var(--text-2); }
 .vd-card__preview .virtual-desktop-placeholder-status { gap: 6px; padding: 0 var(--space-4); }
 /* stopped: a quiet band, not an empty screen; beside a taller card in the row it takes up the spare height */
@@ -52,9 +54,6 @@
 .vd-card__reason { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .vd-card__info { padding: var(--space-3); height: 100%; overflow: auto; box-sizing: border-box; }
 .vd-card__preview--info { aspect-ratio: auto; max-height: 360px; }
-.vd-card__body { display: flex; flex-direction: column; gap: var(--space-3); flex: 1 0 auto; }
-/* the preview's band absorbs a row's spare height; otherwise the actions take it, so they sit at the foot */
-.vd-card:is(:has(.vd-card__preview--rest), :has(.vd-card__preview--failed)) .vd-card__body { flex: none; }
 .vd-card__head { display: flex; flex-direction: column; gap: 6px; }
 .vd-card__title-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .vd-card__name { margin: 0; font-size: 16px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
@@ -95,11 +94,23 @@
 .vd-card__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
 .vd-card__tools { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
 
+/* landscape: the preview and what to copy on the left, name, state and cost on the right, then one row of actions */
+@container (min-width: 480px) {
+    .vd-card:not(.vd-card--info) { display: grid; grid-template: "preview head" auto "conn month" auto "actions actions" 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-5); }
+    .vd-card:not(.vd-card--info) > .vd-card__head { grid-area: head; }
+    .vd-card:not(.vd-card--info) > .vd-card__preview { grid-area: preview; align-self: start; aspect-ratio: 16 / 9; min-height: 0; }
+    .vd-card:not(.vd-card--info) > .vd-card__conn { grid-area: conn; align-self: start; }
+    .vd-card:not(.vd-card--info) > .vd-card__month { grid-area: month; align-self: start; line-height: 24px; }
+    .vd-card__actions { grid-area: actions; flex-direction: row; align-items: center; }
+    .vd-card:not(.vd-card--info) > .vd-card__actions { align-self: end; }
+    .vd-card__pair { flex: 1 1 auto; min-width: 0; }
+    .vd-card__row { flex: none; }
+    .vd-card__actions .ui-btn, .vd-card__pair .ui-btn--icon-only { min-height: 40px; }
+}
+
 /* phone: cards stack, so a stopped desktop's band is a single 48px line */
 @media (max-width: 640px) {
-    .vd-card { padding-block: var(--space-4); gap: var(--space-3); }
-    .vd-card__top, .vd-card__body { padding-inline: var(--space-4); }
-    .vd-card__preview { margin-inline: var(--space-4); }
+    .vd-card { padding: var(--space-4); gap: var(--space-3); }
     .vd-card__preview--rest { min-height: 48px; flex: none; }
     .vd-card__preview--rest .vd-card__idle { flex-direction: row; justify-content: flex-start; gap: var(--space-2); padding-block: 0; }
     .vd-card__preview--rest .vd-card__idle .ui-icon { width: 16px; height: 16px; margin: 0; }
@@ -242,6 +253,7 @@
 /* Connect is its own column while the table is wide; narrower, it rides beside the name */
 .vd-connect-inline { display: block; margin-top: 2px; font-size: 13px; }
 .ui-table:has(.vd-connect-col) .vd-connect-inline { display: none; }
+.vd-connect-inline .ui-btn, .vd-connect-col .ui-btn { margin-inline-start: var(--space-3); font-size: inherit; line-height: inherit; text-underline-offset: 3px; }
 .vd-card-note { display: block; margin-top: var(--space-1); color: var(--text-2); font-size: 13px; }
 .vd-card-note--action { margin-top: var(--space-3); }
 /* admin desktops: the rate while it runs, then the cost in the window the column head names, on one line */

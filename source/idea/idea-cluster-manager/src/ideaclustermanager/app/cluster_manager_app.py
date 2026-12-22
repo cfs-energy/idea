@@ -15,6 +15,7 @@ import threading
 import ideasdk.app
 from ideasdk.auth import TokenService, TokenServiceOptions
 from ideadatamodel import constants
+from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
 from ideasdk.client.evdi_client import EvdiClient
 from ideasdk.server import SocaServerOptions
 from ideasdk.utils import GroupNameHelper
@@ -301,6 +302,18 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             name='disabled-accounts-keys',
             daemon=True,
         ).start()
+        # so the first New desktop panel after a start shows prices without a wait
+        threading.Thread(
+            target=self.read_desktop_prices, name='desktop-prices', daemon=True
+        ).start()
+
+    def read_desktop_prices(self):
+        if not self.context.config().is_module_enabled(
+            constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER
+        ):
+            return
+        for operating_system in PRICED_OPERATING_SYSTEMS:
+            self.context.aws_util().read_ec2_unit_prices(operating_system)
 
     def set_aside_keys_of_disabled_users(self):
         try:

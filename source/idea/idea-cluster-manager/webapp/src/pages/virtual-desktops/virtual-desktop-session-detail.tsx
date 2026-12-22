@@ -11,6 +11,7 @@
  * and limitations under the License.
  */
 
+import {DesktopShellButton} from "./components/desktop-shell-button";
 import React, {Component, RefObject} from "react";
 import IdeaConfirm from "../../components/modals";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -209,6 +210,8 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
             <ButtonDropdown items={items} onItemClick={event => this.confirmLifecycle(event.detail.id as Lifecycle)}>Actions</ButtonDropdown>
             {state === 'STOPPED' && <Button variant="primary" onClick={() => this.confirmLifecycle('start')}>Start</Button>}
             {state === 'READY' && <Button variant="primary" iconName="external" onClick={this.onConnect}>Connect</Button>}
+            {/* on an administrator's own desktop: a shell opens for the owner only */}
+            {this.state.session.idea_session_id && <DesktopShellButton session={this.state.session}/>}
         </span>
     }
 

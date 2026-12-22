@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import ideaclustermanager
 
 from ideasdk.api import ApiInvocationContext, BaseAPI
+from ideasdk.aws.ec2_price_list import operating_system_of
 from ideadatamodel import (
     exceptions,
     GetInstanceTypeRatesRequest,
@@ -88,7 +89,8 @@ class MyCostsAPI(BaseAPI):
         if base_os is not None and not re.fullmatch(r'[a-z0-9]{1,32}', base_os):
             raise exceptions.invalid_params('Invalid base os')
         pricing = MyCostsService(self.context)
-        # the first read of a size can be a pricing api call; later ones are cached
+        # one listing prices every size; if it cannot be read each size is asked for alone
+        self.context.aws_util().read_ec2_unit_prices(operating_system_of(base_os))
         with ThreadPoolExecutor(max_workers=8) as pool:
             prices = list(
                 pool.map(lambda kind: pricing._ondemand_price(kind, base_os), types)

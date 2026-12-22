@@ -236,7 +236,7 @@ describe('virtual desktop session card', () => {
         const band = screen.getByText('Not running').closest('.vd-card__preview')!;
         expect(band).toHaveClass('vd-card__preview--rest');
         // name, state and OS come first
-        expect(document.querySelector('.vd-card__top')!.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(document.querySelector('.vd-card__head')!.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(screen.getByText('Start it to connect')).toBeInTheDocument();
     });
 
@@ -418,10 +418,11 @@ describe('desktop recovery', () => {
     });
 });
 
-describe('Terminal action', () => {
+describe('Shell action', () => {
     const terminal = async (session: any, targets: any[] = [{ id: 'bastion', label: 'Bastion' }, { id: 'desktop:session-1', label: 'my-desktop' }], props: any = {}) => {
         const context = initTestAppContext();
         vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(true);
+        vi.spyOn(context.auth(), 'getUsername').mockReturnValue(BASE.owner);
         const listTargets = vi.spyOn(context.client().terminal(), 'listTargets').mockResolvedValue({ targets });
         render(<VirtualDesktopSessionCard virtualDesktopClient={{} as any} isActiveDirectory={false} session={{ ...BASE, ...session }}
             onLaunchSession={vi.fn()} onDownloadDcvSessionFile={vi.fn()} onConnectHelp={vi.fn()} {...props}/>);
@@ -440,7 +441,7 @@ describe('Terminal action', () => {
         expect(shellStore.get().tabs).toEqual([{ target: 'desktop:session-1', label: 'my-desktop' }]);
         shellStore.close('desktop:session-1');
         await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
-        await userEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
+        await userEvent.click(screen.getByRole('menuitem', { name: 'Shell' }));
         expect(shellStore.get().active).toBe('desktop:session-1');
     });
 
@@ -448,7 +449,7 @@ describe('Terminal action', () => {
         await terminal({ state: 'READY' });
         const shell = await screen.findByRole('button', { name: SHELL });
         const connect = screen.getByRole('button', { name: 'Connect' });
-        expect(shell.textContent).toBe('Terminal');
+        expect(shell.textContent).toBe('Shell');
         expect(connect.nextElementSibling).toBe(shell);
         expect(shell).toHaveClass('ui-btn--primary', 'vd-card__key');
         expect(connect).toHaveClass('vd-card__key');
@@ -461,19 +462,19 @@ describe('Terminal action', () => {
     });
 
     it.each([
-        ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Terminal.'],
+        ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Shell.'],
         ['a broken desktop', { state: 'ERROR' }, 'This desktop is in an error or deleting state.'],
-    ])('leaves the shell button off %s and says why in the menu', async (_name, session, reason) => {
+    ])('keeps the shell button, disabled, on %s and says why in the menu', async (_name, session, reason) => {
         await terminal(session);
-        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: SHELL })).toHaveAttribute('aria-disabled', 'true');
         await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
-        expect(screen.getByRole('menuitem', { name: 'Terminal' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('menuitem', { name: 'Shell' })).toHaveAttribute('aria-disabled', 'true');
         expect(desktopTerminalReason({ ...BASE, ...session } as any, shellStore.get())).toBe(reason);
     });
 
     it.each([
-        ['a starting desktop', { state: 'RESUMING' }, 'Terminal opens when the desktop is ready.'],
-        ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Terminal becomes available after this desktop next starts.'],
+        ['a starting desktop', { state: 'RESUMING' }, 'Shell opens when the desktop is ready.'],
+        ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Shell becomes available after this desktop next starts.'],
     ])('disables the shell button with its reason in the tooltip for %s', async (_name, session, reason) => {
         await terminal(session);
         if (session.state === 'READY') await waitFor(() => expect(shellStore.get().targets).toBeDefined());
@@ -490,6 +491,11 @@ describe('Terminal action', () => {
         await terminal({ state: 'READY', idea_session_id: 'old' }, [{ id: 'desktop:old', label: 'my-desktop' }]);
         const button = await screen.findByRole('button', { name: SHELL });
         await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
+    });
+
+    it("is not offered on a desktop that is someone else's: the server opens it for its owner only", async () => {
+        await terminal({ state: 'READY', owner: 'another-person' });
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
     });
 
     it('is not offered on shared desktops or when Terminal is disabled', async () => {

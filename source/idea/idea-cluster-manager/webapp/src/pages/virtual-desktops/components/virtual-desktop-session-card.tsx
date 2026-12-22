@@ -19,8 +19,9 @@ import {AppContext} from "../../../common";
 import {Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, ExpandableSection, Icon, KeyValuePairs, Popover, SpaceBetween, Spinner, StatusIndicator} from "../../../ui";
 import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
 import ScarceSizeNotice from "./scarce-size-notice";
-import {desktopTerminalReason, shellStore, terminalEnabled} from "../../home/terminal/shell-store";
-import {hasAccess} from "../../../navigation/task-navigation";
+import {desktopTerminalReason, SHELL_LABEL, shellStore} from "../../home/terminal/shell-store";
+import {DesktopShellButton, offersShell, openDesktopShell} from "./desktop-shell-button";
+import {isBlackFrame} from "./black-frame";
 import {clusterMinutes, clusterWeekday, clusterZoneAbbr, hhmm, spanText} from "../cluster-time";
 import "../desktops.css";
 
@@ -165,8 +166,6 @@ export function primaryAction(session: VirtualDesktopSession, canStart: boolean,
     return {label: 'Connect'}
 }
 
-// on the way to ready: the pair keeps Terminal, disabled, so it holds its shape when the desktop gets there
-const TOWARD_READY = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING']
 const TRANSITION_STATES = ['CREATING', 'INITIALIZING', 'PROVISIONING', 'RESUMING', 'STOPPING', 'DELETING', 'DELETED']
 
 class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps, VirtualDesktopSessionCardState> {
@@ -184,25 +183,14 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
 
     private unsubscribeShell?: () => void
 
-    // Terminal is for the owner's Linux desktops; shared desktops never show it.
-    // Windows desktops never get one, so Connect has the row to itself there.
-    showTerminal = () => !this.props.isSharedSession && !this.getSession().base_os?.includes('windows') && terminalEnabled() && hasAccess(AppContext.get(), 'cluster')
+    // Shared desktops never show it; Windows desktops never have one, so Connect has the row to itself there.
+    showShell = () => !this.props.isSharedSession && offersShell(this.getSession())
 
-    terminalReason = () => desktopTerminalReason(this.getSession(), shellStore.get())
+    shellReason = () => desktopTerminalReason(this.getSession(), shellStore.get())
 
-    openTerminal = () => shellStore.open(`desktop:${this.getSession().idea_session_id}`, this.getSession().name || 'My desktop')
-
+    // the Shell button reads the targets; the menu item beside it follows the same answer
     componentDidMount() {
-        if (!this.showTerminal()) return
-        this.unsubscribeShell = shellStore.subscribe(() => this.forceUpdate())
-        void shellStore.loadTargets(AppContext.get().client().terminal())
-    }
-
-    componentDidUpdate(previous: VirtualDesktopSessionCardProps) {
-        // A desktop that just became ready may not have been a target when the list was read.
-        if (this.showTerminal() && previous.session.state !== this.getSession().state && this.getSession().state === 'READY') {
-            void shellStore.loadTargets(AppContext.get().client().terminal(), true)
-        }
+        if (this.showShell()) this.unsubscribeShell = shellStore.subscribe(() => this.forceUpdate())
     }
 
     componentWillUnmount() {
@@ -441,20 +429,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         }
         return <div className="vd-card__shot">
             {this.connectTarget(<img alt="Desktop preview" src={imageUrl} onLoad={(event) => {
-                try {
-                    const canvas = document.createElement('canvas')
-                    canvas.width = canvas.height = 32
-                    const context = canvas.getContext('2d')
-                    if (!context) return
-                    context.drawImage(event.currentTarget, 0, 0, 32, 32)
-                    const pixels = context.getImageData(0, 0, 32, 32).data
-                    // Allow JPEG noise, but require every sampled RGB channel to be near black.
-                    const black = pixels.length > 0 && pixels.every((value, index) => index % 4 === 3 || value <= 8)
-                    if (black && imageUrl === this.getScreenshotImageUrl()) {
-                        this.setState({blackScreenshot: imageUrl})
-                    }
-                } catch {
-                    // Canvas/decode failures must leave the preview and Connect action usable.
+                if (isBlackFrame(event.currentTarget) && imageUrl === this.getScreenshotImageUrl()) {
+                    this.setState({blackScreenshot: imageUrl})
                 }
             }}/>)}
             <span className="vd-card__live mono" aria-hidden="true">live</span>
@@ -504,12 +480,12 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
             iconName: "desktop"
         }]
 
-        if (this.showTerminal()) {
+        if (this.showShell()) {
             dropDownItems.push({
                 id: "terminal",
-                text: "Terminal",
-                disabled: !!this.terminalReason(),
-                disabledReason: this.terminalReason(),
+                text: SHELL_LABEL,
+                disabled: !!this.shellReason(),
+                disabledReason: this.shellReason(),
                 iconName: "command-prompt"
             })
         }
@@ -564,7 +540,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         const session = this.getSession()
         switch (id) {
             case 'terminate': this.props.onDeleteSession?.(session).finally(); break
-            case 'terminal': this.openTerminal(); break
+            case 'terminal': openDesktopShell(session); break
             case 'connect': this.connect(); break
             case 'stop': this.props.onStopSession?.(session).finally(); break
             case 'start': this.start(); break
@@ -584,15 +560,10 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <Button onClick={() => this.onMenuItem('stop')}>{this.stopLabel()}</Button>
     }
 
-    // Terminal joins the primary while the desktop runs or is on its way there, so the pair holds its shape when
-    // it gets there; a stopped, stopping or failed desktop has no shell to open, and the menu says why
-    showTerminalKey = () => this.showTerminal() && ['READY', ...TOWARD_READY].includes(this.getSession().state ?? '')
-
     buildActions() {
         const session = this.getSession()
         const primary = primaryAction(session, !this.props.isSharedSession && !!this.props.onStartSession, this.state.view === 'info',
             !this.props.isSharedSession && !!this.props.onRebootSession && this.canReboot())
-        const name = session.name || 'My desktop'
         const secondary = this.buildSecondary()
         const dcv = this.canDownloadDcvSessionFile()
         // a shared desktop is the owner's to manage: no menu
@@ -603,18 +574,14 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <div className="vd-card__actions">
             <div className="vd-card__pair">
                 <Button
-                    // copper for the next step on a desktop: Start when it is stopped, Connect (and Terminal beside it) when it runs
+                    // copper for the next step on a desktop: Start when it is stopped, Connect (and Shell beside it) when it runs
                     variant={primary.action === 'connect' || primary.action === 'start' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}
                     loading={this.state.pending === 'primary'}
                     onClick={() => this.onPrimaryAction(primary.action)}>{primary.label}</Button>
-                {this.showTerminalKey() && <Button variant="primary" className="vd-card__key" iconName="command-prompt"
-                    ariaLabel={`Open a shell on ${name}`}
-                    disabled={!!this.terminalReason()}
-                    disabledReason={this.terminalReason()}
-                    onClick={this.openTerminal}>Terminal</Button>}
+                {!this.props.isSharedSession && <DesktopShellButton session={session} variant="primary" className="vd-card__key"/>}
                 {oneRow && menu}
             </div>
             {!oneRow && <div className="vd-card__row">
@@ -632,25 +599,24 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
     render() {
         const session = this.getSession()
         const info = this.state.view === 'info'
-        // name, state and OS lead, so titles line up across a row whatever the preview holds. A running desktop
-        // (or one on its way) keeps a 16:9 slot, the shape it takes when you connect; a stopped one gets a quiet
-        // band that only grows to fill a row beside a taller card
+        // wide: the preview on the left, name, state and cost beside it, one row of actions under both. Narrow (a phone):
+        // one column, name first. The preview keeps 16:9, the shape it takes when you connect
         const rest = !info && !session.recovering && session.state === 'STOPPED'
         // on its way somewhere: 16:9 beside other cards, a one-line strip on a phone where cards stack
         const pending = !info && (session.recovering || TRANSITION_STATES.includes(session.state ?? ''))
-        return <article className="vd-card" aria-label={session.name || 'Desktop'}>
-            <div className="vd-card__top">{this.buildHeader()}</div>
+        const cost = this.props.cost
+            ? <div className="vd-card__month">{this.props.cost.window
+                ? <><span className="vd-card__money mono">{this.props.cost.window}</span> {this.props.cost.windowLabel}</>
+                : <span className="vd-card__muted">No cost recorded, {this.props.cost.windowLabel}</span>}</div>
+            : this.props.note && <div className="vd-card__month">{this.props.note}</div>
+        return <article className={`vd-card${info ? ' vd-card--info' : ''}`} aria-label={session.name || 'Desktop'}>
+            {this.buildHeader()}
             <div className={`vd-card__preview${rest ? ' vd-card__preview--rest' : ''}${info ? ' vd-card__preview--info' : ''}${session.state === 'ERROR' && !info ? ' vd-card__preview--failed' : ''}${pending ? ' vd-card__preview--pending' : ''}`}>
                 {info ? this.buildSessionInfo() : this.buildScreenShotImage()}
             </div>
-            <div className="vd-card__body">
-                {!info && this.buildConnection()}
-                {this.props.cost && <div className="vd-card__month">{this.props.cost.window
-                    ? <><span className="vd-card__money mono">{this.props.cost.window}</span> {this.props.cost.windowLabel}</>
-                    : <span className="vd-card__muted">No cost recorded, {this.props.cost.windowLabel}</span>}</div>}
-                {!this.props.cost && this.props.note && <div className="vd-card__month">{this.props.note}</div>}
-                {this.buildActions()}
-            </div>
+            {!info && this.buildConnection()}
+            {cost}
+            {this.buildActions()}
         </article>
     }
 }

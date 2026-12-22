@@ -12,7 +12,7 @@
  */
 
 // The docked launch panel ("New desktop"): stack, then a few plain sizes (Small to X-Large) with
-// price and availability, the cheapest one that can start preselected, the project budget and a
+// price and availability, the recommended one preselected, the project budget and a
 // workday estimate. Every allowed instance type stays one disclosure away. Sizes come only from
 // VirtualDesktopUtils.ListAllowedInstanceTypes; the cluster deny list is applied again here. Rates
 // are the list rates MyCosts.GetInstanceTypeRates prices a desktop hour with, else this person's
@@ -672,8 +672,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                             this.state.osChoicesLoaded ? 'No software is set up for this project. Ask your administrator.' : 'Choose a project first.', value => this.setOs(value))}
                         {this.renderSelect('software_stack', 'Software stack', stacks, 'Choose an operating system first.', value => this.setStack(value))}
                         {values.software_stack && this.renderSizes(offered)}
-                        <Toggle checked={values.hibernate_instance} disabled={!hibernationAllowed} onChange={({detail}) => this.setHibernate(detail.checked)}
-                            description="Save your open work when the desktop stops. The size can't be changed later.">Hibernate</Toggle>
+                        {/* only where it works: most operating systems here cannot hibernate, and a dead switch explains nothing */}
+                        {hibernationAllowed && <Toggle checked={values.hibernate_instance} onChange={({detail}) => this.setHibernate(detail.checked)}
+                            description="Save your open work when the desktop stops. The size can't be changed later.">Hibernate</Toggle>}
                         <FormField label="Storage (GB)" errorText={errors.root_storage_size}>
                             <Input value={values.root_storage_size} inputMode="numeric" onChange={({detail}) => {
                                 this.update({root_storage_size: detail.value}, {}, () => {

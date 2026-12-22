@@ -402,6 +402,9 @@ class AWSUtilProtocol(SocaBaseProtocol):
     ) -> Optional[EC2InstanceUnitPrice]: ...
 
     @abstractmethod
+    def read_ec2_unit_prices(self, operating_system: str = 'Linux') -> bool: ...
+
+    @abstractmethod
     def budgets_get_budget(self, budget_name: str) -> Optional[AwsProjectBudget]: ...
 
     @abstractmethod

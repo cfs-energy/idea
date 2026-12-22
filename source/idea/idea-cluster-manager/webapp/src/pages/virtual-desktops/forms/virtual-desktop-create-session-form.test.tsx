@@ -1,5 +1,5 @@
 import React from 'react';
-import {act, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import {vi} from 'vitest';
 import userEvent from '@testing-library/user-event';
 import VirtualDesktopCreateSessionForm from './virtual-desktop-create-session-form';
@@ -188,7 +188,7 @@ describe('launch panel sizes', () => {
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge']));
     });
 
-    it('preselects the cheapest size that can start and marks it recommended', async () => {
+    it('preselects the cheapest GPU size that can start and marks it recommended', async () => {
         const sizes = [size('g6.xlarge', 4, 16, {gpu: 'L4', level: 'unavailable'}), size('g6.2xlarge', 8, 32, {gpu: 'L4', level: 'available'}),
             size('g6.4xlarge', 16, 64, {gpu: 'L4', level: 'limited'}), size('m7i.large', 2, 8)];
         await open(ONE, {}, sizes, {'g6.xlarge': 0.8, 'g6.2xlarge': 0.98, 'g6.4xlarge': 1.32});
@@ -201,17 +201,48 @@ describe('launch panel sizes', () => {
         expect(screen.getByText('$7.84')).toBeInTheDocument();
     });
 
-    it('recommends two vCPUs over a cheaper one-vCPU size, and names the type on every size', async () => {
+    it('leaves one-vCPU sizes to the full list, and names the type on every size', async () => {
         const sizes = [size('m8g.medium', 1, 4, {arch: 'arm64'}), size('m8g.large', 2, 8, {arch: 'arm64'}), size('m8g.xlarge', 4, 16, {arch: 'arm64', level: 'available'})];
         await open(ONE, {}, sizes, {'m8g.medium': 0.045, 'm8g.large': 0.09, 'm8g.xlarge': 0.18});
         await toSizes('Rocky', '^Rocky 9rocky9$');
-        await waitFor(() => expect(sizeNames()).toEqual(['m8g.medium', 'm8g.large', 'm8g.xlarge']));
-        expect(radios('Desktop size')[1]).toBeChecked();
-        expect(radios('Desktop size')[1].closest('label')).toHaveTextContent(/Medium\s*Recommended/);
+        await waitFor(() => expect(sizeNames()).toEqual(['m8g.large', 'm8g.xlarge']));
         for (const radio of radios('Desktop size')) expect(radio.closest('label')).toHaveTextContent(radio.value);
         expect(screen.queryByText(/Runs on/)).not.toBeInTheDocument();
         // availability shows only as a warning, so one card never reads as the odd one out
         expect(screen.queryByText('available')).not.toBeInTheDocument();
+        expect(await allTypes()).toContain('m8g.medium');
+    });
+
+    const LADDER = [size('m7i.medium', 1, 4), size('m7i.large', 2, 8), size('m7i.xlarge', 4, 16), size('m7i.2xlarge', 8, 32), size('z1d.3xlarge', 12, 96),
+        size('m7i.4xlarge', 16, 64), size('m7i.8xlarge', 32, 128), size('m7i.12xlarge', 48, 192), size('m7i.16xlarge', 64, 256)];
+
+    it('recommends 16 vCPU, with two steps below it and one above', async () => {
+        await open(ONE, {}, LADDER, Object.fromEntries(LADDER.map((t, i) => [t.InstanceType, i + 1])));
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge', 'm7i.2xlarge', 'm7i.4xlarge', 'm7i.8xlarge']));
+        expect(radios('Desktop size')[2]).toBeChecked();
+        expect(radios('Desktop size')[2].closest('label')).toHaveTextContent(/Large\s*Recommended/);
+    });
+
+    it('recommends the next size down while 16 vCPU is scarce', async () => {
+        await open(ONE, {}, LADDER.map(t => t.InstanceType === 'm7i.4xlarge' ? size('m7i.4xlarge', 16, 64, {level: 'limited'}) : t));
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(radios('Desktop size').find(radio => radio.checked)?.value).toBe('m7i.2xlarge'));
+    });
+
+    it('shows Hibernate only for a system that can hibernate', async () => {
+        await open(ONE, {}, LADDER);
+        expect(screen.queryByRole('switch', {name: /^Hibernate/})).not.toBeInTheDocument();
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        expect(await screen.findByRole('switch', {name: /^Hibernate/})).toBeEnabled();
+        cleanup();
+        const {clients, form} = renderForm(ONE, {}, LADDER);
+        vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: ['rocky10']} as any);
+        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({listing: [{...STACKS[0], stack_id: 's-r10', base_os: 'rocky10', description: 'Rocky 10', name: 'rocky10'}]} as any);
+        await act(async () => form.current!.showModal());
+        await toSizes('Rocky', 'Rocky 10');
+        await waitFor(() => expect(sizeNames()).toHaveLength(4));
+        expect(screen.queryByRole('switch', {name: /^Hibernate/})).not.toBeInTheDocument();
     });
 
     it('hides Graviton sizes when the stack is Windows', async () => {
@@ -246,7 +277,7 @@ describe('launch panel sizes', () => {
         await toSizes('Rocky', '^Rocky 9rocky9$');
         await waitFor(() => expect(screen.getAllByText('$2.24/h')[0]).toBeVisible());
         expect(screen.getAllByText('$0.50/h')[0]).toBeVisible();
-        // cheaper per hour wins the recommendation, whatever its size
+        // the most vCPUs up to 16
         expect(radios('Desktop size')[1]).toBeChecked();
         expect(screen.getByText('$4.00')).toBeInTheDocument();
         expect(screen.queryByText(/prices aren't available/)).not.toBeInTheDocument();

@@ -13,7 +13,10 @@ export interface PlainSize {
 
 const NAMES = ['Small', 'Medium', 'Large', 'X-Large']
 const BALANCED_MIB_PER_VCPU = 4096
-const MIN_RECOMMENDED_VCPUS = 2
+// one vCPU runs a remote desktop's session, compositor and browser badly: it is only in the full list
+const MIN_VCPUS = 2
+// what most people should pick, on a stack without a GPU
+const RECOMMENDED_VCPUS = 16
 
 const vcpus = (t: any): number => t?.VCpuInfo?.DefaultVCpus ?? 0
 const mib = (t: any): number => t?.MemoryInfo?.SizeInMiB ?? 0
@@ -25,18 +28,33 @@ const LEVEL_RANK = (t: any) => ({available: 0, limited: 2, unavailable: 3} as Re
 const desktopShaped = (t: any) => t?.CurrentGeneration !== false && !t?.BareMetal && !/metal/.test(t?.InstanceType ?? '')
     && !t?.BurstablePerformanceSupported
 
+/** The vCPU counts to offer: up to four in a row, with one step above the recommended count when there is one. */
+function countsToOffer(all: number[], wantGpu: boolean): number[] {
+    const roomy = all.filter(count => count >= MIN_VCPUS)
+    const usable = roomy.length ? roomy : all
+    // a GPU desktop is chosen by its card, and each step up costs far more: its smallest sizes lead
+    if (wantGpu) return usable.slice(0, NAMES.length)
+    // 4, 8, 16, 32: odd counts (12, 48) sit between the steps and stay in the full list
+    const doubling = usable.filter(count => Number.isInteger(Math.log2(count)))
+    const steps = doubling.length ? doubling : usable
+    const above = steps.findIndex(count => count > RECOMMENDED_VCPUS)
+    const end = Math.max(NAMES.length, above < 0 ? steps.length : above + 1)
+    return steps.slice(0, end).slice(-NAMES.length)
+}
+
 /**
  * Up to four named sizes, smallest first. GPU stacks get GPU sizes, the rest get sizes without a
  * GPU. Within a vCPU count, sizes with at least 4 GiB per vCPU are preferred, then the best
- * availability, then the lowest rate, then the newest generation. The cheapest size with at least
- * two vCPUs that is not known to be scarce or unavailable is recommended.
+ * availability, then the lowest rate, then the newest generation. Recommended, among sizes not known
+ * to be scarce or unavailable: 16 vCPU, else the nearest below it, else the nearest above. On a GPU
+ * stack it is the cheapest.
  */
 export function plainSizes(offered: any[], rateOf: (type: string) => number | undefined, wantGpu: boolean): PlainSize[] {
     const matching = offered.filter(t => hasGpu(t) === wantGpu)
     const kind = matching.length ? matching : offered
     const pool = kind.filter(desktopShaped)
     const candidates = pool.length ? pool : kind
-    const counts = [...new Set(candidates.map(vcpus))].sort((a, b) => a - b).slice(0, NAMES.length)
+    const counts = countsToOffer([...new Set(candidates.map(vcpus))].sort((a, b) => a - b), wantGpu)
     const sizes: PlainSize[] = counts.map((count, i) => {
         const same = candidates.filter(t => vcpus(t) === count)
         const balanced = same.filter(t => mib(t) / Math.max(1, count) >= BALANCED_MIB_PER_VCPU)
@@ -47,11 +65,9 @@ export function plainSizes(offered: any[], rateOf: (type: string) => number | un
     })
     const startable = sizes.filter(s => s.level === undefined || s.level === 'available')
     const choices = startable.length ? startable : sizes.filter(s => s.level !== 'unavailable')
-    // one vCPU runs a remote desktop's session, compositor and browser badly: recommend two or more when the
-    // stack offers it; a one-vCPU size stays on the list to pick
-    const roomy = choices.filter(s => vcpus(s.type) >= MIN_RECOMMENDED_VCPUS)
-    const pick = (roomy.length ? roomy : choices)
-        .reduce<PlainSize | undefined>((best, s) => !best || (s.rate ?? Infinity) < (best.rate ?? Infinity) ? s : best, undefined)
+    const pick = wantGpu
+        ? choices.reduce<PlainSize | undefined>((best, s) => !best || (s.rate ?? Infinity) < (best.rate ?? Infinity) ? s : best, undefined)
+        : choices.filter(s => vcpus(s.type) <= RECOMMENDED_VCPUS).pop() ?? choices[0]
     if (pick) pick.recommended = true
     return sizes
 }

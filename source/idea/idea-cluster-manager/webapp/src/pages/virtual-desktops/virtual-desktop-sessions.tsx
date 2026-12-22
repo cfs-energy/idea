@@ -11,6 +11,7 @@
  * and limitations under the License.
  */
 
+import {DesktopShellButton} from "./components/desktop-shell-button";
 import React, {Component, RefObject} from "react";
 import {TableProps} from "../../ui";
 import {Alert, Badge, Box, Button, Link, usePhone} from "../../ui";
@@ -494,7 +495,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
             ...column,
             cell: (e: VirtualDesktopSession) => <>
                 {column.cell(e)}
-                {e.state === 'READY' && <PhoneOnly className="vd-card-note vd-card-note--action"><Button fullWidth iconName="external" iconAlign="right" onClick={() => this.onConnect(e)}>Connect</Button></PhoneOnly>}
+                {e.state === 'READY' && <PhoneOnly className="vd-card-note vd-card-note--action"><span className="vd-connect"><Button iconName="external" iconAlign="right" onClick={() => this.onConnect(e)}>Connect</Button><DesktopShellButton session={e}/></span></PhoneOnly>}
             </>
         }, {
             // the only action on a row sits beside its state; below 1180 it folds into the Name cell
@@ -503,13 +504,13 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
             hideBelow: 1180,
             // on a phone card the button rides under the state instead of an empty field on every stopped desktop
             cardHidden: true,
-            cell: (e: VirtualDesktopSession) => <span className="vd-connect-col">{e.state === 'READY' && <Link external onFollow={() => this.onConnect(e)}>Connect</Link>}</span>
+            cell: (e: VirtualDesktopSession) => <span className="vd-connect-col">{e.state === 'READY' && <><Link external onFollow={() => this.onConnect(e)}>Connect</Link><DesktopShellButton session={e} variant="inline-link"/></>}</span>
         }]
         if (column.id === 'name') return [{
             ...column,
             cell: (e: VirtualDesktopSession) => <>
                 {column.cell(e)}
-                {e.state === 'READY' && <PhoneHidden className="vd-connect-inline"><Link external onFollow={() => this.onConnect(e)}>Connect</Link></PhoneHidden>}
+                {e.state === 'READY' && <PhoneHidden className="vd-connect-inline"><Link external onFollow={() => this.onConnect(e)}>Connect</Link><DesktopShellButton session={e} variant="inline-link"/></PhoneHidden>}
             </>
         }]
         return [column]

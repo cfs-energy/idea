@@ -1,5 +1,5 @@
 import {AppContext} from "../../common";
-import {render, screen, waitFor, within} from '@testing-library/react';
+import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import {vi} from 'vitest';
@@ -107,6 +107,31 @@ it('says why a desktop could not be started, and keeps Start', async () => {
     expect(screen.getByRole('button', {name: 'Start old-box'})).toBeEnabled();
 });
 
+it("shows a running desktop's screen, and offers Shell beside Connect and Start", async () => {
+    renderHome();
+    const client = AppContext.get().client();
+    vi.spyOn(client.terminal(), 'listTargets').mockResolvedValue({targets: [{id: 'bastion'}, {id: 'desktop:d1'}]} as any);
+    vi.spyOn(client.virtualDesktop(), 'listSessions').mockResolvedValue({listing: [
+        {idea_session_id: 'd1', dcv_session_id: 'dcv-1', name: 'cad-box', state: 'READY', base_os: 'rocky9'},
+        {idea_session_id: 'd2', dcv_session_id: 'dcv-2', name: 'mesh-box', state: 'STOPPED', base_os: 'rocky9'},
+        {idea_session_id: 'd3', dcv_session_id: 'dcv-3', name: 'win-box', state: 'STOPPED', base_os: 'windows2022'}
+    ]} as any);
+    const shots = vi.spyOn(client.virtualDesktop(), 'getSessionScreenshot').mockResolvedValue({success: [{dcv_session_id: 'dcv-1', image_data: 'QUJD'}]} as any);
+    cleanup();
+    shellStore.reset();
+    render(<MemoryRouter><HomeCockpit {...PAGE_PROPS}/></MemoryRouter>);
+    expect(await screen.findByRole('img', {name: 'Screen of cad-box'})).toHaveAttribute('src', 'data:image/jpeg;base64,QUJD');
+    // only what runs has a screen to ask for
+    expect(shots).toHaveBeenCalledTimes(1);
+    expect(shots.mock.calls[0][0].screenshots).toHaveLength(1);
+    const shell = screen.getByRole('button', {name: 'Open a shell on cad-box'});
+    await waitFor(() => expect(shell).not.toHaveAttribute('aria-disabled'));
+    await userEvent.setup().click(shell);
+    expect(shellStore.get().active).toBe('desktop:d1');
+    expect(screen.getByRole('button', {name: 'Open a shell on mesh-box'})).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', {name: 'Open a shell on win-box'})).toBeNull();
+});
+
 it('opens the New desktop panel from Launch desktop', async () => {
     renderHome();
     expect(await screen.findByRole('link', {name: 'Launch desktop'})).toHaveAttribute('href', '#/home/virtual-desktops?launch=1');
@@ -141,7 +166,8 @@ it('fills every row of desktop cards and leaves the rest to My desktops', () => 
     expect(visibleDesktops(9, 4)).toBe(8); // two whole rows of 4, and "All 9 desktops"
     expect(visibleDesktops(9, 1)).toBe(3);
     expect(visibleDesktops(2, 3)).toBe(2); // one short row is not an orphan
-    expect(visibleDesktops(4, 3)).toBe(3);
+    expect(visibleDesktops(4, 3)).toBe(4); // they all fit in two rows, so none is held back
+    expect(visibleDesktops(7, 3)).toBe(6);
     expect(visibleDesktops(6, 3)).toBe(6);
 });
 

@@ -37,8 +37,9 @@ from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS, get_ec2_price_l
 from typing import Dict, List, Optional, Tuple, Set, TypeVar
 import arrow
 import botocore.exceptions
-from threading import RLock
+from threading import Lock, RLock
 from ast import literal_eval
+import json
 import time
 
 T = TypeVar('T')
@@ -63,6 +64,12 @@ COST_EXPLORER_CACHE_TTL_SECS = 6 * 60 * 60
 # again on every project read. any request to it is billed.
 COST_EXPLORER_UNAVAILABLE = 'cost-explorer-unavailable'
 PRICING_CACHE_TTL_SECS = 6 * 60 * 60
+# a throttled read, or a listing that failed, is worth asking for again soon
+PRICING_RETRY_TTL_SECS = 5 * 60
+# one entry holds every size: the long term cache keeps 1000 entries, fewer than the sizes
+EC2_PRICES_CACHE_KEY = 'aws.pricing.ec2-sizes.{}'
+EC2_PRICES_MAX_PAGES = 100
+_EC2_PRICES_LOCK = Lock()
 # cached in place of an answer, so a pricing api that cannot be read is not asked
 # again for every instance type on every page load.
 PRICING_UNAVAILABLE = 'pricing-unavailable'
@@ -845,6 +852,115 @@ class AWSUtil(AWSUtilProtocol):
             )
             return None
 
+    @staticmethod
+    def _rates_in_products(
+        products: List[Dict], instance_type: str, operating_system: str
+    ) -> Tuple[float, float]:
+        """(on-demand, 1 year no upfront reserved) hourly rates; 0.0 where none matched"""
+        # the description names the OS; 'windows with sql server' and 'windows byol'
+        # descriptions do not match these, nor do 'red hat enterprise linux' ones
+        ondemand_text = (
+            f'on demand {operating_system.lower()} {instance_type} instance hour'
+        )
+        reserved_text = (
+            'Windows (Amazon VPC)'
+            if operating_system == 'Windows'
+            else 'Linux/UNIX (Amazon VPC)'
+        )
+        ondemand = 0.0
+        reserved = 0.0
+        for product in products:
+            for kind, offers in product['terms'].items():
+                for offer in offers.values():
+                    if kind != 'OnDemand':
+                        term = offer['termAttributes']
+                        if (
+                            term['OfferingClass'] != 'standard'
+                            or term['LeaseContractLength'] != '1yr'
+                            or term['PurchaseOption'] != 'No Upfront'
+                        ):
+                            continue
+                    for dimension in offer['priceDimensions'].values():
+                        rate = dimension['pricePerUnit'].get('USD')
+                        if rate is None:
+                            continue
+                        if kind == 'OnDemand':
+                            if ondemand_text in dimension['description'].lower():
+                                ondemand = float(rate)
+                        elif reserved_text in dimension['description']:
+                            reserved = float(rate)
+        return ondemand, reserved
+
+    def read_ec2_unit_prices(self, operating_system: str = 'Linux') -> bool:
+        """
+        read every size's rate in this region in one paged listing, so a caller pricing
+        many sizes makes about a dozen calls instead of one per size, which the pricing
+        api throttles. get_ec2_instance_type_unit_price answers from it afterwards.
+        False when the list could not be read; sizes are then priced one at a time.
+        """
+        if (
+            operating_system not in PRICED_OPERATING_SYSTEMS
+            or self.aws().aws_partition() != AWS_PARTITION_COMMERCIAL
+        ):
+            return False
+        cache = self._context.cache().long_term()
+        cache_key = EC2_PRICES_CACHE_KEY.format(operating_system.lower())
+        failed_key = f'{cache_key}.failed'
+        # one reader at a time: requests that arrive meanwhile wait and use its answer
+        with _EC2_PRICES_LOCK:
+            if cache.get(key=cache_key) is not None:
+                return True
+            if cache.get(key=failed_key) is not None:
+                return False
+            region = self.aws().aws_region()
+            request = {
+                'ServiceCode': 'AmazonEC2',
+                'MaxResults': 100,
+                'Filters': [
+                    {'Type': 'TERM_MATCH', 'Field': field, 'Value': value}
+                    for field, value in {
+                        'regionCode': region,
+                        'operatingSystem': operating_system,
+                        'preInstalledSw': 'NA',
+                        'tenancy': 'Shared',
+                        'capacitystatus': 'Used',
+                    }.items()
+                ],
+            }
+            products: Dict[str, List[Dict]] = {}
+            try:
+                # about 13 pages today; the bound only stops a listing that never ends
+                for _ in range(EC2_PRICES_MAX_PAGES):
+                    response = self.aws().pricing().get_products(**request)
+                    for entry in response['PriceList']:
+                        product = json.loads(entry)
+                        name = product['product']['attributes'].get('instanceType')
+                        products.setdefault(name, []).append(product)
+                    if not response.get('NextToken'):
+                        break
+                    request['NextToken'] = response['NextToken']
+                else:
+                    raise ValueError('the price listing did not end')
+                prices = {}
+                for name, entries in products.items():
+                    ondemand, reserved = self._rates_in_products(
+                        entries, name, operating_system
+                    )
+                    if ondemand > 0.0:
+                        prices[name] = EC2InstanceUnitPrice(
+                            ondemand=ondemand, reserved=reserved
+                        )
+                if not prices:
+                    raise ValueError('the price listing had no on-demand rates')
+            except Exception as err:
+                self._logger.warning(
+                    f'Failure trying to list {operating_system} pricing for {region}: {err}'
+                )
+                cache.set(key=failed_key, value=True, ttl=PRICING_RETRY_TTL_SECS)
+                return False
+            cache.set(key=cache_key, value=prices)
+            return True
+
     def get_ec2_instance_type_unit_price(
         self, instance_type: str, operating_system: str = 'Linux'
     ) -> Optional[EC2InstanceUnitPrice]:
@@ -861,6 +977,16 @@ class AWSUtil(AWSUtilProtocol):
             # the pricing api is a single commercial endpoint; the published price list
             # files are the only rates reachable from any other partition.
             return self._price_list_unit_price(instance_type, operating_system)
+
+        # a whole list already read answers without a call. a size it does not have has no
+        # on-demand rate, so there is nothing more to ask for.
+        listed = (
+            self._context.cache()
+            .long_term()
+            .get(key=EC2_PRICES_CACHE_KEY.format(operating_system.lower()))
+        )
+        if listed is not None:
+            return listed.get(instance_type)
 
         # one entry per operating system: a Linux rate must never answer for Windows
         cache_key = (
@@ -930,47 +1056,21 @@ class AWSUtil(AWSUtilProtocol):
             )
             # cached as unavailable rather than as a price of 0.00, which would read as
             # a free instance for the life of the process.
+            # being throttled passes, so it is not remembered for hours.
             self._context.cache().long_term().set(
-                key=cache_key, value=PRICING_UNAVAILABLE, ttl=PRICING_CACHE_TTL_SECS
+                key=cache_key,
+                value=PRICING_UNAVAILABLE,
+                ttl=PRICING_RETRY_TTL_SECS
+                if 'ThrottlingException' in str(err)
+                else PRICING_CACHE_TTL_SECS,
             )
             return self._price_list_unit_price(instance_type, operating_system)
 
-        # the description names the OS; 'windows with sql server' and 'windows byol'
-        # descriptions do not match these, nor do 'red hat enterprise linux' ones
-        ondemand_text = (
-            f'on demand {operating_system.lower()} {instance_type} instance hour'
+        ondemand, reserved = self._rates_in_products(
+            [literal_eval(product) for product in response['PriceList']],
+            instance_type,
+            operating_system,
         )
-        reserved_text = (
-            'Windows (Amazon VPC)'
-            if operating_system == 'Windows'
-            else 'Linux/UNIX (Amazon VPC)'
-        )
-        ondemand = 0.0
-        reserved = 0.0
-        for data in response['PriceList']:
-            data = literal_eval(data)
-            for k, v in data['terms'].items():
-                if k == 'OnDemand':
-                    for skus in v.keys():
-                        for ratecode in v[skus]['priceDimensions'].keys():
-                            instance_data = v[skus]['priceDimensions'][ratecode]
-                            if ondemand_text in instance_data['description'].lower():
-                                ondemand = float(instance_data['pricePerUnit']['USD'])
-                else:
-                    for skus in v.keys():
-                        if (
-                            v[skus]['termAttributes']['OfferingClass'] == 'standard'
-                            and v[skus]['termAttributes']['LeaseContractLength']
-                            == '1yr'
-                            and v[skus]['termAttributes']['PurchaseOption']
-                            == 'No Upfront'
-                        ):
-                            for ratecode in v[skus]['priceDimensions'].keys():
-                                instance_data = v[skus]['priceDimensions'][ratecode]
-                                if reserved_text in instance_data['description']:
-                                    reserved = float(
-                                        instance_data['pricePerUnit']['USD']
-                                    )
 
         if ondemand <= 0.0:
             # no on-demand rate matched: the same as a failed lookup, not a free instance
