@@ -257,7 +257,7 @@ def test_el_module_builds_require_matching_devel(base_os):
     ]:
         text = render(template, base_os=base_os, lustre=False)
         usb = text[text.index('if ! modinfo eveusb') :]
-        assert usb.index('install_matching_kernel_devel') < usb.index(
+        assert usb.index('_matching_kernel_devel') < usb.index(
             'DCV_USB_DRIVER_INSTALLER'
         )
     gpu = render(

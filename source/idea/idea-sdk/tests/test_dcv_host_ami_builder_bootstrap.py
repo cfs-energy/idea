@@ -5,6 +5,8 @@ the first-boot skip markers the session bootstrap checks.
 """
 
 import os
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -983,7 +985,8 @@ def test_el_fsx_lustre_imports_a_key_the_os_accepts_and_logs_a_failed_import(bas
 
 def test_a_kernel_without_its_devel_package_skips_usb_and_keeps_baking(tmp_path):
     # a fresh base AMI can boot a kernel the repos carry no -devel for yet: usb redirection is
-    # optional, so the bake must carry on without it instead of failing the whole image
+    # optional, so nothing the bake's checks read may record a failure: not the marker file,
+    # not a fatal-looking log line. Only the package manager is faked.
     rendered = render(
         'dcv-host-ami-builder/dcv_host_ami_builder_post_reboot.sh.jinja2',
         base_os='rhel10',
@@ -992,21 +995,49 @@ def test_a_kernel_without_its_devel_package_skips_usb_and_keeps_baking(tmp_path)
     end = (
         rendered.index('fi\n', rendered.index('Found eveusb kernel module', start)) + 3
     )
+    bootstrap = Path(__file__).resolve().parents[2] / 'idea-bootstrap'
+    state = tmp_path / 'state'
+    state.mkdir()
+
+    def real(name):
+        text = (bootstrap / name).read_text()
+        return text.replace('/var/lib/idea', str(state))
+
     script = tmp_path / 'usb.sh'
     script.write_text(
-        'set -e\n'
-        'modinfo() { return 1; }\n'
-        'install_matching_kernel_devel() { return 1; }\n'
-        'which() { echo /bin/false; }\n'
-        'log_warning() { echo "WARN $1"; }\n'
-        'log_info() { :; }\n' + rendered[start:end] + 'echo BAKE_CONTINUES\n'
+        real('common/bootstrap_common.sh')
+        + '\nBAKE_STAGE=dcv\n'
+        + real('dcv-host-ami-builder/image_bake_stage.sh')
+        + '\nmodinfo() { return 1; }\nsleep() { :; }\nrpm() { :; }\n'
+        + 'uname() { echo 6.12.0-1.el10.x86_64; }\n'
+        + "dnf() { echo 'Error: Unable to find a match: kernel-devel'; return 1; }\n"
+        + rendered[start:end]
+        + 'echo BAKE_CONTINUES\n'
     )
-    import subprocess
-
     result = subprocess.run(['bash', str(script)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert 'Matching kernel-devel unavailable' in result.stdout
+    assert 'skipping optional USB redirection' in result.stdout
     assert 'BAKE_CONTINUES' in result.stdout
+    assert not (state / 'bake-failed').exists(), (state / 'bake-failed').read_text()
+
+    checks = real('dcv-host-ami-builder/image_checks.sh.jinja2')
+    fatal = re.search(r"^FATAL_LINE='(.*)'$", checks, re.M).group(1)
+    log = tmp_path / 'bake.log'
+    log.write_text(result.stdout)
+    scan = subprocess.run(
+        [
+            'bash',
+            '-c',
+            'grep -E "$1" "$2" | grep -Ev "^\\[retried\\] "',
+            '_',
+            fatal,
+            log,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert 'Unable to find a match' in result.stdout
+    assert scan.stdout == ''
 
 
 def test_ubuntu_base_packages_retry_a_mirror_404():

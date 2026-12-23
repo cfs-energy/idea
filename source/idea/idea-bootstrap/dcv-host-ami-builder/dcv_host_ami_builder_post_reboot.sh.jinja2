@@ -45,7 +45,7 @@ source "${SCRIPT_DIR}/image_bake_stage.sh"
 {% if context.base_os in ('rhel8', 'rocky8', 'rhel9', 'rocky9', 'rhel10', 'rocky10') %}
   {# a fresh base AMI can boot a kernel whose -devel the repos don't carry yet; usb redirection is
      optional, so the image ships without it and the session bootstrap retries it, as it already does #}
-  if install_matching_kernel_devel; then
+  if try_matching_kernel_devel; then
 {% else %}
   if true; then
 {% endif %}

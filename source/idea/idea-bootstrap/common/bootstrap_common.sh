@@ -118,6 +118,16 @@ function install_matching_kernel_devel() {
   return 1
 }
 
+# For a driver the host can do without. A fresh base image can boot a kernel the repositories have
+# no -devel for yet: that must not fail an image bake, so no failure is recorded and the output is
+# marked the way the bake's log scan skips.
+function try_matching_kernel_devel() {
+  local output status=0
+  output=$(trap - ERR EXIT; unset BAKE_STAGE; install_matching_kernel_devel 2>&1) || status=$?
+  printf '%s\n' "${output}" | sed 's/^/[retried] /'
+  return "${status}"
+}
+
 # A kernel without its initramfs does not boot: GRUB reports the file missing and the kernel panics
 # on the root file system, and nothing can reach a host in that state. Anything can leave such a
 # kernel as the default: a package update, a transaction that failed halfway, dracut failing on a

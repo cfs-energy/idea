@@ -258,7 +258,7 @@ function install_nvidia_grid_drivers () {
   fi
 
 {% if context.base_os in ('rhel8', 'rocky8', 'rhel9', 'rocky9', 'rhel10', 'rocky10') %}
-  if ! install_matching_kernel_devel; then
+  if ! {{ 'install' if context.fail_on_missing_gpu_driver() else 'try' }}_matching_kernel_devel; then
     {% if context.fail_on_missing_gpu_driver() %}
     fail_gpu_drivers "gpu-kernel-devel-missing" "Matching kernel build packages unavailable for $(uname -r)."
     {% else %}
@@ -333,7 +333,7 @@ function install_nvidia_public_drivers() {
   fi
 
 {% if context.base_os in ('rhel8', 'rocky8', 'rhel9', 'rocky9', 'rhel10', 'rocky10') %}
-  if ! install_matching_kernel_devel; then
+  if ! {{ 'install' if context.fail_on_missing_gpu_driver() else 'try' }}_matching_kernel_devel; then
     {% if context.fail_on_missing_gpu_driver() %}
     fail_gpu_drivers "gpu-kernel-devel-missing" "Matching kernel build packages unavailable for $(uname -r)."
     {% else %}
