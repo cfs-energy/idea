@@ -2233,6 +2233,11 @@
         "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/scheduler/job-*"
       },
       {
+        "Action": "lambda:InvokeFunction",
+        "Effect": "Allow",
+        "Resource": "arn:aws:lambda:us-east-2:123456789012:function:sample-one-solution-metrics"
+      },
+      {
         "Action": [
           "kinesis:PutRecord",
           "kinesis:PutRecords"
@@ -2257,6 +2262,27 @@
         "Effect": "Allow",
         "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
         "Sid": "ADAutomationDDB"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "solution-metrics-lambda-function.yml": {
+    "Statement": [
+      {
+        "Action": "logs:CreateLogGroup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "logs:DeleteLogStream"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*:log-stream:*",
+        "Sid": "CloudWatchLogStreamPermissions"
       }
     ],
     "Version": "2012-10-17"

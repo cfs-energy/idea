@@ -143,6 +143,7 @@ export class IdeaLogTail extends Component<IdeaLogTailProps, IdeaLogTailState> {
                     }
                     this.setState({
                         statusVisible: false,
+                        fileGone: false,
                         updatedAt: Date.now(),
                         emptyReceives: emptyReceives,
                         fileIsEmpty: this.state.fileIsEmpty && lines.length === 0,

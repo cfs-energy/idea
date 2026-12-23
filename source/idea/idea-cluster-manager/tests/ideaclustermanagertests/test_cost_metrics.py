@@ -489,3 +489,32 @@ def test_bills_are_stored_per_day_with_history_once_and_storage_cost_is_allocate
             and r[1]['TimePeriod']['Start'] == start.format('YYYY-MM-DD')
         ]
     )
+
+
+def test_an_interrupted_bill_history_is_read_again():
+    stub = StubCostExplorer(['scheduler', 'vdc'], responses())
+    context = FakeContext(values(), cost_explorer=stub)
+    store = context.personal_costs_store = FakeCostsStore()
+    put_source, stored = store.put_source, []
+
+    def fail_after_one(subject, record, value):
+        if stored:
+            raise RuntimeError('throttled')
+        stored.append(record)
+        put_source(subject, record, value)
+
+    store.put_source = fail_after_one
+    service = CostMetricsService(context)
+    service.run_once()
+    assert len(stored) == 1
+
+    store.put_source = put_source
+    stub.requests.clear()
+    context.config().db.values.clear()
+    service.run_once()
+    periods = [
+        r[1]['TimePeriod']['Start'] for r in stub.requests if r[0] == 'GetCostAndUsage'
+    ]
+    first = service.window()[0].floor('month')
+    assert first.shift(months=-12).format('YYYY-MM-DD') in periods
+    assert first.shift(months=-1).format('YYYY-MM-DD') in periods

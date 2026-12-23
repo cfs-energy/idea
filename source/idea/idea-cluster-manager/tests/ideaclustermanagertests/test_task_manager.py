@@ -1912,3 +1912,46 @@ def test_an_enabled_account_gets_its_memberships_back_and_a_password_reset(
     }
     assert {'tasks-back-on', row['group_name']} <= joined
     assert resets == ['tasks_back1']
+
+
+def password_file_task(tmp_path, side_effect):
+    automation = tmp_path / 'automation'
+    folder = automation / 'abc'
+    folder.mkdir(parents=True)
+    password = folder / 'password.txt'
+    password.write_text('secret-value')
+    context = Mock()
+    context.config.return_value = FakeConfig(
+        {'directoryservice.automation_dir': str(automation)}
+    )
+    context.ldap_client.change_password.side_effect = side_effect
+    return account_tasks.SyncPasswordInDirectoryServiceTask(context), password
+
+
+def test_any_other_directory_failure_keeps_the_file_for_the_retry(tmp_path):
+    task, password = password_file_task(tmp_path, RuntimeError('directory busy'))
+    with pytest.raises(RuntimeError):
+        task.invoke({'username': 'user', 'password_file': str(password)})
+    assert password.exists()
+
+
+def test_a_password_file_an_earlier_release_queued_is_still_applied_and_removed(
+    tmp_path,
+):
+    task, password = password_file_task(tmp_path, None)
+    secrets = task.context.aws.return_value.secretsmanager.return_value
+    task.invoke({'username': 'user', 'password_file': str(password)})
+    task.context.ldap_client.change_password.assert_called_once_with(
+        'user', 'secret-value'
+    )
+    assert not password.parent.exists()
+    secrets.get_secret_value.assert_not_called()
+    secrets.delete_secret.assert_not_called()
+
+
+def test_a_password_file_on_an_absent_file_system_is_retried(tmp_path):
+    task, password = password_file_task(tmp_path, None)
+    away = tmp_path / 'unmounted' / 'abc' / 'password.txt'
+    with pytest.raises(FileNotFoundError):
+        task.invoke({'username': 'user', 'password_file': str(away)})
+    task.context.ldap_client.change_password.assert_not_called()

@@ -259,6 +259,8 @@ class FakeCostsStore:
     def put_source(self, subject, record, value):
         self.values[(subject, record)] = json.loads(json.dumps(value))
 
+    put = put_source
+
     def get(self, subject, record):
         return self.values.get((subject, record))
 

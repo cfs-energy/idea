@@ -420,6 +420,8 @@ class ReportingSources:
             for row in users
             if subject(row.get('username'))
         }
+        # who has an account: users gains the owners of stored costs, deleted ones too
+        result['accounts'] = set(result['users'])
         result['disabled_users'] = {
             row['username']
             for row in users

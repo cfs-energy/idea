@@ -92,6 +92,12 @@ export function budgetHeadroom(budget: ReportingBudget): number | null {
     return limit == null || forecast == null ? numeric(budget.headroom) : limit - forecast;
 }
 
+/** a month of the budget's forecast; with none yet, what was spent, scaled to a month as the server scales the limit */
+function monthlyForecast(budget: ReportingBudget): number | null {
+    const limit = numeric(budget.limit), monthly = numeric(budget.monthly_limit), spent = numeric(budget.spent);
+    return numeric(budget.monthly_forecast) ?? (spent != null && monthly != null && limit != null && limit > 0 ? spent * monthly / limit : spent);
+}
+
 export interface BudgetRollup {
     limit: number;
     forecast: number;
@@ -107,7 +113,7 @@ export interface BudgetRollup {
 export function budgetRollup(budgets: ReportingBudget[]): BudgetRollup {
     const counted = budgets.filter(budget => numeric(budget.monthly_limit) != null && numeric(budget.monthly_forecast ?? budget.monthly_limit) != null);
     const limit = sum(counted.map(budget => numeric(budget.monthly_limit)));
-    const forecast = sum(counted.map(budget => numeric(budget.monthly_forecast) ?? numeric(budget.spent)));
+    const forecast = sum(counted.map(monthlyForecast));
     return {limit, forecast, pct: limit > 0 ? forecast / limit * 100 : null, counted: counted.length, excluded: budgets.filter(budget => !counted.includes(budget)),
         over: budgets.filter(budget => ['over', 'forecast_over'].includes(budgetStatus(budget))).length, near: budgets.filter(budget => budgetStatus(budget) === 'near').length};
 }

@@ -44,7 +44,7 @@ describe('dashboard', () => {
         project: { buckets: [{ key: 'beamline', doc_count: 9 }] },
         availability_zone: { buckets: [] },
         software_stack: { buckets: [{ key: 'ss-1', doc_count: 9, name: { buckets: [{ key: 'Rocky 9 GPU', doc_count: 9 }] } }] },
-        running: { doc_count: 6, owners: { buckets: [{ key: 'alice', doc_count: 6, types: { buckets: [{ key: 'g5.xlarge', doc_count: 4 }, { key: 'm6i.large', doc_count: 2 }] } }] } }
+        running: { doc_count: 6, owners: { buckets: [{ key: 'alice', doc_count: 6, types: { buckets: [{ key: 'g5.xlarge', doc_count: 4, os: { buckets: [{ key: 'rocky9', doc_count: 4 }] } }, { key: 'm6i.large', doc_count: 2, os: { buckets: [{ key: 'rocky9', doc_count: 2 }] } }] } }] } }
     };
     const INSIGHTS = { currency: 'USD', billed_through: '2026-12-12', fallback_estimate: false, desktops: { cost: '1520.40', hours: 1000 } };
     const SUMMARY = { currency: 'USD', desktops: { sessions: [{ idea_session_id: 's1', instance_type: 'g5.xlarge', hours: 10, cost: 10 }] } };
@@ -104,7 +104,7 @@ describe('dashboard', () => {
     it('prices each running desktop at its owner\'s rate, so the overview total is the sum the Sessions list shows', () => {
         const rate = (value: number) => ({ currency: 'USD', bySession: new Map(), rates: new Map([['g5.xlarge', value]]) });
         const costs = new Map([['alice', rate(1)], ['bob', rate(3)]]);
-        const owners = [{ key: 'alice', doc_count: 2, types: { buckets: [{ key: 'g5.xlarge', doc_count: 2 }] } }, { key: 'bob', doc_count: 1, types: { buckets: [{ key: 'g5.xlarge', doc_count: 1 }] } }];
+        const owners = [{ key: 'alice', doc_count: 2, types: { buckets: [{ key: 'g5.xlarge', doc_count: 2, os: { buckets: [{ key: 'rocky9', doc_count: 2 }] } }] } }, { key: 'bob', doc_count: 1, types: { buckets: [{ key: 'g5.xlarge', doc_count: 1, os: { buckets: [{ key: 'rocky9', doc_count: 1 }] } }] } }];
         // the Sessions list sums owner rate per running row: 1 + 1 + 3
         expect(runningRateByOwner(owners, costs)).toEqual({ count: 3, rate: 5, averaged: 0, unpriced: 0 });
         // an owner whose summary could not be read falls back to the average, never zero
@@ -115,8 +115,14 @@ describe('dashboard', () => {
     it('adds the rates as the Sessions list shows them, to the cent', () => {
         // 0.1249 and 0.1249 show as $0.12 each: the total is $0.24, not the raw sum $0.2498 read as $0.25
         const rate = (value: number) => ({ currency: 'USD', bySession: new Map(), rates: new Map([['t3.large', value]]) });
-        const owners = [{ key: 'a', doc_count: 1, types: { buckets: [{ key: 't3.large', doc_count: 1 }] } }, { key: 'b', doc_count: 1, types: { buckets: [{ key: 't3.large', doc_count: 1 }] } }];
+        const owners = [{ key: 'a', doc_count: 1, types: { buckets: [{ key: 't3.large', doc_count: 1, os: { buckets: [{ key: 'rocky9', doc_count: 1 }] } }] } }, { key: 'b', doc_count: 1, types: { buckets: [{ key: 't3.large', doc_count: 1, os: { buckets: [{ key: 'rocky9', doc_count: 1 }] } }] } }];
         expect(runningRateByOwner(owners, new Map([['a', rate(0.1249)], ['b', rate(0.1249)]])).rate).toBeCloseTo(0.24, 10);
+    });
+
+    it('prices a Windows desktop at the Windows rate of its size', () => {
+        const costs = new Map([['alice', { currency: 'USD', bySession: new Map(), rates: new Map([['m7i.2xlarge', 0.4], ['windows:m7i.2xlarge', 0.77]]) }]]);
+        const owners = [{ key: 'alice', doc_count: 2, types: { buckets: [{ key: 'm7i.2xlarge', doc_count: 2, os: { buckets: [{ key: 'rocky9', doc_count: 1 }, { key: 'windows2022', doc_count: 1 }] } }] } }];
+        expect(runningRateByOwner(owners, costs)).toEqual({ count: 2, rate: 1.17, averaged: 0, unpriced: 0 });
     });
 
     it('says the cost report is unavailable instead of showing zero', async () => {

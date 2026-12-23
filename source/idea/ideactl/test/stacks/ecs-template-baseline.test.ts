@@ -62,8 +62,6 @@ export function templateDigest(template: any): string {
 // OpenSearch admits the analytics sink and the three control-plane services, not the VPC range.
 // aws-cdk-lib 2.278.0 ships a new AwsCustomResource handler bundle: only the analytics singleton
 // function's S3Key asset hash moved.
-// 26.12.2: the cluster stack no longer creates the solution metrics function, its role and policy
-// or its settings row, and the scheduler role no longer invokes it.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));

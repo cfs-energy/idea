@@ -378,8 +378,9 @@ class Utils {
         }
         if (value.type === 'absolute') {
             return {
-                start: value.startDate,
-                end: value.endDate
+                // the date inputs hold local wall-clock time; the server reads a time with no offset as UTC
+                start: new Date(value.startDate).toISOString(),
+                end: new Date(value.endDate).toISOString()
             }
         } else {
             const amount = value.amount

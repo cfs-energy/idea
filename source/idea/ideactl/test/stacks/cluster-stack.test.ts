@@ -313,6 +313,7 @@ describe('cluster stack', () => {
       'iam.roles.log-retention',
       'iam.policies.amazon_ssm_managed_instance_core_arn',
       'iam.policies.cloud_watch_agent_server_arn',
+      'solution.solution_metrics_lambda_arn',
       'cluster_settings_lambda_arn',
       'self_signed_certificate_lambda_arn',
       'route53.private_hosted_zone_id',

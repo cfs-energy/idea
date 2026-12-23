@@ -56,6 +56,9 @@ STORAGE_SERVICES = ['Amazon FSx', 'Amazon Elastic File System']
 METRIC_STORAGE_COST = 'storage.cost'
 # the storage bill is kept from the 1st of the month this many months back, once
 STORAGE_HISTORY_MONTHS = 12
+# records that say a history was stored whole
+STORAGE_HISTORY_READ = 'storage-history-read'
+COMPUTE_HISTORY_READ = 'compute-history-read'
 
 
 def strip_tag_key(key: str) -> str:
@@ -466,10 +469,13 @@ class CostMetricsService(SocaService):
 
         # a day read by the window replaces the same day read by the history
         bills, spend = {}, {}
-        if next(iter(store.records(SYSTEM, STORAGE_BILL)), None) is None:
+        # each history is marked read only once all its days are stored
+        read_storage = store.get(SYSTEM, STORAGE_HISTORY_READ) is None
+        read_compute = store.get(SYSTEM, COMPUTE_HISTORY_READ) is None
+        if read_storage:
             first = start.floor('month').shift(months=-STORAGE_HISTORY_MONTHS)
             bills.update(storage_days(self.reader().fetch_storage(first, start)))
-        if next(iter(store.records(SYSTEM, COMPUTE_BILL)), None) is None:
+        if read_compute:
             first = start.floor('month').shift(months=-1)
             spend.update(compute_days(self.reader().fetch_cost(first, start)))
         bills.update(storage_days(r for r in rows if r.family == FAMILY_STORAGE))
@@ -478,6 +484,10 @@ class CostMetricsService(SocaService):
             store.put_source(SYSTEM, f'{STORAGE_BILL}{day}', bill)
         for day, values in spend.items():
             store.put_source(SYSTEM, f'{COMPUTE_BILL}{day}', {'rows': values})
+        if read_storage:
+            store.put(SYSTEM, STORAGE_HISTORY_READ, True)
+        if read_compute:
+            store.put(SYSTEM, COMPUTE_HISTORY_READ, True)
         ontap = ontap_filesystems(self.context)
         for day, bill in sorted(bills.items()):
             shares = [

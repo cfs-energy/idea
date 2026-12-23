@@ -1229,7 +1229,7 @@ class InsightsService:
         """
         if (data.get('coverage') or {}).get('accounts') != 'ready':
             return None
-        accounts = data.get('users') or {}
+        accounts = data['accounts']
         disabled = data.get('disabled_users') or set()
         items = [
             dict(

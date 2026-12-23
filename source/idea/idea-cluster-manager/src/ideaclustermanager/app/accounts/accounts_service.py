@@ -50,6 +50,7 @@ import botocore.exceptions
 import ldap
 import os
 import re
+import stat
 import threading
 import time
 
@@ -101,6 +102,10 @@ class AccountsService:
         self.group_members_dao.initialize()
         self.sso_state_dao.initialize()
 
+        # only clusters made before 26.12.2 have it, and only they can hold a password file
+        self.ds_automation_dir = self.context.config().get_string(
+            'directoryservice.automation_dir'
+        )
         self._next_password_secret_sweep = 0.0
         self._password_secret_sweep = threading.Lock()
         self._password_sets = threading.BoundedSemaphore(self.PASSWORD_SETS_AT_ONCE)
@@ -382,10 +387,13 @@ class AccountsService:
 
         for user in users:
             username = user['username']
-            additional_groups = Utils.get_value_as_list('additional_groups', user, [])
-
-            if group_name not in additional_groups:
-                additional_groups.append(group_name)
+            previous_groups = list(
+                Utils.get_value_as_list('additional_groups', user, [])
+            )
+            already_member = group_name in previous_groups
+            additional_groups = (
+                previous_groups if already_member else [*previous_groups, group_name]
+            )
 
             # the user pool first: when it refuses, nothing has been written here
             in_user_pool = group['group_type'] not in (
@@ -396,16 +404,29 @@ class AccountsService:
                 self.user_pool.admin_add_user_to_group(
                     username=username, group_name=group_name
                 )
+            groups_written = False
             try:
                 self.user_dao.update_user(
                     {'username': username, 'additional_groups': additional_groups}
                 )
+                groups_written = True
                 self.group_members_dao.create_membership(group_name, username)
             except Exception:
-                if in_user_pool:
-                    self.user_pool.admin_remove_user_from_group(
-                        username=username, group_name=group_name
-                    )
+                # undo only what this call added: a member before it stays one
+                if not already_member:
+                    try:
+                        if in_user_pool:
+                            self.user_pool.admin_remove_user_from_group(
+                                username=username, group_name=group_name
+                            )
+                    finally:
+                        if groups_written:
+                            self.user_dao.update_user(
+                                {
+                                    'username': username,
+                                    'additional_groups': previous_groups,
+                                }
+                            )
                 raise
 
             if notify:
@@ -1542,6 +1563,7 @@ class AccountsService:
     def _remove_password_leftovers(self):
         # Only where an administrator or a signed-in user sets a password: the sign-in
         # page's two paths need no session, and would let anyone run these.
+        self.remove_stranded_password_files()
         self.remove_stray_password_secrets()
 
     # A password set makes a secret and, when the user pool refuses the password,
@@ -2006,6 +2028,42 @@ class AccountsService:
         if isinstance(error, botocore.exceptions.ClientError):
             return error.response['Error']['Code']
         return type(error).__name__
+
+    # No queue keeps a message longer than this, so no task is left to read the file.
+    STRANDED_PASSWORD_FILE_SECONDS = 14 * 24 * 3600
+
+    def remove_stranded_password_files(self):
+        """
+        a password file outlives its task when the task is lost: a release that did
+        not clean up after a task it gave up on, or a queue purged by hand. Removes
+        only what change_ldap_password made up to 26.11.1, a folder holding password.txt and
+        nothing else, and never fails the caller.
+        """
+        if not self.ds_automation_dir:
+            return
+        cutoff = time.time() - self.STRANDED_PASSWORD_FILE_SECONDS
+        try:
+            with os.scandir(self.ds_automation_dir) as entries:
+                folders = [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            return
+        for folder in folders:
+            password_file = os.path.join(folder, 'password.txt')
+            try:
+                if os.listdir(folder) != ['password.txt']:
+                    continue
+                file = os.lstat(password_file)
+                if not stat.S_ISREG(file.st_mode):
+                    continue
+                if max(file.st_mtime, os.lstat(folder).st_mtime) > cutoff:
+                    continue
+                os.remove(password_file)
+                # not rmtree: anything that appeared meanwhile stays
+                os.rmdir(folder)
+                self.logger.info(f'removed a stranded password file: {folder}')
+            except OSError:
+                # another task removed it first, or the file system is away
+                continue
 
     def change_password(
         self, access_token: str, username: str, old_password: str, new_password: str

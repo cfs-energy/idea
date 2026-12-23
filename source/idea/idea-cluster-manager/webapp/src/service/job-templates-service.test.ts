@@ -59,3 +59,19 @@ it('copies the templates an earlier release kept in IndexedDB, once', async () =
     expect(await new JobTemplatesService({}).listJobTemplates()).toEqual([]);
     expect(open).toHaveBeenCalledTimes(1);
 });
+
+it('tries the copy again after the old database failed to open, keeping what was saved meanwhile', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('indexedDB', {open: () => {
+        const r: any = {error: new Error('backing store')};
+        queueMicrotask(() => r.onerror?.());
+        return r;
+    }});
+    const created = await new JobTemplatesService({}).createJobTemplate({title: 'new', template_data: 'x'});
+
+    const old = {id: 'a1', title: 'old', template_data: '#PBS -N old', created_on: 1, updated_on: 2};
+    const open = earlierReleaseDatabase([old]);
+    expect(await new JobTemplatesService({}).listJobTemplates()).toEqual(expect.arrayContaining([old, created]));
+    await new JobTemplatesService({}).listJobTemplates();
+    expect(open).toHaveBeenCalledTimes(1);
+});

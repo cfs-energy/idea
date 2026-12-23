@@ -1514,6 +1514,7 @@ def orphan_data():
     value = data()
     value['coverage'] = {'accounts': 'ready'}
     value['users'] = {'user-a': 'user-a', 'user-off': 'user-off'}
+    value['accounts'] = {'user-a', 'user-off'}
     value['disabled_users'] = {'user-off'}
     value['storage'] = [
         dict(
@@ -1601,7 +1602,9 @@ def test_orphaned_storage_is_detached_disks_and_departed_accounts_data():
 def test_orphaned_storage_is_scoped_to_the_user_asked_about():
     context = orphan_context([volume('vol-1', 'user-gone', '2024-01-01T00:00:00Z')])
     value = orphan_data()
-    value['users'] = {}
+    # the sources add a deleted owner of stored costs to the names, never to the accounts
+    value['users'] = {'user-gone': 'user-gone'}
+    value['accounts'] = set()
     orphaned = build_orphans(context, value, 'user-gone').storage.orphaned
     assert {item.owner for item in orphaned.items} == {'user-gone'}
     assert {item.kind for item in orphaned.items} == {'desktop_disk', 'user_storage'}

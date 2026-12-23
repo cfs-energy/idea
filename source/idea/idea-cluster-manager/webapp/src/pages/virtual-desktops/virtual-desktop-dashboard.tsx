@@ -20,7 +20,7 @@ import Utils from "../../common/utils";
 import {withRouter} from "../../navigation/navigation-utils";
 import {BarList, BarListItem} from "../../components/bar-list";
 import {StackedStatusBar, StatusSegment} from "../../components/stacked-status-bar";
-import {DesktopCosts, readRatesForOwners} from "./desktop-costs";
+import {DesktopCosts, rateKey, readRatesForOwners} from "./desktop-costs";
 import {ReportingInsights} from "../../client/reporting-model";
 import {RUNNING_STATES, STATE_GROUPS} from "./components/virtual-desktop-session-status-indicator";
 import "./virtual-desktop-dashboard.css";
@@ -34,7 +34,7 @@ export interface VirtualDesktopDashboardState {
     reloadKey: number
 }
 
-interface Bucket {key: string, doc_count: number, name?: Terms, types?: Terms}
+interface Bucket {key: string, doc_count: number, name?: Terms, types?: Terms, os?: Terms}
 interface Terms {buckets?: Bucket[], sum_other_doc_count?: number, doc_count?: number, types?: Terms, owners?: Terms}
 
 /** The Sessions tab with the filters it reads from the URL (state, base_os, instance_type, stack_id, q). */
@@ -69,7 +69,7 @@ const BREAKDOWNS: Breakdown[] = [
 const AGGREGATIONS = {
     state: {terms: {field: 'state.raw', size: 20}},
     // per owner, because a desktop is priced at its owner's recorded rate, as the Sessions list prices it
-    running: {filter: {terms: {'state.raw': RUNNING_STATES}}, aggs: {owners: {terms: {field: 'owner.raw', size: 1000}, aggs: {types: {terms: {field: 'server.instance_type.raw', size: 100}}}}}},
+    running: {filter: {terms: {'state.raw': RUNNING_STATES}}, aggs: {owners: {terms: {field: 'owner.raw', size: 1000}, aggs: {types: {terms: {field: 'server.instance_type.raw', size: 100}, aggs: {os: {terms: {field: 'base_os.raw', size: 100, missing: ''}}}}}}}},
     ...Object.fromEntries(BREAKDOWNS.map(spec => [spec.agg, {
         terms: {field: spec.field, size: 100},
         ...(spec.agg === 'software_stack' ? {aggs: {name: {terms: {field: 'software_stack.name.raw', size: 1}}}} : {})
@@ -116,7 +116,9 @@ export function runningRate(types: Bucket[], rates: Map<string, number>, average
 export function runningRateByOwner(owners: Bucket[], costs: Map<string, DesktopCosts>, average?: number): RunningRate {
     const total: RunningRate = {count: 0, rate: null, averaged: 0, unpriced: 0}
     for (const owner of owners) {
-        const part = runningRate(owner.types?.buckets ?? [], costs.get(owner.key)?.rates ?? new Map(), average)
+        // Windows and Linux desktops of one size have their own rates
+        const sizes = (owner.types?.buckets ?? []).flatMap(type => (type.os?.buckets ?? []).map(os => ({key: rateKey(type.key, os.key), doc_count: os.doc_count})))
+        const part = runningRate(sizes, costs.get(owner.key)?.rates ?? new Map(), average)
         total.count += part.count
         total.averaged += part.averaged
         total.unpriced += part.unpriced

@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {insightsFixture} from '../reporting/insights-fixture';
 import {budgetLabelX, budgetLabelY} from './costs-hero';
-import {anchoredDaily, budgetKey, burnLine, delta, idleHours, monthPace, paceText, pendingText, personalWaste, rowsBase, shareOf, budgetPeriodText, budgetSourceGap, monthBilledThrough, shareText, waste} from './costs-data';
+import {budgetRollup, anchoredDaily, budgetKey, burnLine, delta, idleHours, monthPace, paceText, pendingText, personalWaste, rowsBase, shareOf, budgetPeriodText, budgetSourceGap, monthBilledThrough, shareText, waste} from './costs-data';
 
 afterEach(() => vi.restoreAllMocks());
 const days = (count: number) => Array.from({length: count}, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`);
@@ -99,6 +99,10 @@ describe('budgets read as AWS Budgets reports them, and say what they are', () =
         // an annual budget's spent covers the year: no month to compare with
         expect(budgetSourceGap({...base, time_unit: 'ANNUALLY'}, 12023)).toBeNull();
         expect(budgetSourceGap({...base, time_unit: 'MONTHLY'}, null)).toBeNull();
+    });
+    it('scales what an annual budget has spent to a month while it has no forecast', () => {
+        const rollup = budgetRollup([{...base, limit: '120000', spent: '60000', forecast: null, time_unit: 'ANNUALLY', monthly_limit: '10000', monthly_forecast: null}]);
+        expect(rollup).toMatchObject({limit: 10000, forecast: 5000, pct: 50});
     });
     it('names the period of each budget and its monthly equivalent', () => {
         expect(budgetPeriodText({...base, time_unit: 'MONTHLY', monthly_limit: '40000'}, 'USD')).toBe('monthly budget');

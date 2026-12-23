@@ -1,4 +1,4 @@
-import {render, screen, waitFor} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {AppContext} from '../../common';
 import {initTestAppContext} from '../../test-support';
 import userEvent from '@testing-library/user-event';
@@ -115,6 +115,14 @@ it('edits a duration in the unit its read view shows', () => {
     expect([durationUnit(1800), durationUnit(43200), durationUnit(90), durationUnit(null)]).toEqual([60, 3600, 1, 1]);
     section([setting('web_terminal.idle_timeout_seconds', 'integer', {label: 'Terminal idle timeout (seconds)'})], {web_terminal: {idle_timeout_seconds: 1800}}, true);
     expect(screen.getByRole('spinbutton', {name: 'Terminal idle timeout'})).toHaveValue(30);
+    expect(screen.getByText('minutes')).toBeInTheDocument();
+});
+
+it('keeps the unit a duration was opened in while it is retyped', () => {
+    section([setting('web_terminal.idle_timeout_seconds', 'integer', {label: 'Terminal idle timeout (seconds)'})], {web_terminal: {idle_timeout_seconds: 1800}}, true);
+    const field = screen.getByRole('spinbutton', {name: 'Terminal idle timeout'});
+    for (const typed of ['', '6', '60', '600']) fireEvent.change(field, {target: {value: typed}});
+    expect(field).toHaveValue(600);
     expect(screen.getByText('minutes')).toBeInTheDocument();
 });
 

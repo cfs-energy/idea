@@ -30,6 +30,8 @@ export interface JobTemplate {
 // Templates live in this browser's localStorage under STORAGE_KEY, as an object keyed by id.
 // shortcut: localStorage holds about 5 MB per origin, move to IndexedDB if templates outgrow it.
 export const STORAGE_KEY = 'idea.job-templates'
+// set while an earlier release's templates are still to be copied, so saving a new one does not end the copy
+const PENDING_KEY = `${STORAGE_KEY}.migration-pending`
 
 type Templates = Record<string, JobTemplate>
 
@@ -43,9 +45,14 @@ function readIndexedDbTemplates(): Promise<JobTemplate[]> {
     }
     return new Promise((resolve, reject) => {
         const open = indexedDB.open('local-db', 1)
+        let absent = false
         // no database yet: abort, so that opening it creates nothing
-        open.onupgradeneeded = () => open.transaction?.abort()
-        open.onerror = () => resolve([])
+        open.onupgradeneeded = () => {
+            absent = true
+            open.transaction?.abort()
+        }
+        // any other failure is not an empty store: the next load tries again
+        open.onerror = () => absent ? resolve([]) : reject(open.error)
         open.onsuccess = () => {
             const db = open.result
             if (!db.objectStoreNames.contains('job_templates')) {
@@ -78,7 +85,7 @@ class JobTemplatesService {
 
     /** Copies the templates of an earlier release into localStorage, once. */
     async initialize() {
-        if (localStorage.getItem(STORAGE_KEY) != null) {
+        if (localStorage.getItem(STORAGE_KEY) != null && localStorage.getItem(PENDING_KEY) == null) {
             return
         }
         let migrated: JobTemplate[] = []
@@ -86,11 +93,11 @@ class JobTemplatesService {
             migrated = await readIndexedDbTemplates()
         } catch (error) {
             console.error('job templates of an earlier release could not be read', error)
+            localStorage.setItem(PENDING_KEY, '1')
             return
         }
-        if (localStorage.getItem(STORAGE_KEY) == null) {
-            this.save(Object.fromEntries(migrated.map(template => [template.id!, template])))
-        }
+        this.save({...Object.fromEntries(migrated.map(template => [template.id!, template])), ...this.load()})
+        localStorage.removeItem(PENDING_KEY)
     }
 
     private load(): Templates {

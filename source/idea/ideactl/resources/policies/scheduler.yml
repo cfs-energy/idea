@@ -266,6 +266,13 @@ Statement:
     Resource: '{{ context.arns.get_log_group_arn("/" + context.module_id + "/job-*") }}'
     Effect: Allow
 
+  # A job stack created before 26.09.1 with anonymous metrics on carries a custom resource whose
+  # service token is this function; deleting the stack invokes it with the scheduler's credentials.
+  # cluster.ts keeps the function for exactly those stacks.
+  - Action: lambda:InvokeFunction
+    Resource: '{{ context.arns.get_lambda_arn("solution-metrics") }}'
+    Effect: Allow
+
   - Action:
       - kinesis:PutRecord
       - kinesis:PutRecords

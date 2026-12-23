@@ -181,7 +181,15 @@ export default function UploadDialog({visible, cwd, endpoint, onClose, onUploade
         setResult(null)
         setProgress({sent: 0, total: sending.reduce((sum, item) => sum + item.file.size, 0)})
         // read at send time, not when the dialog opened: a dialog left open outlives a token
-        const token = await AppContext.get().auth().getAccessToken()
+        let token: string
+        try {
+            token = await AppContext.get().auth().getAccessToken()
+        } catch (error) {
+            console.error(error)
+            setProgress(null)
+            setResult({ok: false, message: 'The upload did not start because your sign-in could not be renewed. Sign in again, then retry.'})
+            return
+        }
         const upload = sendUpload(endpoint(cwd), token, sending, (sent, total) => setProgress({sent, total}))
         abort.current = upload.abort
         const outcome = await upload.done

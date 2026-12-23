@@ -66,6 +66,20 @@ describe('watching the end of a file', () => {
         expect(screen.getByText(/Tick Auto-refresh to try again/)).toBeInTheDocument();
     });
 
+    it('shows the log again when a file that was missing comes back', async () => {
+        let reads = 0;
+        renderTail(() => {
+            reads += 1;
+            return reads === 2 ? Promise.reject({ errorCode: 'FILE_NOT_FOUND' }) : Promise.resolve({ lines: [`line ${reads}`], next_token: 'token' });
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        await polls(1);
+        expect(screen.getByText(/This file is gone or was moved/)).toBeInTheDocument();
+        await polls(1);
+        expect(screen.queryByText(/This file is gone or was moved/)).toBeNull();
+        expect(shown()).toContain('line 3');
+    });
+
     it('keeps polling when a line arrives before the limit', async () => {
         let call = 0;
         renderTail(() => {

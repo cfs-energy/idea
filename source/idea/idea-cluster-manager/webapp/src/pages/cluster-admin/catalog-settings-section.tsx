@@ -137,7 +137,8 @@ function Editor({setting, value, disabled, onChange}: {setting: SettingDefinitio
         const shown = total == null ? '' : String(total / unit);
         return <div className="settings-duration">
             <Input className="mono" disabled={disabled} ariaLabel={label.replace(/\s*\(seconds\)$/, '')} type="number" value={shown}
-                onChange={event => {const next = Number(event.detail.value); onChange(event.detail.value === '' || !Number.isFinite(next) ? null : Math.round(next * unit));}}/>
+                // typing keeps the unit it started in: only the unit menu changes it
+                onChange={event => {const next = Number(event.detail.value); setUnitSeconds(unit); onChange(event.detail.value === '' || !Number.isFinite(next) ? null : Math.round(next * unit));}}/>
             <Select disabled={disabled} ariaLabel={`${label.replace(/\s*\(seconds\)$/, '')} unit`} selectedOption={DURATION_UNITS.find(item => item.seconds === unit)!.option}
                 options={DURATION_UNITS.map(item => item.option)}
                 onChange={event => {const next = DURATION_UNITS.find(item => item.option.value === event.detail.selectedOption.value)!.seconds; setUnitSeconds(next); if (total != null) onChange(total);}}/>
