@@ -483,7 +483,7 @@ describe('ClusterConfig against the sample cluster-settings scan', () => {
     const scan = JSON.parse(readFileSync(SCAN, 'utf-8')) as {
       Items: Array<{ key: { S: string }; value: Record<string, unknown> }>;
     };
-    assert.equal(scan.Items.length, 882);
+    assert.equal(scan.Items.length, 883);
     const config = sample();
     const tree = config.get('.') as Record<string, unknown>;
     const loaded = new Set(dottedKeys(tree));

@@ -1,0 +1,17 @@
+Version: '2012-10-17'
+Statement:
+  - Action:
+      - logs:CreateLogGroup
+      - logs:CreateLogStream
+      - logs:DeleteLogStream
+      - logs:PutLogEvents
+    Resource: '{{ context.arns.get_lambda_log_group_arn() }}'
+    Effect: Allow
+    Sid: CloudWatchLogsPermissions
+  - Action:
+      - secretsmanager:GetSecretValue
+    Resource: '{{ context.vars.challenge_secret_arn }}'
+    Effect: Allow
+    Sid: SignInChallengeKey
+
+{% include '_templates/custom-kms-key.yml' %}

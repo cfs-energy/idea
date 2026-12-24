@@ -2,8 +2,9 @@
 #
 # Supported identity providers are Amazon Cognito User Pool and Keycloak (Opensource IDP: https://www.keycloak.org/).
 #
-# Use Cognito User Pools, when your target AWS Region supports Cognito User Pools and you can allow exceptions for VPC Endpoints, as Cognito User Pools do not support VPC Endpoints.
-# Use Keycloak, when your target AWS Region does not support Cognito IDP and/or your InfoSec policies do not allow any exceptions for VPC Endpoints.
+# Use Cognito User Pools, when your target AWS Region supports Cognito User Pools. Cognito has a VPC endpoint in commercial Regions and none in AWS GovCloud (US).
+# IDEA does not use it: the cluster calls Cognito over HTTPS from its own egress addresses. See block_public_access below for who else can.
+# Use Keycloak, when your target AWS Region does not support Cognito IDP.
 #
 # Note: Support for Keycloak is work in progress.
 
@@ -30,6 +31,13 @@ cognito:
     configuration_set: ~
     from_name: ~
     reply_to_address: ~
+  # Nothing outside the cluster can use the user pool: it has no public sign-in domain, and a web ACL
+  # admits only the addresses the cluster calls it from. A cluster without this setting is on.
+  # false keeps the public domain and attaches no web ACL.
+  block_public_access: true
+  # Only for a cluster whose traffic does not leave through its own VPC's NAT gateways: the public
+  # IPv4 ranges it leaves from, for example ["203.0.113.10/32"]. Without them no web ACL is attached.
+  allowed_egress_cidrs: []
   # to enable SSO, run ./idea-admin.sh sso configure. do not modify this configuration to true to enable SSO.
   sso_enabled: false
 

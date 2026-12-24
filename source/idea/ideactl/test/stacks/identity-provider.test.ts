@@ -18,7 +18,8 @@ import { App } from 'aws-cdk-lib';
 
 import { buildApp, type StackBuildProps } from '../../src/cdk/app.ts';
 import { makeContext } from '../../src/cdk/constructs/base.ts';
-import { replaySynthReads, userPoolKey } from '../../src/cdk/synth-reads.ts';
+import { isStatefulType } from '../../src/cdk/stateful.ts';
+import { CLIENT_TOKEN_API_KEY, egressNetworkKey, replaySynthReads, userPoolKey, userPoolWebAclKey } from '../../src/cdk/synth-reads.ts';
 import { IdentityProviderStack, buildStack } from '../../src/cdk/stacks/identity-provider.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
 import { ideaVersion } from '../../src/version.ts';
@@ -107,6 +108,8 @@ interface SynthOptions {
   configFile?: string;
   synthReadsFile?: string;
   awsRegion?: string;
+  /** Extra CDK context, as `-c key=value` passes it. */
+  context?: Record<string, unknown>;
 }
 
 /**
@@ -121,6 +124,7 @@ async function synthIdentityProvider(options: SynthOptions = {}): Promise<{ temp
   // lambdas lose their `aws:asset:*` metadata and the template differs from a deploy's.
   const cdkJson = readJson(join(PKG, 'cdk.json'));
   cdkJson.context['aws:cdk:enable-asset-metadata'] = true;
+  Object.assign(cdkJson.context, options.context);
   writeFileSync(join(dir, 'cdk.json'), JSON.stringify(cdkJson));
   const outdir = join(dir, `cdk.out.${MODULE}`);
 
@@ -488,5 +492,155 @@ describe('identity-provider stack, other branches', () => {
   test('an unknown provider is rejected', () => {
     const configFile = configWith({ 'identity-provider.provider': 'okta' });
     assert.throws(() => construct({ configFile }), /identity provider: okta not supported$/m);
+  });
+});
+
+describe('identity-provider stack, public access blocked', () => {
+  const FLAG = 'identity-provider.cognito.block_public_access';
+  const POOL_ARN = `arn:aws:cognito-idp:${REGION}:${ACCOUNT}:userpool/${userPoolIdFromConfig()}`;
+  const NAT = { id: 'nat-1', state: 'available', connectivityType: 'public', publicIps: ['203.0.113.10'] };
+  const DEFAULT_ROUTE = { cidr: '0.0.0.0/0', state: 'active', natGatewayId: 'nat-1' };
+  const NETWORK = {
+    routeTables: [{ main: true, subnetIds: [], routes: [DEFAULT_ROUTE] }],
+    natGateways: [NAT],
+    endpointServices: [],
+  };
+
+  /** The sample cluster with no row for the setting, so what is tested is the default. */
+  async function synthBlocked(input: {
+    settings?: Record<string, string>; drop?: string[]; network?: Json; webAcl?: string; tokenApi?: boolean; context?: Record<string, unknown>;
+  } = {}): Promise<Json> {
+    const reads = readJson(POOL_READS());
+    reads[userPoolKey(userPoolIdFromConfig())].Arn = POOL_ARN;
+    reads[egressNetworkKey(configValue('cluster.network.vpc_id') as string)] = input.network ?? NETWORK;
+    reads[userPoolWebAclKey(POOL_ARN)] = input.webAcl === undefined ? {} : { arn: input.webAcl };
+    reads[CLIENT_TOKEN_API_KEY] = input.tokenApi ?? true;
+    const synthReadsFile = join(workdir('ideactl-idp-reads-'), 'synth-reads.json');
+    writeFileSync(synthReadsFile, JSON.stringify(reads));
+    const dropped = input.settings?.[FLAG] === undefined ? [FLAG] : [];
+    const { template } = await synthIdentityProvider({
+      configFile: configWith(input.settings ?? {}, [...dropped, ...input.drop ?? []]), synthReadsFile, context: input.context,
+    });
+    return template;
+  }
+  const NEW_CLUSTER = ['identity-provider.cognito.user_pool_id', 'identity-provider.cognito.domain_url'];
+  const ofType = (template: Json, type: string): Json[] =>
+    Object.values(deployedResources(template)).filter((resource) => (resource as Json).Type === type) as Json[];
+  const settingsOf = (template: Json): Json => deployedResources(template).sampleoneidentityprovidersettings.Properties.settings;
+  const allowed = (template: Json): string[] => ofType(template, 'AWS::WAFv2::WebACL')[0]!.Properties.Rules.map((rule: Json) => rule.Name);
+
+  test('a new cluster gets no domain from its first deploy, and admits only itself', async () => {
+    const template = await synthBlocked({ drop: NEW_CLUSTER });
+    assert.deepEqual(ofType(template, 'AWS::Cognito::UserPoolDomain'), []);
+    assert.equal(settingsOf(template)['cognito.domain_url'], undefined);
+    const [acl] = ofType(template, 'AWS::WAFv2::WebACL');
+    assert.deepEqual(acl!.Properties.DefaultAction, { Block: {} });
+    assert.equal(acl!.Properties.Scope, 'REGIONAL');
+    assert.deepEqual(allowed(template), ['cluster-egress']);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::IPSet')[0]!.Properties.Addresses, ['203.0.113.10/32']);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::WebACLAssociation')[0]!.Properties.ResourceArn, {
+      'Fn::GetAtt': ['sampleoneuserpoolDA1677D2', 'Arn'],
+    });
+  });
+
+  test('an existing cluster keeps its domain, with only the sign-in paths open to others', async () => {
+    const template = await synthBlocked();
+    const before = (await synthIdentityProvider()).template;
+    const domainId = 'sampleoneuserpooldomainD94684BA';
+    assert.deepEqual(deployedResources(template)[domainId], deployedResources(before)[domainId]);
+    assert.deepEqual(settingsOf(template)['cognito.domain_url'], settingsOf(before)['cognito.domain_url']);
+    assert.deepEqual(allowed(template), ['cluster-egress', 'hosted-sign-in']);
+    const paths = ofType(template, 'AWS::WAFv2::WebACL')[0]!.Properties.Rules[1].Statement.OrStatement.Statements;
+    assert.deepEqual(paths.map((entry: Json) => [entry.ByteMatchStatement.PositionalConstraint, entry.ByteMatchStatement.SearchString]), [
+      ['EXACTLY', '/authorize'], ['EXACTLY', '/oauth2/authorize'], ['EXACTLY', '/oauth2/idpresponse'],
+      ['EXACTLY', '/saml2/idpresponse'], ['EXACTLY', '/oauth2/token'],
+    ]);
+  });
+
+  test('a deploy told to remove the domain drops it and its paths, and nothing else stateful', async () => {
+    const kept = deployedResources(await synthBlocked());
+    const template = await synthBlocked({ context: { 'idea:remove-user-pool-domain': 'true' } });
+    const removed = deployedResources(template);
+    assert.deepEqual(Object.keys(kept).filter((id) => !(id in removed)), ['sampleoneuserpooldomainD94684BA']);
+    assert.deepEqual(Object.keys(removed).filter((id) => !(id in kept)), []);
+    assert.deepEqual(allowed(template), ['cluster-egress']);
+    assert.equal(settingsOf(template)['cognito.domain_url'], undefined);
+    assert.equal(settingsOf(template)['cognito.retired_domain_url'], configValue('identity-provider.cognito.domain_url'));
+  });
+
+  test('allowing public access again creates the same domain and removes the web ACL and triggers', async () => {
+    const template = await synthBlocked({
+      settings: {
+        [FLAG]: 'false',
+        'identity-provider.cognito.retired_domain_url': configValue('identity-provider.cognito.domain_url') as string,
+        'identity-provider.cognito.sso_challenge_secret_arn': 'arn:challenge',
+        'identity-provider.cognito.web_acl_arn': 'arn:ours',
+      },
+      drop: ['identity-provider.cognito.domain_url'],
+      webAcl: 'arn:ours',
+    });
+    assert.equal(ofType(template, 'AWS::Cognito::UserPoolDomain')[0]!.Properties.Domain, `${CLUSTER}-${ACCOUNT}`);
+    // the change-set guard refuses to remove a stateful or custom resource, so turning it off removes none
+    const blocked = deployedResources(await synthBlocked());
+    const refused = Object.entries(blocked).filter(([id, resource]) => !(id in deployedResources(template)) &&
+      (isStatefulType((resource as Json).Type) || (resource as Json).Type.startsWith('Custom::')));
+    assert.deepEqual(refused.map(([id]) => id), []);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::WebACL'), []);
+    assert.deepEqual(Object.keys(ofType(template, 'AWS::Cognito::UserPool')[0]!.Properties.LambdaConfig), ['PreTokenGeneration']);
+    // a deploy may not remove a secret
+    assert.equal(ofType(template, 'AWS::SecretsManager::Secret').length, 1);
+  });
+
+  test('the pool runs the sign-in challenge, whose key only the function and the cluster manager read', async () => {
+    const template = await synthBlocked();
+    const triggers = ofType(template, 'AWS::Cognito::UserPool')[0]!.Properties.LambdaConfig;
+    assert.deepEqual(Object.keys(triggers).sort(), [
+      'CreateAuthChallenge', 'DefineAuthChallenge', 'PreTokenGeneration', 'VerifyAuthChallengeResponse',
+    ]);
+    const [secret] = ofType(template, 'AWS::SecretsManager::Secret');
+    assert.ok(secret!.Properties.Tags.some((tag: Json) => tag.Key === 'idea:ModuleName' && tag.Value === 'cluster-manager'));
+    assert.equal(secret!.Properties.SecretString, undefined);
+    assert.deepEqual(settingsOf(template)['cognito.sso_challenge_secret_arn'], { Ref: 'ssochallengekey' });
+    const grants = ofType(template, 'AWS::IAM::Policy').flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement: Json) => JSON.stringify(statement.Action).includes('secretsmanager'));
+    assert.deepEqual(grants.map((statement: Json) => statement.Resource), [{ Ref: 'ssochallengekey' }]);
+  });
+
+  test('without known cluster addresses no web ACL is attached, unless the operator lists them', async () => {
+    const network = { ...NETWORK, routeTables: [{ main: true, subnetIds: [], routes: [{ cidr: '0.0.0.0/0', state: 'active' }] }] };
+    const without = await synthBlocked({ network });
+    assert.deepEqual(ofType(without, 'AWS::WAFv2::WebACLAssociation'), []);
+    assert.equal(settingsOf(without)['cognito.web_acl_arn'], undefined);
+
+    const configFile = configWith({}, [FLAG]);
+    const scan = readJson(configFile);
+    scan.Items.push({ key: { S: 'identity-provider.cognito.allowed_egress_cidrs' }, value: { L: [{ S: '198.51.100.0/24' }] }, version: { N: '1' } });
+    writeFileSync(configFile, JSON.stringify(scan));
+    const reads = readJson(POOL_READS());
+    reads[userPoolKey(userPoolIdFromConfig())].Arn = POOL_ARN;
+    reads[egressNetworkKey(configValue('cluster.network.vpc_id') as string)] = network;
+    reads[userPoolWebAclKey(POOL_ARN)] = {};
+    const synthReadsFile = join(workdir('ideactl-idp-reads-'), 'synth-reads.json');
+    writeFileSync(synthReadsFile, JSON.stringify(reads));
+    const { template } = await synthIdentityProvider({ configFile, synthReadsFile });
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::IPSet')[0]!.Properties.Addresses, ['198.51.100.0/24']);
+  });
+
+  test("an operator's own web ACL is not replaced, nor detached when it replaced ours", async () => {
+    const theirs = await synthBlocked({ webAcl: 'arn:theirs' });
+    assert.deepEqual(ofType(theirs, 'AWS::WAFv2::WebACLAssociation'), []);
+
+    const ours = await synthBlocked({ webAcl: 'arn:ours', settings: { 'identity-provider.cognito.web_acl_arn': 'arn:ours' } });
+    assert.equal(ofType(ours, 'AWS::WAFv2::WebACLAssociation').length, 1);
+    const replaced = await synthBlocked({ webAcl: 'arn:theirs', settings: { 'identity-provider.cognito.web_acl_arn': 'arn:ours' } });
+    // the unchanged association resource is one CloudFormation does not touch
+    assert.deepEqual(ofType(replaced, 'AWS::WAFv2::WebACLAssociation'), ofType(ours, 'AWS::WAFv2::WebACLAssociation'));
+  });
+
+  test('where Cognito cannot issue service tokens the domain is created and stays', async () => {
+    const created = await synthBlocked({ drop: NEW_CLUSTER, tokenApi: false });
+    assert.equal(ofType(created, 'AWS::Cognito::UserPoolDomain').length, 1);
+    const asked = await synthBlocked({ tokenApi: false, context: { 'idea:remove-user-pool-domain': 'true' } });
+    assert.equal(ofType(asked, 'AWS::Cognito::UserPoolDomain').length, 1);
   });
 });

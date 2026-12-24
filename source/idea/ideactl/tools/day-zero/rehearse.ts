@@ -18,7 +18,7 @@ import { certificateHooks, deploymentOrder } from "../../src/cli/deployment-help
 import { ConfigKeyNotFound, ClusterConfig, type ModuleInfo } from "../../src/config/cluster-config.ts";
 import { convertConfigToKeyValuePairs, generateConfig, type ConfigEntry, type ModuleEntry } from "../../src/config/generator.ts";
 import { loadValuesFile, type UserValues } from "../../src/config/values.ts";
-import { CALLER_IDENTITY_KEY, listRolesKey } from "../../src/cdk/synth-reads.ts";
+import { CALLER_IDENTITY_KEY, CLIENT_TOKEN_API_KEY, egressNetworkKey, listRolesKey } from "../../src/cdk/synth-reads.ts";
 import { serviceLinkedRolePathPrefixes } from "../../src/cdk/stacks/analytics.ts";
 
 const DEPLOYMENT_ID = "00000000-0000-4000-8000-000000000000";
@@ -68,6 +68,8 @@ export interface RehearseOptions {
    * build of the CDK app can synthesize the same stacks from the same inputs.
    */
   emitInputs?: string;
+  /** Settings rows an operator changed before the first deploy, by full key. */
+  settings?: Record<string, unknown>;
 }
 
 /** One emitted stack: what `cdk cdk-app` needs to synthesize it again from files. */
@@ -352,13 +354,22 @@ function isOfflineReadBlock(problem: string): boolean {
   return problem.startsWith("live read required:") || problem.startsWith("CDK context lookup required:");
 }
 
-function writeReplay(file: string, accountId: string, dnsSuffix: string | undefined): void {
+function writeReplay(file: string, accountId: string, dnsSuffix: string | undefined, vpcId: unknown): void {
   const reads: Record<string, unknown> = {
     [CALLER_IDENTITY_KEY]: {
       account: accountId,
       arn: `arn:aws:iam::${accountId}:root`,
     },
+    [CLIENT_TOKEN_API_KEY]: true,
   };
+  // The VPC the cluster stack built: its private subnets leave through its NAT gateway.
+  if (typeof vpcId === "string") {
+    reads[egressNetworkKey(vpcId)] = {
+      routeTables: [{ main: true, subnetIds: [], routes: [{ cidr: "0.0.0.0/0", state: "active", natGatewayId: "nat-0123456789abcdef0" }] }],
+      natGateways: [{ id: "nat-0123456789abcdef0", state: "available", connectivityType: "public", publicIps: ["203.0.113.10"] }],
+      endpointServices: [],
+    };
+  }
   // A fresh account has no OpenSearch service-linked role yet.
   if (dnsSuffix !== undefined) {
     for (const prefix of serviceLinkedRolePathPrefixes(dnsSuffix)) reads[listRolesKey(prefix)] = [];
@@ -408,6 +419,7 @@ export async function rehearseDayZero(options: RehearseOptions): Promise<DayZero
 
   const modules = generateConfig(options.valuesFile, configDir);
   const settings = initialSettings(convertConfigToKeyValuePairs(configDir));
+  for (const [key, value] of Object.entries(options.settings ?? {})) settings.set(key, value);
   const containerInstallRequested = (values["enable_ecs"] ?? true) === true;
   const generatedStateProblems = validateGeneratedContainerState(values, modules, settings);
   const origins: SettingOrigins = new Map([...settings.keys()].map((key) => [key, "values"]));
@@ -438,7 +450,6 @@ export async function rehearseDayZero(options: RehearseOptions): Promise<DayZero
     await withRehearsalEnvironment(root, async () => {
       writeFileSync(join(root, "cdk.context.json"), "{}\n");
       const dnsSuffix = typeof values.aws_dns_suffix === "string" ? values.aws_dns_suffix : "amazonaws.com";
-      writeReplay(synthReadsFile, accountId, options.completeReads === true ? dnsSuffix : undefined);
       for (const moduleId of orderedModules) {
         const module = modulesById.get(moduleId);
         if (module === undefined) {
@@ -460,6 +471,7 @@ export async function rehearseDayZero(options: RehearseOptions): Promise<DayZero
 
         appendCertificateSettings(module, modules, settings, origins, clusterName, awsRegion, accountId);
         writeFileSync(configFile, scanJson(settings));
+        writeReplay(synthReadsFile, accountId, options.completeReads === true ? dnsSuffix : undefined, settings.get("cluster.network.vpc_id"));
         process.env.CDK_OUTDIR = join(root, `cdk.out.${module.id}`);
         const trace = traceReads();
         const originsBefore = new Map(origins);

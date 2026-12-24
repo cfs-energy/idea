@@ -97,7 +97,7 @@ class SchedulerApp(ideasdk.app.SocaApp):
             'identity-provider.cognito.provider_url', required=True
         )
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         administrators_group_name = group_name_helper.get_cluster_administrators_group()
         managers_group_name = group_name_helper.get_cluster_managers_group()
@@ -126,6 +126,7 @@ class SchedulerApp(ideasdk.app.SocaApp):
                 ),
             ),
         )
+        self.context.token_service.check_service_token()
 
         # clients
         internal_endpoint = self.context.config().get_cluster_internal_endpoint()

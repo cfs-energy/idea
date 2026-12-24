@@ -2347,6 +2347,30 @@
     ],
     "Version": "2012-10-17"
   },
+  "sso-challenge-lambda.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Effect": "Allow",
+        "Resource": {
+          "Ref": "ssochallengekey"
+        },
+        "Sid": "SignInChallengeKey"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
   "virtual-desktop-controller.yml": {
     "Statement": [
       {

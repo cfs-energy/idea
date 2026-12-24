@@ -1,4 +1,5 @@
 {
+  "cognito-idp:GetClientToken:{}": true,
   "iam:ListRoles:{\"PathPrefix\":\"/aws-service-role/es.amazonaws.com\"}": [],
   "iam:ListRoles:{\"PathPrefix\":\"/aws-service-role/opensearchservice.amazonaws.com\"}": [],
   "sts:GetCallerIdentity:{}": {

@@ -428,17 +428,15 @@ describe('scheduler service token client', () => {
     'schedulerserviceclientsecret',
   ];
 
-  test('off, the template is the one a cluster without the setting gets', async () => {
-    const { template } = await synthScheduler(deployedConfig());
-    const off = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': false }));
-    assert.deepEqual(off.template, template);
+  test('with public access allowed, the template has no trace of it', async () => {
+    const { template } = await synthScheduler(configWith({ 'identity-provider.cognito.block_public_access': false }));
     for (const id of added) assert.equal(template.Resources[id], undefined, id);
-    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client/);
+    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client|service_token_api/);
   });
 
   test('on, it adds a client and its secrets and leaves everything else alone', async () => {
     const { template: before } = await synthScheduler(deployedConfig());
-    const { template: after } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': true }));
+    const { template: after } = await synthScheduler(configWith({ 'identity-provider.cognito.block_public_access': true }));
     const ids = (template: Json): string[] => Object.keys(deployedResources(template)).sort();
     assert.deepEqual(ids(after).filter((id) => !ids(before).includes(id)), added);
 
@@ -447,10 +445,10 @@ describe('scheduler service token client', () => {
       if (id === 'sampleoneschedulersettings') continue;
       assert.deepEqual(after.Resources[id], before.Resources[id], id);
     }
-    const { service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
+    const { service_token_api: tokenApi, service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
       after.Resources.sampleoneschedulersettings.Properties.settings;
     assert.deepEqual(rest, before.Resources.sampleoneschedulersettings.Properties.settings);
-    assert.deepEqual([clientId, clientSecret], [{ Ref: added[1] }, { Ref: added[2] }]);
+    assert.deepEqual([tokenApi, clientId, clientSecret], [true, { Ref: added[1] }, { Ref: added[2] }]);
 
     const client = after.Resources[added[0]!];
     // Cognito refuses the token flow next to any other
@@ -471,9 +469,10 @@ describe('scheduler service token client', () => {
     }
   });
 
-  test('off again after a deploy wrote its row, the client stays', async () => {
-    const { template: on } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': true }));
-    const { template: off } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': false, 'scheduler.service_client_id': 'arn:client-id' }));
+  test('off again after a deploy wrote its row, the client stays and the module is told not to use it', async () => {
+    const { template: on } = await synthScheduler(configWith({ 'identity-provider.cognito.block_public_access': true }));
+    const { template: off } = await synthScheduler(configWith({ 'identity-provider.cognito.block_public_access': false, 'scheduler.service_client_id': 'arn:client-id' }));
+    on.Resources.sampleoneschedulersettings.Properties.settings.service_token_api = false;
     assert.deepEqual(off, on);
   });
 });

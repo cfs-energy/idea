@@ -5,8 +5,8 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { Duration, Fn, RemovalPolicy, SecretValue, Tags } from 'aws-cdk-lib';
-import type { Construct } from 'constructs';
+import { Annotations, Duration, Fn, RemovalPolicy, SecretValue, Tags } from 'aws-cdk-lib';
+import type { Construct, IConstruct } from 'constructs';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ds from 'aws-cdk-lib/aws-directoryservice';
 import type * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -14,6 +14,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 import { IdeaCodeAsset } from '../code-asset.ts';
 import { isEmpty } from '../../config/cluster-config.ts';
+import { RETIRED_DOMAIN_URL_KEY, blocksPublicAccess } from '../../config/user-pool-access.ts';
 import type { IdeaContext, IdeaNagSuppression } from './base.ts';
 import { IDEA_TAG_MODULE_NAME, addCommonTags, addNagSuppression, resourceName } from './base.ts';
 import { CustomResourceProvider } from './common.ts';
@@ -154,16 +155,16 @@ export class OAuthClientIdAndSecret {
  * domain. The API issues them only to a client with no user sign-in flows, and Cognito refuses to
  * mix the two, so the first client cannot take the flow and stays as it is for rollback.
  *
- * Off by default. Once a deploy has written the client's settings row it stays in the template with
- * the setting off, because a later deploy may not remove a stateful resource.
+ * Built when the user pool blocks public access and the region's API issues service tokens. Once a
+ * deploy has written the client's settings row it stays in the template with the setting off,
+ * because a later deploy may not remove a stateful resource.
  */
 export function buildServiceTokenClient(
   ctx: IdeaContext,
   scope: Construct,
-  props: { userPoolId: string; moduleId: string; moduleName: string; scopes: string[]; resourceServers: Construct[] },
+  props: { userPoolId: string; moduleId: string; moduleName: string; scopes: string[]; resourceServers: Construct[]; tokenApi: boolean },
 ): OAuthClientIdAndSecret | undefined {
-  const enabled = ctx.config.getBool('identity-provider.cognito.service_token_api', false);
-  if (!enabled && !ctx.config.getString(`${props.moduleId}.service_client_id`)) return undefined;
+  if (!props.tokenApi && !ctx.config.getString(`${props.moduleId}.service_client_id`)) return undefined;
 
   const name = `${props.moduleId}-service`;
   // L1: the L2 AuthFlow type has no member for this flow.
@@ -182,11 +183,34 @@ export function buildServiceTokenClient(
   return new OAuthClientIdAndSecret(ctx, name, props.moduleName, scope, client.ref, client.attrClientSecret);
 }
 
-/** The settings rows for `buildServiceTokenClient`, none when there is no client. */
-export function serviceTokenSettings(client: OAuthClientIdAndSecret | undefined): Record<string, string> {
+/**
+ * The settings rows for `buildServiceTokenClient`, none when there is no client. The module reads
+ * `service_token_api`, not the operator's setting, so it changes over with its own deploy and never
+ * before its client exists.
+ */
+export function serviceTokenSettings(client: OAuthClientIdAndSecret | undefined, tokenApi: boolean): Record<string, unknown> {
   return client === undefined
     ? {}
-    : { service_client_id: client.clientId.ref, service_client_secret: client.clientSecret.ref };
+    : { service_token_api: tokenApi, service_client_id: client.clientId.ref, service_client_secret: client.clientSecret.ref };
+}
+
+/**
+ * Whether modules get their service tokens from the Cognito API: the user pool blocks public access
+ * and the region offers the operation. Where it is not offered the domain stays in use, and the
+ * deploy says so.
+ */
+export async function serviceTokenApi(ctx: IdeaContext, scope: IConstruct): Promise<boolean> {
+  if (!blocksPublicAccess(ctx.config)) return false;
+  if (await ctx.synthReads.clientTokenApiAvailable()) return true;
+  synthWarning(scope, 'idea:clientTokenApi',
+    `Cognito in ${ctx.awsRegion} does not offer the GetClientToken operation, so service tokens still come from the user pool domain and the domain stays.`);
+  return false;
+}
+
+/** A warning in the synthesis and on the deploy's own output. */
+export function synthWarning(scope: IConstruct, id: string, message: string): void {
+  Annotations.of(scope).addWarningV2(id, message);
+  console.error(`warning: ${message}`);
 }
 
 // --- AWS Managed Microsoft AD -----------------------------------------------------------------
@@ -298,15 +322,17 @@ function clusterGroupName(ctx: IdeaContext, key: string): string {
  * Advanced security is disabled, so no `UserPoolAddOns` is emitted regardless of
  * `identity-provider.cognito.advanced_security_mode`.
  *
- * When `identity-provider.cognito.domain_url` is empty the domain prefix is a **fresh uuid** on
- * every synth, which replaces the live Cognito domain, the caller is expected to keep the key.
+ * With `domain` false the pool gets no Cognito domain. Otherwise its prefix is the one in
+ * `identity-provider.cognito.domain_url`, or the one an earlier deploy removed. With neither row it
+ * is a **fresh uuid** on every synth, which replaces the live Cognito domain, the caller is expected
+ * to keep the key.
  */
 export class UserPool {
   readonly userPool: cognito.UserPool;
-  readonly domain: cognito.UserPoolDomain;
+  readonly domain: cognito.UserPoolDomain | undefined;
   readonly secrets: OAuthClientIdAndSecret[] = [];
 
-  constructor(ctx: IdeaContext, name: string, scope: Construct, props: cognito.UserPoolProps = {}) {
+  constructor(ctx: IdeaContext, name: string, scope: Construct, props: cognito.UserPoolProps = {}, options: { domain?: boolean } = {}) {
     const userPoolName = props.userPoolName ?? `${ctx.clusterName}-user-pool`;
 
     this.userPool = new cognito.UserPool(scope, userPoolName, {
@@ -391,7 +417,8 @@ export class UserPool {
       userPoolId: this.userPool.userPoolId,
     });
 
-    const domainUrl = ctx.config.getString('identity-provider.cognito.domain_url');
+    if (options.domain === false) return;
+    const domainUrl = ctx.config.getString('identity-provider.cognito.domain_url') ?? ctx.config.getString(RETIRED_DOMAIN_URL_KEY);
     const domainPrefix = isEmpty(domainUrl)
       ? `${ctx.clusterName}-${randomUUID()}`
       : ((domainUrl as string).replace('https://', '').split('.')[0] as string);

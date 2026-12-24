@@ -6756,6 +6756,17 @@
     },
     {
       "key": {
+        "S": "identity-provider.cognito.block_public_access"
+      },
+      "value": {
+        "BOOL": false
+      },
+      "version": {
+        "N": "1"
+      }
+    },
+    {
+      "key": {
         "S": "identity-provider.cognito.domain_url"
       },
       "value": {

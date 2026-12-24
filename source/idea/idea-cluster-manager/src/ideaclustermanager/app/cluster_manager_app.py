@@ -14,12 +14,12 @@ import threading
 
 import ideasdk.app
 from ideasdk.auth import TokenService, TokenServiceOptions
-from ideasdk.auth.token_service import SERVICE_TOKEN_API_KEY
+from ideasdk.auth.token_service import BLOCK_PUBLIC_ACCESS_KEY
 from ideadatamodel import constants
 from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
 from ideasdk.client.evdi_client import EvdiClient
 from ideasdk.server import SocaServerOptions
-from ideasdk.utils import GroupNameHelper
+from ideasdk.utils import GroupNameHelper, Utils
 
 import ideaclustermanager
 from ideaclustermanager.app.api.api_invoker import ClusterManagerApiInvoker
@@ -130,7 +130,7 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
 
         # token service
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         provider_url = self.context.config().get_string(
             'identity-provider.cognito.provider_url', required=True
@@ -151,9 +151,8 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
                 # it only revokes tokens, with the sign-in client that issued them
-                service_token_api=self.context.config().get_bool(
-                    SERVICE_TOKEN_API_KEY, False
-                ),
+                service_token_api=Utils.is_empty(domain_url)
+                or self.context.config().get_bool(BLOCK_PUBLIC_ACCESS_KEY, True),
             ),
         )
 

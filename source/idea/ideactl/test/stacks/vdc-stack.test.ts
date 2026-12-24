@@ -701,17 +701,15 @@ describe('vdc service token client', () => {
     'vdcserviceclientsecret',
   ];
 
-  test('off, the template is the one a cluster without the setting gets', async () => {
-    const { template } = await synthVdc();
-    const off = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: false } }) });
-    assert.deepEqual(off.template, template);
+  test('with public access allowed, the template has no trace of it', async () => {
+    const { template } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { BOOL: false } }) });
     for (const id of added) assert.equal(template.Resources[id], undefined, id);
-    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client/);
+    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client|service_token_api/);
   });
 
-  test('on, it adds a client and its secrets and leaves everything else alone', async () => {
+  test('without a value it is on: it adds a client and its secrets and leaves everything else alone', async () => {
     const { template: before } = await synthVdc();
-    const { template: after } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: true } }) });
+    const { template: after } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { NULL: true } }) });
     const ids = (template: Json): string[] => Object.keys(deployedResources(template)).sort();
     assert.deepEqual(ids(after).filter((id) => !ids(before).includes(id)), added);
 
@@ -720,10 +718,10 @@ describe('vdc service token client', () => {
       if (id === 'sampleonevdcsettings') continue;
       assert.deepEqual(after.Resources[id], before.Resources[id], id);
     }
-    const { service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
+    const { service_token_api: tokenApi, service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
       after.Resources.sampleonevdcsettings.Properties.settings;
     assert.deepEqual(rest, before.Resources.sampleonevdcsettings.Properties.settings);
-    assert.deepEqual([clientId, clientSecret], [{ Ref: added[1] }, { Ref: added[2] }]);
+    assert.deepEqual([tokenApi, clientId, clientSecret], [true, { Ref: added[1] }, { Ref: added[2] }]);
 
     const client = after.Resources[added[0]!];
     // Cognito refuses the token flow next to any other
@@ -744,9 +742,10 @@ describe('vdc service token client', () => {
     }
   });
 
-  test('off again after a deploy wrote its row, the client stays', async () => {
-    const { template: on } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: true } }) });
-    const { template: off } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: false }, 'vdc.service_client_id': { S: 'arn:client-id' } }) });
+  test('off again after a deploy wrote its row, the client stays and the module is told not to use it', async () => {
+    const { template: on } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { NULL: true } }) });
+    const { template: off } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { BOOL: false }, 'vdc.service_client_id': { S: 'arn:client-id' } }) });
+    on.Resources.sampleonevdcsettings.Properties.settings.service_token_api = false;
     assert.deepEqual(off, on);
   });
 });

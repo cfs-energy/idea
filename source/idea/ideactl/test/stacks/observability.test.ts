@@ -177,6 +177,9 @@ const SYNTH_READS: SynthReads = {
   describeListener: async () => ({}),
   describeUserPool: async () => ({}),
   listServiceLinkedRoles: async () => [],
+  egressNetwork: async () => ({ routeTables: [], natGateways: [], endpointServices: [] }),
+  userPoolWebAcl: async () => ({}),
+  clientTokenApiAvailable: async () => true,
 };
 
 function syntheticArn(service: string, resource: string): string {

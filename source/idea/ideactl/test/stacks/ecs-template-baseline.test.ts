@@ -62,12 +62,14 @@ export function templateDigest(template: any): string {
 // OpenSearch admits the analytics sink and the three control-plane services, not the VPC range.
 // aws-cdk-lib 2.278.0 ships a new AwsCustomResource handler bundle: only the analytics singleton
 // function's S3Key asset hash moved.
+// Without the public access block the identity provider, the scheduler and the desktop controller are
+// what they were before it existed; identity-provider.test.ts covers what is built without the row.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));
   const root = mkdtempSync(join(tmpdir(), 'ecs-template-baseline-'));
   try {
-    const result = await rehearseDayZero({ valuesFile: join(import.meta.dirname, 'day-zero-new-cluster.values.yml'), workDir: root, completeReads: true });
+    const result = await rehearseDayZero({ valuesFile: join(import.meta.dirname, 'day-zero-new-cluster.values.yml'), workDir: root, completeReads: true, settings: { 'identity-provider.cognito.block_public_access': false } });
     assert.deepEqual(result.problems, []);
     const directories = readdirSync(root).filter(name => name.startsWith('cdk.out.')).sort();
     assert.deepEqual(directories.map(name => name.slice(8)), Object.keys(baseline).sort());

@@ -295,7 +295,7 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             'identity-provider.cognito.provider_url', required=True
         )
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         administrators_group_name = group_name_helper.get_cluster_administrators_group()
         managers_group_name = group_name_helper.get_cluster_managers_group()
@@ -329,6 +329,7 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
                 ),
             ),
         )
+        self.context.token_service.check_service_token()
 
         internal_endpoint = self.context.config().get_cluster_internal_endpoint()
         self.context.projects_client = ProjectsClient(

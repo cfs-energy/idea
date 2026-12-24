@@ -42,6 +42,7 @@
     "@aws-sdk/client-sqs": "3.1194.0",
     "@aws-sdk/client-ssm": "3.1194.0",
     "@aws-sdk/client-sts": "3.1194.0",
+    "@aws-sdk/client-wafv2": "3.1194.0",
     "@aws-sdk/credential-provider-ini": "3.974.2",
     "@aws-sdk/lib-dynamodb": "3.1194.0",
     "aws-cdk": "2.1151.0",

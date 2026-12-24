@@ -26,7 +26,7 @@ def test_service_token_settings_reach_the_token_service(monkeypatch, enabled):
     app.context = MagicMock()
     config = app.context.config.return_value
     config.get_bool.side_effect = lambda key, default=None: (
-        enabled if key == 'identity-provider.cognito.service_token_api' else default
+        enabled if key == 'virtual-desktop-controller.service_token_api' else default
     )
     config.get_string.side_effect = lambda key, **_: key
     config.get_secret.side_effect = lambda key, **_: key

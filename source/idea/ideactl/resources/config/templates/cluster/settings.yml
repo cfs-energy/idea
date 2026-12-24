@@ -104,7 +104,7 @@ network:
     {{ utils.to_yaml(vpc_gateway_endpoints) | indent(4) }}
   vpc_interface_endpoints:
     {{ utils.to_yaml(vpc_interface_endpoints) | indent(4) }}
-  # Some services used by IDEA don't support VPC endpoints (DynamoDB Streams, Cognito, Directory Service, Service Quota)
+  # IDEA uses no VPC endpoint for some services (DynamoDB Streams, Cognito, Directory Service, Service Quota)
   # https_proxy needs to be set to route traffic to these services if deploying in isolated subnets without a NAT gateway
   # https_proxy expected format is http://<hostname>:<port>
   https_proxy: ""

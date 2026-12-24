@@ -87,6 +87,7 @@ import {
 import {
   buildServiceTokenClient,
   OAuthClientIdAndSecret,
+  serviceTokenApi,
   serviceTokenSettings,
 } from '../constructs/directory-service.ts';
 import {
@@ -156,6 +157,8 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
 
   oauth2ClientSecret!: OAuthClientIdAndSecret;
   serviceTokenClient: OAuthClientIdAndSecret | undefined;
+  /** Service tokens come from the Cognito API, not the user pool domain. */
+  private readonly tokenApi: boolean;
 
   dcvHostRole!: Role;
   /** Task role identities used to authenticate controller queue messages. */
@@ -196,7 +199,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
 
   backupPlan: BackupPlan | undefined;
 
-  constructor(props: StackBuildProps) {
+  constructor(props: StackBuildProps, tokenApi = false) {
     super({
       scope: props.app,
       ctx: props.ctx,
@@ -205,6 +208,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       terminationProtection: props.terminationProtection,
       env: props.env,
     });
+    this.tokenApi = tokenApi;
 
     const config = this.context.config;
     // the host hooks' checksums are read by the desktop and bake bootstraps; refuse a bad one here
@@ -811,6 +815,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
       scopes,
       resourceServers: [resourceServer, sessionManagerResourceServer],
+      tokenApi: this.tokenApi,
     });
   }
 
@@ -1393,7 +1398,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       deployment_id: this.deploymentId,
       client_id: this.oauth2ClientSecret.clientId.ref,
       client_secret: this.oauth2ClientSecret.clientSecret.ref,
-      ...serviceTokenSettings(this.serviceTokenClient),
+      ...serviceTokenSettings(this.serviceTokenClient, this.tokenApi),
       dcv_host_security_group_id: this.dcvHostSecurityGroup.securityGroupId,
       dcv_host_role_arn: this.dcvHostRole.roleArn,
       dcv_host_role_name: this.dcvHostRole.roleName,
@@ -1482,6 +1487,6 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   }
 }
 
-export function buildStack(props: StackBuildProps): void {
-  new VirtualDesktopControllerStack(props);
+export async function buildStack(props: StackBuildProps): Promise<void> {
+  new VirtualDesktopControllerStack(props, await serviceTokenApi(props.ctx, props.app));
 }

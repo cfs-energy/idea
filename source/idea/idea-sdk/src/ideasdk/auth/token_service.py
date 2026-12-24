@@ -43,7 +43,8 @@ DEFAULT_KEY_ALGORITHM = 'RS256'
 HTTP_TIMEOUT_SECONDS = (5, 15)
 API_TOKEN_AUTHORIZATION_TTL = 30
 API_TOKEN_NEGATIVE_TTL = 5
-SERVICE_TOKEN_API_KEY = 'identity-provider.cognito.service_token_api'
+# nothing outside the cluster can reach the user pool. a cluster without the row is on
+BLOCK_PUBLIC_ACCESS_KEY = 'identity-provider.cognito.block_public_access'
 
 
 class TokenServiceOptions(SocaBaseModel):
@@ -78,9 +79,10 @@ class TokenServiceOptions(SocaBaseModel):
 def service_token_options(config, module_name: str) -> Dict:
     """
     the TokenServiceOptions a module adds when service tokens come from the Cognito API.
+    its own stack writes the row with the client, so it changes over when that stack deploys.
     a missing client fails here: the module does not go back to the domain.
     """
-    if not config.get_bool(SERVICE_TOKEN_API_KEY, False):
+    if not config.get_bool(f'{module_name}.service_token_api', False):
         return {}
     return {
         'service_token_api': True,
@@ -423,7 +425,11 @@ class TokenService(TokenServiceProtocol):
                 message='options.cognito_user_pool_provider_url is required. ',
             )
 
-        if Utils.is_empty(options.cognito_user_pool_domain_url):
+        # a user pool without a public domain serves its modules through the API only
+        if (
+            Utils.is_empty(options.cognito_user_pool_domain_url)
+            and not options.service_token_api
+        ):
             raise exceptions.soca_exception(
                 error_code=errorcodes.CONFIG_ERROR,
                 message='options.cognito_user_pool_domain_url is required',
@@ -544,6 +550,21 @@ class TokenService(TokenServiceProtocol):
             )
             return self._client_credentials_grant
 
+    def check_service_token(self):
+        """
+        get a service token from the Cognito API as the module starts. while the domain is
+        still there a failure stops the start: the rollout fails, the previous tasks keep
+        serving, and the domain they use is not removed.
+        """
+        if not self.options.service_token_api:
+            return
+        try:
+            self.get_access_token_using_client_credentials(force_renewal=False)
+        except Exception as e:
+            if Utils.is_not_empty(self.cognito_user_pool_domain_url):
+                raise
+            self._logger.error(f'no service token yet: {e}')
+
     def _get_client_token(self, client_id: str, client_secret: str) -> AuthResult:
         result = self._call_user_pool_api(
             'get_client_token',
@@ -598,7 +619,7 @@ class TokenService(TokenServiceProtocol):
             # only the domain serves this grant
             raise exceptions.soca_exception(
                 error_code=errorcodes.GENERAL_ERROR,
-                message=f'the refresh token grant is not available with {SERVICE_TOKEN_API_KEY}',
+                message='the refresh token grant is not available with service_token_api',
             )
 
         def get_cached_grant() -> Optional[AuthResult]:

@@ -199,6 +199,38 @@ def test_on_refuses_the_refresh_token_grant(cognito, post):
     post.assert_not_called()
 
 
+def test_a_domain_is_required_only_without_the_api(cognito, post):
+    cognito.stub.add_response(
+        'get_client_token',
+        {'ClientAuthenticationResult': {'AccessToken': 'api-token', 'ExpiresIn': 60}},
+    )
+    no_domain = {**BASE, 'cognito_user_pool_domain_url': None}
+    service = build(cognito, **{**no_domain, **API})
+    assert service.get_access_token() == 'api-token'
+    post.assert_not_called()
+    with pytest.raises(exceptions.SocaException, match='domain_url is required'):
+        build(cognito, **no_domain)
+
+
+def test_the_start_check_stops_a_module_only_while_the_domain_can_serve_it(
+    cognito, post
+):
+    # the setting is off: nothing is asked of the user pool or the domain
+    build(cognito).check_service_token()
+
+    cognito.stub.add_client_error('get_client_token', 'NotAuthorizedException')
+    with pytest.raises(exceptions.SocaException) as refused:
+        build(cognito, **API).check_service_token()
+    assert_no_secret(refused.value)
+
+    # with the domain gone a stopped module would serve nobody
+    cognito.stub.add_client_error('get_client_token', 'NotAuthorizedException')
+    build(
+        cognito, **{**API, 'cognito_user_pool_domain_url': None}
+    ).check_service_token()
+    post.assert_not_called()
+
+
 def config(**rows) -> SocaConfig:
     config = SocaConfig(config={})
     for key, value in rows.items():
@@ -207,9 +239,7 @@ def config(**rows) -> SocaConfig:
     return config
 
 
-@pytest.mark.parametrize(
-    'rows', [{}, {token_service_module.SERVICE_TOKEN_API_KEY: False}]
-)
+@pytest.mark.parametrize('rows', [{}, {'scheduler.service_token_api': False}])
 def test_off_reads_no_service_client(rows):
     settings = config(**rows)
     assert service_token_options(settings, constants.MODULE_SCHEDULER) == {}
@@ -217,7 +247,7 @@ def test_off_reads_no_service_client(rows):
 
 
 def test_on_requires_the_modules_service_client():
-    settings = config(**{token_service_module.SERVICE_TOKEN_API_KEY: True})
+    settings = config(**{'scheduler.service_token_api': True})
     assert service_token_options(settings, 'scheduler') == {
         'service_token_api': True,
         'service_client_id': 'scheduler.service_client_id:True',
