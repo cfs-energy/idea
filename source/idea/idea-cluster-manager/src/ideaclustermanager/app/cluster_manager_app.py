@@ -14,6 +14,7 @@ import threading
 
 import ideasdk.app
 from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth.token_service import SERVICE_TOKEN_API_KEY
 from ideadatamodel import constants
 from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
 from ideasdk.client.evdi_client import EvdiClient
@@ -149,6 +150,10 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
                 client_secret=client_secret,
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                # it only revokes tokens, with the sign-in client that issued them
+                service_token_api=self.context.config().get_bool(
+                    SERVICE_TOKEN_API_KEY, False
+                ),
             ),
         )
 

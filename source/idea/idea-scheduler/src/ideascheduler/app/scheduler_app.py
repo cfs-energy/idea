@@ -10,7 +10,7 @@
 #  and limitations under the License.
 
 import ideasdk.app
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import TokenService, TokenServiceOptions, service_token_options
 from ideadatamodel import constants
 from ideasdk.server import SocaServerOptions
 from ideasdk.client import (
@@ -121,6 +121,9 @@ class SchedulerApp(ideasdk.app.SocaApp):
                 client_credentials_scope=[f'{cluster_manager_module_id}/read'],
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                **service_token_options(
+                    self.context.config(), constants.MODULE_SCHEDULER
+                ),
             ),
         )
 

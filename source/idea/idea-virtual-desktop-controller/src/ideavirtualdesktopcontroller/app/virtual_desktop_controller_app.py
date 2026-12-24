@@ -21,7 +21,7 @@ from ideadatamodel import ImageKind
 from ideasdk.aws.image_builds import ImageRowsCollector
 from ideasdk.metrics.health import CollectorRunner
 from ideasdk.utils import Utils, GroupNameHelper
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import TokenService, TokenServiceOptions, service_token_options
 from ideasdk.server import SocaServerOptions
 
 import ideavirtualdesktopcontroller
@@ -323,6 +323,10 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
                 ],
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                **service_token_options(
+                    self.context.config(),
+                    constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+                ),
             ),
         )
 

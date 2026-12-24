@@ -14,6 +14,7 @@ __all__ = (
     'ApiAuthorization',
     'ApiAuthorizationType',
     'TokenService',
+    'service_token_options',
 )
 
 from ideasdk.protocols import SocaContextProtocol, TokenServiceProtocol
@@ -42,6 +43,7 @@ DEFAULT_KEY_ALGORITHM = 'RS256'
 HTTP_TIMEOUT_SECONDS = (5, 15)
 API_TOKEN_AUTHORIZATION_TTL = 30
 API_TOKEN_NEGATIVE_TTL = 5
+SERVICE_TOKEN_API_KEY = 'identity-provider.cognito.service_token_api'
 
 
 class TokenServiceOptions(SocaBaseModel):
@@ -61,10 +63,34 @@ class TokenServiceOptions(SocaBaseModel):
     client_secret: Optional[str] = Field(default=None)
     client_credentials_scope: Optional[List[str]] = Field(default=None)
 
+    # get service tokens and revoke tokens through the Cognito API, not domain_url. the API
+    # issues service tokens only to a client with no user sign-in flows, so it has its own pair
+    service_token_api: Optional[bool] = Field(default=None)
+    service_client_id: Optional[str] = Field(default=None)
+    service_client_secret: Optional[str] = Field(default=None)
+
     refresh_token: Optional[str] = Field(default=None)
 
     administrators_group_name: Optional[str] = Field(default=None)
     managers_group_name: Optional[str] = Field(default=None)
+
+
+def service_token_options(config, module_name: str) -> Dict:
+    """
+    the TokenServiceOptions a module adds when service tokens come from the Cognito API.
+    a missing client fails here: the module does not go back to the domain.
+    """
+    if not config.get_bool(SERVICE_TOKEN_API_KEY, False):
+        return {}
+    return {
+        'service_token_api': True,
+        'service_client_id': config.get_secret(
+            f'{module_name}.service_client_id', required=True
+        ),
+        'service_client_secret': config.get_secret(
+            f'{module_name}.service_client_secret', required=True
+        ),
+    }
 
 
 class ApiAuthorizationType(str, Enum):
@@ -451,8 +477,12 @@ class TokenService(TokenServiceProtocol):
         :return: AuthResult
         """
 
-        client_id = self.client_id
-        client_secret = self.client_secret
+        if self.options.service_token_api:
+            client_id = self.options.service_client_id
+            client_secret = self.options.service_client_secret
+        else:
+            client_id = self.client_id
+            client_secret = self.client_secret
 
         if Utils.is_any_empty(client_id, client_secret):
             raise exceptions.soca_exception(
@@ -486,6 +516,12 @@ class TokenService(TokenServiceProtocol):
             if access_token is not None:
                 return access_token
 
+            if self.options.service_token_api:
+                self._client_credentials_grant = self._get_client_token(
+                    client_id, client_secret
+                )
+                return self._client_credentials_grant
+
             access_token_url = self.oauth2_access_token_url
             basic_auth = Utils.encode_basic_auth(client_id, client_secret)
             scope = self.client_credentials_scope
@@ -508,6 +544,45 @@ class TokenService(TokenServiceProtocol):
             )
             return self._client_credentials_grant
 
+    def _get_client_token(self, client_id: str, client_secret: str) -> AuthResult:
+        result = self._call_user_pool_api(
+            'get_client_token',
+            errorcodes.GENERAL_ERROR,
+            ClientId=client_id,
+            Secret=client_secret,
+            Scopes=self.options.client_credentials_scope,
+        )
+        token = Utils.get_value_as_dict('ClientAuthenticationResult', result, {})
+        access_token = Utils.get_value_as_string('AccessToken', token)
+        if Utils.is_empty(access_token):
+            raise exceptions.soca_exception(
+                error_code=errorcodes.GENERAL_ERROR,
+                message='get_client_token returned no access token',
+            )
+        return AuthResult(
+            access_token=access_token,
+            expires_in=Utils.get_value_as_int('ExpiresIn', token),
+            token_type=Utils.get_value_as_string('TokenType', token),
+        )
+
+    def _call_user_pool_api(self, operation: str, error_code: str, **request) -> Dict:
+        """
+        calls the Cognito API. botocore puts a rejected parameter's value in its message, so only
+        the error's code or type is reported, and it is raised outside the handler: the original
+        error, which can hold a secret or a token, is not chained to it.
+        """
+        # shortcut: the shared client's default 60 s timeouts, not HTTP_TIMEOUT_SECONDS; give this its
+        # own client if a stalled endpoint holds callers
+        try:
+            return getattr(self._context.aws().cognito_idp(), operation)(**request)
+        except ClientError as e:
+            reason = e.response.get('Error', {}).get('Code', 'ClientError')
+        except BotoCoreError as e:
+            reason = type(e).__name__
+        raise exceptions.soca_exception(
+            error_code=error_code, message=f'{operation} failed: {reason}'
+        )
+
     def get_access_token_using_refresh_token(self, force_renewal=True) -> AuthResult:
         """
         renew the cached access token if expired, or return a new AuthResult using refresh token
@@ -518,6 +593,12 @@ class TokenService(TokenServiceProtocol):
             raise exceptions.soca_exception(
                 error_code=errorcodes.GENERAL_ERROR,
                 message='options.refresh_token is required.',
+            )
+        if self.options.service_token_api:
+            # only the domain serves this grant
+            raise exceptions.soca_exception(
+                error_code=errorcodes.GENERAL_ERROR,
+                message=f'the refresh token grant is not available with {SERVICE_TOKEN_API_KEY}',
             )
 
         def get_cached_grant() -> Optional[AuthResult]:
@@ -792,6 +873,16 @@ class TokenService(TokenServiceProtocol):
                 error_code=errorcodes.GENERAL_ERROR,
                 message='options.client_id and options.client_secret is required.',
             )
+
+        if self.options.service_token_api:
+            self._call_user_pool_api(
+                'revoke_token',
+                errorcodes.AUTH_TOKEN_REVOCATION_FAILED,
+                Token=refresh_token,
+                ClientId=client_id,
+                ClientSecret=client_secret,
+            )
+            return
 
         basic_auth = Utils.encode_basic_auth(client_id, client_secret)
 
