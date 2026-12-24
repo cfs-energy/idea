@@ -31,6 +31,7 @@ import botocore.exceptions
 import hmac
 import hashlib
 import base64
+import secrets
 
 
 class CognitoUserPoolOptions(SocaBaseModel):
@@ -518,6 +519,81 @@ class CognitoUserPool:
             session=session,
             auth=auth_result,
         )
+
+    def sign_in_sso_user(self, username: str) -> AuthResult:
+        """
+        a user pool session on the single sign-on client for an account the identity provider
+        has just vouched for. the pool's sign-in trigger issues it only for an answer made with
+        the key it shares with this service, over its own random value, the username and the client.
+        """
+        refused = 'single sign-on refused by the user pool'
+        # a password-only account never gets here, whatever the caller matched
+        administrator = self._context.config().get_string(
+            'cluster.administrator_username', required=True
+        )
+        if username.strip().lower() == administrator.strip().lower():
+            raise exceptions.unauthorized_access(refused)
+        client = self._context.aws().cognito_idp()
+        user = self.admin_get_user(username, use_cache=False)
+        if user is None:
+            raise exceptions.unauthorized_access(refused)
+        if user.UserStatus in ('FORCE_CHANGE_PASSWORD', 'RESET_REQUIRED'):
+            # an account that never set its password has no other way past the pool. nobody
+            # learns this one, and local sign-in stays refused while single sign-on is on
+            client.admin_set_user_password(
+                UserPoolId=self.user_pool_id,
+                Username=username,
+                Password=f'{secrets.token_urlsafe(48)}aA1!',
+                Permanent=True,
+            )
+            self._context.cache().short_term().delete(
+                self.build_user_cache_key(username)
+            )
+
+        client_id = self.get_client_id(sso=True)
+        secret_hash = self.get_secret_hash(username, sso=True)
+        challenge = client.admin_initiate_auth(
+            AuthFlow='CUSTOM_AUTH',
+            AuthParameters={'USERNAME': username, 'SECRET_HASH': secret_hash},
+            UserPoolId=self.user_pool_id,
+            ClientId=client_id,
+        )
+        nonce = challenge.get('ChallengeParameters', {}).get('nonce')
+        if challenge.get('ChallengeName') != 'CUSTOM_CHALLENGE' or not nonce:
+            raise exceptions.unauthorized_access(refused)
+        result = client.admin_respond_to_auth_challenge(
+            UserPoolId=self.user_pool_id,
+            ClientId=client_id,
+            ChallengeName='CUSTOM_CHALLENGE',
+            Session=challenge.get('Session'),
+            ChallengeResponses={
+                'USERNAME': username,
+                'ANSWER': self.sso_challenge_answer(
+                    self._context.config().get_secret(
+                        'identity-provider.cognito.sso_challenge_secret_arn',
+                        required=True,
+                    ),
+                    nonce,
+                    username,
+                    client_id,
+                ),
+                'SECRET_HASH': secret_hash,
+            },
+        )
+        if not result.get('AuthenticationResult'):
+            raise exceptions.unauthorized_access(refused)
+        return self.build_auth_result(result['AuthenticationResult'])
+
+    @staticmethod
+    def sso_challenge_answer(
+        key: str, nonce: str, username: str, client_id: str
+    ) -> str:
+        # the trigger computes the same value: src/lambda/idea_sso_challenge in ideactl
+        return hmac.new(
+            key=Utils.to_bytes(key),
+            msg=Utils.to_bytes(f'{nonce}\n{username.lower()}\n{client_id}'),
+            digestmod=hashlib.sha256,
+        ).hexdigest()
 
     def respond_to_auth_challenge(
         self, request: RespondToAuthChallengeRequest

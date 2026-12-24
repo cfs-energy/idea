@@ -252,6 +252,86 @@ def test_a_stale_return_url_leaves_the_sign_in_in_progress_alone(sso):
     }
 
 
+@pytest.fixture
+def direct(sso, monkeypatch):
+    """the same portal once the operator has confirmed the provider's redirect URL"""
+    from ideadatamodel import AuthResult
+
+    portal = sso.portal
+    rows = portal.context.config().get_config('identity-provider.cognito')
+    rows.put('sso_idp_provider_type', constants.SSO_IDP_PROVIDER_OIDC)
+    rows.put('sso_callback_confirmed', True)
+    monkeypatch.setattr(
+        portal._oidc_sign_in,
+        'begin',
+        lambda state, _: (
+            f'https://idp.example.com/authorize?state={state}',
+            {'nonce': 'nonce-marker', 'code_verifier': 'verifier-marker'},
+        ),
+    )
+    sso.finish = MagicMock(return_value='user')
+    monkeypatch.setattr(portal._oidc_sign_in, 'finish', sso.finish)
+    sso.pool = portal.context.user_pool
+    sso.pool.sign_in_sso_user.return_value = AuthResult(
+        access_token='access', refresh_token='refresh', id_token='id', expires_in=3600
+    )
+    sso.rows = rows
+    return sso
+
+
+def test_the_portals_own_sign_in_finishes_without_the_domain(direct):
+    state, cookie = direct.start()
+    returned = direct.callback(state, cookie.value)
+    assert returned == {'sso_auth_status': 'SUCCESS', 'sso_auth_code': state}
+    code, kept = direct.finish.call_args.args
+    assert code == 'idp-code'
+    assert (kept['nonce'], kept['code_verifier']) == ('nonce-marker', 'verifier-marker')
+    direct.pool.sign_in_sso_user.assert_called_once_with('user')
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+    init, _ = direct.page(returned, cookie.value)
+    assert direct.redeem(init['sso_auth_code']).auth.access_token == 'access'
+
+
+def test_a_state_finishes_one_sign_in_and_a_replay_never_uses_the_domain(direct):
+    state, cookie = direct.start()
+    assert direct.callback(state, 'another-browser') == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_not_called()
+    direct.finish.side_effect = exceptions.unauthorized_access('refused-marker')
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    row = direct.table.get_item(Key={'state': state})['Item']
+    assert 'nonce' not in row and 'code_verifier' not in row
+    direct.finish.side_effect = None
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_called_once()
+    direct.pool.sign_in_sso_user.assert_not_called()
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+
+
+def test_an_expired_sign_in_is_not_finished(direct):
+    state, cookie = direct.start()
+    direct.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET #ttl = :past',
+        ExpressionAttributeNames={'#ttl': 'ttl'},
+        ExpressionAttributeValues={':past': int(time.time()) - 1},
+    )
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_not_called()
+
+
+def test_a_sign_in_finishes_the_way_it_started(direct):
+    state, cookie = direct.start()
+    direct.rows.put('sso_callback_confirmed', False)
+    domain_state, domain_cookie = direct.start()
+    direct.rows.put('sso_callback_confirmed', True)
+    assert direct.callback(state, cookie.value)['sso_auth_status'] == 'SUCCESS'
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+    returned = direct.callback(domain_state, domain_cookie.value)
+    assert returned['sso_auth_status'] == 'SUCCESS'
+    direct.tokens.get_access_token_using_sso_auth_code.assert_called_once()
+    direct.finish.assert_called_once()
+
+
 @pytest.mark.parametrize('prefix', ['', '__Secure-'])
 def test_a_cookie_without_the_host_prefix_finishes_no_sign_in(sso, prefix):
     state, cookie = sso.start()
