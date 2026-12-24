@@ -4,6 +4,7 @@ import {vi} from 'vitest';
 import userEvent from '@testing-library/user-event';
 import VirtualDesktopCreateSessionForm from './virtual-desktop-create-session-form';
 import {initTestAppContext} from '../../../test-support';
+import {AppContext} from '../../../common';
 
 const size = (name: string, cpus: number, gib: number, opts: {arch?: string, gpu?: string, level?: string} = {}) => ({
     InstanceType: name,
@@ -26,7 +27,9 @@ function renderForm(projects: any[], props: any = {}, sizes: any[] = [], rates: 
     vi.spyOn(clients.auth(), 'listUsersInGroup').mockResolvedValue({listing: []} as any);
     vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: ['rocky9', 'windows2022']} as any);
     const listSoftwareStacks = vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({listing: STACKS} as any);
-    const listAllowed = vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockResolvedValue({listing: sizes} as any);
+    // as the server does: a stack offers sizes with its kind of GPU, or none with a GPU
+    const listAllowed = vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockImplementation(({software_stack}: any) =>
+        Promise.resolve({listing: sizes.filter(t => !!t.GpuInfo === (software_stack.gpu !== 'NO_GPU'))} as any));
     const getProject = vi.spyOn(clients.projects(), 'getProject').mockRejectedValue({errorCode: 'UNAUTHORIZED_ACCESS'});
     const getRates = vi.spyOn(clients.myCosts(), 'getInstanceTypeRates').mockResolvedValue({currency: 'USD', rates});
     const form = React.createRef<VirtualDesktopCreateSessionForm>();
@@ -66,6 +69,12 @@ async function toSizes(os: string, stack: string) {
 
 const radios = (group: string) => within(screen.getByRole('radiogroup', {name: group})).getAllByRole('radio') as HTMLInputElement[];
 const sizeNames = () => radios('Desktop size').map(r => r.value);
+/** The person types a name of their own. */
+async function rename(name: string) {
+    const field = screen.getByRole('textbox', {name: 'Desktop name'});
+    await userEvent.clear(field);
+    await userEvent.type(field, name);
+}
 /** The full list behind "Show all instance types", opened. */
 async function allTypes(): Promise<string[]> {
     const toggle = await screen.findByRole('button', {name: /Show all instance types/});
@@ -116,16 +125,11 @@ describe('launch panel', () => {
     });
 
     it('keeps Launch off until the form can succeed, and says what is missing first', async () => {
-        await open(TWO, {defaultName: 'my$desk'});
-        // a filled field that breaks a rule says the rule; Launch cannot be pressed into a failure
+        await open(TWO);
+        await rename('my$desk');
+        // in form order, and Launch cannot be pressed into a failure
         expect(screen.getByRole('button', {name: 'Launch my$desk'})).toBeDisabled();
-        // the field's description and the footer both say the rule
-        expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.')).toHaveLength(2);
-        await userEvent.clear(screen.getByRole('textbox', {name: 'Desktop name'}));
-        await userEvent.type(screen.getByRole('textbox', {name: 'Desktop name'}), 'mydesk');
-        // an empty field asks for it, in form order
         expect(screen.getByText('Choose a project')).toBeInTheDocument();
-        expect(screen.getByRole('button', {name: 'Launch mydesk'})).toBeDisabled();
     });
 
     it('offers no subnet until advanced options are shown', async () => {
@@ -138,6 +142,61 @@ describe('launch panel', () => {
     });
 });
 
+describe('desktop name', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const nameField = () => screen.getByRole('textbox', {name: 'Desktop name'});
+    const SIZES = [size('m7i.xlarge', 4, 16), size('m7i.2xlarge', 8, 32)];
+    const me = () => vi.spyOn(AppContext.get().auth(), 'getUsername').mockReturnValue('demo');
+
+    it('fills itself in from the username, system and size, and follows each pick', async () => {
+        const {form} = renderForm(ONE, {}, SIZES);
+        me();
+        await act(async () => form.current!.showModal());
+        expect(nameField()).toHaveValue('');
+        expect(screen.getByText('Filled in from your username, system and size. Type to use your own.')).toBeInTheDocument();
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(nameField()).toHaveValue('demo-rocky9-m7i.2xlarge'));
+        await userEvent.click(screen.getByRole('radio', {name: /m7i\.xlarge/}));
+        expect(nameField()).toHaveValue('demo-rocky9-m7i.xlarge');
+        expect(screen.getByRole('button', {name: 'Launch demo-rocky9-m7i.xlarge'})).toBeEnabled();
+        await userEvent.type(screen.getByRole('textbox', {name: 'Min vCPU'}), '8');
+        expect(nameField()).toHaveValue('demo-rocky9-m7i.2xlarge');
+    });
+
+    it('is never changed once the person has typed in it, even when they clear it', async () => {
+        await open(ONE, {}, SIZES);
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(sizeNames()).toHaveLength(2));
+        await rename('wing$');
+        // the field's hint and the footer both say the rule
+        expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.')).toHaveLength(2);
+        await rename('wing');
+        await userEvent.click(screen.getByRole('radio', {name: /m7i\.xlarge/}));
+        expect(nameField()).toHaveValue('wing');
+        await userEvent.clear(nameField());
+        await userEvent.click(screen.getByRole('radio', {name: /m7i\.2xlarge/}));
+        expect(nameField()).toHaveValue('');
+        expect(screen.getByText('Name the desktop')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
+    });
+
+    it('adds a number rather than repeat a name the person already uses', async () => {
+        const {form} = renderForm(ONE, {takenNames: ['demo-rocky9-m7i.2xlarge', 'demo-rocky9-m7i.2xlarge-2']}, SIZES);
+        me();
+        await act(async () => form.current!.showModal());
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(nameField()).toHaveValue('demo-rocky9-m7i.2xlarge-3'));
+    });
+
+    it('uses the chosen person for an administrator, and never outgrows the limit', () => {
+        initTestAppContext();
+        const form = new VirtualDesktopCreateSessionForm({isAdminView: true, maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
+        const values = {...form.initialValues(), user_name: 'alex', base_os: 'rocky9', instance_type: 'm7i.xlarge'};
+        expect(form.automaticName(values)).toBe('alex-rocky9-m7i.xlarge');
+        expect(form.automaticName({...values, instance_type: 'x'.repeat(80)})).toHaveLength(64);
+    });
+});
+
 describe('launch panel sizes', () => {
     afterEach(() => vi.restoreAllMocks());
 
@@ -147,21 +206,19 @@ describe('launch panel sizes', () => {
         const {listAllowed, getRates} = await open(ONE, {}, sizes);
         await toSizes('Rocky', '^Rocky 9rocky9$');
         await waitFor(() => expect(listAllowed).toHaveBeenCalledWith({hibernation_support: false, software_stack: expect.objectContaining({stack_id: 's-lin'})}));
-        expect(getRates).toHaveBeenCalledWith({instance_types: sizes.map(t => t.InstanceType), base_os: 'rocky9'});
+        expect(getRates).toHaveBeenCalledWith({instance_types: sizes.slice(0, 4).map(t => t.InstanceType), base_os: 'rocky9'});
         // one size per vCPU count, no GPU for a stack without one, 4 GiB per vCPU preferred
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge', 'm7i.2xlarge']));
         expect(radios('Desktop size').map(r => r.closest('label')!.textContent)).toEqual([expect.stringMatching(/^Small/), expect.stringMatching(/^Medium/)]);
         expect((await allTypes()).sort()).toEqual(['c7i.xlarge', 'm7i.2xlarge', 'm7i.xlarge']);
         await userEvent.click(screen.getByRole('button', {name: 'Memory'}));
         expect(radios('Instance type').map(r => r.value)).toEqual(['r7i.xlarge']);
-        await userEvent.click(screen.getByRole('button', {name: 'GPU'}));
-        expect(radios('Instance type').map(r => r.value)).toEqual(['g6.xlarge']);
-        expect(screen.getByText(/L4 24 GB/)).toBeInTheDocument();
-        expect(screen.getByText((_, node) => node?.textContent === '5 types allowed for this stack' && node.classList.contains('vd-launch__note'))).toBeInTheDocument();
+        expect(within(screen.getByRole('group', {name: 'Size family'})).queryByRole('button', {name: 'GPU'})).not.toBeInTheDocument();
+        expect(screen.getByText((_, node) => node?.textContent === '4 types allowed for this stack' && node.classList.contains('vd-launch__note'))).toBeInTheDocument();
     });
 
     it('reads sizes and prices before a stack is picked, each once', async () => {
-        const sizes = [size('m7i.xlarge', 4, 16), size('g6.xlarge', 4, 16, {gpu: 'L4'})];
+        const sizes = [size('m7i.xlarge', 4, 16), size('c7i.xlarge', 4, 8)];
         const {listAllowed, getRates} = await open(ONE, {}, sizes, {'m7i.xlarge': 0.2});
         // the panel opening reads one stack per OS family, and each family's prices
         await waitFor(() => expect(getRates).toHaveBeenCalledTimes(2));
@@ -188,7 +245,7 @@ describe('launch panel sizes', () => {
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge']));
     });
 
-    it('preselects the cheapest GPU size that can start and marks it recommended', async () => {
+    it('preselects the cheapest GPU size that can start', async () => {
         const sizes = [size('g6.xlarge', 4, 16, {gpu: 'L4', level: 'unavailable'}), size('g6.2xlarge', 8, 32, {gpu: 'L4', level: 'available'}),
             size('g6.4xlarge', 16, 64, {gpu: 'L4', level: 'limited'}), size('m7i.large', 2, 8)];
         await open(ONE, {}, sizes, {'g6.xlarge': 0.8, 'g6.2xlarge': 0.98, 'g6.4xlarge': 1.32});
@@ -196,8 +253,7 @@ describe('launch panel sizes', () => {
         await waitFor(() => expect(sizeNames()).toEqual(['g6.xlarge', 'g6.2xlarge', 'g6.4xlarge']));
         const medium = radios('Desktop size')[1];
         expect(medium).toBeChecked();
-        expect(medium.closest('label')).toHaveTextContent(/Medium\s*Recommended/);
-        expect(screen.getAllByText('Recommended')).toHaveLength(1);
+        expect(screen.queryByText('Recommended')).not.toBeInTheDocument();
         expect(screen.getByText('$7.84')).toBeInTheDocument();
     });
 
@@ -216,15 +272,69 @@ describe('launch panel sizes', () => {
     const LADDER = [size('m7i.medium', 1, 4), size('m7i.large', 2, 8), size('m7i.xlarge', 4, 16), size('m7i.2xlarge', 8, 32), size('z1d.3xlarge', 12, 96),
         size('m7i.4xlarge', 16, 64), size('m7i.8xlarge', 32, 128), size('m7i.12xlarge', 48, 192), size('m7i.16xlarge', 64, 256)];
 
-    it('recommends 16 vCPU, with two steps below it and one above', async () => {
+    it('preselects 16 vCPU, with two steps below it and one above', async () => {
         await open(ONE, {}, LADDER, Object.fromEntries(LADDER.map((t, i) => [t.InstanceType, i + 1])));
         await toSizes('Rocky', '^Rocky 9rocky9$');
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge', 'm7i.2xlarge', 'm7i.4xlarge', 'm7i.8xlarge']));
         expect(radios('Desktop size')[2]).toBeChecked();
-        expect(radios('Desktop size')[2].closest('label')).toHaveTextContent(/Large\s*Recommended/);
     });
 
-    it('recommends the next size down while 16 vCPU is scarce', async () => {
+    const WITH_GPU = [...LADDER, size('g4dn.xlarge', 4, 16, {gpu: 'T4'}), size('g6.xlarge', 4, 16, {gpu: 'L4', level: 'unavailable'}), size('g6.2xlarge', 8, 32, {gpu: 'L4'}), size('g6.8xlarge', 32, 128, {gpu: 'L4'})];
+    const RATES = {...Object.fromEntries(LADDER.map((t, i) => [t.InstanceType, i + 1])), 'z1d.3xlarge': 5.5, 'g4dn.xlarge': 0.5, 'g6.xlarge': 0.8, 'g6.2xlarge': 0.98, 'g6.8xlarge': 2};
+    const chosen = () => radios('Desktop size').find(radio => radio.checked)?.value;
+
+    it('finds and selects the cheapest size with the vCPU and memory asked for', async () => {
+        const onSubmit = vi.fn().mockResolvedValue(true);
+        await open(ONE, {onSubmit}, WITH_GPU, RATES);
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(chosen()).toBe('m7i.4xlarge'));
+        await rename('desk');
+        const cpu = screen.getByRole('textbox', {name: 'Min vCPU'}), memory = screen.getByRole('textbox', {name: /^Min memory/});
+        await userEvent.type(memory, '64');
+        // from every family
+        expect(sizeNames()).toEqual(['z1d.3xlarge', 'm7i.4xlarge', 'm7i.8xlarge', 'm7i.12xlarge']);
+        expect(chosen()).toBe('z1d.3xlarge');
+        await userEvent.click(screen.getByRole('button', {name: 'Show 1 more'}));
+        expect(sizeNames()).toContain('m7i.16xlarge');
+        await userEvent.type(cpu, '32{Enter}');
+        expect(chosen()).toBe('m7i.8xlarge');
+        // the form is ready to launch, and Enter in the search does not launch it
+        expect(screen.getByRole('button', {name: 'Launch desk'})).toBeEnabled();
+        expect(onSubmit).not.toHaveBeenCalled();
+        await userEvent.type(cpu, '0');
+        expect(screen.getByText(/No size for this stack has all of that/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Launch desk'})).toBeDisabled();
+        await userEvent.clear(cpu);
+        await userEvent.clear(memory);
+        expect(chosen()).toBe('m7i.4xlarge');
+    });
+
+    it('finds a size by its GPU on a GPU stack', async () => {
+        await open(ONE, {}, WITH_GPU, RATES);
+        await toSizes('Rocky', 'Rocky 9 NVIDIA');
+        await waitFor(() => expect(chosen()).toBe('g4dn.xlarge'));
+        await choose('GPU', '^NVIDIA L4$');
+        // the unavailable one is listed last and never picked for them
+        expect(sizeNames()).toEqual(['g6.2xlarge', 'g6.8xlarge', 'g6.xlarge']);
+        expect(chosen()).toBe('g6.2xlarge');
+        await userEvent.type(screen.getByRole('textbox', {name: 'Min vCPU'}), '16');
+        expect(sizeNames()).toEqual(['g6.8xlarge']);
+        await choose('GPU', '^Any GPU$');
+        await userEvent.clear(screen.getByRole('textbox', {name: 'Min vCPU'}));
+        expect(chosen()).toBe('g4dn.xlarge');
+    });
+
+    it('asks nothing about GPUs on a stack without one, and lists every type cheapest first', async () => {
+        await open(ONE, {}, WITH_GPU, RATES);
+        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await waitFor(() => expect(chosen()).toBe('m7i.4xlarge'));
+        expect(screen.queryByRole('button', {name: 'GPU'})).not.toBeInTheDocument();
+        const all = await allTypes();
+        expect(all.slice(0, 3)).toEqual(['m7i.medium', 'm7i.large', 'm7i.xlarge']);
+        expect(all.filter(type => type.startsWith('g'))).toEqual([]);
+    });
+
+    it('preselects the next size down while 16 vCPU is scarce', async () => {
         await open(ONE, {}, LADDER.map(t => t.InstanceType === 'm7i.4xlarge' ? size('m7i.4xlarge', 16, 64, {level: 'limited'}) : t));
         await toSizes('Rocky', '^Rocky 9rocky9$');
         await waitFor(() => expect(radios('Desktop size').find(radio => radio.checked)?.value).toBe('m7i.2xlarge'));
@@ -264,7 +374,7 @@ describe('launch panel sizes', () => {
     it('lets a family deny beat the allowed list', async () => {
         const sizes = [size('g4dn.xlarge', 4, 16, {gpu: 'T4'}), size('g6.xlarge', 4, 16, {gpu: 'L4'}), size('m7i.large', 2, 8)];
         await open(ONE, {deniedInstanceTypes: ['g4dn', 'm7i.large']}, sizes);
-        await toSizes('Rocky', '^Rocky 9rocky9$');
+        await toSizes('Rocky', 'Rocky 9 NVIDIA');
         await waitFor(() => expect(sizeNames()).toEqual(['g6.xlarge']));
         expect(await allTypes()).toEqual(['g6.xlarge']);
         expect(screen.queryByText('g4dn.xlarge')).not.toBeInTheDocument();
@@ -284,7 +394,7 @@ describe('launch panel sizes', () => {
     });
 
     it('says once that prices are unknown, with no estimate and no per-size line', async () => {
-        await open(ONE, {defaultName: 'desk'}, [size('m7i.large', 2, 8), size('m7i.2xlarge', 8, 32)]);
+        await open(ONE, {}, [size('m7i.large', 2, 8), size('m7i.2xlarge', 8, 32)]);
         await toSizes('Rocky', '^Rocky 9rocky9$');
         expect(await screen.findByText("Hourly prices aren't available on this cluster yet.")).toBeInTheDocument();
         expect(screen.queryByText(/No price/)).not.toBeInTheDocument();
@@ -325,11 +435,12 @@ describe('launch panel submit', () => {
         vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockResolvedValue({listing: [size('m7i.large', 2, 8)]} as any);
         vi.spyOn(clients.projects(), 'getProject').mockRejectedValue({});
         vi.spyOn(clients.myCosts(), 'getInstanceTypeRates').mockRejectedValue({});
-        render(<VirtualDesktopCreateSessionForm ref={form} projects={ONE} defaultName="wing-viz" maxRootVolumeMemory={500} onSubmit={onSubmit} onDismiss={() => {}}/>);
+        render(<VirtualDesktopCreateSessionForm ref={form} projects={ONE} maxRootVolumeMemory={500} onSubmit={onSubmit} onDismiss={() => {}}/>);
         await act(async () => form.current!.showModal());
         await toSizes('Rocky', '^Rocky 9rocky9$');
         // the one size is preselected, so the panel can launch straight away
         await waitFor(() => expect(screen.getByRole('radio', {name: /Small/})).toBeChecked());
+        await rename('wing-viz');
         await userEvent.click(screen.getByRole('button', {name: 'Launch wing-viz'}));
         expect(onSubmit).toHaveBeenCalledWith('wing-viz', '', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.large', 10, false, '', false);
         const panel = screen.getByRole('complementary', {name: 'New desktop'});
@@ -339,7 +450,7 @@ describe('launch panel submit', () => {
     it('says what is happening during the slow submit and blocks a second one', async () => {
         let answer: (value: boolean) => void = () => {};
         const onSubmit = vi.fn(() => new Promise<boolean>(resolve => {answer = resolve;}));
-        const {form} = await open(ONE, {onSubmit, defaultName: 'good-name'});
+        const {form} = await open(ONE, {onSubmit});
         vi.spyOn(form.current!, 'validate').mockReturnValue({});
         await act(async () => {form.current!.handleSubmit();});
         expect(screen.getByText('Requesting your desktop. This can take up to a minute.')).toBeInTheDocument();
@@ -357,6 +468,11 @@ describe('software choices', () => {
         const form = new VirtualDesktopCreateSessionForm({projects: [], maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
         expect(form.generateSoftwareStackListing([{enabled: true, description: 'Rocky 9 with GPU', name: 'rocky9-gpu', ami_id: 'ami-0123', base_os: 'rocky9', stack_id: 's1'}]))
             .toEqual([{title: 'Rocky 9 with GPU', description: 'rocky9-gpu', value: 's1'}]);
+    });
+
+    it('says which stacks have a GPU', () => {
+        const form = new VirtualDesktopCreateSessionForm({projects: [], maxRootVolumeMemory: 500, onSubmit: () => Promise.resolve(true), onDismiss: () => {}});
+        expect(form.generateSoftwareStackListing([{enabled: true, description: 'Rocky 9', name: 'rocky9', gpu: 'NVIDIA', stack_id: 's1'}])[0].description).toBe('rocky9 · NVIDIA GPU');
     });
 
     it('warns in the choice and names what to use instead', () => {

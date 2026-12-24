@@ -437,7 +437,7 @@ class Utils {
             switch (gpu) {
                 case 'NO_GPU':
                     options.push({
-                        title: 'N/A',
+                        title: 'None',
                         value: 'NO_GPU'
                     })
                     break

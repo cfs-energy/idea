@@ -73,7 +73,10 @@
 .vd-launch__size-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); margin-top: 2px; }
 .vd-launch__rate { color: var(--accent-text); font-size: 12px; }
 .vd-launch__norate { color: var(--text-3); font-size: 12px; }
-/* plain sizes: name (and Recommended) with the hourly rate across from it; under them the facts and, across from
+/* what the desktop needs: CPU, memory and, on a GPU stack, GPU in one row */
+.vd-launch__need { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 6fr); gap: var(--space-2); margin-top: var(--space-2); }
+.vd-launch__need:not(:has(> :nth-child(3))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* plain sizes: name with the hourly rate across from it; under them the facts and, across from
    those, the instance type the size runs on; a scarce or unavailable reading last, only when there is one */
 .vd-size__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .vd-size__name { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 14px; font-weight: 500; color: var(--text); }

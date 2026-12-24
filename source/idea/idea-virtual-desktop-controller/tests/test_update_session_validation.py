@@ -2,7 +2,11 @@
 
 from unittest.mock import Mock
 
-from ideadatamodel import VirtualDesktopServer, VirtualDesktopSession
+from ideadatamodel import (
+    VirtualDesktopGPU,
+    VirtualDesktopServer,
+    VirtualDesktopSession,
+)
 from ideavirtualdesktopcontroller.app.api.virtual_desktop_user_api import (
     VirtualDesktopUserAPI,
 )
@@ -50,3 +54,19 @@ def test_a_changed_type_is_still_checked():
         request('g5.2xlarge'), context
     )
     assert not valid and session.failure_reason == 'g5.2xlarge is not allowed'
+
+
+def test_a_size_change_is_held_to_the_gpu_the_desktop_has():
+    api = build_api('g5.xlarge', None)
+    api.controller_utils.get_gpu_manufacturer.return_value = VirtualDesktopGPU.NVIDIA
+    context = Mock()
+    context.get_username.return_value = 'user-a'
+    api._validate_update_session_request(request('g5.2xlarge'), context)
+    checked = api.controller_utils.get_instance_type_rejection_reason.call_args.kwargs
+    assert checked['gpu'] == VirtualDesktopGPU.NVIDIA
+
+    # a type the region no longer offers has no GPU to read, so the stack decides
+    api.controller_utils.get_gpu_manufacturer.side_effect = KeyError('g5.xlarge')
+    _, valid = api._validate_update_session_request(request('g5.2xlarge'), context)
+    checked = api.controller_utils.get_instance_type_rejection_reason.call_args.kwargs
+    assert valid and checked['gpu'] is None

@@ -449,7 +449,22 @@ def test_rejection_reason_reports_a_missing_gpu():
         software_stack=build_software_stack(gpu=VirtualDesktopGPU.NVIDIA),
     )
     assert reason is not None
-    assert 'graphics card' in reason
+    assert 'NVIDIA GPU' in reason
+
+
+@pytest.mark.parametrize('base_os', ['rocky9', 'windows2022'])
+def test_a_stack_without_a_gpu_offers_no_gpu_sizes(base_os):
+    utils = build_controller_utils({CONFIG_ALLOW_KEY: ['g5'], CONFIG_DENY_KEY: []})
+    stack = build_software_stack(gpu=VirtualDesktopGPU.NO_GPU)
+    stack.base_os = base_os
+    asked = {'hibernation_support': False, 'software_stack': stack}
+
+    assert utils.get_valid_instance_types(**asked) == []
+    reason = utils.get_instance_type_rejection_reason('g5.xlarge', **asked)
+    assert 'Choose a software stack with a GPU' in reason
+    # a desktop that already runs on a GPU keeps its choice of GPU sizes
+    asked['gpu'] = VirtualDesktopGPU.NVIDIA
+    assert utils.get_instance_type_rejection_reason('g5.xlarge', **asked) is None
 
 
 def test_rejection_reason_reports_an_unknown_instance_type():
@@ -550,16 +565,16 @@ def test_user_without_an_exception_is_refused():
             [],
             False,
             None,
-            ['m6a.48xlarge', 'g5.xlarge', 'p9.96xlarge'],
+            ['m6a.48xlarge'],
         ),
         (
             ['m6a', 'g5', 't3', 'm6g', 'p9'],
             ['p9'],
             False,
             None,
-            ['m6a.48xlarge', 'g5.xlarge'],
+            ['m6a.48xlarge'],
         ),
-        (['m6a', 'g5', 't3', 'm6g', 'p9'], [], True, None, ['g5.xlarge']),
+        (['m6a', 'g5', 't3', 'm6g', 'p9'], [], True, None, []),
         (
             ['m6a', 'g5', 't3', 'm6g', 'p9'],
             [],

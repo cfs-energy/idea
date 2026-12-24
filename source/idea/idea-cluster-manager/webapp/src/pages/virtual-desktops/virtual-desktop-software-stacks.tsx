@@ -366,6 +366,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     form.getFormField('description')?.setValue(selectedStack.description);
                     form.getFormField('ami_id')?.setValue(selectedStack.ami_id);
                     form.getFormField('base_os')?.setValue(selectedStack.base_os);
+                    form.getFormField('gpu')?.setValue(selectedStack.gpu ?? 'NO_GPU');
                     form.getFormField('root_storage_size')?.setValue(selectedStack.min_storage?.value);
                     form.getFormField('ram_size')?.setValue(selectedStack.min_ram?.value);
                     form.getFormField('projects')?.setValue(selectedStack.projects?.map(p => p.project_id) || []);
@@ -405,7 +406,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                             description: values.description,
                             ami_id: values.ami_id.toLowerCase().trim(),
                             base_os: values.base_os,
-                            gpu: 'NO_GPU',
+                            gpu: values.gpu,
                             min_storage: {
                                 value: values.root_storage_size,
                                 unit: 'gb'
@@ -489,6 +490,18 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     },
                     default: 'amazonlinux2023',
                     choices: this.state.supportedOsChoices
+                },
+                {
+                    name: 'gpu',
+                    title: 'GPU',
+                    description: 'A stack with a GPU offers only sizes that have it. A stack without one offers no GPU sizes.',
+                    data_type: 'str',
+                    param_type: 'select',
+                    validate: {
+                        required: true
+                    },
+                    default: 'NO_GPU',
+                    choices: this.state.supportedGPUChoices
                 },
                 {
                     name: 'root_storage_size',

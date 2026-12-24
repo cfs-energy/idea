@@ -509,10 +509,10 @@ describe('arriving from Launch desktop on Home', () => {
         vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({ listing: [] } as any);
     };
 
-    it('opens the New desktop panel, with a name that is not taken', async () => {
+    it('opens the New desktop panel, with the name left to fill itself in', async () => {
         await renderListing(vi.fn().mockResolvedValue({ listing: [STOPPED_SESSION] }), quietForm, '/home/virtual-desktops?launch=1');
         expect(await screen.findByRole('complementary', { name: 'New desktop' }, { timeout: 10000 })).toBeInTheDocument();
-        expect(screen.getByRole('textbox', { name: 'Desktop name' })).toHaveValue('MyDesktop2');
+        expect(screen.getByRole('textbox', { name: 'Desktop name' })).toHaveValue('');
         // closed is closed: the parameter is gone, so nothing opens it again
         await userEvent.setup().click(screen.getByRole('button', { name: 'Close new desktop' }));
         expect(screen.queryByRole('complementary', { name: 'New desktop' })).not.toBeInTheDocument();

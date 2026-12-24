@@ -974,7 +974,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
         return (
             <VirtualDesktopCreateSessionForm
                 ref={this.createSessionForm}
-                defaultName={`MyDesktop${(this.state.sessions.size) + 1}`}
+                takenNames={[...this.state.sessions.values()].map(session => session.name ?? '')}
                 maxRootVolumeMemory={this.virtualDesktopSettings?.dcv_session.max_root_volume_memory}
                 projects={this.state.userProjects}
                 projectsLoadFailed={this.state.userProjectsFailed}

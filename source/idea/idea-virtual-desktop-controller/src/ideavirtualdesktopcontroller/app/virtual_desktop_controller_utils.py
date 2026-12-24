@@ -1551,49 +1551,24 @@ class VirtualDesktopControllerUtils:
         ):
             return f'{instance_type_name} uses a different processor type than this desktop image was built for.'
 
-        # For Windows, proper GPU check is strict, Stacks with NO_GPU should return Instances without GPU.
-        # Simplified Windows detection to match all Windows variations
-        is_windows = (
-            Utils.is_not_empty(software_stack)
-            and 'windows' in str(software_stack.base_os).lower()
-        )
+        # an existing desktop is checked against the GPU it has, anything else against its stack
+        required_gpu = gpu
+        if Utils.is_empty(required_gpu) and Utils.is_not_empty(software_stack):
+            required_gpu = software_stack.gpu or VirtualDesktopGPU.NO_GPU
+        if Utils.is_empty(required_gpu):
+            return None
 
-        supported_gpus = Utils.get_value_as_list(
-            'Gpus', Utils.get_value_as_dict('GpuInfo', instance_info, {}), []
-        )
-        perform_gpu_check = False
-        gpu_to_check_against = None
-        if Utils.is_not_empty(gpu):
-            # We have gotten a GPU as a parameter. We need to perform a strict check
-            perform_gpu_check = True
-            gpu_to_check_against = gpu
-        elif is_windows:
-            # For Windows the GPU check is strict, Stacks with NO_GPU should return Instances without GPU.
-            perform_gpu_check = False
-            gpu_to_check_against = software_stack.gpu
-        elif Utils.is_not_empty(software_stack) and not is_windows:
-            # For Linux the GPU is not as strict, Stacks with NO_GPU can return Instances with GPU
-            perform_gpu_check = software_stack.gpu != VirtualDesktopGPU.NO_GPU
-            gpu_to_check_against = software_stack.gpu
-
-        if perform_gpu_check:
-            if gpu_to_check_against == VirtualDesktopGPU.NO_GPU:
-                if len(supported_gpus) > 0:
-                    return f'{instance_type_name} has a graphics card. This desktop image has to run on a size without one.'
-            else:
-                gpu_found = False
-                for supported_gpu in supported_gpus:
-                    gpu_found = (
-                        gpu_to_check_against.value.lower()
-                        == Utils.get_value_as_string(
-                            'Manufacturer', supported_gpu, ''
-                        ).lower()
-                    )
-                    if gpu_found:
-                        break
-
-                if not gpu_found:
-                    return f'{instance_type_name} does not have the {gpu_to_check_against.value} graphics card this desktop image needs.'
+        makers = [
+            Utils.get_value_as_string('Manufacturer', supported_gpu, '').lower()
+            for supported_gpu in Utils.get_value_as_list(
+                'Gpus', Utils.get_value_as_dict('GpuInfo', instance_info, {}), []
+            )
+        ]
+        if required_gpu == VirtualDesktopGPU.NO_GPU:
+            if makers:
+                return f'{instance_type_name} has a GPU, and this software stack is set up without one. Choose a software stack with a GPU.'
+        elif required_gpu.value.lower() not in makers:
+            return f'{instance_type_name} does not have the {required_gpu.value} GPU this software stack needs.'
 
         return None
 

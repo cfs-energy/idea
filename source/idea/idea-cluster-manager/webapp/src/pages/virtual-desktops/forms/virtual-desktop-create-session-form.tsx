@@ -12,7 +12,7 @@
  */
 
 // The docked launch panel ("New desktop"): stack, then a few plain sizes (Small to X-Large) with
-// price and availability, the recommended one preselected, the project budget and a
+// price and availability, one of them preselected, the project budget and a
 // workday estimate. Every allowed instance type stays one disclosure away. Sizes come only from
 // VirtualDesktopUtils.ListAllowedInstanceTypes; the cluster deny list is applied again here. Rates
 // are the list rates MyCosts.GetInstanceTypeRates prices a desktop hour with, else this person's
@@ -25,13 +25,15 @@ import {AppContext} from "../../../common";
 import {Constants} from "../../../common/constants";
 import {listAllUsersInGroups} from "../../../common/paging";
 import {AvailabilityBars, availabilityColor, levelOf, likeForLike} from "../../../components/availability/availability";
-import {Autosuggest, Badge, Button, ExpandableSection, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
+import {Autosuggest, Button, ExpandableSection, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
 import {DesktopCosts, formatMoney, rateKey} from "../desktop-costs";
-import {hasGpu, PlainSize, plainSizes} from "../desktop-sizes";
+import {cheapestFirst, gpuNames, hasGpu, PlainSize, plainSizes, SizeNeed, sizesFor} from "../desktop-sizes";
+import {AvailabilityLevel} from "../../../components/availability/levels";
 
 export interface VirtualDesktopCreateSessionFormProps {
     projects?: Project[]
-    defaultName?: string
+    // the names this person's desktops already have: the automatic name adds a number rather than repeat one
+    takenNames?: string[]
     maxRootVolumeMemory: number
     isAdminView?: boolean
     // the page could not load this person's projects, which is not the same as them having none
@@ -49,6 +51,10 @@ const FAMILIES: { id: Family, text: string }[] = [{id: 'gpu', text: 'GPU'}, {id:
 const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
 const WORKDAY_HOURS = 8
+// the longest name DESKTOP_NAME_PATTERN allows
+const MAX_NAME = 64
+// matching sizes listed before "Show more"
+const MATCHES_SHOWN = 4
 // the most sizes MyCosts.GetInstanceTypeRates prices in one call
 const RATES_PER_CALL = 200
 const isWindows = (baseOs: string) => baseOs.startsWith('windows')
@@ -76,6 +82,8 @@ export interface VirtualDesktopCreateSessionFormState {
     submitting: boolean
     error: string
     values: Values
+    // the person typed in the name field: from then on the name is theirs, even when they clear it
+    nameEdited: boolean
     errors: { [k: string]: string }
     users: User[]
     // projects for the chosen user (admin); undefined means props.projects
@@ -92,6 +100,12 @@ export interface VirtualDesktopCreateSessionFormState {
     rates: Map<string, number | undefined>
     // every allowed instance type, not just the plain sizes
     showAll: boolean
+    // what the desktop needs, as typed; gpu is '' for any the stack offers
+    minVcpus: string
+    minGib: string
+    gpu: string
+    // every size that has it, not just the first few
+    allMatches: boolean
 }
 
 const isGraviton = (t: any) => {
@@ -101,7 +115,6 @@ const isGraviton = (t: any) => {
 // memory-optimised sizes carry 8 GiB or more per vCPU (r, x, z); the ratio decides, not the family name
 const familyOf = (t: any): Family => hasGpu(t) ? 'gpu'
     : (t?.MemoryInfo?.SizeInMiB ?? 0) / Math.max(1, t?.VCpuInfo?.DefaultVCpus ?? 1) >= 8192 ? 'memory' : 'compute'
-const AVAILABILITY_RANK: { [level: string]: number } = {available: 0, limited: 1, unavailable: 3}
 
 /** A size is denied by its exact name or by its family. Deny beats every allow, user exceptions included. */
 export function isDenied(instanceType: string, deny: string[] | undefined): boolean {
@@ -142,6 +155,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             submitting: false,
             error: '',
             values: this.initialValues(),
+            nameEdited: false,
             errors: {},
             users: [],
             osChoices: [],
@@ -151,13 +165,17 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             sizesLoading: false,
             family: 'compute',
             rates: new Map(),
-            showAll: false
+            showAll: false,
+            minVcpus: '',
+            minGib: '',
+            gpu: '',
+            allMatches: false
         }
     }
 
     initialValues(): Values {
         return {
-            session_name: this.props.defaultName ?? '', user_name: '', project_id: '', base_os: '', software_stack: '', instance_type: '',
+            session_name: '', user_name: '', project_id: '', base_os: '', software_stack: '', instance_type: '',
             root_storage_size: '10', hibernate_instance: false, advanced_options: false, allow_custom_instance_type: false,
             dcv_session_type: 'VIRTUAL', vpc_subnet_id: ''
         }
@@ -244,7 +262,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         enabled.sort(this.compare_software_stacks)
         return enabled.map(stack => ({
             title: stack.description,
-            description: stack.expiry_warning ? `${stack.name} – ${stack.expiry_warning}` : stack.name,
+            description: [stack.gpu && stack.gpu !== 'NO_GPU' ? `${stack.name} · ${stack.gpu} GPU` : stack.name, stack.expiry_warning].filter(Boolean).join(' – '),
             value: stack.stack_id
         }))
     }
@@ -289,6 +307,19 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return {choices: ['CONSOLE', 'VIRTUAL'], locked: false}
     }
 
+    /** The name a desktop gets when nobody types one: owner, system and size, as far as they are chosen. */
+    automaticName(values: Values): string {
+        if (!values.base_os) return ''
+        const owner = this.props.isAdminView ? values.user_name : AppContext.get().auth().getUsername()
+        const name = [owner, values.base_os, values.instance_type].filter(Boolean).join('-').replace(/[^A-Za-z0-9._-]/g, '')
+        const taken = new Set(this.props.takenNames)
+        for (let n = 1; ; n++) {
+            const suffix = n === 1 ? '' : `-${n}`
+            const candidate = name.slice(0, MAX_NAME - suffix.length) + suffix
+            if (!taken.has(candidate)) return candidate
+        }
+    }
+
     // --- cascades ---------------------------------------------------------------------------------
     /** Applies a change, then the follow-ups: storage raised to the minimum, session type re-derived. */
     update(change: Partial<Values>, extra: Partial<VirtualDesktopCreateSessionFormState> = {}, after?: () => void) {
@@ -306,6 +337,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     values.root_storage_size = String(min)
                 }
             }
+            if (!(extra.nameEdited ?? state.nameEdited)) values.session_name = this.automaticName(values)
             const errors = {...state.errors}
             Object.keys(change).forEach(key => delete errors[key])
             delete errors.root_storage_size
@@ -428,9 +460,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             const wanted: Family = this.wantsGpu() ? 'gpu' : 'compute'
             const present = FAMILIES.map(f => f.id).filter(id => offered.some(t => familyOf(t) === id))
             this.setState({sizes, rates, sizesLoading: false, family: present.includes(wanted) ? wanted : present[0] ?? wanted}, () => {
-                // the cheapest size that can start, unless one was already chosen
-                const recommended = this.plainSizes(offered).find(size => size.recommended)
-                if (recommended && !this.state.values.instance_type) this.update({instance_type: recommended.type.InstanceType})
+                if (!this.state.values.instance_type) this.selectSuggested(offered)
             })
         }).catch(this.loadFailed('The desktop sizes'))
     }
@@ -455,11 +485,11 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return errors
     }
 
-    /** What still stops a launch, as the footer says it: the first gap in form order, or undefined when it can go. */
+    /** What still stops a launch, as the footer says it: the first gap, or undefined when it can go. The name comes late: it fills itself in from the rest. */
     blocker(values: Values): string | undefined {
         const errors = this.validate(values)
-        const ask: [keyof Values, string][] = [['session_name', 'Name the desktop'], ['user_name', 'Choose a user'], ['project_id', 'Choose a project'],
-            ['base_os', 'Choose an operating system'], ['software_stack', 'Choose a software stack'], ['instance_type', 'Choose a size'], ['root_storage_size', '']]
+        const ask: [keyof Values, string][] = [['user_name', 'Choose a user'], ['project_id', 'Choose a project'], ['base_os', 'Choose an operating system'],
+            ['software_stack', 'Choose a software stack'], ['instance_type', 'Choose a size'], ['session_name', 'Name the desktop'], ['root_storage_size', '']]
         for (const [key, missing] of ask) {
             const error = errors[key]
             // an empty field asks for it; a filled one that breaks a rule says the rule
@@ -519,6 +549,31 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return !!gpu && gpu !== 'NO_GPU'
     }
 
+    /** What the desktop needs, or undefined when nothing was asked for and the plain sizes show. */
+    need(offered: any[]): SizeNeed | undefined {
+        const {minVcpus, minGib, gpu} = this.state
+        const atLeast = (typed: string) => Math.max(0, Number(typed) || 0)
+        // a GPU chosen for another stack counts only where this one offers it
+        const need = {vcpus: atLeast(minVcpus), gib: atLeast(minGib), gpu: gpuNames(offered).some(({name}) => name === gpu) ? gpu : ''}
+        return need.vcpus > 0 || need.gib > 0 || need.gpu ? need : undefined
+    }
+
+    matches(offered: any[], need: SizeNeed): any[] {
+        return sizesFor(offered, need, type => this.rateOf(type))
+    }
+
+    /** Picks the cheapest size that has what was asked for, or without a request the plain size to start on. */
+    selectSuggested(offered: any[]) {
+        const need = this.need(offered)
+        const type = need ? this.matches(offered, need).find(t => levelOf(t) !== 'unavailable')
+            : this.plainSizes(offered).find(size => size.preselected)?.type
+        this.update({instance_type: type?.InstanceType ?? ''})
+    }
+
+    ask(offered: any[], change: Partial<Pick<VirtualDesktopCreateSessionFormState, 'minVcpus' | 'minGib' | 'gpu'>>) {
+        this.setState(state => ({...state, ...change, allMatches: false}), () => this.selectSuggested(offered))
+    }
+
     plainSizes(offered: any[]): PlainSize[] {
         return plainSizes(offered, type => this.rateOf(type), this.wantsGpu())
     }
@@ -552,7 +607,13 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         if (sizesLoading) {
             return <Spinner ariaLabel="Loading desktop sizes"/>
         }
-        const plain = this.plainSizes(offered)
+        const need = this.need(offered)
+        const matches = need ? this.matches(offered, need) : []
+        // the first few matches, or all of them once asked for or once a later one is the choice
+        const few = this.state.allMatches || matches.findIndex(t => t.InstanceType === values.instance_type) >= MATCHES_SHOWN ? matches : matches.slice(0, MATCHES_SHOWN)
+        const plain: {name: string, type: any, rate?: number, level?: AvailabilityLevel}[] = need
+            ? few.map(type => ({name: sizeFacts(type, false), type, rate: this.rateOf(type.InstanceType), level: levelOf(type)}))
+            : this.plainSizes(offered)
         const selected = this.instanceTypesInfo[values.instance_type]
         const swap = selected && levelOf(selected) === 'unavailable' ? likeForLike(selected, offered) : undefined
         // a type picked from the full list that is not one of the plain sizes keeps the list open, so the choice stays in view
@@ -563,21 +624,26 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             {offered.length === 0
                 ? <div className="vd-launch__note">No sizes to show. Choose your software first, or ask your administrator.</div>
                 : <>
-                    <div className="vd-size-list"><Tiles columns={1} value={plain.some(size => size.type.InstanceType === values.instance_type) ? values.instance_type : null} ariaLabel="Desktop size"
+                    {this.renderNeed(offered)}
+                    {need && <div className="vd-launch__note" role="status">{matches.length === 0
+                        ? 'No size for this stack has all of that. Ask for less, or choose another software stack.'
+                        : <><Mono>{matches.length}</Mono> {matches.length === 1 ? 'size has' : 'sizes have'} what you need, cheapest first</>}</div>}
+                    {plain.length > 0 && <div className="vd-size-list"><Tiles columns={1} value={plain.some(size => size.type.InstanceType === values.instance_type) ? values.instance_type : null} ariaLabel="Desktop size"
                         onChange={({detail}) => this.update({instance_type: detail.value})}
                         items={plain.map(size => ({
                             value: size.type.InstanceType,
                             label: <span className="vd-size__head">
-                                <span className="vd-size__name">{size.name}{size.recommended && <Badge color="green">Recommended</Badge>}</span>
+                                <span className="vd-size__name">{size.name}</span>
                                 {size.rate !== undefined && <Mono className="vd-size__rate">{this.money(size.rate)}/h</Mono>}
                             </span>,
                             // the instance type is not hidden: it is what the size runs on, set as data beside the facts
                             description: <span className="vd-size__line">
-                                <span className="vd-size__facts">{sizeFacts(size.type, false)}</span>
+                                {!need && <span className="vd-size__facts">{sizeFacts(size.type, false)}</span>}
                                 <Mono className="vd-size__type">{size.type.InstanceType}</Mono>
                                 {warning(size.level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(size.level!)}}><AvailabilityBars level={size.level!}/>{AVAILABILITY_TEXT[size.level!]}</span>}
                             </span>
-                        }))}/></div>
+                        }))}/></div>}
+                    {few.length < matches.length && <Button variant="inline-link" onClick={() => this.setState({allMatches: true})}>{`Show ${matches.length - few.length} more`}</Button>}
                     {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
                 </>}
             {this.state.errors.instance_type && <div className="ui-field__error" role="alert">{this.state.errors.instance_type}</div>}
@@ -594,13 +660,26 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         </fieldset>
     }
 
-    /** Every allowed instance type by family, for someone who knows which one they want. */
+    /** The question the size list answers: how much CPU and memory, and which GPU where the stack has them. */
+    renderNeed(offered: any[]) {
+        const {minVcpus, minGib} = this.state
+        const gpus = gpuNames(offered)
+        const options: SelectProps.Option[] = [{value: '', label: 'Any GPU'}, ...gpus.map(gpu => ({value: gpu.name, label: gpu.label}))]
+        const chosen = this.need(offered)?.gpu ?? ''
+        // Enter in the two inputs must not submit the form: that would launch the desktop
+        return <div className="vd-launch__need" onKeyDown={event => event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT' && event.preventDefault()}>
+            <FormField label="Min vCPU"><Input value={minVcpus} inputMode="numeric" autoComplete={false} placeholder="Any" onChange={({detail}) => this.ask(offered, {minVcpus: detail.value})}/></FormField>
+            <FormField label="Min memory"><Input value={minGib} inputMode="decimal" autoComplete={false} placeholder="Any" suffix="GiB" onChange={({detail}) => this.ask(offered, {minGib: detail.value})}/></FormField>
+            {gpus.length > 0 && <FormField label="GPU"><Select selectedOption={options.find(o => o.value === chosen) ?? null} options={options}
+                onChange={({detail}) => this.ask(offered, {gpu: detail.selectedOption.value ?? ''})}/></FormField>}
+        </div>
+    }
+
+    /** Every allowed instance type by family, cheapest first, for someone who knows which one they want. */
     renderAllTypes(offered: any[]) {
         const {values, family} = this.state
         const present = FAMILIES.filter(f => offered.some(t => familyOf(t) === f.id))
-        const shown = offered.filter(t => familyOf(t) === family)
-            .sort((a, b) => Utils.compare_instance_types(a, b))
-            .sort((a, b) => (AVAILABILITY_RANK[levelOf(a) ?? ''] ?? 2) - (AVAILABILITY_RANK[levelOf(b) ?? ''] ?? 2))
+        const shown = cheapestFirst(offered.filter(t => familyOf(t) === family), type => this.rateOf(type))
         return <div className="vd-launch__all">
             {present.length > 1 && <SegmentedControl label="Size family" selectedId={family} options={present} onChange={({detail}) => this.setState({family: detail.selectedId as Family})}/>}
             <Tiles columns={1} value={values.instance_type || null} ariaLabel="Instance type" onChange={({detail}) => this.update({instance_type: detail.value})}
@@ -656,8 +735,10 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                         </Button>
                     </div>}>
                     <div className="vd-launch__body"><SpaceBetween size="m">
-                        <FormField label="Desktop name" description={DESKTOP_NAME_RULE} errorText={errors.session_name}>
-                            <Input value={values.session_name} autoFocus onChange={set('session_name')}/>
+                        <FormField label="Desktop name" errorText={errors.session_name}
+                            description={this.state.nameEdited ? DESKTOP_NAME_RULE : `Filled in from ${this.props.isAdminView ? 'the' : 'your'} username, system and size. Type to use your own.`}>
+                            <Input value={values.session_name} autoFocus placeholder="username-system-size"
+                                onChange={({detail}) => this.update({session_name: detail.value}, {nameEdited: true})}/>
                         </FormField>
                         {this.props.isAdminView && <FormField label="User" description="Select the user to create the session for" errorText={errors.user_name}>
                             <Autosuggest value={values.user_name} options={this.state.users.map(u => ({value: u.username!, description: u.email}))}

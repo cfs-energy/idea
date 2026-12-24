@@ -10,7 +10,7 @@ To access the Virtual Desktop section, click "**My desktops**" on the left sideb
 
 To launch your virtual desktop click "**Launch new Virtual Desktop"** button. You will be prompted with a new modal asking you a couple of questions:
 
-* **Session Name**: A name for your desktop
+* **Desktop name**: Filled in from your username, the operating system and the size, and updated as you choose. Type to use your own
 * **Project**: The project your session will get created. Refer to "Projects Management" section under [cluster-manager](../../cluster-manager/ "mention") to learn more about projects.
 * **Operating System**: The operating system you want to use from:
   * **Linux**:
@@ -49,7 +49,7 @@ Red Hat Enterprise Linux, Rocky Linux and Amazon Linux 2023 desktops skip the fi
 Wait a couple of minutes until your desktop is ready.
 
 {% hint style="success" %}
-IDEA automatically detects GPU instances and install the relevant drivers (NVIDIA GRID, NVIDIA Tesla, AMD) automatically
+To get a GPU, choose a software stack that has one: stacks without a GPU offer no GPU sizes. IDEA automatically detects GPU instances and install the relevant drivers (NVIDIA GRID, NVIDIA Tesla, AMD) automatically
 {% endhint %}
 
 {% hint style="info" %}
