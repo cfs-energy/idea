@@ -63,4 +63,6 @@ Turning it off creates the same domain again and removes the web ACL. Do this be
 ./idea-admin.sh deploy cluster-manager scheduler vdc --upgrade --cluster-name <CLUSTER_NAME> --aws-region <REGION>
 ```
 
+A deploy from an older release does not know the resources this release added (the portal's sign-in key and the second client of the scheduler and the desktop controller), so its change-set guard refuses to remove them and names each one. Nothing uses them once the setting is off: pass `--allow-replacement <LOGICAL_ID>` for those names only.
+
 To keep a cluster as it is through an upgrade, run only the first command before the upgrade.
