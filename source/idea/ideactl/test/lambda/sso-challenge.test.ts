@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { challengeAnswer, handler, type ChallengeEvent } from "../../src/lambda/idea_sso_challenge/index.ts";
+import { challengeAnswer, createHandler, type ChallengeEvent } from "../../src/lambda/idea_sso_challenge/index.ts";
 
 const KEY = "k".repeat(64);
-const key = async (): Promise<string> => KEY;
+// Called as the Lambda runtime calls it: a context and a callback follow the event.
+const invoke = createHandler(async () => KEY) as (...args: unknown[]) => Promise<ChallengeEvent>;
+const handler = (event: ChallengeEvent): Promise<ChallengeEvent> =>
+    invoke(event, {}, () => assert.fail("the runtime's callback was called"));
 
 function event(triggerSource: string, request: ChallengeEvent["request"], clientId = "sso-client"): ChallengeEvent {
     return { triggerSource, userName: "alice", callerContext: { clientId }, request, response: {} };
@@ -12,7 +15,7 @@ function event(triggerSource: string, request: ChallengeEvent["request"], client
 
 test("one challenge, and tokens only for its right answer", async () => {
     const define = async (request: ChallengeEvent["request"]) =>
-        (await handler(event("DefineAuthChallenge_Authentication", request), undefined, key)).response;
+        (await handler(event("DefineAuthChallenge_Authentication", request))).response;
     const passed = { challengeName: "CUSTOM_CHALLENGE", challengeResult: true };
 
     assert.deepEqual(await define({ session: [] }), { challengeName: "CUSTOM_CHALLENGE", issueTokens: false, failAuthentication: false });
@@ -29,7 +32,7 @@ test("one challenge, and tokens only for its right answer", async () => {
 });
 
 test("each challenge is a new random value", async () => {
-    const create = async () => (await handler(event("CreateAuthChallenge_Authentication", {}), undefined, key)).response as {
+    const create = async () => (await handler(event("CreateAuthChallenge_Authentication", {}))).response as {
         publicChallengeParameters: { nonce: string }; privateChallengeParameters: { nonce: string };
     };
     const first = await create();
@@ -42,7 +45,7 @@ test("the answer counts only for its own nonce, user, client and key", async () 
     const verify = async (answer: string | undefined, clientId?: string, userNotFound = false) =>
         (await handler(event("VerifyAuthChallengeResponse_Authentication", {
             privateChallengeParameters: { nonce: "n1" }, challengeAnswer: answer, userNotFound,
-        }, clientId), undefined, key)).response.answerCorrect;
+        }, clientId))).response.answerCorrect;
     const right = challengeAnswer(KEY, "n1", "Alice", "sso-client");
 
     assert.equal(await verify(right), true);
@@ -64,5 +67,5 @@ test("the answer is the one the portal computes", () => {
 });
 
 test("any other trigger is refused", async () => {
-    await assert.rejects(handler(event("PreSignUp_SignUp", {}), undefined, key), /unexpected trigger/);
+    await assert.rejects(handler(event("PreSignUp_SignUp", {})), /unexpected trigger/);
 });
