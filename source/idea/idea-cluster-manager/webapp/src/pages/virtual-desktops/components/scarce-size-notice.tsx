@@ -6,12 +6,11 @@
  * for "Switch back".
  */
 import React, {useEffect, useState} from "react";
-import {Box, Button, Link, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
+import {Box, Button, Link, SpaceBetween, StatusIndicator} from "../../../ui";
 import {VirtualDesktopClient} from "../../../client";
 import {VirtualDesktopSession} from "../../../client/data-model";
 import {AppContext} from "../../../common";
 import {AvailabilityBars, levelOf, likeForLike, needsNewerSize, newerLikeForLike} from "../../../components/availability/availability";
-import {colorBorderDividerDefault} from "@cloudscape-design/design-tokens";
 
 interface Props {
     session: VirtualDesktopSession
@@ -110,7 +109,7 @@ export default function ScarceSizeNotice(props: Props) {
     }
 
     const headline = reading.unavailable
-        ? <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+        ? <span className="vd-inline">
             <AvailabilityBars level="unavailable"/>
             <Box variant="small" color="text-status-error" fontWeight="bold">{type} is unavailable in this desktop's zone right now</Box>
         </span>
@@ -146,19 +145,19 @@ export default function ScarceSizeNotice(props: Props) {
     const cell = (text: React.ReactNode, strong = false) => <Box variant="small" fontWeight={strong ? 'bold' : 'normal'}>{text}</Box>
     const muted = (text: string) => <Box variant="small" color="text-body-secondary">{text}</Box>
     const gib = (t: any) => `${Math.round((t?.MemoryInfo?.SizeInMiB ?? 0) / 1024)} GiB`
-    return <div style={{border: `1px solid ${colorBorderDividerDefault}`, borderRadius: '12px', padding: '12px 14px'}}>
+    return <div className="vd-offer">
         <SpaceBetween size="xs">
             {reading.unavailable
-                ? <span style={{display: 'inline-flex', alignItems: 'center', gap: '6px'}}>
+                ? <span className="vd-inline">
                     <AvailabilityBars level="available"/>
                     <Box variant="small" fontWeight="bold">{target.InstanceType} has capacity in this zone</Box>
                 </span>
                 : <Box variant="small" fontWeight="bold">{target.InstanceType} is the current {/^[a-z]+/.exec(target.InstanceType)?.[0]} type</Box>}
-            <div role="table" aria-label="Size comparison" style={{display: 'grid', gridTemplateColumns: 'auto repeat(2, minmax(0, 1fr))', gap: '2px 14px', fontVariantNumeric: 'tabular-nums'}}>
-                <span role="row" style={{display: 'contents'}}><span/>{muted('Now')}{muted(offer.start ? 'Start on' : 'Move to')}</span>
-                <span role="row" style={{display: 'contents'}}>{muted('CPU')}{cell(`${current?.VCpuInfo?.DefaultVCpus} vCPU`)}{cell(`${target.VCpuInfo?.DefaultVCpus} vCPU`)}</span>
-                <span role="row" style={{display: 'contents'}}>{muted('Memory')}{cell(gib(current))}{cell(gib(target))}</span>
-                {hasGpu && <span role="row" style={{display: 'contents'}}>{muted('GPU')}{cell(gpuText(current))}{cell(gpuText(target), true)}</span>}
+            <div role="table" aria-label="Size comparison" className="vd-offer__table mono">
+                <span role="row" className="vd-contents"><span/>{muted('Now')}{muted(offer.start ? 'Start on' : 'Move to')}</span>
+                <span role="row" className="vd-contents">{muted('CPU')}{cell(`${current?.VCpuInfo?.DefaultVCpus} vCPU`)}{cell(`${target.VCpuInfo?.DefaultVCpus} vCPU`)}</span>
+                <span role="row" className="vd-contents">{muted('Memory')}{cell(gib(current))}{cell(gib(target))}</span>
+                {hasGpu && <span role="row" className="vd-contents">{muted('GPU')}{cell(gpuText(current))}{cell(gpuText(target), true)}</span>}
             </div>
             <Box variant="small" color="text-body-secondary">Same disk, files, IP address and zone. You can switch back whenever it is stopped.</Box>
             {errorLine}

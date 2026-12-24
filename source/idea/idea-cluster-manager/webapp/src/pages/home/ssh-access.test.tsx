@@ -14,7 +14,7 @@ it('renders the connection steps from the bastion address and the signed-in iden
     vi.spyOn(settings, 'getModuleSettings').mockResolvedValue({public: true, public_ip: '203.0.113.10'});
     vi.spyOn(settings, 'fetchMaintenance').mockResolvedValue({enabled: false, message: '', ends_at: ''});
     render(<MemoryRouter initialEntries={['/home/ssh-access']}><SSHAccess
-        ideaPageId="ssh-access" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
+        ideaPageId="ssh-access" onPageChange={() => {}}
         sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}}
         onFlashbarChange={() => {}} flashbarItems={[]}/></MemoryRouter>);
     const key = '~/.ssh/rivera_idea-test_privatekey.pem';
@@ -47,7 +47,7 @@ it('connects to the bastion host name when the administrator has set one', async
     vi.spyOn(settings, 'getModuleSettings').mockResolvedValue({public: true, public_ip: '203.0.113.10', ssh_hostname: 'ssh.example.org'});
     vi.spyOn(settings, 'fetchMaintenance').mockResolvedValue({enabled: false, message: '', ends_at: ''});
     render(<MemoryRouter initialEntries={['/home/ssh-access']}><SSHAccess
-        ideaPageId="ssh-access" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
+        ideaPageId="ssh-access" onPageChange={() => {}}
         sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}}
         onFlashbarChange={() => {}} flashbarItems={[]}/></MemoryRouter>);
     expect(await screen.findByText('ssh -i ~/.ssh/rivera_idea-test_privatekey.pem rivera@ssh.example.org')).toBeInTheDocument();
@@ -62,7 +62,7 @@ const renderPage = (settingsResult: () => Promise<any>) => {
     const getModuleSettings = vi.spyOn(settings, 'getModuleSettings').mockImplementation(settingsResult as any);
     vi.spyOn(settings, 'fetchMaintenance').mockResolvedValue({enabled: false, message: '', ends_at: ''});
     render(<MemoryRouter initialEntries={['/home/ssh-access']}><SSHAccess
-        ideaPageId="ssh-access" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
+        ideaPageId="ssh-access" onPageChange={() => {}}
         sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}}
         onFlashbarChange={() => {}} flashbarItems={[]}/></MemoryRouter>);
     return {context, getModuleSettings};
@@ -72,6 +72,8 @@ it('offers no half-built commands when the connection details did not load, and 
     const {getModuleSettings} = renderPage(() => Promise.reject({errorCode: 'GENERAL_ERROR', message: 'nope'}));
 
     expect(await screen.findByText('Could not load the connection details.')).toBeInTheDocument();
+    // the key does not depend on the address, so it can still be saved
+    expect(screen.getByRole('button', {name: 'Download private key'})).toBeInTheDocument();
     expect(screen.queryByText(/rivera@$/)).toBeNull();
     expect(screen.queryByText(/^ssh -i/)).toBeNull();
 
@@ -99,14 +101,18 @@ it('tells PuTTY users which name to log in with', async () => {
     expect(screen.getByText(/When asked "login as", enter/).textContent).toContain('rivera');
 });
 
-it('says the details could not load when the bastion has no address, instead of loading forever', async () => {
-    const context = initTestAppContext();
-    const settings = context.getClusterSettingsService();
-    vi.spyOn(settings, 'getModuleSettings').mockResolvedValue({public: true});
-    vi.spyOn(settings, 'fetchMaintenance').mockResolvedValue({enabled: false, message: '', ends_at: ''});
-    render(<MemoryRouter initialEntries={['/home/ssh-access']}><SSHAccess
-        ideaPageId="ssh-access" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
-        sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}}
-        onFlashbarChange={() => {}} flashbarItems={[]}/></MemoryRouter>);
-    expect(await screen.findByText('Could not load the connection details.')).toBeInTheDocument();
+it('says the login node has no address yet, and still offers the key', async () => {
+    const {context} = renderPage(() => Promise.resolve({public: true}));
+    const download = vi.spyOn(context.auth(), 'downloadPrivateKey').mockResolvedValue(undefined as any);
+    expect(await screen.findByText(/This cluster has no login node address yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/^ssh -i/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Download for PuTTY'}));
+    expect(download).toHaveBeenCalledWith('ppk');
+    expect(screen.getByRole('button', {name: 'Download private key'})).toBeInTheDocument();
+});
+
+it('says plainly when the cluster has no SSH access at all', async () => {
+    renderPage(() => Promise.reject({errorCode: 'MODULE_NOT_FOUND', message: 'no bastion'}));
+    expect(await screen.findByRole('heading', {name: "SSH access isn't set up on this cluster"})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Download private key'})).toBeNull();
 });

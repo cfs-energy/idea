@@ -1,5 +1,5 @@
 import {render, screen} from '@testing-library/react';
-import {facetAmount, DailyCostCharts, dailyPoints, dailySeries, FACETS, missingDays, missingSummary, tickMoney} from './cost-charts';
+import {facetAmount, DailyCostCharts, dailyPoints, dailySeries, FACETS, missingSummary} from './cost-charts';
 import {GetMyCostsResult, MyCostsDaily} from '../client/data-model';
 
 const days: MyCostsDaily[] = [
@@ -12,7 +12,6 @@ it('uses stored amounts, preserves zeros and corrections, and fills missing days
     expect(dailyPoints(days)).toHaveLength(28);
     expect(dailyPoints(days)[1]).toEqual({x: new Date('2024-02-03T12:00:00Z'), y: -2});
     expect(dailyPoints(days)[1].y).toBe(-2);
-    expect(missingDays(days)).toBe('2');
     const series = dailySeries(days, [], 'EUR');
     expect(series.map(s => s.title)).toEqual(['Last month', 'This month']);
     expect(series[0].data).toEqual([]);
@@ -34,10 +33,7 @@ it('prefers the snapshot amount and never replaces an explicit unknown with a le
     expect(facetAmount({amount: null, cost: 2} as any)).toBeNull();
 });
 
-it('keeps small axis ticks distinct and summarises missing days by count', () => {
-    const ticks = [0, 0.005, 0.01, 0.015, 0.02].map(tickMoney(0.02, 'USD'));
-    expect(new Set(ticks).size).toBe(ticks.length);
-    expect(tickMoney(40, 'USD')(4)).toBe('$4.00');
+it('summarises missing days by count', () => {
     expect(missingSummary(days)).toBe('1 of 4 days without data');
     expect(missingSummary(days.filter(d => d.amount == null))).toBe('No data for any of the 1 days');
     expect(missingSummary(days.filter(d => d.amount != null))).toBe('');

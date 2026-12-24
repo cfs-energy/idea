@@ -31,11 +31,10 @@ from ideaclustermanager.app.api.cluster_settings_api import ClusterSettingsAPI
 BY_KEY = {item['key']: item for item in CATALOG}
 
 
-def test_landing_choices_omit_home_but_accept_the_legacy_value():
+def test_landing_choices_offer_home_and_keep_every_value():
     setting = BY_KEY['cluster-manager.web_portal.default_landing_page']
-    assert 'home' not in setting['choices']
+    assert setting['choices'][0] == 'home'
     assert 'my-costs' in setting['choices']
-    assert coerce_value(setting, 'home') == 'my-costs'
     for choice in setting['choices']:
         assert coerce_value(setting, choice) == choice
     with pytest.raises(exceptions.SocaException):
@@ -65,8 +64,7 @@ def test_catalog_metadata_and_uniqueness():
             isinstance(item[field], bool)
             for field in ('advanced', 'read_only', 'hidden')
         )
-        if item['key'] != 'cluster.aws.pricing_region':
-            assert not (item['read_only'] and item['hidden'])
+        assert not (item['read_only'] and item['hidden'])
         if item['value_type'] == 'boolean':
             assert item['label'] not in ('Enabled', 'Enable')
             assert not item['label'].startswith(('Enable ', 'Enabled '))
@@ -96,23 +94,38 @@ def test_catalog_metadata_and_uniqueness():
         ),
         (
             'virtual-desktop-controller.dcv_session.cpu_utilization_threshold',
-            'Idle CPU threshold (%)',
+            'Idle while CPU use is under (%)',
             'Desktop policy',
         ),
         (
             'scheduler.cost_estimation.ec2_boot_penalty_seconds',
-            'EC2 boot penalty (seconds)',
+            'Start-up time added to each job (seconds)',
             'Cost estimation',
         ),
         (
             'shared-storage.apps.efs.provisioned_throughput_in_mibps',
-            'apps EFS Provisioned throughput (MiB/s)',
+            'apps EFS provisioned throughput (MiB/s)',
             'File systems',
         ),
         (
             'cluster-manager.cloudwatch_logs.enabled',
-            'Cluster manager CloudWatch Logs',
+            'Cluster manager CloudWatch logs',
             'Logs',
+        ),
+        (
+            'virtual-desktop-controller.dcv_session.idle_autostop_delay_max',
+            'Longest idle stop a person can choose (minutes)',
+            'Desktop policy',
+        ),
+        (
+            'virtual-desktop-controller.dcv_session.max_root_volume_memory',
+            'Largest desktop disk (GB)',
+            'Desktop policy',
+        ),
+        (
+            'virtual-desktop-controller.dcv_session.default_profiles.admin',
+            'Permission profile for administrators',
+            'Desktop policy',
         ),
     ],
 )
@@ -268,14 +281,15 @@ def test_catalog_count_contract_and_explicit_dispositions():
         'scheduler.scratch_cleanup.max_run_share_percent',
         'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.x86_64',
         'virtual-desktop-controller.software_stacks.image_pipeline.builder_instance_types.arm64',
+        'scheduler.job_provisioning.held_job_expiry_days',
     }
     baseline = [item for item in CATALOG if item['key'] not in post_review_keys]
-    assert len(DESTINATION_SECTIONS) == 38
-    assert len(baseline) == 676
+    assert len(DESTINATION_SECTIONS) == 39
+    assert len(baseline) == 670
     assert post_review_keys <= set(BY_KEY)
     assert (
         hashlib.sha256('\n'.join(sorted(BY_KEY)).encode()).hexdigest()
-        == 'f5e652693d2647ddb54e258f4fbbcde5a57ec9136fd9974d0ee1cbc459706c93'
+        == '55a2fd1f2084a3fd23eb3a5a1d08339432973f67e154a2926be27476c8794429'
     )
     dispositions = Counter(
         'hidden' if item['hidden'] else 'read_only' if item['read_only'] else 'editable'
@@ -353,14 +367,15 @@ def test_read_only_hidden_and_service_write_metadata():
         assert BY_KEY[key]['hidden'] is False
         assert BY_KEY[key]['advanced'] is True
 
-    dead = [item for item in CATALOG if item['key'].startswith('scheduler.fair_share.')]
+    assert not [
+        item for item in CATALOG if item['key'].startswith('scheduler.fair_share.')
+    ]
     live = [
         item
         for item in CATALOG
         if item['key'].startswith('scheduler.job_provisioning.queue_mode.fair_share.')
     ]
-    assert len(dead) == len(live) == 5
-    assert all(item['hidden'] for item in dead)
+    assert len(live) == 5
     assert all(not item['hidden'] and not item['read_only'] for item in live)
     assert BY_KEY['cluster-manager.web_portal.copyright_text']['hidden'] is True
     assert BY_KEY['cluster-manager.web_portal.default_log_level']['hidden'] is True
@@ -448,6 +463,7 @@ def test_misfiled_policy_and_limit_fields_have_curated_destinations():
     for key in (
         'scheduler.job_provisioning.max_nodes_per_job',
         'scheduler.job_provisioning.max_provisioning_retries',
+        'scheduler.job_provisioning.held_job_expiry_days',
     ):
         assert BY_KEY[key]['section'] == 'Job limits and placement'
         assert BY_KEY[key]['advanced'] is False
@@ -457,9 +473,6 @@ def test_misfiled_policy_and_limit_fields_have_curated_destinations():
         ]
         == 'Desktop policy'
     )
-    pricing = BY_KEY['cluster.aws.pricing_region']
-    assert pricing['section'] == 'Cost estimation'
-    assert pricing['advanced'] is True
 
 
 def test_reporting_group_default_and_normalized_collisions():
@@ -743,17 +756,13 @@ def test_general_cost_cards_and_estimation_editors():
         )
     assert (
         BY_KEY['cluster-manager.web_portal.cost_ticker.enabled']['description']
-        == 'Show a cached cost total for the signed-in user in the portal header.'
+        == 'Shows each person their own spend at the top of every page.'
     )
     assert (
         'frame'
         in BY_KEY['cluster-manager.web_portal.custom_dashboard.enabled']['description']
     )
-    pricing = BY_KEY['cluster.aws.pricing_region']
-    assert pricing['hidden'] and pricing['read_only'] and pricing['advanced']
-    assert (
-        pricing['description'] == "unused; job estimates price the cluster's own region"
-    )
+    assert 'cluster.aws.pricing_region' not in BY_KEY
     estimates = [
         item for item in CATALOG if item['key'].startswith('scheduler.cost_estimation.')
     ]
@@ -785,7 +794,7 @@ def test_collection_readers_and_advanced_controls():
     assert not BY_KEY[prefix + 'interval_hours']['advanced']
     assert (
         BY_KEY[prefix + 'interval_hours']['description']
-        == 'Hours between collection runs.'
+        == 'How often the AWS bill is read.'
     )
     assert 'dogstatsd' in BY_KEY[prefix + 'enabled']['description']
     assert 'commercial' in BY_KEY[prefix + 'enabled']['description']
@@ -854,9 +863,9 @@ def test_named_storage_credentials_and_rule_labels_are_distinct():
         ('cluster-manager.bedrock.usage.enabled', 'Bedrock usage collection'),
         ('cluster-manager.metrics.cost.enabled', 'Cost collection'),
         ('cluster-manager.metrics.storage.enabled', 'Storage measurement'),
-        ('cluster-manager.notifications.email.enabled', 'Portal email notifications'),
+        ('cluster-manager.notifications.email.enabled', 'Email notifications'),
         ('scheduler.notifications.enabled', 'Job notifications'),
-        ('cluster.ses.enabled', 'Amazon SES delivery'),
+        ('cluster.ses.enabled', 'Send email (Amazon SES)'),
         ('cluster.backups.enabled', 'Cluster backups'),
         ('virtual-desktop-controller.vdi_host_backup.enabled', 'Desktop backups'),
         ('cluster.load_balancers.external_alb.waf.enabled', 'Web application firewall'),
@@ -910,7 +919,7 @@ def test_all_desktop_event_and_module_log_labels_survive():
     ):
         assert (
             BY_KEY[f'{module}.cloudwatch_logs.enabled']['label']
-            == f'{label} CloudWatch Logs'
+            == f'{label} CloudWatch logs'
         )
 
 

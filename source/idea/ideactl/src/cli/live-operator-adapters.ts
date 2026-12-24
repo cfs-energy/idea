@@ -16,6 +16,7 @@ import * as yaml from "js-yaml";
 import { ClusterConfig, ClusterConfigError, GeneralException } from "../config/cluster-config.ts";
 import { awsClientOptions } from "./aws-client-options.ts";
 import type { Deps } from "./cdk-invoker.ts";
+import { removeUserPoolDomain } from "./user-pool-domain.ts";
 import {
   CLUSTER_NAME_TAG,
   MODULE_ID_TAG,
@@ -766,6 +767,7 @@ export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCo
             return {
               Users: (result.Users ?? []).map((user) => ({
                 Username: user.Username,
+                Enabled: user.Enabled,
                 UserStatus: user.UserStatus,
                 Attributes: user.Attributes?.map((attribute) => ({ Name: attribute.Name, Value: attribute.Value })),
               })),
@@ -810,6 +812,20 @@ export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCo
             awsProfile: options.awsProfile,
           });
           await writer.setConfigEntry(key, value);
+        },
+        async removeDomain() {
+          const { DeploymentHelper } = await import("./deployment-helper.ts");
+          const { SETTLE_LIMIT_MS, liveClusterHealth, verifyCluster } = await import("./commands/verify-cluster.ts");
+          const target = { clusterName: options.clusterName, awsRegion: requiredRegion(options), awsProfile: options.awsProfile, moduleSet: "default" };
+          await removeUserPoolDomain(deps, target, async (moduleId, domainPrefix) => {
+            const healthy = await verifyCluster(
+              { scan: deps.scan, cfn: deps.cfn, out: deps.out, now: deps.now, sleep: deps.sleep, clusterHealth: liveClusterHealth() },
+              { ...target, since: deps.now() - 5 * 60_000, settleMs: SETTLE_LIMIT_MS },
+            );
+            if (!healthy) throw new GeneralException("The domain was not removed: the verification above found problems. Nothing was changed.");
+            const helper = await DeploymentHelper.open({ ...target, upgrade: true, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix, deps });
+            await helper.invoke();
+          });
         },
         sleep: deps.sleep,
         out: deps.out,

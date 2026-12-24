@@ -14,7 +14,7 @@ __all__ = ('ThreadPoolMaxCapacity', 'ThreadPoolExecutor')
 from typing import Set, List, Tuple
 from threading import Thread, Event
 import queue
-from fastcounter import FastWriteCounter
+import itertools
 
 from ideasdk.protocols import SocaContextProtocol
 from ideasdk.utils import Utils
@@ -100,7 +100,7 @@ class ThreadPoolExecutor:
         )
         self._debug = debug
 
-        self._worker_id_counter = FastWriteCounter(init=1)
+        self._worker_id_counter = itertools.count(1)
         self._executor_thread = Thread(name=thread_pool_name, target=self._loop)
         self._all_workers: Set[WorkerThread] = set()
         self._active_workers: List[WorkerThread] = []
@@ -108,9 +108,7 @@ class ThreadPoolExecutor:
         self._worker_queue = queue.Queue(maxsize=max_workers)
 
     def _get_next_worker_id(self) -> int:
-        worker_id = self._worker_id_counter.value
-        self._worker_id_counter.increment()
-        return worker_id
+        return next(self._worker_id_counter)
 
     def _cleanup_inactive_workers(self):
         if Utils.is_empty(self._all_workers):

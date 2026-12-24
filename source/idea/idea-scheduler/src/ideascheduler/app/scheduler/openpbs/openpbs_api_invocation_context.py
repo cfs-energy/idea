@@ -57,7 +57,6 @@ from ideascheduler.app.aws import PricingHelper, AwsBudgetsHelper
 
 import os
 from typing import Optional, List
-from prettytable import PrettyTable
 import arrow
 
 DRY_RUN_HEADER = (
@@ -569,24 +568,15 @@ class OpenPBSAPIInvocationContext:
     def job(self) -> Optional[SocaJob]:
         return self._job
 
-    def get_existing_fsx(self) -> Optional[str]:
-        fsx_lustre = self.job.params.fsx_lustre
-        if fsx_lustre is None:
-            return None
-        if fsx_lustre.existing_fsx is None:
-            return None
-        return fsx_lustre.existing_fsx.split('.')[0]
-
     @staticmethod
     def get_quotas_as_table(quotas: List[ServiceQuota]):
-        table = PrettyTable(
-            ['QuotaName', 'Available vCPUs', 'Desired vCPUs', 'Consumed vCPUs']
-        )
-        for quota in quotas:
-            table.add_row(
+        return Utils.ascii_table(
+            ['QuotaName', 'Available vCPUs', 'Desired vCPUs', 'Consumed vCPUs'],
+            [
                 [quota.quota_name, quota.available, quota.desired, quota.consumed]
-            )
-        return str(table)
+                for quota in quotas
+            ],
+        )
 
     def check_incidentals(self):
         if self.job is None:
@@ -806,51 +796,48 @@ class OpenPBSAPIInvocationContext:
 
         return self._budget_usage
 
-    def get_service_quotas(self) -> Optional[CheckServiceQuotaResult]:
-        if self._service_quota_result is not None:
-            return self._service_quota_result
-
     def get_estimated_price_as_table(self) -> str:
         bom_cost = self.get_bom_cost()
 
-        costs = PrettyTable(['Item', 'Unit Price', 'Unit', 'Qty', 'Total'])
-        costs.align = 'l'
-        for item in bom_cost.line_items:
-            costs.add_row(
+        columns = ['Item', 'Unit Price', 'Unit', 'Qty', 'Total']
+
+        def line(item):
+            return [
+                item.title,
+                item.unit_price.formatted(),
+                item.unit,
+                round(item.quantity, 2),
+                item.total_price.formatted(),
+            ]
+
+        costs = Utils.ascii_table(
+            columns,
+            [line(item) for item in bom_cost.line_items]
+            + [
                 [
-                    item.title,
-                    item.unit_price.formatted(),
-                    item.unit,
-                    round(item.quantity, 2),
-                    item.total_price.formatted(),
+                    'Estimated Job Cost',
+                    '',
+                    '',
+                    '',
+                    bom_cost.line_items_total.formatted(),
                 ]
-            )
-        costs.add_row(
-            ['Estimated Job Cost', '', '', '', bom_cost.line_items_total.formatted()]
+            ],
         )
 
         savings = None
         if bom_cost.savings:
-            savings = PrettyTable(['Item', 'Unit Price', 'Unit', 'Qty', 'Total'])
-            savings.align = 'l'
-            for item in bom_cost.savings:
-                savings.add_row(
+            savings = Utils.ascii_table(
+                columns,
+                [line(item) for item in bom_cost.savings]
+                + [
                     [
-                        item.title,
-                        item.unit_price.formatted(),
-                        item.unit,
-                        round(item.quantity, 2),
-                        item.total_price.formatted(),
+                        'Estimated Job Cost (with Savings)',
+                        '',
+                        '',
+                        '',
+                        f'{bom_cost.total.formatted()}',
                     ]
-                )
-            savings.add_row(
-                [
-                    'Estimated Job Cost (with Savings)',
-                    '',
-                    '',
-                    '',
-                    f'{bom_cost.total.formatted()}',
-                ]
+                ],
             )
 
         result = f'{costs}'
@@ -868,11 +855,14 @@ class OpenPBSAPIInvocationContext:
         if usage is None:
             return None
 
-        table = PrettyTable(['Item', 'Value'])
-        table.align = 'l'
-        table.add_row(['Limit', usage.budget_limit.formatted()])
-        table.add_row(['Actual', usage.actual_spend.formatted()])
-        table.add_row(['Forecasted', usage.forecasted_spend.formatted()])
+        table = Utils.ascii_table(
+            ['Item', 'Value'],
+            [
+                ['Limit', usage.budget_limit.formatted()],
+                ['Actual', usage.actual_spend.formatted()],
+                ['Forecasted', usage.forecasted_spend.formatted()],
+            ],
+        )
 
         result = f"{usage.budget_name}'s Budget (Job Usage: {usage.job_usage_percent}%"
 
@@ -891,27 +881,6 @@ class OpenPBSAPIInvocationContext:
         if isinstance(value, SocaSpotAllocationStrategy):
             return str(value)
         return value
-
-    def get_job_params_as_yaml(self) -> str:
-        result = self.job_builder.debug()
-        params = {}
-        response = {'Job Parameters': params}
-        for entry in result:
-            if entry.job_value is None:
-                continue
-            params[entry.title] = self.sanitize(entry.job_value)
-        return Utils.to_yaml(response)
-
-    def get_job_params_as_table(self) -> str:
-        table = PrettyTable(['Title', 'Job Value'])
-        table.align = 'l'
-        result = self.job_builder.debug()
-
-        for entry in result:
-            if entry.job_value is None:
-                continue
-            table.add_row([entry.title, self.sanitize(entry.job_value)])
-        return str(table)
 
     def dry_run_post_processing(self) -> OpenPBSHookResult:
         dry_run = self.dry_run_option()

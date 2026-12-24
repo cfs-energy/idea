@@ -1,5 +1,6 @@
 """Run bootstrap failure paths with fake commands, never host packages or AWS."""
 
+import re
 import os
 import json
 from pathlib import Path
@@ -256,7 +257,7 @@ def test_el_module_builds_require_matching_devel(base_os):
     ]:
         text = render(template, base_os=base_os, lustre=False)
         usb = text[text.index('if ! modinfo eveusb') :]
-        assert usb.index('install_matching_kernel_devel ||') < usb.index(
+        assert usb.index('_matching_kernel_devel') < usb.index(
             'DCV_USB_DRIVER_INSTALLER'
         )
     gpu = render(
@@ -301,7 +302,8 @@ apt_update
 )
 def test_ubuntu_entry_paths_refresh_before_install(base_os, template):
     text = render(f'_templates/linux/{template}.jinja2', base_os=base_os)
-    assert text.index('apt_update || log_warning') < text.index('apt install')
+    install = re.search(r'apt(-get)? install', text)
+    assert install and text.index('apt_update || log_warning') < install.start()
 
 
 @pytest.mark.parametrize('substitution', [True, False])

@@ -14,10 +14,12 @@ import threading
 
 import ideasdk.app
 from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth.token_service import BLOCK_PUBLIC_ACCESS_KEY
 from ideadatamodel import constants
+from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
 from ideasdk.client.evdi_client import EvdiClient
 from ideasdk.server import SocaServerOptions
-from ideasdk.utils import GroupNameHelper
+from ideasdk.utils import GroupNameHelper, Utils
 
 import ideaclustermanager
 from ideaclustermanager.app.api.api_invoker import ClusterManagerApiInvoker
@@ -128,7 +130,7 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
 
         # token service
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         provider_url = self.context.config().get_string(
             'identity-provider.cognito.provider_url', required=True
@@ -148,6 +150,9 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
                 client_secret=client_secret,
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                # it only revokes tokens, with the sign-in client that issued them
+                service_token_api=Utils.is_empty(domain_url)
+                or self.context.config().get_bool(BLOCK_PUBLIC_ACCESS_KEY, True),
             ),
         )
 
@@ -301,6 +306,18 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             name='disabled-accounts-keys',
             daemon=True,
         ).start()
+        # so the first New desktop panel after a start shows prices without a wait
+        threading.Thread(
+            target=self.read_desktop_prices, name='desktop-prices', daemon=True
+        ).start()
+
+    def read_desktop_prices(self):
+        if not self.context.config().is_module_enabled(
+            constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER
+        ):
+            return
+        for operating_system in PRICED_OPERATING_SYSTEMS:
+            self.context.aws_util().read_ec2_unit_prices(operating_system)
 
     def set_aside_keys_of_disabled_users(self):
         try:

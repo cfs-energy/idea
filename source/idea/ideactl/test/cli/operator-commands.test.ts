@@ -13,13 +13,8 @@ import { buildDeploymentSupportPackage, PACKAGE_CLUSTER_CONFIG_DB, PACKAGE_VALUE
 import { configureSso, showIdpInfo } from "../../src/cli/commands/sso.ts";
 import { IntegrationTestFailed, parseIntegrationParams, runIntegrationTests } from "../../src/cli/commands/tests.ts";
 import { addPrefixListEntry, awsServiceAvailability, backupUpdateGlobalSettings, prefixListEntries, removePrefixListEntry, type UtilsApi, vpcEndpointServiceInfo } from "../../src/cli/commands/utils.ts";
-import { requireCapture } from "../support/fixtures.ts";
 
-const DEMO1_VALUES = join(process.cwd(), "tools", "parity", "fixtures", "idea-demo1", "values.yml");
-requireCapture(
-  [DEMO1_VALUES],
-  "node tools/parity/capture.ts --from-raw tools/parity/fixtures/idea-demo1/raw --out tools/parity/fixtures/idea-demo1",
-);
+const SAMPLE_VALUES = join(import.meta.dirname, "..", "fixtures", "sample-cluster", "values.yml");
 
 function config(entries: Record<string, unknown>, modules: ModuleInfo[] = []): ClusterConfig {
   return new ClusterConfig(Object.entries(entries).map(([key, value]) => ({ key, value })), modules);
@@ -257,7 +252,7 @@ test("support package includes selected local and configuration diagnostics", as
 });
 
 test("global settings backup copies first, regenerates, deletes, then synchronizes", async () => {
-  const fixture = DEMO1_VALUES;
+  const fixture = SAMPLE_VALUES;
   const root = mkdtempSync(join(tmpdir(), "ideactl-backup-"));
   const original = process.env.IDEA_USER_HOME;
   process.env.IDEA_USER_HOME = root;

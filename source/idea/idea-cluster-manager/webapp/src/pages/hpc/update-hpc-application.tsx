@@ -17,27 +17,21 @@ import {HpcApplication, SocaUserInputParamMetadata} from "../../client/data-mode
 import {SchedulerAdminClient} from "../../client";
 import {AppContext} from "../../common";
 import Utils from "../../common/utils";
-import {registerAceWorkerUrls} from "../../common/ace-worker-urls";
 import IdeaForm from "../../components/form";
-import {Box, Button, CodeEditor, ColumnLayout, Container, FormField, Link, SpaceBetween, Wizard, TextContent} from "@cloudscape-design/components";
+import {Box, Button, CodeEditor, CodeEditorProps, ColumnLayout, Container, FormField, Header, Link, SpaceBetween, TextContent} from "../../ui";
+import {Wizard} from "../../components/wizard/wizard";
 import IdeaFormBuilder from "../../components/form-builder";
-import {CodeEditorProps} from "@cloudscape-design/components/code-editor";
-import 'ace-builds/css/ace.css';
-import 'ace-builds/css/theme/dawn.css';
 import {IdeaFormField} from "../../components/form-field";
-import imageCompression from "browser-image-compression";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
+import {docsUrl} from "../../common/docs-links";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
 
-// Import Ace editor themes
-import 'ace-builds/css/theme/github_dark.css';
-import 'ace-builds/css/theme/github_light_default.css';
-
-import SampleJobScriptSimple from "./sample-job-script-simple.txt?url"
-import SampleJobScriptJinja2 from "./sample-job-script-jinja2.txt?url"
+import SampleJobScriptSimple from "./sample-job-script-simple.txt?raw"
+import SampleJobScriptJinja2 from "./sample-job-script-jinja2.txt?raw"
 import SampleJobParams from "./sample-job-params.json"
 import {listAllProjects} from "./hpc-utils";
+import {isNotFound, LoadFailed} from "./load-failed";
 
 
 export interface UpdateHpcApplicationProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -47,15 +41,18 @@ export interface UpdateHpcApplicationState {
     application?: HpcApplication
     isCreate: boolean
     applicationId?: string
-    ace: any
-    preferences: any
+    preferences: CodeEditorProps.Preferences
+    submitting: boolean
+    submitError: string
+    loadError?: string
+    // the link names no form, or one that does not exist
+    loadMissing?: string
     language: CodeEditorProps.Language
     jobScriptTemplate: string,
     scriptInterpreter: string
     activeStep: number
     thumbnailData?: string,
-    toolsOpen: boolean
-    tools: React.ReactNode
+    thumbnailName?: string,
     updatedApplication: HpcApplication
     project_ids: string[]
 }
@@ -69,61 +66,41 @@ interface AvailableVariableProps {
 }
 
 function AvailableVariable(props: AvailableVariableProps) {
-    const getStyle = () => {
-        if (props.name === 'cpus') {
-            if (props.isDefined) {
-                return {
-                    color: 'green'
-                }
-            } else {
-                return {
-                    color: 'red'
-                }
-            }
-        }
-        if (props.isReferenced) {
-            return {
-                color: 'green'
-            }
-        } else {
-            return {
-                color: 'red'
-            }
-        }
-    }
-    const getText = (): string => {
-        let s = '('
-        if (props.required) {
-            s += 'required'
-        } else {
-            s += 'optional'
-        }
-        if (props.description) {
-            s += ', ' + props.description
-        }
-        s += ')'
-        return s
-    }
+    // cpus counts as used once the form defines it: the node count reads the form value
+    const used = props.name === 'cpus' ? props.isDefined : props.isReferenced
+    const text = `(${props.required ? 'required' : 'optional'}${props.description ? ', ' + props.description : ''})`
     return (
         <div>
-            <code style={getStyle()}>{props.name}</code>{' '}
-            <Box variant="span"
-                 color="text-body-secondary">
-                {getText()}
-            </Box>
+            <Box variant="code" color={used ? 'text-status-success' : 'text-status-error'}>{props.name}</Box>{' '}
+            <Box variant="span" color="text-body-secondary">{text} {used ? 'used in the script' : 'not used in the script'}</Box>
         </div>
     )
 }
 
-// Without useWebWorker: false the library loads its worker script from cdn.jsdelivr.net, which a
-// cluster without internet egress cannot reach and the portal should not run in any case.
-export function resizeApplicationIcon(file: File): Promise<File> {
-    return imageCompression(file, {maxWidthOrHeight: 150, useWebWorker: false})
+const ICON_MAX_SIDE = 150
+
+/** The icon's size once it fits in ICON_MAX_SIDE on both sides; a smaller image keeps its size. */
+export function iconSize(width: number, height: number): {width: number, height: number} {
+    const scale = Math.min(1, ICON_MAX_SIDE / Math.max(width, height, 1))
+    return {width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale))}
+}
+
+/** The picked image as a data URL, scaled down on a canvas in the page: no library, no worker, no CDN. */
+export async function resizeApplicationIcon(file: File): Promise<string> {
+    const bitmap = await createImageBitmap(file)
+    const {width, height} = iconSize(bitmap.width, bitmap.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, width, height)
+    bitmap.close()
+    return canvas.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
 }
 
 class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHpcApplicationState> {
 
     formBuilder: RefObject<IdeaFormBuilder | null>
+    thumbnailInput: RefObject<HTMLInputElement | null>
     titleFormField: RefObject<IdeaFormField | null>
     projectsFormField: RefObject<IdeaFormField | null>
     jobScriptForm: RefObject<IdeaForm | null>
@@ -131,6 +108,7 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
     constructor(props: UpdateHpcApplicationProps) {
         super(props);
         this.formBuilder = React.createRef()
+        this.thumbnailInput = React.createRef()
         this.titleFormField = React.createRef()
         this.projectsFormField = React.createRef()
         this.jobScriptForm = React.createRef()
@@ -138,23 +116,31 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
             application: {},
             isCreate: this.props.location.pathname.startsWith('/soca/applications/create'),
             applicationId: '',
-            ace: undefined,
-            preferences: undefined,
+            preferences: {wrapLines: true},
+            submitting: false,
+            submitError: '',
             jobScriptTemplate: 'jinja2',
             language: 'sh',
             scriptInterpreter: 'pbs',
             activeStep: 0,
-            toolsOpen: false,
-            tools: null,
             updatedApplication: {},
             project_ids: []
         }
     }
 
     componentDidMount() {
+        this.load()
+    }
+
+    load = () => {
+        this.setState({loadError: undefined, loadMissing: undefined})
         if (this.isUpdate()) {
             const query = new URLSearchParams(this.props.location.search)
             const applicationId = Utils.asString(query.get('id'))
+            if (Utils.isEmpty(applicationId)) {
+                this.setState({loadMissing: 'No submission form was named in this link.'})
+                return
+            }
             this.schedulerAdmin().getHpcApplication({
                 application_id: applicationId
             }).then(result => {
@@ -170,7 +156,9 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                     thumbnailData: (result.application?.thumbnail_data) ? result.application?.thumbnail_data : '',
                     'project_ids': project_ids
                 })
-            })
+            }).catch(error => isNotFound(error)
+                ? this.setState({loadMissing: 'This submission form no longer exists.'})
+                : this.setState({loadError: error?.message || ''}))
         } else {
             this.getDefaultJobScriptTemplate().then((script: string) => {
                 this.setState({
@@ -179,30 +167,6 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
             })
         }
 
-        import('ace-builds').then(ace => {
-            import('ace-builds/esm-resolver').then(() => {
-                // esm-resolver does not register worker URLs; see ace-worker-urls.ts
-                registerAceWorkerUrls(ace)
-                ace.config.set('useStrictCSP', true)
-                ace.config.set('loadWorkerFromBlob', false)
-
-                // Detect current mode and set appropriate theme
-                const isDarkMode = AppContext.get().isDarkMode();
-                const editorTheme = isDarkMode ? 'github_dark' : 'github_light_default';
-
-                this.setState({
-                    ace: ace,
-                    preferences: {
-                        wrapLines: true,
-                        theme: editorTheme,
-                        showGutter: true,
-                        showLineNumbers: true,
-                        showInvisibles: false,
-                        showPrintMargin: false
-                    }
-                })
-            })
-        })
     }
 
     schedulerAdmin(): SchedulerAdminClient {
@@ -242,11 +206,7 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
     }
 
     fetchSampleJobScript(): Promise<string> {
-        if (this.state.updatedApplication.job_script_type === 'default') {
-            return fetch(SampleJobScriptSimple).then(response => response.text())
-        } else {
-            return fetch(SampleJobScriptJinja2).then(response => response.text())
-        }
+        return Promise.resolve(this.state.updatedApplication.job_script_type === 'default' ? SampleJobScriptSimple : SampleJobScriptJinja2)
     }
 
     getDefaultJobScriptTemplate() {
@@ -290,73 +250,6 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
             return params
         } else {
             return JSON.parse(JSON.stringify(SampleJobParams))
-        }
-    }
-
-    resizeImage(file: File): Promise<File> {
-        return new Promise(resolve => {
-            resizeApplicationIcon(file).then(file => {
-                resolve(file)
-            })
-        })
-    }
-
-    updateTools = (content: ReactNode) => {
-        this.setState({
-            toolsOpen: true,
-            tools: content
-        })
-    }
-
-    resetHelp = () => {
-        this.setState({
-            toolsOpen: false,
-            tools: ''
-        })
-    }
-
-    showHelp = (id: string) => {
-        let content
-        if (id === 'job-design-form') {
-            content = <SpaceBetween size="s" direction="vertical">
-                <Box padding={{left: 'l', right: 'l'}}><TextContent>
-                    <h3>Reserved Variables</h3>
-                    <p>You can use your own variable names, however some variables are pre-configured for you when you use the following
-                        variables:</p>
-
-                    <ul>
-                    <li><code>job_name</code>: If present, will be automatically populated with the input file name</li>
-                    <li><code>input_name</code>: If present, will be automatically populated with the input file path</li>
-                    <li><code>instance_type</code>: Used to calculate the number of node to provision</li>
-                    <li><code>cpus</code>: Used to calculate the number of node(s) to provision</li>
-                    <li><code>scratch_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>root_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>fsx_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>wall_time</code>: Used to estimate the cost of your simulation</li>
-                </ul>
-                </TextContent></Box>
-                <Box padding={{left: 'l', right: 'l'}}><TextContent>
-                    <h3>Calculate number of nodes to provision automatically</h3>
-                    <p>If <code>instance_type</code> and <code>cpus</code> parameters are specified, SOCA will automatically calculate the number of
-                        node(s) to provision. If not set, you will need to find a way to specify <code>nodes</code> resource.</p>
-                </TextContent></Box>
-                <Box padding={{left: 'l', right: 'l'}}><TextContent>
-                    <h3>Calculate Job Cost Estimate Automatically</h3>
-                    <p>Parameters below will be used to estimate the price of a simulation:</p>
-
-                    <ul>
-                    <li><code>instance_type</code>: Used to calculate the number of node to provision</li>
-                    <li><code>cpus</code>: Used to calculate the number of node(s) to provision</li>
-                    <li><code>scratch_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>root_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>fsx_size</code>: Used to estimate the cost of your simulation</li>
-                    <li><code>wall_time</code>: Used to estimate the cost of your simulation</li>
-                </ul>
-                </TextContent></Box>
-            </SpaceBetween>
-        }
-        if (content) {
-            this.updateTools(content)
         }
     }
 
@@ -443,7 +336,6 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
     }
 
     onWizardNavigate = (stepIndex: number) => {
-        this.resetHelp()
         const application = this.getUpdatedApplication()
         if (application) {
             this.setState({
@@ -462,12 +354,13 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
             createOrUpdate = (request: any) => this.schedulerAdmin().updateHpcApplication(request)
         }
         if (application) {
+            this.setState({submitting: true, submitError: ''})
             createOrUpdate({
                 application: application
             }).then(() => {
                 this.props.navigate('/soca/applications')
             }).catch(error => {
-                console.error(error)
+                this.setState({submitting: false, submitError: error?.message || 'The submission form was not saved. Try again.'})
             })
         }
     }
@@ -494,9 +387,6 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -509,20 +399,25 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                         href: '#/'
                     },
                     {
-                        text: 'Scale-Out Computing',
-                        href: '#/soca/active-jobs'
+                        text: 'Images and applications',
+                        href: '#/virtual-desktop/software-stacks'
                     },
                     {
-                        text: 'Applications',
+                        text: 'Submission forms',
                         href: '#/soca/applications'
                     },
                     {
-                        text: (this.isCreate()) ? 'Create Application' : `Update Application${(this.state.updatedApplication.title) ? ': ' + this.state.updatedApplication.title : ''}`,
+                        text: (this.isCreate()) ? 'Create submission form' : 'Edit submission form',
                         href: '#'
                     }
                 ]}
                 contentType={"wizard"}
-                content={this.isReady() &&
+                header={<Header variant="h2">{this.isCreate() ? 'Create submission form'
+                    : this.state.updatedApplication.title ? `Edit ${this.state.updatedApplication.title}` : 'Edit submission form'}</Header>}
+                content={this.state.loadError !== undefined || this.state.loadMissing
+                    ? <LoadFailed what="submission form" message={this.state.loadError} missing={this.state.loadMissing} onRetry={this.load}
+                                  onBack={() => this.props.navigate('/soca/applications')} backLabel="Back to submission forms"/>
+                    : this.isReady() &&
                     <Wizard
                         i18nStrings={{
                             stepNumberLabel: stepNumber =>
@@ -534,9 +429,10 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                             cancelButton: "Cancel",
                             previousButton: "Previous",
                             nextButton: "Next",
-                            submitButton: "Submit",
+                            submitButton: this.isCreate() ? "Create submission form" : "Save submission form",
                             optional: "optional"
                         }}
+                        isLoadingNextStep={this.state.submitting}
                         onNavigate={(event) => {
                             this.onWizardNavigate(event.detail.requestedStepIndex)
                         }}
@@ -547,23 +443,22 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                         activeStepIndex={this.state.activeStep}
                         steps={[
                             {
-                                title: 'Design Job Submission Form',
-                                info: <Link variant="info" onFollow={() => this.showHelp('job-design-form')}>Info</Link>,
+                                title: 'Design the form',
+                                description: <>The fields people fill in when they submit a job. Some names are kept for the scheduler: see <Link external href={`${docsUrl('update-hpc-application')}#reserved-parameter-names`}>Reserved parameter names</Link>.</>,
                                 content: (
                                     <IdeaFormBuilder
                                         ref={this.formBuilder}
                                         params={this.getRecommendedJobParameters()}
                                         infoSection={this.isCreate() &&
                                             <div>
-                                                <p>We have generated a test job submission form for you. You can customize it as needed or
-                                                    click <strong>Reset Form</strong> to start from scratch.</p>
+                                                <p>This starts from a sample form. Change it as you need, or choose <strong>Reset form</strong> to start empty.</p>
                                             </div>
                                         }
                                     />
                                 )
                             },
                             {
-                                title: 'Design the Job Script',
+                                title: 'Write the job script',
                                 content: (
                                     <Container variant="default">
                                         <SpaceBetween direction="vertical" size="xl">
@@ -590,48 +485,46 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                 params={[
                                                     {
                                                         name: 'job_script_interpreter',
-                                                        title: 'Script Interpreter',
-                                                        description: 'Select the interpreter you want to use',
+                                                        title: 'Interpreter',
                                                         data_type: 'str',
                                                         param_type: 'select',
                                                         default: 'pbs',
                                                         choices: [
                                                             {
-                                                                title: 'PBS Job Script',
-                                                                description: 'This is a PBS job script (will use qsub)',
+                                                                title: 'PBS job script',
+                                                                description: 'Submitted with qsub.',
                                                                 value: 'pbs'
                                                             },
                                                             {
-                                                                title: 'Linux Shell Script',
-                                                                description: 'This is a Linux shell script (will use /bin/bash)',
+                                                                title: 'Linux shell script',
+                                                                description: 'Run with /bin/bash.',
                                                                 value: 'bash'
                                                             }
                                                         ]
                                                     },
                                                     {
                                                         name: 'job_script_type',
-                                                        title: 'Script Template Type',
-                                                        description: 'Select the script template type',
+                                                        title: 'Template type',
                                                         data_type: 'str',
                                                         param_type: 'select',
                                                         default: 'jinja2',
                                                         choices: [
                                                             {
                                                                 title: 'Simple',
-                                                                description: 'Simple replacement of %foo%',
+                                                                description: 'Replaces %name% with the form value.',
                                                                 value: 'default'
                                                             },
                                                             {
                                                                 title: 'Advanced (Jinja2)',
-                                                                description: 'Use Jinja2 template to write your job scripts',
+                                                                description: 'A Jinja2 template: loops, conditions and filters.',
                                                                 value: 'jinja2'
                                                             }
                                                         ]
                                                     }
                                                 ]}/>
                                             <FormField
-                                                label="Available Variables"
-                                                description="Below variables are available for use in your job script, based on the form designed in the previous step."
+                                                label="Variables you can use"
+                                                description="From the form you designed in the previous step."
                                             >
                                                 <ul>
                                                     <li><AvailableVariable name="project_name"
@@ -666,14 +559,13 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                 </ul>
                                             </FormField>
                                             <FormField
-                                                label="Job Script"
-                                                description="Build the job script template based on your simulation requirements"
+                                                label="Job script"
+                                                description="The script each job runs, filled in from the form."
                                                 stretch={true}
                                             >
                                                 <SpaceBetween size="xs" direction="vertical">
                                                     <CodeEditor
                                                         id="job-script-editor"
-                                                        ace={this.state.ace}
                                                         language={this.state.language}
                                                         value={this.state.jobScriptTemplate}
                                                         preferences={this.state.preferences}
@@ -686,37 +578,8 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                             })
                                                         }}
                                                         loading={false}
-                                                        themes={{
-                                                            light: [
-                                                                'github_light_default'
-                                                            ],
-                                                            dark: [
-                                                                'github_dark'
-                                                            ]
-                                                        }}
-                                                        i18nStrings={{
-                                                            loadingState: "Loading code editor",
-                                                            errorState:
-                                                                "There was an error loading the code editor.",
-                                                            errorStateRecovery: "Retry",
-                                                            editorGroupAriaLabel: "Code editor",
-                                                            statusBarGroupAriaLabel: "Status bar",
-                                                            cursorPosition: (row, column) =>
-                                                                `Ln ${row}, Col ${column}`,
-                                                            errorsTab: "Errors",
-                                                            warningsTab: "Warnings",
-                                                            preferencesButtonAriaLabel: "Preferences",
-                                                            paneCloseButtonAriaLabel: "Close",
-                                                            preferencesModalHeader: "Preferences",
-                                                            preferencesModalCancel: "Cancel",
-                                                            preferencesModalConfirm: "Confirm",
-                                                            preferencesModalWrapLines: "Wrap lines",
-                                                            preferencesModalTheme: "Theme",
-                                                            preferencesModalLightThemes: "Light themes",
-                                                            preferencesModalDarkThemes: "Dark themes"
-                                                        }}
                                                     />
-                                                    <Button variant="normal" onClick={this.onResetJobScript}>Reset Job Script</Button>
+                                                    <Button variant="normal" onClick={this.onResetJobScript}>Reset job script</Button>
                                                 </SpaceBetween>
                                             </FormField>
                                         </SpaceBetween>
@@ -724,9 +587,10 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                 )
                             },
                             {
-                                title: 'Create Application Profile',
+                                title: 'Name and share it',
+                                errorText: this.state.submitError || undefined,
                                 content: (
-                                    <ColumnLayout columns={2}>
+                                    <ColumnLayout columns={2} minColumnWidth={320}>
                                         <Container variant="default">
                                             <SpaceBetween size="m" direction="vertical">
                                                 <IdeaFormField
@@ -735,7 +599,7 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                     param={{
                                                         name: 'title',
                                                         title: 'Title',
-                                                        description: 'Enter a user friendly title for the application profile',
+                                                        description: 'The name people pick when they submit a job.',
                                                         data_type: 'str',
                                                         param_type: 'text',
                                                         validate: {
@@ -754,7 +618,7 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                                 choices.push({
                                                                     title: project.title,
                                                                     value: project.project_id,
-                                                                    description: `Project Code: ${project.name}`
+                                                                    description: project.name
                                                                 })
                                                             })
                                                             return {
@@ -765,7 +629,7 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                     param={{
                                                         name: 'project_ids',
                                                         title: 'Projects',
-                                                        description: 'Select applicable projects for the Queue Profile',
+                                                        description: 'Only members of these projects see this form.',
                                                         param_type: 'select',
                                                         multiple: true,
                                                         data_type: 'str',
@@ -774,25 +638,26 @@ class UpdateHpcApplication extends Component<UpdateHpcApplicationProps, UpdateHp
                                                         },
                                                         dynamic_choices: true
                                                     }}/>
-                                                <FormField label="Select Thumbnail"
-                                                           description="Select an image (.jpg or .png) to use as thumbnail">
-                                                    <Box>
+                                                <FormField label="Thumbnail"
+                                                           description="A .jpg or .png image shown beside the title.">
+                                                    <SpaceBetween size="xs" direction="horizontal" alignItems="center">
                                                         <input type="file"
+                                                               hidden
+                                                               style={{display: 'none'}}
+                                                               ref={this.thumbnailInput}
                                                                accept="image/png,image/jpeg"
+                                                               aria-label="Thumbnail image"
                                                                onChange={event => {
-                                                                   this.resizeImage(event.target.files![0])
-                                                                       .then(file => {
-                                                                           let reader = new FileReader()
-                                                                           reader.onload = () => {
-                                                                               this.setState({
-                                                                                   thumbnailData: `${reader.result}`
-                                                                               })
-                                                                           }
-                                                                           reader.readAsDataURL(file)
-                                                                       })
-                                                                       .catch(error => console.error(error))
+                                                                   const file = event.target.files?.[0]
+                                                                   if (!file) return
+                                                                   this.setState({thumbnailName: file.name})
+                                                                   resizeApplicationIcon(file)
+                                                                       .then(thumbnailData => this.setState({thumbnailData, submitError: ''}))
+                                                                       .catch(() => this.setState({submitError: 'That image could not be read. Pick a .png or .jpg file.'}))
                                                                }}/>
-                                                    </Box>
+                                                        <Button onClick={() => this.thumbnailInput.current?.click()}>Choose image</Button>
+                                                        {this.state.thumbnailName && <span style={{color: 'var(--text-2)'}}>{this.state.thumbnailName}</span>}
+                                                    </SpaceBetween>
                                                     {this.state.thumbnailData && <Box padding="m">
                                                         <img width={80} src={this.state.thumbnailData} alt="thumbnail"/>
                                                     </Box>}

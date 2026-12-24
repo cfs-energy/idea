@@ -276,9 +276,6 @@
           "enable_system_metrics": {
             "type": "boolean"
           },
-          "enable_anonymous_metrics": {
-            "type": "boolean"
-          },
           "licenses": {
             "type": "nested",
             "properties": {
@@ -371,9 +368,6 @@
           "tags": {
             "type": "object",
             "enabled": false
-          },
-          "anonymous_metrics_lambda_arn": {
-            "type": "keyword"
           },
           "instance_types": {
             "properties": {

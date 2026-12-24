@@ -1,0 +1,24 @@
+.idea-wizard { display: flex; align-items: flex-start; gap: var(--space-7); }
+.idea-wizard__steps { flex: 0 0 220px; position: sticky; top: calc(var(--idea-header-h, 0px) + var(--space-4)); }
+.idea-wizard__steps ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.idea-wizard__collapsed { display: none; font-size: 12px; color: var(--text-2); }
+.idea-wizard__step > * { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-inline-start: 2px solid var(--line); background: none; color: var(--text-2); text-align: start; }
+.idea-wizard__step > button { cursor: pointer; color: var(--text); }
+.idea-wizard__step > button:hover { background: var(--hover); }
+.idea-wizard__step--active > * { border-inline-start-color: var(--text); color: var(--text); font-weight: 500; }
+/* the step number is a quiet sans caption, not a mono caps eyebrow (DESIGN.md) */
+.idea-wizard__number { font-size: 12px; color: var(--text-3); font-weight: 400; }
+.idea-wizard__form { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.idea-wizard__title { font-size: 18px; font-weight: 500; outline: none; }
+.idea-wizard__title i, .idea-wizard__number i { font-weight: 400; color: var(--text-2); }
+.idea-wizard__description { color: var(--text-2); margin-top: var(--space-1); }
+.idea-wizard__content { display: flex; flex-direction: column; gap: var(--space-4); }
+.idea-wizard__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-2); }
+@media (max-width: 900px) {
+    /* stretch, or the stacked form takes its content's width and pushes past the screen */
+    .idea-wizard { flex-direction: column; align-items: stretch; gap: var(--space-4); }
+    .idea-wizard__steps { position: static; flex: none; width: 100%; }
+    .idea-wizard__steps ol { display: none; }
+    .idea-wizard__collapsed { display: block; }
+}
+.idea-wizard__optional { font-style: italic; font-weight: 400; color: var(--text-2); }

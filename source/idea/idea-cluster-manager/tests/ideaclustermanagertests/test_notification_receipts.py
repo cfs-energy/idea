@@ -79,6 +79,9 @@ def mail(monkeypatch):
             ),
         )
         yield SimpleNamespace(service=service, ses=ses, table=table)
+        # inside the suite's session-wide moto mock a nested mock_aws does not reset
+        table.delete()
+        ses.delete_identity(Identity=SENDER)
 
 
 def receipts(mail):

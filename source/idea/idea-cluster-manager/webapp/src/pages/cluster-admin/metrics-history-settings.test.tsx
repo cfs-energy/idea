@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MetricsHistorySettings} from './metrics-history-settings';
 import {initTestAppContext} from '../../test-support';
@@ -22,15 +22,19 @@ describe('operations metrics history', () => {
 
     it('reads both statuses on open, shows counts, and starts both with the selected defaults', async () => {
         const {jobs, cost, runJobs, runCost} = setup();
-        await screen.findByText(/Jobs: completed, 7 scanned, 14 points built, 14 sent, 2 skipped, 1 errors/);
+        expect(await screen.findByRole('status', {name: 'Jobs status'})).toHaveTextContent('Completed');
+        const jobsBlock = screen.getByRole('region', {name: 'Job history'});
+        for (const [label, value] of [['Jobs read', '7'], ['Points built', '14'], ['Points sent', '14'], ['Points skipped', '2'], ['Errors', '1']]) {
+            expect(within(jobsBlock).getByText(label).closest('.ui-kv__pair')).toHaveTextContent(value);
+        }
+        expect(within(jobsBlock).getByText('Mode').closest('.ui-kv__pair')).toHaveTextContent('Sent to Datadog');
         expect(jobs).toHaveBeenCalledOnce();
         expect(cost).toHaveBeenCalledOnce();
         expect(screen.getByRole('checkbox', {name: 'Dry run'})).toBeChecked();
-        expect(screen.queryByRole('textbox', {name: 'Cost days'})).not.toBeInTheDocument();
-        expect(screen.getByRole('textbox', {name: 'End date (UTC, inclusive)'})).toHaveValue(new Date().toISOString().slice(0, 10).replaceAll('-', '/'));
-        await userEvent.type(screen.getByRole('textbox', {name: 'Start date (UTC)'}), '2026-09-01');
-        await userEvent.click(screen.getByRole('button', {name: 'Advanced'}));
-        expect(screen.getByRole('textbox', {name: 'Cost days'})).toHaveValue('400');
+        expect(screen.getByLabelText('End date')).toHaveValue(new Date().toISOString().slice(0, 10));
+        expect(screen.getByLabelText('Start date')).toHaveValue(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
+        fireEvent.change(screen.getByLabelText('Start date'), {target: {value: '2026-09-01'}});
+        expect(screen.getByRole('spinbutton', {name: 'Trailing days'})).toHaveValue(400);
         await userEvent.click(screen.getByRole('button', {name: 'Backfill job history'}));
         await waitFor(() => expect(runJobs).toHaveBeenCalledWith({start_date: '2026-09-01', end_date: new Date().toISOString().slice(0, 10), dry_run: true}));
         await userEvent.click(screen.getByRole('button', {name: 'Backfill cost history'}));
@@ -40,32 +44,31 @@ describe('operations metrics history', () => {
 
     it('refreshes on reopening and shows a partial start failure', async () => {
         const {jobs, runJobs, runCost, rerender} = setup();
-        await screen.findByText(/Jobs: completed/);
+        await screen.findByRole('status', {name: 'Jobs status'});
         rerender(<MetricsHistorySettings active={false}/>);
         rerender(<MetricsHistorySettings active/>);
         await waitFor(() => expect(jobs).toHaveBeenCalledTimes(2));
         runCost.mockRejectedValue(new Error('Cost unavailable'));
-        await userEvent.type(screen.getByRole('textbox', {name: 'Start date (UTC)'}), '2026-09-01');
+        fireEvent.change(screen.getByLabelText('Start date'), {target: {value: '2026-09-01'}});
         await userEvent.click(screen.getByRole('checkbox', {name: 'Dry run'}));
-        await userEvent.click(screen.getByRole('button', {name: 'Advanced'}));
-        await userEvent.clear(screen.getByRole('textbox', {name: 'Cost days'}));
-        await userEvent.type(screen.getByRole('textbox', {name: 'Cost days'}), '30');
+        await userEvent.clear(screen.getByRole('spinbutton', {name: 'Trailing days'}));
+        await userEvent.type(screen.getByRole('spinbutton', {name: 'Trailing days'}), '30');
         await userEvent.click(screen.getByRole('button', {name: 'Backfill job history'}));
         await userEvent.click(screen.getByRole('button', {name: 'Backfill cost history'}));
         expect(runCost).toHaveBeenCalledWith({days: 30, dry_run: false});
         expect(runJobs).toHaveBeenCalledWith(expect.objectContaining({dry_run: false}));
         expect(await screen.findByText('Cost: Cost unavailable')).toBeInTheDocument();
-        expect(screen.getByText(/Jobs: running/)).toBeInTheDocument();
+        expect(screen.getByRole('status', {name: 'Jobs status'})).toHaveTextContent('Running');
     });
 
     it.each(['jobs', 'cost'] as const)('isolates a failed %s status from the other half', async kind => {
         const setupResult = setup();
-        await screen.findByText(/Jobs: completed/);
+        await screen.findByRole('status', {name: 'Jobs status'});
         setupResult[kind].mockRejectedValue(new Error('Status unavailable'));
         setupResult.rerender(<MetricsHistorySettings active={false}/>);
         setupResult.rerender(<MetricsHistorySettings active/>);
         await screen.findByText(`${kind === 'jobs' ? 'Jobs' : 'Cost'}: Status unavailable`);
-        await userEvent.type(screen.getByRole('textbox', {name: 'Start date (UTC)'}), '2026-09-01');
+        fireEvent.change(screen.getByLabelText('Start date'), {target: {value: '2026-09-01'}});
         expect(screen.getByRole('button', {name: `Backfill ${kind === 'jobs' ? 'job' : kind} history`})).toBeDisabled();
         const other = kind === 'jobs' ? 'cost' : 'jobs';
         await userEvent.click(screen.getByRole('button', {name: `Backfill ${other === 'jobs' ? 'job' : other} history`}));
@@ -75,7 +78,7 @@ describe('operations metrics history', () => {
 
     it.each(['unauthorized', 'absent'])('allows cost when scheduler is %s', async reason => {
         const {context, jobs, runCost, rerender} = setup();
-        await screen.findByText(/Jobs: completed/);
+        await screen.findByRole('status', {name: 'Jobs status'});
         jobs.mockClear();
         if (reason === 'absent') vi.mocked(context.getClusterSettingsService().isSchedulerDeployed).mockReturnValue(false);
         else vi.mocked(context.auth().isModuleAdmin).mockImplementation(module => module === 'cluster-manager');
@@ -83,8 +86,8 @@ describe('operations metrics history', () => {
         rerender(<MetricsHistorySettings active/>);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Backfill cost history'})).toBeEnabled());
         expect(screen.queryByRole('button', {name: 'Backfill job history'})).not.toBeInTheDocument();
-        expect(screen.queryByText(/Jobs:/)).not.toBeInTheDocument();
-        expect(screen.queryByRole('textbox', {name: 'Start date (UTC)'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('status', {name: 'Jobs status'})).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Start date')).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', {name: 'Backfill cost history'}));
         expect(runCost).toHaveBeenCalledOnce();
         expect(jobs).not.toHaveBeenCalled();
@@ -92,11 +95,11 @@ describe('operations metrics history', () => {
 
     it('enables a new run after an interrupted lease', async () => {
         const {cost, rerender} = setup();
-        await screen.findByText(/Cost rows: completed/);
+        expect(await screen.findByRole('status', {name: 'Cost status'})).toHaveTextContent('Completed');
         cost.mockResolvedValue({...status, state: 'interrupted'});
         rerender(<MetricsHistorySettings active={false}/>);
         rerender(<MetricsHistorySettings active/>);
-        await screen.findByText(/Cost rows: interrupted/);
+        await waitFor(() => expect(screen.getByRole('status', {name: 'Cost status'})).toHaveTextContent('Interrupted'));
         expect(screen.getByRole('button', {name: 'Backfill cost history'})).toBeEnabled();
     });
 });
@@ -117,15 +120,15 @@ it('does not render the operation or read statuses without authorization', () =>
 
 it('shows only job history to a deployed jobs administrator', async () => {
     const {context, rerender, cost} = setup();
-    await screen.findByText(/Jobs: completed/);
+    await screen.findByRole('status', {name: 'Jobs status'});
     vi.mocked(context.auth().isModuleAdmin).mockImplementation(module => module === 'scheduler');
     cost.mockClear();
     rerender(<MetricsHistorySettings active={false}/>);
     rerender(<MetricsHistorySettings active/>);
-    await screen.findByText(/Jobs: completed/);
+    await screen.findByRole('status', {name: 'Jobs status'});
     expect(screen.queryByRole('button', {name: 'Backfill cost history'})).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', {name: 'Advanced'})).not.toBeInTheDocument();
-    expect(screen.queryByText(/Cost rows:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', {name: 'Trailing days'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', {name: 'Cost status'})).not.toBeInTheDocument();
     expect(cost).not.toHaveBeenCalled();
     expect(screen.getAllByRole('heading', {name: 'History backfill'})).toHaveLength(1);
     expect(document.querySelectorAll('#backfill-history')).toHaveLength(1);
@@ -157,7 +160,7 @@ it('polls every ten seconds only while active and stops on unmount', async () =>
 
 it.each(['read', 'run'])('ignores stale %s responses after deactivation', async operation => {
     const {cost, runCost, rerender} = setup();
-    await screen.findByText(/Cost rows: completed/);
+    expect(await screen.findByRole('status', {name: 'Cost status'})).toHaveTextContent('Completed');
     let resolve!: (value: MetricsBackfillStatus) => void;
     const pending = new Promise<MetricsBackfillStatus>(done => { resolve = done; });
     if (operation === 'read') {
@@ -170,22 +173,22 @@ it.each(['read', 'run'])('ignores stale %s responses after deactivation', async 
     }
     rerender(<MetricsHistorySettings active={false}/>);
     rerender(<MetricsHistorySettings active/>);
-    await screen.findByText(/Cost rows: completed/);
+    expect(await screen.findByRole('status', {name: 'Cost status'})).toHaveTextContent('Completed');
     await act(async () => { resolve({...status, state: 'running'}); });
-    expect(screen.getByText(/Cost rows: completed/)).toBeVisible();
+    expect(screen.getByRole('status', {name: 'Cost status'})).toHaveTextContent('Completed');
     expect(screen.getByRole('button', {name: 'Backfill cost history'})).toBeEnabled();
     vi.restoreAllMocks();
 });
 
 it('disables both operations while their jobs are running', async () => {
     const {jobs, cost, rerender} = setup();
-    await screen.findByText(/Cost rows: completed/);
+    expect(await screen.findByRole('status', {name: 'Cost status'})).toHaveTextContent('Completed');
     jobs.mockResolvedValue({...status, state: 'running'});
     cost.mockResolvedValue({...status, state: 'running'});
     rerender(<MetricsHistorySettings active={false}/>);
     rerender(<MetricsHistorySettings active/>);
-    await screen.findByText(/Cost rows: running/);
-    await userEvent.type(screen.getByRole('textbox', {name: 'Start date (UTC)'}), '2026-09-01');
+    await waitFor(() => expect(screen.getByRole('status', {name: 'Cost status'})).toHaveTextContent('Running'));
+    fireEvent.change(screen.getByLabelText('Start date'), {target: {value: '2026-09-01'}});
     expect(screen.getByRole('button', {name: 'Backfill job history'})).toBeDisabled();
     expect(screen.getByRole('button', {name: 'Backfill cost history'})).toBeDisabled();
     vi.restoreAllMocks();
@@ -200,7 +203,26 @@ it('names the backfill plainly and states its status in words', async () => {
     vi.spyOn(context.client().schedulerAdmin(), 'getJobMetricsBackfill').mockResolvedValue(idle);
     vi.spyOn(context.client().clusterSettings(), 'getCostMetricsBackfill').mockResolvedValue(idle);
     render(<MetricsHistorySettings active/>);
-    expect(await screen.findByText(/Jobs: not run yet/)).toBeInTheDocument();
+    expect(await screen.findByRole('status', {name: 'Jobs status'})).toHaveTextContent('Not run yet');
     expect(screen.queryByRole('button', {name: 'Run jobs'})).not.toBeInTheDocument();
     expect(screen.getByRole('button', {name: 'Backfill job history'})).toBeInTheDocument();
+});
+
+it('records when a run happened, the days it covered and its last error', async () => {
+    const context = initTestAppContext();
+    vi.spyOn(context.auth(), 'isModuleAdmin').mockImplementation(module => module === 'cluster-manager');
+    vi.spyOn(context.client().clusterSettings(), 'getCostMetricsBackfill').mockResolvedValue({...status, state: 'failed', dry_run: true, points_sent: 12345,
+        started_at: '2026-12-01T10:00:00+00:00', finished_at: '2026-12-01T11:30:00+00:00', range_start: '2025-11-01', range_end: '2026-11-30', last_error: 'HTTPError (HTTP 403)'});
+    render(<MetricsHistorySettings active fromOperations/>);
+    expect(await screen.findByRole('status', {name: 'Cost status'})).toHaveTextContent('Failed (dry run)');
+    expect(screen.getByText('Nov 1, 2025', {exact: false}).closest('.mono')).toHaveTextContent('Nov 1, 2025 to Nov 30, 2026');
+    expect(document.querySelector('[data-stamp="Dec 1, 2026, 10:00 AM UTC"]')).toHaveTextContent('Dec 1, 2026, 10:00 AM UTC');
+    // the finish time and the duration read as two parts, never "11:30 UTCtook"
+    expect(document.querySelector('[data-stamp="Dec 1, 2026, 11:30 AM UTC"]')!.parentElement).toHaveTextContent('Dec 1, 2026, 11:30 AM UTC · took 1 h 30 min');
+    // the date and the clock each stay whole, so a narrow column wraps between them instead of running into the next column
+    expect([...document.querySelectorAll('[data-stamp="Dec 1, 2026, 11:30 AM UTC"] .admin-nowrap')].map(part => part.textContent)).toEqual(['Dec 1, 2026,', '11:30 AM UTC']);
+    expect(screen.getByText('12,345')).toHaveClass('admin-num');
+    expect(screen.getByText('HTTPError (HTTP 403)')).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: 'Back to Operations'})).toHaveAttribute('href', '#/cluster/status');
+    vi.restoreAllMocks();
 });

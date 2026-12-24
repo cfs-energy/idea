@@ -155,6 +155,8 @@ export interface DeploymentHelperOptions {
   moduleIds?: readonly string[];
   allowReplacement?: readonly string[];
   allowReplacementOfType?: ReadonlyMap<string, string>;
+  /** The prefix of the user pool domain the identity-provider deploy is to remove. */
+  removeUserPoolDomain?: string;
   staggerMs?: number;
   /** The priority groups of 26.11.2 and earlier: analytics and the bastion each in a group of their own. */
   serial?: boolean;
@@ -441,6 +443,7 @@ export class DeploymentHelper {
       rollback: this.options.rollback,
       allowReplacement: this.options.allowReplacement,
       allowReplacementOfType: this.options.allowReplacementOfType,
+      removeUserPoolDomain: this.options.removeUserPoolDomain,
       deps,
     });
     if (["bastion-host", "cluster-manager", "scheduler", "virtual-desktop-controller"].includes(moduleInfo.name)) {

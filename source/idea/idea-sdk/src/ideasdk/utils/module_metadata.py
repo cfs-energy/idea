@@ -119,10 +119,6 @@ class ModuleMetadataHelper:
             )
         return self.module_meta[module_name]
 
-    def get_module_title(self, module_name: str) -> str:
-        module_meta = self.get_module_metadata(module_name)
-        return module_meta.title
-
     def get_module_deployment_priority(self, module_name: str) -> int:
         module_meta = self.get_module_metadata(module_name)
         return module_meta.deployment_priority

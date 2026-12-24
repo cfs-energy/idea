@@ -111,16 +111,21 @@ describe('updateJobScriptSelect', () => {
     it('adds a select directive below the shebang when the template has none', () => {
         expect(updateJobScriptSelect('#!/bin/bash\n#PBS -q comsol', 2, 96)).toBe([
             '#!/bin/bash',
-            '#PBS -l select=2:ncpus=96',
             '# Added by IDEA Web Portal',
+            '#PBS -l select=2:ncpus=96',
             '#PBS -q comsol'
         ].join('\n'))
     })
 
+    it('updates the count of a nodes directive and adds no select beside it', () => {
+        const script = '#!/bin/bash\n#PBS -l nodes=2,instance_type=c8i.8xlarge\n#PBS -q normal'
+        expect(updateJobScriptSelect(script, 4, 16)).toBe('#!/bin/bash\n#PBS -l nodes=4,instance_type=c8i.8xlarge\n#PBS -q normal')
+    })
+
     it('adds a select directive at the top when there is no shebang', () => {
         expect(updateJobScriptSelect('#PBS -q comsol', 2, 96)).toBe([
-            '#PBS -l select=2:ncpus=96',
             '# Added by IDEA Web Portal',
+            '#PBS -l select=2:ncpus=96',
             '#PBS -q comsol'
         ].join('\n'))
     })

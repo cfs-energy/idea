@@ -8,7 +8,7 @@ from threading import RLock
 from unittest.mock import Mock, patch
 
 from botocore.exceptions import ClientError
-from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockClient
+from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockClient
 
 from ideasdk.distributed_lock.distributed_lock import DistributedLock
 from ideaclustermanagertests.test_account_reconciler import build
@@ -66,12 +66,10 @@ def lease_worker(path, connection, pause):
     resource = Mock()
     resource.Table.return_value = ConditionalTable(path)
     # Suppress heartbeats to model a paused process, while retaining real acquisition and fencing.
-    with (
-        patch.object(DynamoDBLockClient, '_start_heartbeat_sender_thread'),
-        patch.object(DynamoDBLockClient, '_start_heartbeat_checker_thread'),
-    ):
+    with patch.object(DynamoDBLockClient, '_start_heartbeat_sender_thread'):
         client = DynamoDBLockClient(
             resource,
+            'leases',
             owner_name='worker',
             heartbeat_period=datetime.timedelta(seconds=0.1),
             safe_period=datetime.timedelta(seconds=0.5),
@@ -108,7 +106,7 @@ def lease_worker(path, connection, pause):
     except RuntimeError:
         connection.send(('lease-lost', context.accounts.disable_user.call_count))
     finally:
-        client._app_callback_executor.shutdown()
+        client.close()
         connection.close()
 
 

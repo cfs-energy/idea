@@ -12,8 +12,8 @@
  */
 
 import React, {Component} from "react";
-import {Box, Button, Header, Modal, SpaceBetween} from "@cloudscape-design/components";
-import {ButtonProps} from "@cloudscape-design/components/button";
+import {Box, Button, Header, Modal, SpaceBetween} from "../../ui"
+import {ButtonProps} from "../../ui"
 
 export interface IdeaViewProps {
     title: string

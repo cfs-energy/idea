@@ -14,7 +14,7 @@ it('has only the keys a phone keyboard lacks, a sticky Ctrl, and no focus-steali
     expect(screen.getByRole('button', {name: 'Ctrl'})).toHaveAttribute('aria-pressed', 'true');
     expect(fireEvent.pointerDown(screen.getByRole('button', {name: 'Tab'}))).toBe(false);
     fireEvent.click(screen.getByRole('button', {name: 'Tab'})); expect(send).toHaveBeenCalledWith('\t');
-    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Ctrl', 'Esc', 'Tab', 'Left', 'Down', 'Up', 'Right', 'Scroll']);
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Ctrl', 'Esc', 'Tab', 'Scroll', '\u2190', '\u2193', '\u2191', '\u2192']);
     expect(modifiedInput('c', true, false)).toBe('\x03');
     expect(modifiedInput('x', true, true)).toBe('\x1b\x18');
     expect(modifiedInput('日本語', false, false)).toBe('日本語');

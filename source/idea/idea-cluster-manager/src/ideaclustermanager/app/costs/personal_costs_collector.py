@@ -36,32 +36,66 @@ from ideaclustermanager.app.costs.monthly_costs_service import (
 from ideaclustermanager.app.costs.my_costs_service import (
     LIVE_SESSION_STATES,
     MyCostsService,
+    empty_user_costs,
 )
 from ideaclustermanager.app.costs.personal_costs_store import (
     HEAD_SUBJECTS_SEEDED,
     SYSTEM,
+    window_amount,
     window_storage,
 )
 from ideaclustermanager.app.costs.desktop_activity import DesktopActivity
+from ideaclustermanager.app.costs.cost_explorer_bill import (
+    COMPUTE_BILL,
+    STORAGE_BILL,
+    by_category,
+    calibration,
+    compute_spend,
+    cost_explorer_active,
+    fallback_multiplier,
+    has_bills,
+    ontap_filesystems,
+    storage_allocation,
+)
 from ideaclustermanager.app.costs.storage_rates import daily_storage_rate
 from ideaclustermanager.app.metrics.storage_metrics_service import normalize_user
 from ideasdk.filesystem.filesystem_helper import FileSystemHelper
+from ideasdk.ttl_cache import Cache
 from ideaclustermanager.app.filesystem.storage_usage import walk_home
 
 FACETS = ('jobs', 'desktops', 'desktop_disks', 'shared_storage', 'ai')
 STORAGE_NOTE = (
-    'Rate estimate × dated byte share: provisioned SSD, throughput, IOPS above the '
-    'included 3 per GB, and capacity-pool bytes. With a default user quota rule, users without files '
-    'count as zero. Unattributed quota bytes remain unassigned. Historical days '
-    'without a dated share are missing.'
+    "The day's Cost Explorer storage bill (amortized: SSD, capacity pool, throughput, "
+    'backups, Lustre scratch, data transfer and other file system charges) × your quota '
+    'bytes over the total bytes of the ONTAP file systems that day. Lustre and data '
+    'transfer have no per-user measurement and are split by the same share. Bytes no user '
+    'holds stay unassigned. Days Cost Explorer has not billed yet are pending.'
 )
+CE_JOBS_NOTE = (
+    'Cost Explorer amortized spend of resources the scheduler tagged with you as the job '
+    'owner. Days Cost Explorer has not billed yet are pending.'
+)
+CE_DESKTOP_NOTE = (
+    'Cost Explorer amortized spend of desktop instances tagged with you as the owner. '
+    'Days Cost Explorer has not billed yet are pending.'
+)
+ESTIMATED_STORAGE_NOTE = (
+    'Estimate: Cost Explorer data unavailable. Rate estimate × dated byte share: '
+    'provisioned SSD, throughput, IOPS above the included 3 per GB, and capacity-pool '
+    'bytes. With a default user quota rule, users without files count as zero. '
+    'Unattributed quota bytes remain unassigned. Historical days without a dated share '
+    'are missing.'
+)
+PENDING_REASON = 'Cost Explorer has not billed this day yet.'
 DISKS_NOTE = (
     'Owned provisioned size × GB-month rate × calendar-month fraction, including stopped '
     'and retained disks and observed intervals before deletion. Inventory before collection, '
     'unobserved gaps, snapshots, extra IOPS and throughput are excluded.'
 )
-NOTES = (JOBS_NOTE, DESKTOP_NOTE, DISKS_NOTE, STORAGE_NOTE, AI_NOTE)
+NOTES = (JOBS_NOTE, DESKTOP_NOTE, DISKS_NOTE, ESTIMATED_STORAGE_NOTE, AI_NOTE)
 
+# The stored days' format; a new version computes every stored day again.
+DAYS_VERSION = 2
 # A day is computed once and stored when it ended more than SETTLE_DAYS days ago; today
 # and the SETTLE_DAYS days before it are recomputed every run. Cost Explorer reports usage
 # through the previous day and notes some current-period data lands later than 24 hours;
@@ -143,8 +177,15 @@ class DailyCostsCalculator(MonthlyCostsService):
         # as_of -> this process's sweep. Kept until written, then for the rest of the run.
         self._sweeps = {}
         self._sweeps_flushed = None
+        self.billed = False
+        # whether the period being computed has any billed day (month())
+        self.period_billed = True
 
     def begin(self):
+        # Cost Explorer's bill, when this cluster keeps it, prices jobs, desktops and storage
+        self.billed = cost_explorer_active(self.context)
+        self.period_billed = True
+        self._reads.pop(('storage-rates',), None)
         self.computed_days = 0
         self.stored_days = 0
         self.settled = set()
@@ -154,7 +195,6 @@ class DailyCostsCalculator(MonthlyCostsService):
         }
         self._sweeps_flushed = time.monotonic()
         self._run_reads.clear()
-        self._reads.pop(('storage-rates',), None)
         self._reported = set()
         self._inventory_all = None
         self._inventory_as_of = None
@@ -168,6 +208,11 @@ class DailyCostsCalculator(MonthlyCostsService):
             key: value for key, value in self.source_times.items() if key in self._reads
         }
         self._faulted_keys = {key for key in self._faulted_keys if key in self._reads}
+
+    @property
+    def fallback(self):
+        """list-price estimates stand in: no bill kept, or none for the period"""
+        return not self.billed or not self.period_billed
 
     def _tracked(self, key, read):
         def run():
@@ -308,7 +353,8 @@ class DailyCostsCalculator(MonthlyCostsService):
             cursor = cursor.shift(days=1)
         return selected
 
-    def _ai_project(self, username, project, start_date, end_date):
+    def _ai_project(self, username, project, start_date, end_date, dated=False):
+        # spend here is always read for these dates, so dated changes nothing
         try:
             return self._priced_ai_project(username, project, start_date, end_date)
         except Exception as error:
@@ -658,7 +704,9 @@ class DailyCostsCalculator(MonthlyCostsService):
         for facet in FACETS:
             self._used_sources = set()
             try:
-                if facet == 'jobs':
+                if facet in ('jobs', 'desktops') and not self.fallback:
+                    lines[facet] = self.compute_day(username, start, facet)
+                elif facet == 'jobs':
                     value = self._compute_jobs(username, start, end)
                     missing = value.unpriced_jobs or 0
                     lines[facet] = self._line(
@@ -691,8 +739,12 @@ class DailyCostsCalculator(MonthlyCostsService):
                 elif facet == 'desktop_disks':
                     lines[facet] = self.disk_day(username, start, end)
                 elif facet == 'shared_storage':
-                    lines[facet] = self.storage_day(
-                        username, start, end, storage=storage
+                    lines[facet] = (
+                        self.estimated_storage_day(
+                            username, start, end, storage=storage
+                        )
+                        if self.fallback
+                        else self.storage_day(username, start, end, storage=storage)
                     )
                 else:
                     value = self._ai(
@@ -719,6 +771,16 @@ class DailyCostsCalculator(MonthlyCostsService):
                     else 'Source unavailable.'
                 )
                 lines[facet] = self._line(None, True, reason=reason)
+            if (
+                self.fallback
+                and self.billed
+                and facet in ('jobs', 'desktops')
+                and lines[facet].cost is not None
+            ):
+                # rows are at list rate where the cluster keeps the bill
+                lines[facet].cost = round(
+                    lines[facet].cost * fallback_multiplier(self.context), 4
+                )
             dates = [
                 self.source_times[key]
                 for key in self._used_sources
@@ -818,11 +880,13 @@ class DailyCostsCalculator(MonthlyCostsService):
                 and all(value >= 0 for value in users.values())
                 and sum(users.values()) <= denominator
             ):
-                day = measured.to(now.tzinfo).floor('day')
+                # the UTC date: the Cost Explorer bill it is allocated with is keyed by one
+                day = measured.to('UTC').floor('day')
                 record = f'share:{day.format("YYYY-MM-DD")}:{fs_id}'
+                # the list-price rate, for a day the bill cannot price (estimated_storage_day)
                 previous = (
                     self.store.resolve_source(SYSTEM, self.store.get(SYSTEM, record))
-                    if day < now.floor('day')
+                    if day < now.to('UTC').floor('day')
                     else None
                 )
                 rate = (previous or {}).get('daily_rate')
@@ -882,7 +946,128 @@ class DailyCostsCalculator(MonthlyCostsService):
         except (OSError, ValueError):
             return False
 
+    def _bill(self, prefix, day):
+        return self._shared(
+            (prefix, day),
+            lambda: self.store.resolve_source(
+                SYSTEM, self.store.get(SYSTEM, f'{prefix}{day}')
+            ),
+        )
+
+    def _pending(self):
+        line = self._line(None, True, reason=PENDING_REASON)
+        line.status = 'pending'
+        return line
+
+    def compute_day(self, username, start, facet):
+        """the owner's Cost Explorer spend for the day in the module the facet runs in"""
+        module = (
+            constants.MODULE_SCHEDULER
+            if facet == 'jobs'
+            else constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER
+        )
+        config = self.context.config()
+        if not config.is_module_enabled(module):
+            line = self._line(None, True, reason='Module is not deployed.')
+            line.status = 'not_applicable'
+            return line
+        bill = self._bill(COMPUTE_BILL, start.format('YYYY-MM-DD'))
+        if bill is None:
+            return self._pending()
+        amount = compute_spend(bill, config.get_module_id(module), owner=username)
+        return self._line(
+            self._convert(amount),
+            reason=CE_JOBS_NOTE if facet == 'jobs' else CE_DESKTOP_NOTE,
+        )
+
     def storage_day(self, username, start, end, storage=None):
+        """the day's storage bill allocated by quota share (cost_explorer_bill)"""
+        ontap = ontap_filesystems(self.context)
+        if not ontap:
+            # no file system measures users, so no user is ever allocated storage
+            return self._line(0, reason='No ONTAP file system measures user quotas.')
+        day = start.format('YYYY-MM-DD')
+        bill = self._bill(STORAGE_BILL, day)
+        if bill is None:
+            return self._pending()
+        rows = [
+            row
+            for row in self._shared(
+                ('shares', day),
+                lambda: [
+                    self.store.resolve_source(SYSTEM, json.loads(row['payload']))
+                    for row in self.store.records(SYSTEM, f'share:{day}:')
+                ],
+            )
+            if row and row.get('filesystem_id') in ontap
+        ]
+        user = normalize_user(username, None)
+        allocated = storage_allocation(bill, rows, ontap)
+        categories = (allocated or {}).get(user)
+        amount = None
+        if categories is not None:
+            amount = self._convert(sum(categories.values()))
+        if storage is not None:
+            entries = self.context.config().get_config('shared-storage', default={})
+            names = {}
+            for name, entry in (entries or {}).items():
+                if hasattr(entry, 'get'):
+                    fs_id = (entry.get('fsx_netapp_ontap', None) or {}).get(
+                        'file_system_id', None
+                    )
+                    names.setdefault(fs_id, []).append(name)
+            # the headline's denominator (storage_allocation): complete rows only, so the
+            # breakdown adds up to it
+            total = sum(
+                float(row.get('total_bytes') or 0)
+                for row in rows
+                if row.get('complete') is True
+            )
+            bill_total = sum(by_category(bill).values())
+            for row in rows:
+                used = (row.get('users') or {}).get(user)
+                share = used / total if used is not None and total > 0 else None
+                cost = (
+                    self._convert(bill_total * share)
+                    if share is not None and row.get('complete') is True
+                    else None
+                )
+                storage.setdefault(row['filesystem_id'], []).append(
+                    MyCostsStorageShare(
+                        filesystem=', '.join(names.get(row['filesystem_id'], []))
+                        or row['filesystem_id'],
+                        used_bytes=used,
+                        share=share,
+                        measured_at=row.get('measured_at'),
+                        cost=None if cost is None else round(cost, 4),
+                        status='no_usage_data'
+                        if share is None
+                        else ('unavailable' if cost is None else 'ready'),
+                        note=STORAGE_NOTE,
+                    )
+                )
+        result = self._line(
+            amount,
+            amount is None,
+            reason=STORAGE_NOTE
+            if amount is not None
+            else 'No complete quota measurement of you for this day.',
+        )
+        dates = [row['measured_at'] for row in rows if row.get('measured_at')]
+        result.source_as_of = (
+            arrow.get(
+                min(dates, key=lambda value: arrow.get(value).float_timestamp)
+            ).isoformat()
+            if dates
+            else None
+        )
+        return result
+
+    def estimated_storage_day(self, username, start, end, storage=None):
+        """
+        a day the bill cannot price: the list-price daily rate of each ONTAP file system
+        times the user's byte share, as before 26.12.2
+        """
         entries = self.context.config().get_config('shared-storage', default={}) or {}
         filesystems = {}
         missing_mapping = False
@@ -909,7 +1094,7 @@ class DailyCostsCalculator(MonthlyCostsService):
                 filesystem['names'].append(name)
             else:
                 missing_mapping = True
-        reason = STORAGE_NOTE
+        reason = ESTIMATED_STORAGE_NOTE
         if excluded:
             reason += (
                 ' Excluded without per-user quota measurements: '
@@ -964,7 +1149,7 @@ class DailyCostsCalculator(MonthlyCostsService):
                         status='no_usage_data'
                         if share is None
                         else ('unavailable' if amount is None else 'estimated_share'),
-                        note=STORAGE_NOTE,
+                        note=ESTIMATED_STORAGE_NOTE,
                     )
                 )
         result = self._line(
@@ -988,7 +1173,8 @@ class DailyCostsCalculator(MonthlyCostsService):
     def _stored_days(self, username, key):
         try:
             value = self.store.get(username, f'days:{key}')
-            if value and value.get('v') == 1:
+            # v2: jobs, desktops and storage from the Cost Explorer bill (26.12.2)
+            if value and value.get('v') == DAYS_VERSION:
                 return json.loads(zlib.decompress(base64.b64decode(value['z'])))
         except Exception:
             self._log.exception('Stored personal days unreadable; computing them again')
@@ -1001,7 +1187,10 @@ class DailyCostsCalculator(MonthlyCostsService):
                 zlib.compress(self.store.encode(days).encode(), 9)
             )
             self.store.put(
-                username, f'days:{key}', {'v': 1, 'z': packed.decode()}, source=True
+                username,
+                f'days:{key}',
+                {'v': DAYS_VERSION, 'z': packed.decode()},
+                source=True,
             )
         except Exception:
             self._log.exception(
@@ -1014,6 +1203,13 @@ class DailyCostsCalculator(MonthlyCostsService):
         storage = {}
         now = arrow.utcnow().to(start.tzinfo)
         open_from = now.floor('day').shift(days=-SETTLE_DAYS)
+        # with no billed day in the period, Cost Explorer has nothing to say about it: fall
+        # back to list-price estimates, marked as such, until a bill arrives
+        first = start.format('YYYY-MM-DD')
+        last = end.shift(microseconds=-1).format('YYYY-MM-DD')
+        self.period_billed = not self.billed or self._shared(
+            ('billed-period', first, last), lambda: has_bills(self.store, first, last)
+        )
         stored, changed = {}, set()
         cursor = start
         while cursor < end:
@@ -1049,6 +1245,10 @@ class DailyCostsCalculator(MonthlyCostsService):
                     upper == cursor.shift(days=1)
                     and cursor < open_from
                     and not self.faulted
+                    # a day Cost Explorer has not billed is computed again until it is
+                    and all(line.status != 'pending' for line in lines.values())
+                    # and so is an estimate standing in for a bill that has not arrived
+                    and not (self.billed and self.fallback)
                 ):
                     self.settled.add(date)
                     stored[key][date] = dict(
@@ -1080,7 +1280,12 @@ class DailyCostsCalculator(MonthlyCostsService):
         for key in changed:
             self._store_days(username, key, stored[key])
         facets = {}
-        for facet, note in zip(FACETS, NOTES):
+        notes = (
+            NOTES
+            if self.fallback
+            else (CE_JOBS_NOTE, CE_DESKTOP_NOTE, DISKS_NOTE, STORAGE_NOTE, AI_NOTE)
+        )
+        for facet, note in zip(FACETS, notes):
             points = daily[facet]
             if facet == 'ai' and not self.context.config().get_bool(
                 'cluster-manager.bedrock.enabled', False
@@ -1174,8 +1379,224 @@ class DailyCostsCalculator(MonthlyCostsService):
                 line.status in ('partial', 'unavailable') for line in facets.values()
             ),
             storage=shares,
+            fallback_estimate=self.fallback,
             **facets,
         )
+
+
+def billed_through(costs, facet, start_date, end_date):
+    """
+    the last day of the unbroken run of billed days a window starts with, or None. A day is
+    billed when its month kept the bill and the day is not pending.
+    """
+    points = {
+        point.date: point
+        for month in (costs.previous, costs.current)
+        if month is not None and not month.fallback_estimate
+        for point in getattr(month, facet).daily
+    }
+    through, day = None, arrow.get(start_date)
+    while day.format('YYYY-MM-DD') <= end_date:
+        point = points.get(day.format('YYYY-MM-DD'))
+        if point is None or point.amount is None or point.status == 'pending':
+            break
+        through = point.date
+        day = day.shift(days=1)
+    return through
+
+
+def _scale(rows, ratio):
+    for row in rows:
+        if row.cost is not None:
+            row.cost = round(row.cost * ratio, 4)
+
+
+def calibrate_summary(summary, costs, context, reader=None, job_ratio=None):
+    """
+    scale the trailing window's job and desktop rows, list-price estimates, to Cost
+    Explorer's spend. The ratio is the billed spend over the estimates of the same billed
+    UTC days, and it applies to those days only: rows after the last billed day keep their
+    estimate and stay out of the totals, as pending days do everywhere. A window with no
+    billed day falls back to the effective compute rate and is marked an estimate.
+    job_ratio, the cluster's, scales the job rows when given, so a job costs what every
+    report says; the totals and groups stay the person's bill.
+    """
+    reader = reader or MyCostsService(context)
+    for facet in ('jobs', 'desktops'):
+        value = getattr(summary, facet, None)
+        if value is None or value.cost is None:
+            continue
+        rows = (
+            (value.by_project or [])
+            + (value.by_queue or [])
+            + (value.recent_jobs or [])
+            if facet == 'jobs'
+            else value.sessions or []
+        )
+        through = billed_through(costs, facet, summary.start_date, summary.end_date)
+        if through is None:
+            summary.fallback_estimate = True
+            _scale([value, *rows], fallback_multiplier(context))
+            continue
+        # the bill's days are UTC days, so the estimate covers the same UTC days
+        lower = arrow.get(summary.start_date)
+        upper = arrow.get(through).shift(days=1)
+        if facet == 'jobs':
+            span = reader._jobs(summary.username, lower, upper)
+        else:
+            span = reader._desktops(summary.username, lower, upper)
+        ratio = calibration(
+            window_amount(costs, facet, summary.start_date, through),
+            None if span is None or span.is_unavailable else span.cost,
+        )
+        if ratio is None:
+            # nothing to scale by: the figure stays a list-price estimate, and says so
+            summary.fallback_estimate = True
+            continue
+        value.cost = round(span.cost * ratio, 4)
+        if facet == 'jobs':
+            value.by_project = span.by_project
+            value.by_queue = span.by_queue
+            _scale((value.by_project or []) + (value.by_queue or []), ratio)
+            _scale(
+                [
+                    job
+                    for job in value.recent_jobs or []
+                    if job.end_time and arrow.get(job.end_time) < upper
+                ],
+                ratio if job_ratio is None else job_ratio,
+            )
+        else:
+            billed = {
+                session.idea_session_id: session.cost
+                for session in span.sessions or []
+                if session.cost is not None
+            }
+            for session in value.sessions or []:
+                part = billed.get(session.idea_session_id)
+                if session.cost is not None and part is not None:
+                    # the billed days scaled, the pending rest at its estimate
+                    session.cost = round(part * ratio + (session.cost - part), 4)
+
+
+LISTING_FACETS = (('jobs', 'job_cost'), ('desktops', 'desktop_cost'))
+
+
+def calibrate_listing(result, costs_for, context, reader=None):
+    """
+    the admin listing's job and desktop costs on calibrate_summary's basis, user by user:
+    the billed days scaled to the bill, a window with no billed day at the effective
+    compute rate and marked an estimate. A row then matches that user's summary for the
+    same window. The rows must hold fresh list-price estimates, never stored figures,
+    which are calibrated already. costs_for(username) is the user's stored projection.
+    """
+    listing = result.listing or []
+    if not cost_explorer_active(context):
+        for row in listing:
+            row.fallback_estimate = True
+        result.fallback_estimate = bool(listing)
+        return
+    reader = reader or MyCostsService(context)
+    spans, multiplier = {}, []
+
+    def estimates(through):
+        # every user's list-price estimate over the billed days, read once per end day
+        if through not in spans:
+            lower = arrow.get(result.start_date)
+            upper = arrow.get(through).shift(days=1)
+            found = {}
+
+            def row_for(username):
+                return found.setdefault(username, empty_user_costs(username))
+
+            jobs_unavailable = reader._jobs_by_user(row_for, lower, upper)
+            desktops_unavailable = reader._desktops_by_user(
+                row_for, lower.int_timestamp * 1000, upper.int_timestamp * 1000
+            )
+            spans[through] = dict(
+                jobs=None
+                if jobs_unavailable
+                else {name: row.job_cost for name, row in found.items()},
+                desktops=None
+                if desktops_unavailable
+                else {name: row.desktop_cost for name, row in found.items()},
+            )
+        return spans[through]
+
+    for row in listing:
+        row.fallback_estimate = False
+        try:
+            costs = costs_for(row.username)
+        except Exception as e:
+            context.logger().warning(
+                f'failed to read stored costs for {row.username}: {e}'
+            )
+            costs = None
+        for facet, field in LISTING_FACETS:
+            value = getattr(row, field)
+            if value is None:
+                continue
+            through = (
+                None
+                if costs is None
+                else billed_through(costs, facet, result.start_date, result.end_date)
+            )
+            if through is None:
+                if not multiplier:
+                    multiplier.append(fallback_multiplier(context))
+                row.fallback_estimate = True
+                setattr(row, field, round(value * multiplier[0], 4))
+                continue
+            known = estimates(through)[facet]
+            estimate = None if known is None else known.get(row.username, 0.0)
+            ratio = calibration(
+                window_amount(costs, facet, result.start_date, through), estimate
+            )
+            if ratio is None:
+                row.fallback_estimate = True
+                continue
+            setattr(row, field, round(estimate * ratio, 4))
+        row.total_cost = round(
+            (row.ai_cost or 0) + (row.desktop_cost or 0) + (row.job_cost or 0), 4
+        )
+    result.fallback_estimate = any(row.fallback_estimate for row in listing)
+
+
+# shortcut: a per-process dict cleared whole when full, so replicas each measure once and
+# a figure can lag a collector run by PERIOD_SUMMARY_SECONDS; share it if that shows.
+PERIOD_SUMMARY_SECONDS = 300
+# how often the leader rebuilds the stored fleet ratios; a stored ratio is read for an hour
+RATIO_WARM_SECONDS = 600
+PERIOD_SUMMARY_ENTRIES = 1000
+_period_summaries = Cache(maxsize=PERIOD_SUMMARY_ENTRIES, ttl=PERIOD_SUMMARY_SECONDS)
+
+
+def period_summary(context, username, period, read_costs, job_ratio=None):
+    """
+    one user's summary over a resolved reporting period, or the trailing window when
+    period is None, measured now and calibrated to the bill the way the stored summary
+    is. read_costs() gives the user's stored projection, whose billed days set the ratio.
+    Kept a few minutes per user and dates, so a page of reads measures once.
+    """
+    key = (
+        username,
+        job_ratio,
+        *(
+            (period.period, period.start_date, period.end_date)
+            if period is not None
+            else (None, None, None)
+        ),
+    )
+    cached = _period_summaries.get(key)
+    if cached is not None:
+        return cached.model_copy(deep=True)
+    summary = MyCostsService(context).get_summary(username, period)
+    if cost_explorer_active(context):
+        calibrate_summary(summary, read_costs(), context, job_ratio=job_ratio)
+    else:
+        summary.fallback_estimate = True
+    _period_summaries.set(key, summary)
+    return summary.model_copy(deep=True)
 
 
 def listing_entry(summary, records, costs, now, complete):
@@ -1215,6 +1636,7 @@ class PersonalCostsCollector:
         self._thread = None
         self._startup = True
         self._requests_thread = None
+        self._ratios_thread = None
         self._requests_lock = threading.Lock()
         self._refresh_users = set()
 
@@ -1227,11 +1649,17 @@ class PersonalCostsCollector:
             target=self._run, name='personal-costs-collector', daemon=True
         )
         self._thread.start()
+        self._ratios_thread = threading.Thread(
+            target=self._warm_ratios, name='fleet-ratios-warm', daemon=True
+        )
+        self._ratios_thread.start()
 
     def stop(self):
         self._stop.set()
         if self._requests_thread:
             self._requests_thread.join(timeout=5)
+        if self._ratios_thread:
+            self._ratios_thread.join(timeout=5)
         if self._thread:
             self._thread.join(timeout=30)
         self.calculator._workers.shutdown(wait=False)
@@ -1251,6 +1679,23 @@ class PersonalCostsCollector:
             except Exception:
                 self.logger.exception('Personal refresh request check failed')
             self._stop.wait(60)
+
+    def warm_ratios(self):
+        """the leader keeps the cluster's job and desktop ratios built and stored"""
+        if not self.context.is_leader():
+            return
+        # imported here: reporting builds on the costs modules
+        from ideaclustermanager.app.reporting.insights_service import InsightsService
+
+        InsightsService(self.context).warm_ratios()
+
+    def _warm_ratios(self):
+        while not self._stop.is_set():
+            try:
+                self.warm_ratios()
+            except Exception:
+                self.logger.exception('Fleet ratio warm-up failed')
+            self._stop.wait(RATIO_WARM_SECONDS)
 
     def _run(self):
         while not self._stop.is_set():
@@ -1302,7 +1747,13 @@ class PersonalCostsCollector:
             }
             restored = failed = False
             for index, point in enumerate(line.daily):
-                if point.amount is None and point.date in old_days:
+                # a day not billed yet is pending, not a failed read: an earlier
+                # estimate for it is never brought back
+                if (
+                    point.amount is None
+                    and point.status != 'pending'
+                    and point.date in old_days
+                ):
                     saved_day = old_days[point.date].model_copy(deep=True)
                     saved_day.status = 'partial'
                     line.daily[index] = saved_day
@@ -1344,7 +1795,14 @@ class PersonalCostsCollector:
                         point.amount is None for point in line.daily
                     )
                 retained |= failed
-            if line.cost is None and old.cost is not None:
+            if (
+                line.cost is None
+                and old.cost is not None
+                and not (
+                    line.daily
+                    and all(point.status == 'pending' for point in line.daily)
+                )
+            ):
                 saved = old.model_copy(deep=True)
                 recorded = {point.date for point in saved.daily}
                 saved.daily.extend(
@@ -1525,6 +1983,10 @@ class PersonalCostsCollector:
                         jobs=MyCostsJobs(is_unavailable=True),
                         desktops=MyCostsDesktops(is_unavailable=True),
                     )
+                if self.calculator.billed:
+                    calibrate_summary(summary, result, self.context)
+                else:
+                    summary.fallback_estimate = True
                 tickers = {}
                 configured = self.context.config().get_string(
                     'cluster-manager.web_portal.cost_ticker.period', 'mtd'

@@ -102,8 +102,9 @@ class AccountsService:
         self.group_members_dao.initialize()
         self.sso_state_dao.initialize()
 
+        # only clusters made before 26.12.2 have it, and only they can hold a password file
         self.ds_automation_dir = self.context.config().get_string(
-            'directoryservice.automation_dir', required=True
+            'directoryservice.automation_dir'
         )
         self._next_password_secret_sweep = 0.0
         self._password_secret_sweep = threading.Lock()
@@ -386,23 +387,47 @@ class AccountsService:
 
         for user in users:
             username = user['username']
-            additional_groups = Utils.get_value_as_list('additional_groups', user, [])
-
-            if group_name not in additional_groups:
-                additional_groups.append(group_name)
-
-            self.user_dao.update_user(
-                {'username': username, 'additional_groups': additional_groups}
+            previous_groups = list(
+                Utils.get_value_as_list('additional_groups', user, [])
             )
-            self.group_members_dao.create_membership(group_name, username)
+            already_member = group_name in previous_groups
+            additional_groups = (
+                previous_groups if already_member else [*previous_groups, group_name]
+            )
 
-            if group['group_type'] not in (
+            # the user pool first: when it refuses, nothing has been written here
+            in_user_pool = group['group_type'] not in (
                 constants.GROUP_TYPE_USER,
                 constants.GROUP_TYPE_PROJECT,
-            ):
+            )
+            if in_user_pool:
                 self.user_pool.admin_add_user_to_group(
                     username=username, group_name=group_name
                 )
+            groups_written = False
+            try:
+                self.user_dao.update_user(
+                    {'username': username, 'additional_groups': additional_groups}
+                )
+                groups_written = True
+                self.group_members_dao.create_membership(group_name, username)
+            except Exception:
+                # undo only what this call added: a member before it stays one
+                if not already_member:
+                    try:
+                        if in_user_pool:
+                            self.user_pool.admin_remove_user_from_group(
+                                username=username, group_name=group_name
+                            )
+                    finally:
+                        if groups_written:
+                            self.user_dao.update_user(
+                                {
+                                    'username': username,
+                                    'additional_groups': previous_groups,
+                                }
+                            )
+                raise
 
             if notify:
                 self.send_group_membership_updated(group_name, username, 'add')
@@ -1538,8 +1563,6 @@ class AccountsService:
     def _remove_password_leftovers(self):
         # Only where an administrator or a signed-in user sets a password: the sign-in
         # page's two paths need no session, and would let anyone run these.
-        # ponytail: the file sweep goes with the password_file branch of
-        # accounts.sync-password, in the release after 26.11.2
         self.remove_stranded_password_files()
         self.remove_stray_password_secrets()
 
@@ -1577,14 +1600,12 @@ class AccountsService:
     )
     # the sign-in page's one answer for each path: true of every cause it covers
     CODE_REFUSED = (
-        'The verification code or the new password was not accepted. Check the '
-        'code or ask for a new one, and do not reuse a recent password. After '
-        'several tries, wait 15 minutes before trying again.'
+        'That code or password was not accepted. Check the code, or resend it. '
+        "You can't reuse a recent password."
     )
     SESSION_REFUSED = (
-        'The sign-in session or the new password was not accepted. Sign in again, '
-        'and do not reuse a recent password. After several tries, wait 15 minutes '
-        'before trying again.'
+        'That sign-in session or password was not accepted. Sign in again. '
+        "You can't reuse a recent password."
     )
     # the symbols the user pool counts, the backslash among them, as the message lists
     PASSWORD_SYMBOLS = r"""[\^\$\*\.\[\]{}\(\)\?"!@#%&\/\\,><':;\|_~`=\+\-]"""
@@ -2018,6 +2039,8 @@ class AccountsService:
         only what change_ldap_password made up to 26.11.1, a folder holding password.txt and
         nothing else, and never fails the caller.
         """
+        if not self.ds_automation_dir:
+            return
         cutoff = time.time() - self.STRANDED_PASSWORD_FILE_SECONDS
         try:
             with os.scandir(self.ds_automation_dir) as entries:
@@ -2349,6 +2372,25 @@ class AccountsService:
                     group_type=constants.GROUP_TYPE_CLUSTER,
                 ),
             )
+        try:
+            # the pool group membership is granted through; the identity provider stack
+            # creates only the administrators and managers groups
+            self.user_pool.ensure_group(
+                group_name, 'Operations leads (read-only reporting)'
+            )
+        except Exception as error:
+            reason = (
+                f'Operations leads group {group_name} could not be created in the user '
+                f'pool ({type(error).__name__}); restart cluster-manager to retry. '
+                'Adding users to it fails until it exists.'
+            )
+            self.operations_leads_configuration_status = dict(
+                status='configuration_required',
+                group_name=group_name,
+                reason=reason,
+            )
+            self.logger.warning(reason)
+            return
         self.operations_leads_configuration_status = dict(
             status='ready',
             group_name=group_name,

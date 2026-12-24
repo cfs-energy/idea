@@ -6,9 +6,17 @@ what matters is that it never calls where there is no endpoint, never waits long
 never asks twice after a failure. No AWS calls are made.
 """
 
+import json
+
 from ideadatamodel import EC2InstanceUnitPrice
 from ideasdk.aws import aws_util as aws_util_module
-from ideasdk.aws.aws_util import AWSUtil, PRICING_CACHE_TTL_SECS, PRICING_UNAVAILABLE
+from ideasdk.aws.aws_util import (
+    AWSUtil,
+    EC2_PRICES_CACHE_KEY,
+    PRICING_CACHE_TTL_SECS,
+    PRICING_RETRY_TTL_SECS,
+    PRICING_UNAVAILABLE,
+)
 from ideasdk.aws.aws_client_provider import REPORTING_CLIENT_CONFIG
 
 import pytest
@@ -23,9 +31,11 @@ class StubPriceList:
         self.prices = prices if prices is not None else {}
         self.lookups = []
 
-    def get(self, instance_type):
+    def get(self, instance_type, operating_system='Linux'):
         self.lookups.append(instance_type)
-        return self.prices.get(instance_type)
+        return self.prices.get((instance_type, operating_system)) or (
+            self.prices.get(instance_type) if operating_system == 'Linux' else None
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -217,3 +227,180 @@ def test_an_answer_with_no_on_demand_rate_is_unavailable_not_free(price_list):
     assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE) is None
     assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE) is None
     assert len(pricing.requests) == 1
+
+
+class AnsweringPricing(StubPricing):
+    """answers the way the pricing api does: one product per OS, matched by description"""
+
+    def __init__(self, rates):
+        super().__init__()
+        self.rates = rates
+
+    def get_products(self, **kwargs):
+        self.requests.append(kwargs)
+        products = []
+        for operating_system, rate in self.rates.items():
+            products.append(
+                repr(
+                    {
+                        'terms': {
+                            'OnDemand': {
+                                'S': {
+                                    'priceDimensions': {
+                                        'R': {
+                                            'description': f'$x per On Demand {operating_system} {INSTANCE_TYPE} Instance Hour',
+                                            'pricePerUnit': {'USD': str(rate)},
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            )
+        return {'PriceList': products}
+
+
+def test_the_windows_rate_is_read_and_cached_apart_from_linux():
+    aws_util = StubAWSUtil(AnsweringPricing({'Linux': 0.096, 'Windows': 0.188}))
+
+    linux = aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE)
+    windows = aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows')
+
+    assert linux.ondemand == 0.096
+    assert windows.ondemand == 0.188
+    assert windows.ondemand > linux.ondemand
+    cache = aws_util._context.cache().long_term().entries
+    assert cache[f'aws.pricing.instance-type.{INSTANCE_TYPE}'].ondemand == 0.096
+    assert cache[f'aws.pricing.instance-type.windows.{INSTANCE_TYPE}'].ondemand == 0.188
+
+
+def test_a_missing_windows_rate_is_unavailable_never_the_linux_one(price_list):
+    price_list.prices[INSTANCE_TYPE] = EC2InstanceUnitPrice(
+        ondemand=0.096, reserved=0.06
+    )
+    aws_util = StubAWSUtil(AnsweringPricing({'Linux': 0.096}))
+
+    assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows') is None
+    # and outside the commercial partition the price list has no windows row either
+    gov = StubAWSUtil(StubPricing(), partition='aws-us-gov')
+    assert gov.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'Windows') is None
+
+
+def test_an_unknown_operating_system_is_not_priced():
+    pricing = StubPricing()
+    aws_util = StubAWSUtil(pricing)
+    assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE, 'RHEL') is None
+    assert pricing.requests == []
+
+
+def listed(instance_type, rate, operating_system='Linux', reserved=None):
+    """one product as the pricing api lists it: a JSON string"""
+    terms = {
+        'OnDemand': {
+            'S': {
+                'priceDimensions': {
+                    'R': {
+                        'description': f'$x per On Demand {operating_system} {instance_type} Instance Hour',
+                        'pricePerUnit': {'USD': str(rate)},
+                    }
+                }
+            }
+        }
+    }
+    if reserved is not None:
+        terms['Reserved'] = {
+            option: {
+                'termAttributes': {
+                    'OfferingClass': 'standard',
+                    'LeaseContractLength': '1yr',
+                    'PurchaseOption': option,
+                },
+                'priceDimensions': {
+                    'R': {
+                        'description': f'Linux/UNIX (Amazon VPC), {instance_type}',
+                        'pricePerUnit': {'USD': str(amount)},
+                    }
+                },
+            }
+            for option, amount in {'No Upfront': reserved, 'All Upfront': 0}.items()
+        }
+    return json.dumps(
+        {'product': {'attributes': {'instanceType': instance_type}}, 'terms': terms}
+    )
+
+
+class PagedPricing:
+    """answers page by page; an exception in the list is raised in its place"""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.requests = []
+
+    def get_products(self, **kwargs):
+        self.requests.append(dict(kwargs))
+        index = int(kwargs.get('NextToken', 0))
+        page = self.pages[index]
+        if isinstance(page, Exception):
+            raise page
+        answer = {'PriceList': page}
+        if index + 1 < len(self.pages):
+            answer['NextToken'] = str(index + 1)
+        return answer
+
+
+def test_one_listing_prices_every_size_without_a_call_per_size(price_list):
+    pricing = PagedPricing(
+        [
+            [listed('m5.large', 0.096, reserved=0.06), listed('m8a.medium', 0.06)],
+            [listed('m8a.xlarge', 0.24), listed('free.size', 0)],
+        ]
+    )
+    aws_util = StubAWSUtil(pricing)
+
+    assert aws_util.read_ec2_unit_prices() is True
+    assert len(pricing.requests) == 2
+    large = aws_util.get_ec2_instance_type_unit_price('m5.large')
+    assert (large.ondemand, large.reserved) == (0.096, 0.06)
+    assert aws_util.get_ec2_instance_type_unit_price('m8a.xlarge').ondemand == 0.24
+    # neither a zero nor a size the listing lacks reads as a price, or costs a call
+    assert aws_util.get_ec2_instance_type_unit_price('free.size') is None
+    assert aws_util.get_ec2_instance_type_unit_price('x9z.huge') is None
+    # a second reader uses the first one's answer
+    assert aws_util.read_ec2_unit_prices() is True
+    assert len(pricing.requests) == 2
+
+
+def test_a_listing_that_breaks_off_is_dropped_whole_and_asked_again_soon():
+    pricing = PagedPricing(
+        [[listed('m5.large', 0.096)], RuntimeError('ThrottlingException')]
+    )
+    aws_util = StubAWSUtil(pricing)
+
+    assert aws_util.read_ec2_unit_prices() is False
+    assert aws_util.read_ec2_unit_prices() is False
+    assert len(pricing.requests) == 2
+    cache = aws_util._context.cache().long_term()
+    assert cache.entries.get(EC2_PRICES_CACHE_KEY.format('linux')) is None
+    failed = EC2_PRICES_CACHE_KEY.format('linux') + '.failed'
+    assert cache.ttls[failed] == PRICING_RETRY_TTL_SECS
+
+
+def test_the_linux_listing_never_answers_for_windows():
+    aws_util = StubAWSUtil(PagedPricing([[listed('m5.large', 0.096)]]))
+    aws_util.read_ec2_unit_prices()
+    aws_util._aws = StubAwsClientProvider(StubPricing())
+    assert aws_util.get_ec2_instance_type_unit_price('m5.large', 'Windows') is None
+
+
+def test_no_listing_is_read_outside_the_commercial_partition():
+    pricing = PagedPricing([[listed('m5.large', 0.096)]])
+    assert StubAWSUtil(pricing, partition='aws-us-gov').read_ec2_unit_prices() is False
+    assert pricing.requests == []
+
+
+def test_a_throttled_size_is_asked_for_again_within_minutes():
+    aws_util = StubAWSUtil(PagedPricing([RuntimeError('ThrottlingException')]))
+    assert aws_util.get_ec2_instance_type_unit_price(INSTANCE_TYPE) is None
+    ttls = aws_util._context.cache().long_term().ttls
+    assert ttls[f'aws.pricing.instance-type.{INSTANCE_TYPE}'] == PRICING_RETRY_TTL_SECS

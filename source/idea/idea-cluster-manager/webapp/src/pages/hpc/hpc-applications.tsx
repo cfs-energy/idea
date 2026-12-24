@@ -13,7 +13,7 @@
 
 import React, {Component, RefObject} from "react";
 
-import {TableProps} from "@cloudscape-design/components/table";
+import {TableProps} from "../../ui";
 import {HpcApplication} from '../../client/data-model'
 import IdeaListView from "../../components/list-view";
 import {SchedulerAdminClient} from "../../client";
@@ -23,73 +23,57 @@ import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import Utils from "../../common/utils";
 import {withRouter} from "../../navigation/navigation-utils";
-import {Box} from "@cloudscape-design/components";
+import {Box, usePhone} from "../../ui";
+import {DateCell, ProjectSummary} from "./hpc-cells";
+import {listAllProjects} from "./hpc-utils";
+import "./hpc.css";
 
 
 export interface HpcApplicationsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
-
+    phone?: boolean
 }
 
 export interface HpcApplicationsState {
     applicationSelected: boolean
+    // how many enabled projects there are: a form open to all of them says "All projects"
+    totalProjects?: number
 }
 
-const APPLICATIONS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<HpcApplication>[] = [
-    {
-        id: 'thumbnail',
-        header: 'Thumbnail',
-        cell: application => {
-            if (application.thumbnail_data) {
-                return <img width={80} src={application.thumbnail_data} alt={application.title}/>
-            } else if (application.thumbnail_url) {
-                return <img width={80} src={application.thumbnail_url} alt={application.title}/>
-            } else {
-                return <div className="application-placeholder-image">
-                    No Image
-                </div>
-            }
-        }
-    },
+/** An application's title, with its thumbnail beside it when it has one. A placeholder box on every row
+ * said nothing and took a column. */
+function ApplicationTitle({application}: {application: HpcApplication}) {
+    const image = application.thumbnail_data || application.thumbnail_url
+    return <span className="hpc-app-title">
+        {image && <img src={image} alt="" width={28} height={28}/>}
+        <span>{application.title}</span>
+    </span>
+}
+
+export const applicationColumns = (totalProjects?: number): TableProps.ColumnDefinition<HpcApplication>[] => [
     {
         id: 'title',
         header: 'Title',
-        cell: application => application.title,
+        isRowHeader: true,
+        cell: application => <ApplicationTitle application={application}/>,
         sortingField: 'title'
     },
     {
         id: 'projects',
         header: 'Projects',
-        cell: application => {
-            if (Utils.isEmpty(application.projects)) {
-                return '-'
-            }
-            return (
-                <div>
-                    {
-                        application.projects?.map((project, index) => {
-                            return <li key={index}>{project.title} ({project.name})</li>
-                        })
-                    }
-                </div>
-            )
-        },
-        sortingComparator: (a, b) => {
-            const projectsA = a.projects || [];
-            const projectsB = b.projects || [];
-            return projectsA.length - projectsB.length;
-        }
+        cell: application => <ProjectSummary projects={application.projects} total={totalProjects}/>,
+        sortingComparator: (a, b) => (a.projects || []).length - (b.projects || []).length
     },
     {
         id: 'updated_on',
-        header: 'Updated On',
-        cell: application => new Date(application.updated_on!).toLocaleString(),
-        sortingComparator: (a, b) => {
-            const dateA = a.updated_on ? new Date(a.updated_on).getTime() : 0;
-            const dateB = b.updated_on ? new Date(b.updated_on).getTime() : 0;
-            return dateA - dateB;
-        }
+        header: 'Updated',
+        cell: application => <DateCell value={application.updated_on}/>,
+        sortingComparator: (a, b) => (a.updated_on ? new Date(a.updated_on).getTime() : 0) - (b.updated_on ? new Date(b.updated_on).getTime() : 0)
     }
 ]
+export const APPLICATIONS_TABLE_COLUMN_DEFINITIONS = applicationColumns()
+
+/** An application on a phone: its title, then its projects and when it last changed. */
+export const APPLICATION_CARD_COLUMNS = ['title', '', 'projects', 'updated_on']
 
 class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsState> {
 
@@ -103,6 +87,12 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
         this.state = {
             applicationSelected: false
         }
+    }
+
+    componentDidMount() {
+        listAllProjects(AppContext.get().client().projects())
+            .then(projects => this.setState({totalProjects: projects.filter(project => project.enabled !== false).length}))
+            .catch(() => undefined)
     }
 
     schedulerAdmin(): SchedulerAdminClient {
@@ -131,17 +121,19 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
     buildDeleteApplicationConfirmModal() {
         return (
             <IdeaConfirm ref={this.deleteApplicationConfirmModal}
-                         title="Delete Application"
+                         title="Delete submission form"
+                         confirmLabel="Delete"
+                         dangerConfirm={true}
                          onConfirm={() => {
                              this.schedulerAdmin().deleteHpcApplication({
                                  application_id: this.getSelected()?.application_id
                              }).then(() => {
                                  this.getListing().fetchRecords()
                              }).catch(error => {
-                                 this.getListing().setFlashMessage(`Failed to delete application: ${error.message}`, 'error')
+                                 this.getListing().setFlashMessage(`Failed to delete the submission form: ${error.message}`, 'error')
                              })
                          }}>
-                Are you sure you want to delete application: <Box variant="strong">{this.getSelected()?.title}</Box> ?
+                Delete the submission form <Box variant="strong">{this.getSelected()?.title}</Box>? People can no longer submit jobs with it. Jobs already submitted are not affected.
             </IdeaConfirm>
         )
     }
@@ -153,27 +145,29 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
                 title="Submission forms"
                 preferencesKey={'applications'}
                 showPreferences={false}
-                description="Scale-Out Applications"
+                description="The forms people fill in to submit a job: each one's fields, its job script template and the projects that can use it."
+                cardColumns={APPLICATION_CARD_COLUMNS}
                 selectionType="single"
                 primaryAction={{
                     id: 'create-project',
-                    text: 'Create Application',
+                    text: 'Create submission form',
                     onClick: () => {
                         this.props.navigate('/soca/applications/create')
                     }
                 }}
                 secondaryActionsDisabled={!this.isSelected()}
-                secondaryActions={[
+                // a phone shows the menu once a form is picked: disabled, it is a blank square
+                secondaryActions={this.props.phone && !this.isSelected() ? [] : [
                     {
                         id: 'edit-application',
-                        text: 'Edit Application',
+                        text: 'Edit submission form',
                         onClick: () => {
                             this.props.navigate(`/soca/applications/update?id=${this.getSelected()?.application_id}`)
                         }
                     },
                     {
                         id: 'delete-application',
-                        text: 'Delete Application',
+                        text: 'Delete submission form',
                         onClick: () => {
                             this.getDeleteApplicationConfirmModal().show()
                         }
@@ -218,7 +212,7 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
                         paginator: this.getListing().getPaginator()
                     })
                 }}
-                columnDefinitions={APPLICATIONS_TABLE_COLUMN_DEFINITIONS}
+                columnDefinitions={applicationColumns(this.state.totalProjects)}
                 defaultSortingColumn="title"
                 defaultSortingDescending={false}
             />
@@ -229,9 +223,6 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -262,4 +253,8 @@ class HpcApplications extends Component<HpcApplicationsProps, HpcApplicationsSta
     }
 }
 
-export default withRouter(HpcApplications)
+function PhoneAwareHpcApplications(props: HpcApplicationsProps) {
+    return <HpcApplications {...props} phone={usePhone()}/>
+}
+
+export default withRouter(PhoneAwareHpcApplications)

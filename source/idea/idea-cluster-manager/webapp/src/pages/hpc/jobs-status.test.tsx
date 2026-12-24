@@ -1,5 +1,5 @@
 import {render, screen} from '@testing-library/react';
-import {JOB_TABLE_COLUMN_DEFINITIONS, JobInfo} from './jobs';
+import {arrayCounts, JOB_TABLE_COLUMN_DEFINITIONS, JobInfo, jobShape} from './jobs';
 import {SocaJob} from '../../client/data-model';
 import {initTestAppContext} from '../../test-support';
 
@@ -89,8 +89,8 @@ describe('job status column', () => {
             params: {compute_stack: 'idea-compute-node-2351'}
         });
 
-        expect(failed).toContain('error');
-        expect(deleted).not.toContain('error');
+        expect(failed).toContain('ui-tone--danger');
+        expect(deleted).not.toContain('ui-tone--danger');
     });
 
     it('reports a held job as held rather than as queued', () => {
@@ -138,7 +138,7 @@ describe('job details once scratch data is gone', () => {
     it('says the scratch folder was removed', () => {
         initTestAppContext();
         render(<JobInfo job={{job_id: '123', state: 'finished', scratch_removed_at: '2026-11-06T10:00:00Z'} as SocaJob}/>);
-        expect(screen.getByText('Scratch Folder')).toBeInTheDocument();
+        expect(screen.getByText('Scratch folder')).toBeInTheDocument();
         expect(screen.getByText(/Removed by scratch cleanup on/)).toBeInTheDocument();
     });
 
@@ -151,6 +151,55 @@ describe('job details once scratch data is gone', () => {
     it('says nothing when the folder was not removed', () => {
         initTestAppContext();
         render(<JobInfo job={{job_id: '124', state: 'finished'} as SocaJob}/>);
-        expect(screen.queryByText('Scratch Folder')).toBeNull();
+        expect(screen.queryByText('Scratch folder')).toBeNull();
+    });
+});
+
+describe('array jobs and run time in the status column', () => {
+    beforeEach(() => {
+        initTestAppContext();
+    });
+
+    it('reads PBS live counts for a running array as one row', () => {
+        const job = {job_id: '41012[]', state: 'subjob_begun', array_state_count: 'Queued:12 Running:46 Exiting:2 Expired:140',
+            start_time: '2026-08-19T09:00:00Z', params: {compute_stack: 'c'}} as SocaJob;
+        expect(arrayCounts(job)).toEqual({done: 140, failed: 0, running: 48, queued: 12});
+        renderStatus(job);
+        expect(screen.getByText('Running')).toBeInTheDocument();
+        expect(screen.getByText('140 done · 48 running · 12 queued')).toBeInTheDocument();
+    });
+
+    it('counts a finished array from its subjob outcomes, failures apart', () => {
+        expect(arrayCounts({job_id: '7[]', state: 'finished', subjobs: [
+            {job_id: '7[0]', state: 'finished', exit_status: 0},
+            {job_id: '7[1]', state: 'finished', exit_status: 3},
+            {job_id: '7[2]', state: 'finished', terminated: true},
+            {job_id: '7[3]', state: 'finished', exit_status: 0}
+        ]})).toEqual({done: 2, failed: 2, running: 0, queued: 0});
+    });
+
+    it('has no counts for a plain job or an array the server sent none for', () => {
+        expect(arrayCounts({job_id: '41023', state: 'running'})).toBeNull();
+        expect(arrayCounts({job_id: '41024[]', state: 'queued'})).toBeNull();
+    });
+
+    it('shows a running job against its walltime', () => {
+        renderStatus({job_id: '41023', state: 'running', start_time: '2026-08-19T09:00:00Z', end_time: '2026-08-19T11:48:00Z',
+            params: {compute_stack: 'c', walltime: '08:00:00'}});
+        expect(screen.getByText('2 hr 48 min of 8 hr requested')).toBeInTheDocument();
+    });
+
+    it('marks a held job amber with its reason, not red', () => {
+        const {container} = renderStatus({job_id: '41040', state: 'held', status_reason: 'magnets-ts budget is 98% used', params: {compute_stack: 'tbd'}});
+        expect(screen.getByText('Held')).toBeInTheDocument();
+        expect(screen.getByText('magnets-ts budget is 98% used')).toBeInTheDocument();
+        expect(container.innerHTML).toContain('ui-tone--warn');
+        expect(container.innerHTML).not.toContain('ui-tone--danger');
+    });
+
+    it('names an array and its node shape under the job name', () => {
+        expect(jobShape({job_id: '41012[]', params: {nodes: 48, instance_types: ['c7i.2xlarge']}})).toBe('array · 48 × c7i.2xlarge');
+        expect(jobShape({job_id: '41031', params: {instance_types: ['hpc7a.96xlarge']}})).toBe('hpc7a.96xlarge');
+        expect(jobShape({job_id: '41032'})).toBe('');
     });
 });

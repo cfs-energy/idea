@@ -1,6 +1,6 @@
 # Settings
 
-Open **Administration > Settings**. The page consolidates settings into 32 task-based cards across 12 groups. Choose a group, or search group names, former tab names, labels, descriptions, and configuration keys. A result opens the group and highlights the setting. Existing Settings links redirect to the matching group.
+Open **Administration > Settings**. The page consolidates settings into 31 task-based cards across 12 groups. Choose a group, or search group names, former tab names, labels, descriptions, and configuration keys. A result opens the group and highlights the setting. Existing Settings links redirect to the matching group.
 
 Choose **Edit** on one card, change its values, then choose **Save** or **Cancel** before editing another card. Only changed values are submitted. Validation errors preserve the draft. Secret fields store Secrets Manager references, not secret contents.
 
@@ -14,7 +14,7 @@ Choose **Edit** on one card, change its values, then choose **Save** or **Cancel
 | AI access | Amazon Bedrock access, models, usage, and spending controls |
 | Notifications | Email delivery, Notifications, Email templates |
 | Users and sign-in | Account synchronization, Sign-in, Directory connection, Directory mapping, AD automation |
-| Costs | Cost collection, Storage cost collection, Compute rate, Cost estimation |
+| Costs | Cost collection, Storage cost collection, Cost estimation |
 | Network | Encryption and access, Load balancers and certificates, Network and connectivity |
 | Storage | File systems |
 | Backup | Backup policy |
@@ -41,7 +41,7 @@ The remaining guided editors keep their own save buttons. There is no page-wide 
 
 ## Costs and reconciliation
 
-Open **Costs > Compute rate** to set `cluster.costs.compute_rate_multiplier`, the effective compute rate as a share of the on-demand list price (default 1.0; valid above 0 up to 1.5, anything else is ignored and logged). Job and desktop compute is priced at the on-demand rate times this value, and the cost pages label it as adjusted. Spot, EBS, file-system storage, and AI are never scaled. The scheduler stores the adjusted figure with each job when it finishes, so changing the rate does not reprice finished jobs. Desktop costs are recomputed at the current rate on each personal-cost collection run (every 15 minutes) for this month and last; a day whose source could not be read on that run keeps its earlier amount, and the rate it was collected at, until a later run succeeds. Set it from the account's savings-plan or reserved-instance coverage, for example 0.72 for about 28% off.
+Cost totals come from Cost Explorer (amortized): with **Costs > Cost collection** on, job and desktop rows are on-demand estimates scaled to the billed spend. **Costs > Compute rate** (`cluster.costs.compute_rate_multiplier`) is used only where the bill is missing: on a cluster without cost collection (GovCloud), and for a period with no billed day. Those figures show as "Estimate: Cost Explorer data unavailable". See [Reporting](../../modules/cluster-manager/reporting.md).
 
 Open **Costs > Storage cost collection** to enable storage costs shown under **Costs and usage > By user**. Configure a read-only ONTAP username and password secret ARN for every attachment, save, deploy required secret permissions, and restart cluster-manager. See [Costs by user](../../modules/cluster-manager/costs-by-user.md).
 

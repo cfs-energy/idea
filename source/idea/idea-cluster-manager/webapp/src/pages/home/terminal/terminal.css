@@ -1,0 +1,98 @@
+/* Tokens only (src/ui/tokens.css), so the dock follows data-theme with the rest of the portal. */
+.shell-dock {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 1001;
+    display: flex; flex-direction: column; box-sizing: border-box;
+    padding: 0 var(--space-3) env(safe-area-inset-bottom);
+    background: var(--surface);
+    border-top: 1px solid var(--line-strong);
+    box-shadow: var(--shadow);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    color: var(--text);
+    .shell-dock-resize {
+        flex: none; height: 8px; margin: 0 calc(-1 * var(--space-3)); cursor: ns-resize; touch-action: none;
+        display: flex; align-items: center; justify-content: center;
+        /* a quiet grip, not a coloured rule along the dock's edge */
+        &::before {content: ""; width: 32px; height: 3px; border-radius: 2px; background: var(--text-3); opacity: 0.6;}
+        &:hover, &:focus-visible {background: var(--hover); outline: none;}
+        &:hover::before, &:focus-visible::before {opacity: 1;}
+    }
+    .shell-dock-header {flex: none; display: flex; align-items: center; gap: var(--space-2); min-height: 40px;}
+    .shell-dock-tabs {flex: 1; display: flex; gap: 2px; overflow-x: auto; min-width: 0;}
+    .shell-dock-tab {
+        display: flex; align-items: center; flex: none;
+        border-bottom: 2px solid transparent;
+        color: var(--text-2);
+        button {font: inherit; color: inherit; background: none; border: 0; cursor: pointer; min-height: 36px; padding: 0 var(--space-2);}
+        button:focus-visible {outline: 2px solid var(--accent-text); outline-offset: -2px;}
+        .shell-dock-close {min-width: 44px; font-size: 18px; color: var(--text-3);}
+        &.shell-dock-tab-active {border-bottom-color: var(--text); color: var(--text); font-weight: 500;}
+    }
+    .shell-dock-panel {flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--space-2);}
+    &.shell-dock-collapsed {height: auto;}
+}
+
+.terminal-panel {
+    position: relative; flex: 1; display: flex; flex-direction: column;
+    min-height: 0; min-width: 0; gap: var(--space-2);
+    .terminal-controls {display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;}
+    .terminal-status {flex: 1; min-width: 160px; font-family: var(--font-mono); font-size: 12px; color: var(--text-2);}
+    /* The terminal owns touch: no page zoom, bounce or 300ms tap delay. Gestures are handled in touch.ts. */
+    /* Its colours are read back by terminal.tsx and handed to the canvas. */
+    .terminal-surface {
+        position: relative; flex: 1; min-height: 32px; min-width: 0; overflow: hidden; overscroll-behavior: contain; touch-action: none;
+        padding: 4px; border-radius: var(--radius-control); border: 1px solid var(--line);
+        background-color: var(--bg-sunken); color: var(--text);
+    }
+    .terminal-zoom {display: inline-flex; gap: var(--space-2);}
+    .terminal-well-message {
+        position: absolute; inset: 0; z-index: 1; margin: 0; padding: var(--space-4);
+        display: flex; flex-direction: column; gap: var(--space-4); align-items: center; justify-content: center; text-align: center;
+        background: var(--bg-sunken); color: var(--text-2); font-size: 14px;
+        p {margin: 0; max-width: 48ch; text-wrap: balance;}
+    }
+    /* eight keys: a deliberate 4x2 grid, modifier and mode keys above, the arrows below */
+    .terminal-keys {display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); gap: 4px;}
+    .terminal-keys button {
+        min-width: 44px; min-height: 44px;
+        font: inherit; font-family: var(--font-mono); color: var(--text);
+        border: 1px solid var(--line-strong);
+        background: var(--surface-2);
+        border-radius: var(--radius-control);
+        touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+        &:active {background: var(--selected);}
+        &:focus-visible {outline: 2px solid var(--accent-text); outline-offset: 2px;}
+        /* a latched modifier reads like a checked toggle: copper is kept for money and the primary action */
+        &[aria-pressed='true'] {background: var(--text); border-color: var(--text); color: var(--bg);}
+        &:disabled {opacity: 0.5;}
+    }
+    .terminal-select {
+        position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column;
+        background: var(--bg-sunken);
+    }
+    .terminal-select-bar {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        font-size: 12px; color: var(--text-2);
+        button {min-height: 44px; min-width: 44px; font: inherit; color: var(--text); text-decoration: underline; text-decoration-color: var(--line-hover); background: none; border: 0;}
+    }
+    .terminal-select-text {
+        flex: 1; overflow: auto; margin: 0; padding: 4px; outline: none;
+        white-space: pre; font-family: var(--font-mono); color: var(--text);
+        user-select: text; -webkit-user-select: text; caret-color: transparent;
+    }
+}
+/* beside the side navigation, not over its foot: the dock spans the content column */
+@media (min-width: 901px) {
+    body:has(.idea-shell__nav) .shell-dock { left: 232px; }
+}
+@media (max-width: 640px) {
+    .shell-dock:not(.shell-dock-collapsed) {top: 0; z-index: 1003; border-top: 0; box-shadow: none; padding-top: env(safe-area-inset-top);}
+    .shell-dock .shell-dock-resize {display: none;}
+    /* the tab and its close button are 44px tap targets */
+    .shell-dock .shell-dock-header {min-height: 44px;}
+    .shell-dock .shell-dock-tab button {min-height: 44px; min-width: 44px;}
+    /* pinch zooms on a phone, so the buttons would only wrap onto their own row */
+    .terminal-panel .terminal-zoom {display: none;}
+    /* iOS zooms the page when a focused input is smaller than 16px. */
+    .terminal-panel .terminal-surface textarea {font-size: 16px !important;}
+}

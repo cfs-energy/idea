@@ -14,13 +14,12 @@
 import React, {Component, RefObject} from "react";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import {Button, ColumnLayout, Container, Header, SpaceBetween} from "@cloudscape-design/components";
+import {Button, Container, Header, Icon} from "../../ui";
+import {clusterDateTime} from "./cluster-time";
+import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
-import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import {VirtualDesktopPermission, VirtualDesktopPermissionProfile} from "../../client/data-model";
-import Tabs from "../../components/tabs/tabs";
-import {EnabledDisabledStatusIndicator} from "../../components/common";
 import VirtualDesktopPermissionProfileForm from "./forms/virtual-desktop-permission-profile-form";
 import {VirtualDesktopAdminClient} from "../../client";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -83,25 +82,18 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
     }
 
     buildPermissionProfile() {
-        return (
-            <Container header={<Header variant={"h2"}>Permission Details</Header>}>
-                {
-                    <ColumnLayout columns={3} variant={"text-grid"}>
-                        {
-                            this.state.permissionProfile?.permissions?.map((permission: VirtualDesktopPermission, index: number) => {
-                                return (
-                                    <KeyValue key={permission.key!} title={permission.name!}>
-                                        <EnabledDisabledStatusIndicator enabled={permission.enabled!}/>
-                                    </KeyValue>
-                                )
-                            })
-                        }
-                        <KeyValue title="Created On" value={this.state.permissionProfile.created_on} type={"date"}/>
-                        <KeyValue title="Updated On" value={this.state.permissionProfile.updated_on} type={"date"}/>
-                    </ColumnLayout>
-                }
-            </Container>
-        )
+        const permissions = this.state.permissionProfile?.permissions ?? []
+        const allowed = permissions.filter(permission => permission.enabled).length
+        return <Container>
+            <h3 className="vd-section-title">Allows <span className="mono">{allowed}</span> of <span className="mono">{permissions.length}</span></h3>
+            <ul className="vd-perms" aria-label="Permissions">
+                {permissions.map((permission: VirtualDesktopPermission) => <li key={permission.key!} className={permission.enabled ? 'vd-perms__on' : 'vd-perms__off'}>
+                    {permission.enabled ? <Icon name="check" ariaLabel="Allowed"/> : <span className="vd-perms__dash" role="img" aria-label="Not allowed">—</span>}
+                    <span>{permission.name}</span>
+                </li>)}
+            </ul>
+            <p className="vd-perms__meta">Created <span className="mono vd-nowrap">{clusterDateTime(this.state.permissionProfile.created_on)}</span> · updated <span className="mono vd-nowrap">{clusterDateTime(this.state.permissionProfile.updated_on)}</span></p>
+        </Container>
     }
 
     getVirtualDesktopUtilsClient(): VirtualDesktopUtilsClient {
@@ -133,29 +125,12 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
 
     buildHeaderActions() {
         return (
-            <Button variant={"primary"} onClick={() => this.showEditPermissionProfileForm()}> Edit </Button>
+            <Button onClick={() => this.showEditPermissionProfileForm()}>Edit</Button>
         )
     }
 
     buildDetails() {
-        return (
-            <SpaceBetween size={"l"}>
-                <Container header={<Header variant={"h2"}>General Information</Header>}>
-                    <ColumnLayout variant={"text-grid"} columns={3}>
-                        <KeyValue title="Profile ID" value={this.state.permissionProfile.profile_id}/>
-                        <KeyValue title="Title" value={this.state.permissionProfile.title}/>
-                        <KeyValue title="Description" value={this.state.permissionProfile.description}/>
-                    </ColumnLayout>
-                </Container>
-                <Tabs tabs={[
-                    {
-                        label: 'Permissions',
-                        id: 'permissions',
-                        content: this.state.settingsLoaded && this.buildPermissionProfile()
-                    }
-                ]}/>
-            </SpaceBetween>
-        )
+        return this.state.settingsLoaded ? this.buildPermissionProfile() : null
     }
 
     setFlashMessage = (content: React.ReactNode, type: 'success' | 'info' | 'error') => {
@@ -184,7 +159,7 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
                         }
                     ).then(response => {
                         this.setFlashMessage(
-                            <p key={permissionProfile.profile_id}>Permission Profile: {permissionProfile.profile_id}, Edit request submitted</p>, "success"
+                            <span key={permissionProfile.profile_id}>Saved {permissionProfile.title || permissionProfile.profile_id}</span>, "success"
                         )
                         this.setState({
                             permissionProfile: response.profile!
@@ -204,9 +179,6 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -220,7 +192,7 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
                         href: '#/'
                     },
                     {
-                        text: 'Virtual Desktop',
+                        text: 'Virtual desktop',
                         href: '#/virtual-desktop/sessions'
                     },
                     {
@@ -235,14 +207,18 @@ class VirtualDesktopPermissionProfileDetail extends Component<VirtualDesktopPerm
                 header={
                     <Header
                         variant={"h1"}
+                        description={this.state.loadStatus === 'ready' ? <span className="vd-detail__summary">
+                            <span className="mono">{this.state.permissionProfile.profile_id}</span>
+                            {this.state.permissionProfile.description && <span>{this.state.permissionProfile.description}</span>}
+                        </span> : undefined}
                         actions={this.state.loadStatus === 'ready' && this.buildHeaderActions()}
                     >
-                        {this.state.permissionProfile.title ? `Permission Profile: ${this.state.permissionProfile.title}` : 'Permission profile'}
+                        {this.state.permissionProfile.title ?? 'Permission profile'}
                     </Header>
                 }
                 contentType={"default"}
                 content={
-                    <div>
+                    <div className="vd-detail-body">
                         {this.state.loadStatus === 'ready'
                             ? this.buildDetails()
                             : <DetailLoadState status={this.state.loadStatus} loadingText="Loading this permission profile" errorText="This permission profile could not be loaded." onRetry={this.loadPermissionProfile}/>}

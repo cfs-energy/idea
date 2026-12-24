@@ -1,5 +1,5 @@
 import React, {Component, RefObject} from "react";
-import {Modal, Box, Button, SpaceBetween} from "@cloudscape-design/components";
+import {Modal, Box, Button, SpaceBetween} from "../../ui"
 import IdeaForm from "../form";
 import {SocaUserInputParamMetadata} from "../../client/data-model";
 

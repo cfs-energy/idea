@@ -133,7 +133,9 @@ esac`);
         stub("chown", "exit 0");
         // Like the real CLI, registration only succeeds against a broker that is already running.
         stub("dcv-session-manager-broker", 'if grep -q launched "$RECORD"; then echo "Jwk url registered."; echo registered >> "$RECORD"; else echo "Connection refused" >&2; exit 1; fi');
-        stub("setpriv", 'echo launched >> "$RECORD"');
+        // Like the real broker it stays up while the background registration reaches it; a stub that exits at once
+        // lets the role end, and the assertions run, before the registration does.
+        stub("setpriv", 'echo launched >> "$RECORD"; for _ in {1..80}; do grep -q registered "$RECORD" && exit 0; sleep 0.1; done');
         const result = spawnSync("bash", [join(images, "idea-control-plane/roles/broker.sh")], {
           encoding: "utf8", timeout: 10_000,
           env: { ...process.env, PATH: `${work}:${process.env.PATH}`, RECORD: record, MODE: mode,

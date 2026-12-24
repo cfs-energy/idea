@@ -221,6 +221,27 @@ describe('CdkInvoker.invoke', () => {
     assert.ok(deps.spawns[0]?.includes('--method=prepare-change-set'));
   });
 
+  it('removes the user pool domain from the identity-provider stack only when it is asked to', async () => {
+    const domain = {
+      Action: 'Remove', LogicalResourceId: 'userpooldomain', PhysicalResourceId: 'sample-0a1b', ResourceType: 'AWS::Cognito::UserPoolDomain',
+    };
+    const deploy = async (moduleId: string, removeUserPoolDomain?: string) => {
+      const deps = fakeDeps({
+        tables: { ...tables, [`${CLUSTER}.modules`]: [moduleRow('identity-provider', 'identity-provider', 'stack'), moduleRow('analytics', 'analytics', 'stack')] },
+        changeSet: { Status: 'CREATE_COMPLETE', Changes: [{ ResourceChange: domain }] },
+      });
+      const cdk = await CdkInvoker.open({
+        clusterName: CLUSTER, awsRegion: REGION, moduleId, moduleSet: 'default', deploymentId: DEPLOYMENT_ID, removeUserPoolDomain, deps,
+      });
+      const refused = await cdk.invoke().then(() => false, () => true);
+      return { refused, asked: deps.spawns[0]?.includes('idea:remove-user-pool-domain=true'), executed: deps.executed.length };
+    };
+    assert.deepEqual(await deploy('identity-provider', 'sample-0a1b'), { refused: false, asked: true, executed: 1 });
+    assert.deepEqual(await deploy('identity-provider'), { refused: true, asked: false, executed: 0 });
+    assert.deepEqual(await deploy('identity-provider', 'another'), { refused: true, asked: true, executed: 0 });
+    assert.deepEqual(await deploy('analytics', 'sample-0a1b'), { refused: true, asked: false, executed: 0 });
+  });
+
   it('refuses to deploy directoryservice while cluster is not deployed', async () => {
     const deps = fakeDeps({
       tables: {
@@ -339,7 +360,7 @@ describe('CdkInvoker.invoke', () => {
   });
 
   it('covers every module name the Python invoke mapping holds, plus only intended additions', () => {
-    // The ten names the reference implementation maps. This list is the parity half and does not
+    // The ten names the reference implementation maps. This list is the reference half and does not
     // grow: a name appearing here that the reference does not map is a divergence.
     const referenceModules = [
       'analytics',

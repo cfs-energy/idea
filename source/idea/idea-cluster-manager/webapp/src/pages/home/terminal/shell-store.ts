@@ -9,6 +9,9 @@ export interface ShellState {
     targets?: TerminalTarget[]; targetsFailed: boolean;
 }
 
+/** The one name for a terminal in the portal, on every button, menu and tab: the login node's or a desktop's. */
+export const SHELL_LABEL = 'Shell';
+
 export const terminalEnabled = () => (window as any).idea?.app?.web_terminal_enabled !== false;
 
 const initial: ShellState = {tabs: [], active: '', expanded: true, targetsFailed: false};
@@ -67,13 +70,13 @@ export const bastionAvailable = (current: ShellState) => terminalEnabled() && !!
 
 const LINUX_STOPPED = new Set(['STOPPED']);
 const BROKEN = new Set(['ERROR', 'DELETING', 'DELETED']);
-/** Why a desktop has no Terminal, or undefined when it can open one. Mirrors the server's target rules. */
+/** Why a desktop has no Shell, or undefined when it can open one. Mirrors the server's target rules. */
 export function desktopTerminalReason(session: VirtualDesktopSession, current: ShellState): string | undefined {
-    if (session.base_os?.includes('windows')) return 'Terminal is for Linux desktops.';
-    if (session.state && LINUX_STOPPED.has(session.state)) return 'Start this desktop to use Terminal.';
+    if (session.base_os?.includes('windows')) return 'Shell is for Linux desktops.';
+    if (session.state && LINUX_STOPPED.has(session.state)) return 'Start this desktop to use Shell.';
     if (session.state && BROKEN.has(session.state)) return 'This desktop is in an error or deleting state.';
-    if (session.state !== 'READY' || session.recovering) return 'Terminal opens when the desktop is ready.';
-    if (current.targetsFailed) return 'Terminal access could not be checked. Reload the page to try again.';
-    if (!current.targets) return 'Checking terminal access…';
-    if (!current.targets.some(target => target.id === `desktop:${session.idea_session_id}`)) return 'Terminal becomes available after this desktop next starts.';
+    if (session.state !== 'READY' || session.recovering) return 'Shell opens when the desktop is ready.';
+    if (current.targetsFailed) return 'Shell access could not be checked. Reload the page to try again.';
+    if (!current.targets) return 'Checking shell access…';
+    if (!current.targets.some(target => target.id === `desktop:${session.idea_session_id}`)) return 'Shell becomes available after this desktop next starts.';
 }

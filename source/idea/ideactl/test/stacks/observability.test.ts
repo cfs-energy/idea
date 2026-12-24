@@ -22,22 +22,14 @@ import { EcsStack } from "../../src/cdk/stacks/ecs.ts";
 import type { SynthReads } from "../../src/cdk/synth-reads.ts";
 import { ideaVersion } from "../../src/version.ts";
 import { ECS_HOST_SETTINGS, ECS_TASK_SETTINGS } from "../support/ecs-settings.ts";
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
   FIXTURE_CLUSTER,
-  SYNTH_READS_FILE,
   TARGET_GROUP_HASH,
   cleanupWorkdirs,
   synthContainerStacks,
   type ContainerTemplates,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 type Json = Record<string, unknown>;
 
@@ -156,15 +148,6 @@ const PKG = dirname(fileURLToPath(import.meta.url));
 const OBSERVABILITY_YAML = join(PKG, "..", "..", "resources-ecs", "observability.yml");
 const workdirs: string[] = [];
 
-/** Substitutes the synthetic cluster and module ids into a catalog placeholder. */
-function expandCatalogName(name: string): string {
-  return name
-    .replaceAll("{cluster}", CLUSTER)
-    .replaceAll("{cm-id}", CM_ID)
-    .replaceAll("{scheduler-id}", SCHEDULER_ID)
-    .replaceAll("{vdc-id}", VDC_ID);
-}
-
 /** Narrows a YAML row to a mapping. */
 function mapping(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(label);
@@ -194,6 +177,9 @@ const SYNTH_READS: SynthReads = {
   describeListener: async () => ({}),
   describeUserPool: async () => ({}),
   listServiceLinkedRoles: async () => [],
+  egressNetwork: async () => ({ routeTables: [], natGateways: [], endpointServices: [] }),
+  userPoolWebAcl: async () => ({}),
+  clientTokenApiAvailable: async () => true,
 };
 
 function syntheticArn(service: string, resource: string): string {

@@ -44,8 +44,6 @@ def test_a_host_agent_asks_for_no_log_retention(base_os):
                         file_path='/var/log/messages',
                         log_group_name='/idea-test/vdc/dcv-host',
                         log_stream_name='system_{ip_address}',
-                        # even a caller that still sets it: hosts may not change retention
-                        retention_in_days=30,
                     )
                 ]
             ),

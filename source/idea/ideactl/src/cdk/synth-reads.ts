@@ -1,5 +1,5 @@
 /**
- * Provides the five AWS reads that CDK synthesis needs behind one interface, so
+ * Provides the AWS reads that CDK synthesis needs behind one interface, so
  * synthesis can run without credentials.
  *
  * Replay is keyed `service:action:JSON(params)`, where params are the API parameters the
@@ -12,6 +12,7 @@ import type { UserPoolType } from '@aws-sdk/client-cognito-identity-provider';
 import type { Role } from '@aws-sdk/client-iam';
 import type { DomainStatus } from '@aws-sdk/client-opensearch';
 import { awsClientOptions } from "../cli/aws-client-options.ts";
+import type { EgressNetwork } from '../config/user-pool-access.ts';
 
 export type UserPool = UserPoolType;
 
@@ -21,6 +22,12 @@ export interface SynthReads {
   describeUserPool(userPoolId: string): Promise<UserPool>;
   listServiceLinkedRoles(pathPrefix: string): Promise<Role[]>;
   describeDomain(domainName: string): Promise<DomainStatus>;
+  /** The route tables, NAT gateways and interface endpoints of the cluster's VPC. */
+  egressNetwork(vpcId: string): Promise<EgressNetwork>;
+  /** The web ACL on a user pool, `{}` without one. */
+  userPoolWebAcl(userPoolArn: string): Promise<{ arn?: string }>;
+  /** Whether this region's Cognito API can issue service tokens (`GetClientToken`). */
+  clientTokenApiAvailable(): Promise<boolean>;
 }
 
 export class SynthReadMiss extends Error {
@@ -42,6 +49,24 @@ export const listenerKey = (listenerArn: string) => synthReadKey('elbv2', 'Descr
 export const userPoolKey = (userPoolId: string) => synthReadKey('cognito-idp', 'DescribeUserPool', { UserPoolId: userPoolId });
 export const listRolesKey = (pathPrefix: string) => synthReadKey('iam', 'ListRoles', { PathPrefix: pathPrefix });
 export const describeDomainKey = (domainName: string) => synthReadKey('opensearch', 'DescribeDomain', { DomainName: domainName });
+export const egressNetworkKey = (vpcId: string) => synthReadKey('ec2', 'DescribeEgressNetwork', { VpcId: vpcId });
+export const userPoolWebAclKey = (arn: string) => synthReadKey('wafv2', 'GetWebACLForResource', { ResourceArn: arn });
+export const CLIENT_TOKEN_API_KEY = synthReadKey('cognito-idp', 'GetClientToken', {});
+
+/** The answers that mean the operation is not offered here; every other one came from the operation. */
+const OPERATION_MISSING = new Set(['OperationNotEnabledException', 'UnknownOperationException', 'InvalidAction']);
+
+/**
+ * Whether the answer to a `GetClientToken` call for a client that does not exist shows the
+ * operation is offered. An error without a service answer, a network failure, is thrown on.
+ */
+export function clientTokenApiOffered(error: unknown): boolean {
+  const { name, $metadata } = (error ?? {}) as { name?: string; $metadata?: { httpStatusCode?: number } };
+  const status = $metadata?.httpStatusCode;
+  if (name !== undefined && OPERATION_MISSING.has(name)) return false;
+  if (name === undefined || status === undefined || status >= 500 || /Throttl|TooManyRequests/.test(name)) throw error;
+  return true;
+}
 
 /**
  * Replays a `synth-reads.json` fixture. Values are unwrapped interface results:
@@ -68,6 +93,15 @@ export function replaySynthReads(file: string): SynthReads {
     },
     async describeDomain(domainName) {
       return get<DomainStatus>(describeDomainKey(domainName));
+    },
+    async egressNetwork(vpcId) {
+      return get<EgressNetwork>(egressNetworkKey(vpcId));
+    },
+    async userPoolWebAcl(userPoolArn) {
+      return get<{ arn?: string }>(userPoolWebAclKey(userPoolArn));
+    },
+    async clientTokenApiAvailable() {
+      return get<boolean>(CLIENT_TOKEN_API_KEY);
     },
   };
 }
@@ -117,6 +151,58 @@ export function liveSynthReads(region: string, profile?: string): SynthReads {
       const result = await (await opensearch()).send(new DescribeDomainCommand({ DomainName: domainName }));
       if (!result.DomainStatus) throw new Error(`no such opensearch domain: ${domainName}`);
       return result.DomainStatus;
+    },
+    async egressNetwork(vpcId) {
+      const { EC2Client, paginateDescribeNatGateways, paginateDescribeRouteTables, paginateDescribeVpcEndpoints } = await import('@aws-sdk/client-ec2');
+      const client = new EC2Client(await config());
+      const filter = [{ Name: 'vpc-id', Values: [vpcId] }];
+      const network: EgressNetwork = { routeTables: [], natGateways: [], endpointServices: [] };
+      for await (const page of paginateDescribeRouteTables({ client }, { Filters: filter })) {
+        for (const table of page.RouteTables ?? []) {
+          network.routeTables.push({
+            main: (table.Associations ?? []).some((entry) => entry.Main === true),
+            subnetIds: (table.Associations ?? []).flatMap((entry) => entry.SubnetId ?? []),
+            routes: (table.Routes ?? []).map((route) => ({
+              cidr: route.DestinationCidrBlock,
+              prefixListId: route.DestinationPrefixListId,
+              state: route.State,
+              natGatewayId: route.NatGatewayId,
+              gatewayId: route.GatewayId,
+            })),
+          });
+        }
+      }
+      for await (const page of paginateDescribeNatGateways({ client }, { Filter: filter })) {
+        for (const nat of page.NatGateways ?? []) {
+          network.natGateways.push({
+            id: nat.NatGatewayId ?? '',
+            state: nat.State,
+            connectivityType: nat.ConnectivityType,
+            availabilityMode: nat.AvailabilityMode,
+            publicIps: (nat.NatGatewayAddresses ?? []).flatMap((address) => address.PublicIp ?? []),
+          });
+        }
+      }
+      for await (const page of paginateDescribeVpcEndpoints({ client }, { Filters: filter })) {
+        network.endpointServices.push(...(page.VpcEndpoints ?? [])
+          .filter((endpoint) => endpoint.VpcEndpointType === 'Interface').flatMap((endpoint) => endpoint.ServiceName ?? []));
+      }
+      return network;
+    },
+    async userPoolWebAcl(userPoolArn) {
+      const { GetWebACLForResourceCommand, WAFV2Client } = await import('@aws-sdk/client-wafv2');
+      const result = await new WAFV2Client(await config()).send(new GetWebACLForResourceCommand({ ResourceArn: userPoolArn }));
+      return { arn: result.WebACL?.ARN };
+    },
+    async clientTokenApiAvailable() {
+      const { GetClientTokenCommand } = await import('@aws-sdk/client-cognito-identity-provider');
+      try {
+        // No such client: the answer tells only whether the operation exists.
+        await (await cognito()).send(new GetClientTokenCommand({ ClientId: 'ideaoperationcheck', Secret: 'c'.repeat(24) }));
+      } catch (error) {
+        return clientTokenApiOffered(error);
+      }
+      return true;
     },
   };
 }

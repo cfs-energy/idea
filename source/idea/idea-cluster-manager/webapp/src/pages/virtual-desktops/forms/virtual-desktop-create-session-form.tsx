@@ -11,111 +11,216 @@
  * and limitations under the License.
  */
 
-import React, {Component, RefObject} from "react";
+// The docked launch panel ("New desktop"): stack, then a few plain sizes (Small to X-Large) with
+// price and availability, one of them preselected, the project budget and a
+// workday estimate. Every allowed instance type stays one disclosure away. Sizes come only from
+// VirtualDesktopUtils.ListAllowedInstanceTypes; the cluster deny list is applied again here. Rates
+// are the list rates MyCosts.GetInstanceTypeRates prices a desktop hour with, else this person's
+// recorded rate for the size.
+import React, {Component} from "react";
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE} from "../../../common/form-patterns";
-import IdeaForm from "../../../components/form";
-import {Project, SocaMemory, SocaUserInputChoice, SocaUserInputParamMetadata, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from "../../../client/data-model";
+import {Project, SocaMemory, SocaUserInputChoice, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from "../../../client/data-model";
 import Utils from "../../../common/utils";
-import {AuthClient, ProjectsClient, VirtualDesktopClient} from "../../../client";
 import {AppContext} from "../../../common";
 import {Constants} from "../../../common/constants";
 import {listAllUsersInGroups} from "../../../common/paging";
-import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
-import {IdeaFormValidate} from "../../../components/form-field/form-field";
-import {launchSizes} from "../../../components/availability/availability";
+import {AvailabilityBars, availabilityColor, levelOf, likeForLike} from "../../../components/availability/availability";
+import {Autosuggest, Button, ExpandableSection, Form, FormField, Input, Link, Mono, SegmentedControl, Select, SelectProps, SpaceBetween, Spinner, Tiles, Toggle} from "../../../ui";
+import {DesktopCosts, formatMoney, rateKey} from "../desktop-costs";
+import {cheapestFirst, gpuNames, hasGpu, PlainSize, plainSizes, SizeNeed, sizesFor} from "../desktop-sizes";
+import {AvailabilityLevel} from "../../../components/availability/levels";
 
 export interface VirtualDesktopCreateSessionFormProps {
     projects?: Project[]
-    defaultName?: string
+    // the names this person's desktops already have: the automatic name adds a number rather than repeat one
+    takenNames?: string[]
     maxRootVolumeMemory: number
     isAdminView?: boolean
     // the page could not load this person's projects, which is not the same as them having none
     projectsLoadFailed?: boolean
+    // cluster deny list (dcv_session.instance_types.deny): names with a dot, families without
+    deniedInstanceTypes?: string[]
+    // $/h by size from recorded sessions; no rate means no price is shown
+    costs?: DesktopCosts
     onSubmit: (session_name: string, username: string, project_id: string, base_os: VirtualDesktopBaseOS, software_stack_id: string, session_type: VirtualDesktopSessionType, instance_type: string, storage_size: number, hibernation_enabled: boolean, vpc_subnet_id: string, admin_custom_instance_type?: boolean) => Promise<boolean>
     onDismiss: () => void
 }
 
-export interface DCVSessionTypeChoice {
-    choices: SocaUserInputChoice[]
-    defaultChoice: 'CONSOLE' | 'VIRTUAL'
-    disabled: boolean
+type Family = 'gpu' | 'compute' | 'memory'
+const FAMILIES: { id: Family, text: string }[] = [{id: 'gpu', text: 'GPU'}, {id: 'compute', text: 'Compute'}, {id: 'memory', text: 'Memory'}]
+const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
+const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
+const WORKDAY_HOURS = 8
+// the longest name DESKTOP_NAME_PATTERN allows
+const MAX_NAME = 64
+// matching sizes listed before "Show more"
+const MATCHES_SHOWN = 4
+// the most sizes MyCosts.GetInstanceTypeRates prices in one call
+const RATES_PER_CALL = 200
+const isWindows = (baseOs: string) => baseOs.startsWith('windows')
+const AVAILABILITY_TEXT = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
+// availability shows only when it is a warning: most sizes have no reading, so a lone "available" reads as the odd one out
+const warning = (level?: string) => level === 'limited' || level === 'unavailable'
+
+interface Values {
+    session_name: string
+    user_name: string
+    project_id: string
+    base_os: string
+    software_stack: string
+    instance_type: string
+    root_storage_size: string
+    hibernate_instance: boolean
+    advanced_options: boolean
+    allow_custom_instance_type: boolean
+    dcv_session_type: VirtualDesktopSessionType
+    vpc_subnet_id: string
 }
 
 export interface VirtualDesktopCreateSessionFormState {
-    showModal: boolean
-    softwareStacks: { [k: string]: VirtualDesktopSoftwareStack }
-    supportedOsChoices: SocaUserInputChoice[]
-    dcvSessionTypeChoice: DCVSessionTypeChoice
-    eVDIUsers: User[]
-    allowCustomInstanceType: boolean
-    softwareStacksByOS: { [os: string]: VirtualDesktopSoftwareStack[] }
+    open: boolean
+    submitting: boolean
+    error: string
+    values: Values
+    // the person typed in the name field: from then on the name is theirs, even when they clear it
+    nameEdited: boolean
+    errors: { [k: string]: string }
+    users: User[]
+    // projects for the chosen user (admin); undefined means props.projects
+    userProjects?: Project[]
+    budgetProject?: Project
+    osChoices: SocaUserInputChoice[]
     // a project was chosen and what it offers has been read: an empty list now means it offers nothing
     osChoicesLoaded: boolean
+    softwareStacksByOS: { [os: string]: VirtualDesktopSoftwareStack[] }
+    sizes: any[]
+    sizesLoading: boolean
+    family: Family
+    // list $/h by size from the cost service; empty when it could not price them
+    rates: Map<string, number | undefined>
+    // every allowed instance type, not just the plain sizes
+    showAll: boolean
+    // what the desktop needs, as typed; gpu is '' for any the stack offers
+    minVcpus: string
+    minGib: string
+    gpu: string
+    // every size that has it, not just the first few
+    allMatches: boolean
+}
+
+const isGraviton = (t: any) => {
+    const archs: string[] = t?.ProcessorInfo?.SupportedArchitectures ?? []
+    return archs.includes('arm64') && !archs.includes('x86_64')
+}
+// memory-optimised sizes carry 8 GiB or more per vCPU (r, x, z); the ratio decides, not the family name
+const familyOf = (t: any): Family => hasGpu(t) ? 'gpu'
+    : (t?.MemoryInfo?.SizeInMiB ?? 0) / Math.max(1, t?.VCpuInfo?.DefaultVCpus ?? 1) >= 8192 ? 'memory' : 'compute'
+
+/** A size is denied by its exact name or by its family. Deny beats every allow, user exceptions included. */
+export function isDenied(instanceType: string, deny: string[] | undefined): boolean {
+    return !!deny?.length && (deny.includes(instanceType) || deny.includes(instanceType.split('.')[0]))
+}
+
+/** The sizes the panel offers: the allowed listing, less denied sizes, less Graviton on Windows. */
+export function offeredSizes(listing: any[], baseOs: string, deny?: string[]): any[] {
+    const windows = baseOs.includes('windows')
+    return listing.filter(t => !isDenied(t.InstanceType, deny) && !(windows && isGraviton(t)))
+}
+
+const gib = (mib: number) => `${Utils.asNumber(mib / 1024)} GiB`
+
+function sizeFacts(t: any, detail = true): string {
+    const gpus: any[] = t?.GpuInfo?.Gpus ?? []
+    const gpu = gpus.map(g => `${g.Count > 1 ? `${g.Count}× ` : ''}${g.Name ?? g.Manufacturer}${g.MemoryInfo?.SizeInMiB ? ` ${Math.round(g.MemoryInfo.SizeInMiB / 1024)} GB` : ''}`)
+    return [`${t?.VCpuInfo?.DefaultVCpus} vCPU`, gib(t?.MemoryInfo?.SizeInMiB ?? 0), ...gpu,
+        ...(detail && isGraviton(t) ? ['Graviton'] : []), ...(detail && t?.CurrentGeneration === false ? ['previous generation'] : [])].join(' · ')
 }
 
 class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSessionFormProps, VirtualDesktopCreateSessionFormState> {
-    form: RefObject<IdeaForm | null>
-    instanceTypesInfo: any
-    defaultInstanceTypeChoices: SocaUserInputChoice[]
-    // Flag to prevent duplicate API calls when hibernation is changed programmatically
-    private hibernationChangedByStackSelection: boolean = false;
+    // the size listing as returned, by type, for RAM, architecture and GPU lookups
+    instanceTypesInfo: { [k: string]: any } = {}
+    sizeRequest = 0
+    // size listings by stack and hibernation, asked for before the stack is picked so the sizes are there when it is
+    listings = new Map<string, Promise<any[]>>()
+    // list $/h read so far, per OS family; a size without a price is kept as undefined so it is not asked for again
+    prices: { [family: string]: Promise<Map<string, number | undefined>> } = {}
+    mounted = false
+    // the user whose projects are listed (admin)
+    loadedUser?: string
 
     constructor(props: VirtualDesktopCreateSessionFormProps) {
-        super(props);
-        this.form = React.createRef()
+        super(props)
         this.state = {
-            showModal: false,
-            softwareStacks: {},
-            supportedOsChoices: [],
-            eVDIUsers: [],
-            dcvSessionTypeChoice: {
-                choices: Utils.getDCVSessionTypes(),
-                defaultChoice: 'VIRTUAL',
-                disabled: false
-            },
-            allowCustomInstanceType: false,
+            open: false,
+            submitting: false,
+            error: '',
+            values: this.initialValues(),
+            nameEdited: false,
+            errors: {},
+            users: [],
+            osChoices: [],
+            osChoicesLoaded: false,
             softwareStacksByOS: {},
-            osChoicesLoaded: false
+            sizes: [],
+            sizesLoading: false,
+            family: 'compute',
+            rates: new Map(),
+            showAll: false,
+            minVcpus: '',
+            minGib: '',
+            gpu: '',
+            allMatches: false
         }
-        this.instanceTypesInfo = {}
-        this.defaultInstanceTypeChoices = []
     }
 
-    getAuthClient(): AuthClient {
-        return AppContext.get().client().auth()
+    initialValues(): Values {
+        return {
+            session_name: '', user_name: '', project_id: '', base_os: '', software_stack: '', instance_type: '',
+            root_storage_size: '10', hibernate_instance: false, advanced_options: false, allow_custom_instance_type: false,
+            dcv_session_type: 'VIRTUAL', vpc_subnet_id: ''
+        }
     }
 
-    getProjectsClient(): ProjectsClient {
-        return AppContext.get().client().projects()
+    clients() {
+        return AppContext.get().client()
     }
 
-    getVirtualDesktopUtilsClient(): VirtualDesktopUtilsClient {
-        return AppContext.get().client().virtualDesktopUtils()
+    componentDidMount() {
+        this.mounted = true
+        if (!this.props.isAdminView) {
+            return
+        }
+        const groups: string[] = [Utils.getUserGroupName(Utils.getModuleId(Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER)), Utils.getAdministratorGroup(Utils.getModuleId(Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER))]
+        listAllUsersInGroups(request => this.clients().auth().listUsersInGroup(request), groups)
+            .then(users => this.mounted && this.setState({users}))
+            .catch(this.loadFailed('The list of users'))
     }
 
-    getVirtualDesktopClient(): VirtualDesktopClient {
-        return AppContext.get().client().virtualDesktop()
+    componentWillUnmount() {
+        this.mounted = false
     }
 
-    hideForm() {
-        this.setState({
-            showModal: false
-        }, () => {
-            this.props.onDismiss()
+    // --- the API the pages use ------------------------------------------------------------------
+    showModal() {
+        this.setState({open: true, error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
+            // one project means no choice to make, and the operating systems load from it
+            if (this.props.projects?.length === 1) {
+                this.setProject(this.props.projects[0].project_id!)
+            }
         })
     }
 
-    setError(errorCode: string, message: string) {
-        this.getForm().setError(errorCode, message)
+    hideForm() {
+        this.setState({open: false}, () => this.props.onDismiss())
     }
 
-    getForm() {
-        return this.form.current!
+    setError(_errorCode: string, message: string) {
+        this.setState({error: message})
     }
 
-    // an empty dropdown after a failed request would read as nothing being available
-    loadFailed = (what: string) => (error: any) => {
-        this.getForm()?.setError(error?.errorCode, `${what} could not be loaded. Close this form and try again.`)
+    // an empty list after a failed request would read as nothing being available
+    loadFailed = (what: string) => () => {
+        if (this.mounted) this.setState({error: `${what} could not be loaded. Close this form and try again.`, sizesLoading: false})
     }
 
     projectsEmptyLabel(): string {
@@ -128,942 +233,555 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return "You aren't in a project yet. Ask your administrator to add you."
     }
 
-    showModal() {
-        this.setState({
-            showModal: true
-        }, () => {
-            this.getForm().showModal()
-            if (this.props.projectsLoadFailed) {
-                this.getForm().setError('', this.projectsEmptyLabel())
-            }
-
-            // Make sure hibernation is disabled initially when form opens
-            setTimeout(() => {
-                const hibernation = this.getForm()?.getFormField('hibernate_instance');
-                if (hibernation) {
-                    hibernation.disable(true);
-                }
-
-                // One project means no choice to make, and the operating systems load from it.
-                if (this.props.projects?.length === 1) {
-                    this.getForm()?.getFormField('project_id')?.setValue(this.props.projects[0].project_id)
-                }
-            }, 100);
-        })
-    }
-
-    componentDidMount() {
-        // We're not loading global instance types here anymore
-        // We'll only load them after both OS and software stack are selected
-
-        let groups: string[] = [Utils.getUserGroupName(Utils.getModuleId(Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER)), Utils.getAdministratorGroup(Utils.getModuleId(Constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER))]
-        listAllUsersInGroups(request => this.getAuthClient().listUsersInGroup(request), groups).then(users => {
-            this.setState({
-                eVDIUsers: users
-            }, () => {
-                this.getForm()?.getFormField('user_name')?.setOptions({
-                    listing: Utils.generateUserSelectionChoices(this.state.eVDIUsers)
-                })
-            })
-        }).catch(this.loadFailed('The list of users'))
-
-        // Initially disable hibernation until software stack is selected
-        setTimeout(() => {
-            const hibernation = this.getForm()?.getFormField('hibernate_instance');
-            if (hibernation) {
-                hibernation.disable(true);
-            }
-        }, 100);
-    }
-
-    generateInstanceTypeReverseIndex(instanceTypeList: any[]): { [k: string]: any } {
-        let reverseIndex: { [k: string]: any } = {}
-        if (instanceTypeList !== undefined) {
-            instanceTypeList.forEach((instance_type: any) => {
-                reverseIndex[instance_type.InstanceType as string] = instance_type
-            })
-        }
-        return reverseIndex
-    }
-
+    // --- software ---------------------------------------------------------------------------------
     compare_software_stacks = (a: VirtualDesktopSoftwareStack, b: VirtualDesktopSoftwareStack): number => {
-        if (a === undefined && b === undefined) {
-            return 0
-        }
-
-        if (a === undefined || a.architecture === undefined) {
-            return -1
-        }
-
-        if (b === undefined || b.architecture === undefined) {
-            return 1
-        }
-
+        if (a === undefined && b === undefined) return 0
+        if (a === undefined || a.architecture === undefined) return -1
+        if (b === undefined || b.architecture === undefined) return 1
         if (a.architecture === b.architecture) {
-            // these two are the same architecture. Return GPU
             if (a.gpu === b.gpu) {
-                // these two are the same architecture and GPU. Return alphabetical
-                if (a.name === undefined) {
-                    return 1
-                }
-                if (b.name === undefined) {
-                    return -1
-                }
-                return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), undefined, {numeric: true});
-            } else {
-                if (a.gpu === "NO_GPU") {
-                    return -1
-                }
-                if (b.gpu === "NO_GPU") {
-                    return 1
-                }
-                if (a.gpu === "NVIDIA") {
-                    return -1
-                }
-                if (b.gpu === "NVIDIA") {
-                    return 1
-                }
-                if (a.gpu === "AMD") {
-                    return -1
-                }
-                return 1
+                if (a.name === undefined) return 1
+                if (b.name === undefined) return -1
+                return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), undefined, {numeric: true})
             }
-        }
-
-        if (a.architecture === "x86_64") {
-            return -1
-        }
-        if (b.architecture === "x86_64") {
+            for (const gpu of ['NO_GPU', 'NVIDIA', 'AMD']) {
+                if (a.gpu === gpu) return -1
+                if (b.gpu === gpu) return 1
+            }
             return 1
         }
-        if (a.architecture === 'arm64') {
-            return -1
+        for (const arch of ['x86_64', 'arm64']) {
+            if (a.architecture === arch) return -1
+            if (b.architecture === arch) return 1
         }
         return 1
     }
 
     generateSoftwareStackListing(softwareStacks: VirtualDesktopSoftwareStack[] | undefined): SocaUserInputChoice[] {
-        let softwareStackChoices: SocaUserInputChoice[] = []
-
-        // Only show explicitly enabled stacks
-        const enabledStacks = softwareStacks?.filter(stack => stack.enabled === true);
-
-        enabledStacks?.sort(this.compare_software_stacks)
-
-        enabledStacks?.forEach((stack) => {
-            softwareStackChoices.push({
-                title: stack.description,
-                description: stack.expiry_warning ? `${stack.name} – ${stack.expiry_warning}` : stack.name,
-                value: stack.stack_id
-            })
-        })
-        return softwareStackChoices
+        const enabled = softwareStacks?.filter(stack => stack.enabled === true) ?? []
+        enabled.sort(this.compare_software_stacks)
+        return enabled.map(stack => ({
+            title: stack.description,
+            description: [stack.gpu && stack.gpu !== 'NO_GPU' ? `${stack.name} · ${stack.gpu} GPU` : stack.name, stack.expiry_warning].filter(Boolean).join(' – '),
+            value: stack.stack_id
+        }))
     }
 
+    getSoftwareStack(stack_id: string, base_os = this.state.values.base_os): VirtualDesktopSoftwareStack | undefined {
+        const stack = this.state.softwareStacksByOS[base_os]?.find(s => s.stack_id === stack_id)
+        if (!stack) return undefined
+        // only the fields the size filter reads
+        return {
+            stack_id: stack.stack_id, base_os: stack.base_os, name: stack.name, description: stack.description, ami_id: stack.ami_id,
+            architecture: stack.architecture, gpu: stack.gpu, min_storage: stack.min_storage, min_ram: stack.min_ram,
+            allowed_instance_types: stack.allowed_instance_types,
+        }
+    }
+
+    // --- size facts -------------------------------------------------------------------------------
     getInstanceArch(instance_type: string): VirtualDesktopArchitecture | undefined {
-        if (this.instanceTypesInfo === undefined) {
-            return undefined
+        const archs: string[] = this.instanceTypesInfo[instance_type]?.ProcessorInfo?.SupportedArchitectures ?? []
+        return archs.includes('x86_64') ? 'x86_64' : archs.includes('arm64') ? 'arm64' : undefined
+    }
+
+    getInstanceGPU(instance_type: string): VirtualDesktopGPU {
+        const makers = (this.instanceTypesInfo[instance_type]?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer)
+        return makers.includes('AMD') ? 'AMD' : makers.includes('NVIDIA') ? 'NVIDIA' : 'NO_GPU'
+    }
+
+    getMinRootVolumeSizeInGB(softwareStack: VirtualDesktopSoftwareStack | undefined, isHibernationEnabled: boolean, instanceTypeName: string): SocaMemory {
+        const min: SocaMemory = {unit: softwareStack?.min_storage?.unit ?? 'gb', value: softwareStack?.min_storage?.value ?? 0}
+        const mib = this.instanceTypesInfo[instanceTypeName]?.MemoryInfo?.SizeInMiB
+        if (isHibernationEnabled && instanceTypeName && mib) {
+            min.value = Math.ceil(min.value + (mib / 1024) * 1.3)
         }
-        let instanceTypeInfo: any = this.instanceTypesInfo[instance_type]
-        if (instanceTypeInfo === undefined) {
-            return undefined
+        return min
+    }
+
+    /** Session types for the chosen OS and size: arm64 or Wayland is Virtual only; Windows or an AMD GPU is Console only. */
+    sessionTypeRule(values: Values): { choices: VirtualDesktopSessionType[], locked: boolean } {
+        if (!values.base_os || !values.instance_type) return {choices: ['VIRTUAL', 'CONSOLE'], locked: false}
+        if (this.getInstanceArch(values.instance_type) === 'arm64' || Utils.isWaylandDesktop(values.base_os)) return {choices: ['VIRTUAL'], locked: true}
+        // https://docs.aws.amazon.com/dcv/latest/adminguide/servers.html - AMD GPU, Windows support Console sessions only
+        if (values.base_os.includes('windows') || this.getInstanceGPU(values.instance_type) === 'AMD') return {choices: ['CONSOLE'], locked: true}
+        return {choices: ['CONSOLE', 'VIRTUAL'], locked: false}
+    }
+
+    /** The name a desktop gets when nobody types one: owner, system and size, as far as they are chosen. */
+    automaticName(values: Values): string {
+        if (!values.base_os) return ''
+        const owner = this.props.isAdminView ? values.user_name : AppContext.get().auth().getUsername()
+        const name = [owner, values.base_os, values.instance_type].filter(Boolean).join('-').replace(/[^A-Za-z0-9._-]/g, '')
+        const taken = new Set(this.props.takenNames)
+        for (let n = 1; ; n++) {
+            const suffix = n === 1 ? '' : `-${n}`
+            const candidate = name.slice(0, MAX_NAME - suffix.length) + suffix
+            if (!taken.has(candidate)) return candidate
         }
-        let isARM = false
-        let isX86 = false
-        instanceTypeInfo?.ProcessorInfo?.SupportedArchitectures?.forEach((arch: any) => {
-            if (arch === 'arm64') {
-                isARM = true
+    }
+
+    // --- cascades ---------------------------------------------------------------------------------
+    /** Applies a change, then the follow-ups: storage raised to the minimum, session type re-derived. */
+    update(change: Partial<Values>, extra: Partial<VirtualDesktopCreateSessionFormState> = {}, after?: () => void) {
+        this.setState(state => {
+            const values = {...state.values, ...change}
+            const rule = this.sessionTypeRule(values)
+            if (!rule.choices.includes(values.dcv_session_type) || ('base_os' in change || 'instance_type' in change)) {
+                values.dcv_session_type = rule.choices.includes('VIRTUAL') ? 'VIRTUAL' : rule.choices[0]
             }
-            if (arch === 'x86_64') {
-                isX86 = true
+            // raised to the minimum when what sets it changes; typing below it shows an error instead
+            if ('software_stack' in change || 'instance_type' in change || 'hibernate_instance' in change) {
+                const stack = state.softwareStacksByOS[values.base_os]?.find(s => s.stack_id === values.software_stack)
+                const min = this.getMinRootVolumeSizeInGB(stack, values.hibernate_instance, values.instance_type).value
+                if (Utils.asNumber(values.root_storage_size, 0) < min) {
+                    values.root_storage_size = String(min)
+                }
             }
+            if (!(extra.nameEdited ?? state.nameEdited)) values.session_name = this.automaticName(values)
+            const errors = {...state.errors}
+            Object.keys(change).forEach(key => delete errors[key])
+            delete errors.root_storage_size
+            return {...state, ...extra, values, errors}
+        }, after)
+    }
+
+    setUser(user_name: string) {
+        if (user_name === this.loadedUser) return
+        this.loadedUser = user_name
+        this.update({user_name, project_id: '', base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
+            {userProjects: [], budgetProject: undefined, osChoices: [], osChoicesLoaded: false, sizes: []})
+        this.clients().projects().getUserProjects({username: user_name || AppContext.get().auth().getUsername()})
+            .then(result => this.mounted && this.state.values.user_name === user_name && this.setState({userProjects: result.projects ?? []}))
+            .catch(this.loadFailed("This person's projects"))
+    }
+
+    setProject(project_id: string) {
+        this.update({project_id, base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
+            {osChoices: [], osChoicesLoaded: false, sizes: [], budgetProject: undefined})
+        this.loadOsChoices(project_id)
+        // the budget is extra: a project the caller can't read, or one without a budget, shows no line
+        this.clients().projects().getProject({project_id})
+            .then(result => this.mounted && this.state.values.project_id === project_id && this.setState({budgetProject: result.project}))
+            .catch(() => undefined)
+    }
+
+    setOs(base_os: string) {
+        this.update({base_os, software_stack: '', instance_type: '', hibernate_instance: false}, {sizes: []}, () => this.prefetchSizes(base_os))
+    }
+
+    setStack(software_stack: string) {
+        this.update({software_stack, instance_type: ''}, {sizes: []}, () => this.loadSizes())
+    }
+
+    setHibernate(hibernate_instance: boolean) {
+        this.update({hibernate_instance, instance_type: ''}, {}, () => this.loadSizes())
+    }
+
+    /** OSes with an enabled stack for the project, with the stacks cached per OS. */
+    loadOsChoices(project_id: string) {
+        const vdc = this.clients().virtualDesktop()
+        this.clients().virtualDesktopUtils().listSupportedOS({}).then(osResult =>
+            vdc.listSoftwareStacks({disabled_also: false, project_id, paginator: {page_size: 100}}).then(stackResult => {
+                const byOs: { [os: string]: VirtualDesktopSoftwareStack[] } = {}
+                stackResult.listing?.filter(stack => stack.enabled === true && stack.base_os).forEach(stack => {
+                    (byOs[stack.base_os!] ??= []).push(stack)
+                })
+                const osChoices = (osResult.listing ?? []).filter(os => byOs[os]).map(os => ({title: Utils.getOsTitle(os), value: os}))
+                if (this.mounted && this.state.values.project_id === project_id) {
+                    this.setState({osChoices, softwareStacksByOS: byOs, osChoicesLoaded: true}, () => {
+                        // every Linux shares one price list and Windows has its own: one of each reads most prices early
+                        const offered = osChoices.map(choice => String(choice.value))
+                        const early = [offered.find(os => !isWindows(os)), offered.find(isWindows)]
+                        early.forEach(os => os && this.prefetchSizes(os, 1))
+                    })
+                }
+            })
+        ).catch(this.loadFailed('The operating systems'))
+    }
+
+    /** The allowed sizes for a stack, asked for once while the panel is open; a failed request is asked again. */
+    listSizes(stack: VirtualDesktopSoftwareStack, hibernation_support: boolean): Promise<any[]> {
+        const key = `${stack.stack_id}|${hibernation_support}`
+        let listing = this.listings.get(key)
+        if (!listing) {
+            listing = this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support, software_stack: stack}).then(result => result.listing ?? [])
+            this.listings.set(key, listing)
+            listing.catch(() => this.listings.delete(key))
+        }
+        return listing
+    }
+
+    /** List prices for these sizes. One request at a time per OS family, and only for sizes not read yet. Never fails: prices are extra. */
+    readPrices(base_os: string, types: string[]): Promise<Map<string, number | undefined>> {
+        const family = isWindows(base_os) ? 'windows' : 'linux'
+        const read = async (known: Map<string, number | undefined>) => {
+            const missing = types.filter(type => !known.has(type))
+            for (let i = 0; i < missing.length; i += RATES_PER_CALL) {
+                const instance_types = missing.slice(i, i + RATES_PER_CALL)
+                try {
+                    const rates = (await this.clients().myCosts().getInstanceTypeRates({instance_types, base_os})).rates ?? {}
+                    instance_types.forEach(type => known.set(type, Number.isFinite(rates[type]) && rates[type] > 0 ? rates[type] : undefined))
+                } catch {
+                    // sizes still show, and launch, without a price; the next read asks again
+                }
+            }
+            return known
+        }
+        return this.prices[family] = (this.prices[family] ?? Promise.resolve(new Map<string, number | undefined>())).then(read)
+    }
+
+    /** Reads an OS's sizes and prices before a stack is picked. A failure here is silent: picking the stack asks again and says so. */
+    prefetchSizes(base_os: string, stacks?: number) {
+        const enabled = (this.state.softwareStacksByOS[base_os] ?? []).slice(0, stacks)
+        enabled.forEach(({stack_id}) => {
+            this.listSizes(this.getSoftwareStack(stack_id!, base_os)!, false)
+                .then(listing => this.mounted ? this.readPrices(base_os, listing.map(t => t.InstanceType)) : undefined)
+                .catch(() => undefined)
         })
-        if (isX86) {
-            return 'x86_64'
+    }
+
+    /** Sizes from ListAllowedInstanceTypes for the chosen stack and hibernation, exactly as the server allows them. */
+    loadSizes() {
+        const {base_os, software_stack, hibernate_instance, allow_custom_instance_type} = this.state.values
+        const stack = this.getSoftwareStack(software_stack)
+        if (!stack || !base_os || allow_custom_instance_type) {
+            return
         }
-        if (isARM) {
-            return 'arm64'
+        const request = ++this.sizeRequest
+        this.setState({sizesLoading: true})
+        this.listSizes(stack, hibernate_instance).then(listing =>
+            this.readPrices(base_os, listing.map(t => t.InstanceType)).then(rates => ({listing, rates}))
+        ).then(({listing, rates}) => {
+            if (!this.mounted || request !== this.sizeRequest) return
+            this.instanceTypesInfo = Object.fromEntries(listing.map(t => [t.InstanceType, t]))
+            // g4ad sizes run only on these operating systems
+            const sizes = listing.filter(t => t.InstanceType.split('.')[0] !== 'g4ad' || G4AD_OS.includes(base_os))
+            const offered = offeredSizes(sizes, base_os, this.props.deniedInstanceTypes)
+            const wanted: Family = this.wantsGpu() ? 'gpu' : 'compute'
+            const present = FAMILIES.map(f => f.id).filter(id => offered.some(t => familyOf(t) === id))
+            this.setState({sizes, rates, sizesLoading: false, family: present.includes(wanted) ? wanted : present[0] ?? wanted}, () => {
+                if (!this.state.values.instance_type) this.selectSuggested(offered)
+            })
+        }).catch(this.loadFailed('The desktop sizes'))
+    }
+
+    // --- validation and submit --------------------------------------------------------------------
+    validate(values: Values): { [k: string]: string } {
+        const errors: { [k: string]: string } = {}
+        const required = (key: keyof Values, title: string) => {
+            if (Utils.isEmpty(String(values[key] ?? '').trim())) errors[key] = `${title} is required.`
+        }
+        required('session_name', 'Desktop name')
+        if (!errors.session_name && !new RegExp(DESKTOP_NAME_PATTERN).test(values.session_name)) {
+            errors.session_name = DESKTOP_NAME_RULE
+        }
+        if (this.props.isAdminView) required('user_name', 'User')
+        required('project_id', 'Project')
+        required('base_os', 'Operating system')
+        required('software_stack', 'Software')
+        if (values.base_os && values.software_stack) required('instance_type', 'Desktop size')
+        const storage = this.storageError(values)
+        if (storage) errors.root_storage_size = storage
+        return errors
+    }
+
+    /** What still stops a launch, as the footer says it: the first gap, or undefined when it can go. The name comes late: it fills itself in from the rest. */
+    blocker(values: Values): string | undefined {
+        const errors = this.validate(values)
+        const ask: [keyof Values, string][] = [['user_name', 'Choose a user'], ['project_id', 'Choose a project'], ['base_os', 'Choose an operating system'],
+            ['software_stack', 'Choose a software stack'], ['instance_type', 'Choose a size'], ['session_name', 'Name the desktop'], ['root_storage_size', '']]
+        for (const [key, missing] of ask) {
+            const error = errors[key]
+            // an empty field asks for it; a filled one that breaks a rule says the rule
+            if (error) return error.endsWith(' is required.') && missing ? missing : error
         }
         return undefined
     }
 
-    getInstanceGPU(instance_type: string): VirtualDesktopGPU {
-        if (this.instanceTypesInfo === undefined) {
-            return "NO_GPU"
-        }
-        let instanceTypeInfo: any = this.instanceTypesInfo[instance_type]
-        if (instanceTypeInfo === undefined) {
-            return "NO_GPU"
-        }
-
-        let isAMD = false
-        let isNVIDIA = false
-        instanceTypeInfo?.GpuInfo?.Gpus?.forEach((gpuInfo: any) => {
-            if (gpuInfo.Manufacturer === 'AMD') {
-                isAMD = true
-            }
-
-            if (gpuInfo.Manufacturer === 'NVIDIA') {
-                isNVIDIA = true
-            }
-        })
-
-        if (isAMD)
-            return "AMD"
-        if (isNVIDIA)
-            return "NVIDIA"
-        return "NO_GPU"
+    storageError(values: Values): string | undefined {
+        const text = values.root_storage_size.trim()
+        if (!text) return 'Storage (GB) is required.'
+        const value = Number(text)
+        if (!Number.isInteger(value)) return 'Storage (GB) must be a whole number.'
+        const max = this.props.maxRootVolumeMemory
+        if (max && value > max) return `Storage (GB) must be less than or equal to ${max}.`
+        const stack = this.getSoftwareStack(values.software_stack)
+        const min = this.getMinRootVolumeSizeInGB(stack, values.hibernate_instance, values.instance_type)
+        if (value < min.value) return `Storage size must be greater than or equal to: ${Utils.getFormattedMemory(min)}`
+        return undefined
     }
 
-    getInstanceRAM(instance_type: string): SocaMemory {
-        if (this.instanceTypesInfo === undefined) {
-            return {
-                value: 0,
-                unit: "gb"
-            }
-        }
-
-        let instanceTypeInfo: any = this.instanceTypesInfo[instance_type]
-        if (instanceTypeInfo === undefined) {
-            return {
-                value: 0,
-                unit: "gb"
-            }
-        }
-        return {
-            unit: "gb",
-            value: instanceTypeInfo.MemoryInfo.SizeInMiB / 1024
-        }
-    }
-
-    getMinRootVolumeSizeInGB(softwareStack: VirtualDesktopSoftwareStack, isHibernationEnabled: boolean, instanceTypeName: string): SocaMemory {
-        let min_storage_gb: SocaMemory = {
-            unit: 'gb',
-            value: 0
-        }
-        if (softwareStack && softwareStack.min_storage) {
-            min_storage_gb = {
-                unit: softwareStack.min_storage.unit,
-                value: softwareStack.min_storage.value
-            }
-        }
-        if (isHibernationEnabled && instanceTypeName) {
-            min_storage_gb.value += this.getInstanceRAM(instanceTypeName).value * 1.3;
-        }
-        return min_storage_gb
-    }
-
-    buildProjectChoices(projects: Project[]): SocaUserInputChoice[] {
-        let projectChoices: SocaUserInputChoice[] = []
-        projects?.forEach(project => {
-            projectChoices.push({
-                title: project.title,
-                value: project.project_id,
-                description: project.description
+    handleSubmit = (event?: React.FormEvent) => {
+        event?.preventDefault()
+        if (this.state.submitting) return
+        const values = this.state.values
+        const errors = this.validate(values)
+        this.setState({errors, error: ''})
+        if (Object.keys(errors).length > 0) return
+        this.setState({submitting: true})
+        // pass the admin custom-type flag only when an admin turned it on
+        const custom = !!this.props.isAdminView && values.allow_custom_instance_type
+        return Promise.resolve()
+            .then(() => this.props.onSubmit(values.session_name, values.user_name, values.project_id, values.base_os as VirtualDesktopBaseOS, values.software_stack,
+                values.dcv_session_type, values.instance_type.trim(), Utils.asNumber(values.root_storage_size, 10), values.hibernate_instance, values.vpc_subnet_id, custom))
+            .catch(error => {
+                this.setError(error?.errorCode, error?.message ?? 'The desktop could not be launched.')
+                return false
             })
-        })
-        return projectChoices
+            .finally(() => this.mounted && this.setState({submitting: false}))
     }
 
-    updateSoftwareStackOptions() {
-        let project_id = this.getForm()?.getFormField('project_id')?.getValueAsString()
-        let base_os = this.getForm()?.getFormField('base_os')?.getValueAsString()
-        if (Utils.isEmpty(project_id) || Utils.isEmpty(base_os)) {
-            return
-        }
-
-        // Check if we have cached software stacks for this OS
-        if (base_os && this.state.softwareStacksByOS[base_os] && this.state.softwareStacksByOS[base_os].length > 0) {
-            const cachedStacks = this.state.softwareStacksByOS[base_os];
-            // Only show explicitly enabled stacks
-            const enabledCachedStacks = cachedStacks.filter(stack => stack.enabled === true);
-
-            // Use cached data instead of making another API call
-            const softwareStack = this.getForm()?.getFormField('software_stack')
-            softwareStack?.setOptions({
-                listing: this.generateSoftwareStackListing(enabledCachedStacks)
-            })
-
-            let softwareStacks: { [k: string]: VirtualDesktopSoftwareStack } = {}
-            enabledCachedStacks.forEach((stack: VirtualDesktopSoftwareStack) => {
-                if (stack.stack_id !== undefined) {
-                    softwareStacks[stack.stack_id] = stack
-                }
-            })
-            this.setState({
-                softwareStacks: softwareStacks
-            })
-            return;
-        }
-
-        // If no cached data, make the API call
-        this.getVirtualDesktopClient().listSoftwareStacks({
-            disabled_also: false, // Only get enabled stacks
-            project_id: project_id,
-            filters: [{
-                key: 'base_os',
-                value: base_os
-            }]
-        }).then(result => {
-            // Only include stacks that are explicitly enabled
-            const enabledApiStacks = result.listing?.filter(stack => stack.enabled === true);
-
-            const softwareStack = this.getForm()?.getFormField('software_stack')
-            softwareStack?.setOptions({
-                listing: this.generateSoftwareStackListing(enabledApiStacks)
-            })
-
-            let softwareStacks: { [k: string]: VirtualDesktopSoftwareStack } = {}
-            enabledApiStacks?.forEach((stack) => {
-                if (stack.stack_id !== undefined) {
-                    softwareStacks[stack.stack_id] = stack
-                }
-            })
-            this.setState({
-                softwareStacks: softwareStacks
-            })
-        }).catch(this.loadFailed('The software list'))
+    // --- render -----------------------------------------------------------------------------------
+    renderSelect(key: keyof Values, label: string, choices: SocaUserInputChoice[], empty: string, onChange: (value: string) => void, description?: string) {
+        const options: SelectProps.Option[] = choices.map(c => ({value: String(c.value), label: c.title, description: c.description}))
+        const selected = options.find(o => o.value === this.state.values[key]) ?? null
+        return <FormField label={label} description={description} errorText={this.state.errors[key]}>
+            <Select selectedOption={selected} options={options} empty={empty} placeholder="Choose" onChange={({detail}) => onChange(detail.selectedOption.value ?? '')}/>
+        </FormField>
     }
 
-    updateRootVolumeSizeIfRequired() {
-        let softwareStack = this.state.softwareStacks[this.getForm()?.getValue('software_stack')]
-        let isHibernationSupported = Utils.asBoolean(this.getForm()?.getValue('hibernate_instance'))
-        let instanceTypeName = this.getForm()?.getValue('instance_type')
-        let min_storage_gb = this.getMinRootVolumeSizeInGB(softwareStack, isHibernationSupported, instanceTypeName)
-        let root_storage_size = this.getForm()?.getFormField('root_storage_size')
-        let current_storage_size = Utils.asNumber(root_storage_size?.getValueAsString());
-        if (current_storage_size < min_storage_gb.value!) {
-            root_storage_size?.setValue(min_storage_gb.value!)
-        }
+    rateOf(instanceType: string): number | undefined {
+        return this.state.rates.get(instanceType) ?? this.props.costs?.rates.get(rateKey(instanceType, this.state.values.base_os))
     }
 
-    updateSessionTypeChoicesIfRequired() {
-        const dcvSessionType = this.getForm()?.getFormField('dcv_session_type')
-        let dcvSessionTypeChoices: SocaUserInputChoice[] = []
-        const base_os = this.getForm()?.getValue('base_os')
-        let instanceTypeName = this.getForm()?.getValue('instance_type')
-
-        // Return early if the required fields are not set
-        if (!base_os || !instanceTypeName) {
-            return;
-        }
-
-        let gpu = this.getInstanceGPU(instanceTypeName)
-        let arch = this.getInstanceArch(instanceTypeName)
-        let dcvSessionTypeDefaultChoice: 'VIRTUAL' | 'CONSOLE' = 'VIRTUAL'
-        let disableSessionTypeChoice = false
-
-        const console_choice = {
-            title: 'Console',
-            value: 'CONSOLE'
-        }
-        const virtual_choice = {
-            title: 'Virtual',
-            value: 'VIRTUAL'
-        }
-        if (arch === 'arm64' || Utils.isWaylandDesktop(base_os)) {
-            dcvSessionTypeDefaultChoice = 'VIRTUAL'
-            dcvSessionTypeChoices.push(virtual_choice)
-            disableSessionTypeChoice = true
-        } else if ((base_os && base_os.includes('windows')) || gpu === 'AMD') {
-            // https://docs.aws.amazon.com/dcv/latest/adminguide/servers.html - AMD GPU, Windows support Console sessions only
-            dcvSessionTypeDefaultChoice = 'CONSOLE'
-            dcvSessionTypeChoices.push(console_choice)
-            disableSessionTypeChoice = true
-        } else {
-            dcvSessionTypeChoices.push(console_choice)
-            dcvSessionTypeChoices.push(virtual_choice)
-        }
-        this.setState({
-            ...this.state,
-            dcvSessionTypeChoice: {
-                choices: dcvSessionTypeChoices,
-                defaultChoice: dcvSessionTypeDefaultChoice,
-                disabled: disableSessionTypeChoice
-            }
-        })
-        dcvSessionType?.setOptions({
-            listing: dcvSessionTypeChoices
-        })
-        dcvSessionType?.setValue(dcvSessionTypeDefaultChoice)
-        dcvSessionType?.disable(disableSessionTypeChoice)
+    wantsGpu(): boolean {
+        const gpu = this.getSoftwareStack(this.state.values.software_stack)?.gpu
+        return !!gpu && gpu !== 'NO_GPU'
     }
 
-    buildFormParams(): SocaUserInputParamMetadata[] {
-        let formParams: SocaUserInputParamMetadata[] = []
-
-        formParams.push({
-            name: 'session_name',
-            title: 'Desktop name',
-            data_type: 'str',
-            param_type: 'text',
-            help_text: DESKTOP_NAME_RULE,
-            default: this.props.defaultName!,
-            auto_focus: true,
-            validate: {
-                required: true,
-                regex: DESKTOP_NAME_PATTERN,
-                message: DESKTOP_NAME_RULE
-            } as IdeaFormValidate
-        })
-
-        if (this.props.isAdminView) {
-            formParams.push({
-                name: 'user_name',
-                title: 'User',
-                description: 'Select the user to create the session for',
-                data_type: 'str',
-                param_type: 'select_or_text',
-                validate: {
-                    required: true
-                },
-                choices: Utils.generateUserSelectionChoices(this.state.eVDIUsers)
-            })
-        }
-        formParams.push({
-            name: 'project_id',
-            title: 'Project',
-            description: 'The project this desktop belongs to',
-            data_type: 'str',
-            param_type: 'select',
-            choices_empty_label: this.projectsEmptyLabel(),
-            validate: {
-                required: true
-            },
-            choices: this.buildProjectChoices(this.props.projects!)
-        })
-        formParams.push({
-            name: 'base_os',
-            title: 'Operating system',
-            data_type: 'str',
-            param_type: 'select',
-            choices_empty_label: this.state.osChoicesLoaded ? 'No software is set up for this project. Ask your administrator.' : 'Choose a project first.',
-            validate: {
-                required: true
-            },
-            choices: this.state.supportedOsChoices // Use the filtered choices from state
-        })
-        formParams.push({
-            name: 'software_stack',
-            title: 'Software',
-            data_type: 'str',
-            param_type: 'select',
-            choices_empty_label: 'Choose an operating system first.',
-            validate: {
-                required: true
-            },
-            choices: []
-        })
-        formParams.push({
-            name: 'hibernate_instance',
-            title: 'Hibernate',
-            description: "Save your open work when the desktop stops. The size can't be changed later.",
-            data_type: 'bool',
-            param_type: 'confirm',
-            default: false,
-            validate: {
-                required: true
-            }
-        })
-
-        // Check if both base_os and software_stack are selected
-        const softwareStackSelected = !!this.getForm()?.getValue('software_stack');
-        const baseOsSelected = !!this.getForm()?.getValue('base_os');
-        const showInstanceType = softwareStackSelected && baseOsSelected;
-
-        formParams.push({
-            name: 'gpu_required',
-            title: 'GPU required',
-            description: 'Show only sizes with a GPU.',
-            data_type: 'bool',
-            param_type: 'confirm',
-            default: false,
-        })
-        formParams.push({
-            name: 'instance_type',
-            title: 'Desktop size',
-            description: this.state.allowCustomInstanceType ? 'Enter any valid EC2 instance type' : undefined,
-            data_type: 'str',
-            param_type: this.state.allowCustomInstanceType ? 'text' : 'select',
-            choices_empty_label: 'No sizes to show. Choose your software first, or ask your administrator.',
-            validate: {
-                required: showInstanceType // Only required if OS and stack are selected
-            },
-            choices: (showInstanceType && !this.state.allowCustomInstanceType) ? this.defaultInstanceTypeChoices : []
-        })
-        formParams.push({
-            name: 'root_storage_size',
-            title: 'Storage (GB)',
-            data_type: 'int',
-            param_type: 'text',
-            default: 10,
-            validate: {
-                required: true,
-                max: this.props.maxRootVolumeMemory
-            }
-        })
-        formParams.push({
-            name: 'advanced_options',
-            title: 'Show advanced options',
-            data_type: 'bool',
-            param_type: 'confirm',
-            validate: {
-                required: true
-            },
-            default: false
-        })
-
-        if (this.props.isAdminView) {
-            formParams.push({
-                name: 'allow_custom_instance_type',
-                title: 'Enable Custom Instance Types',
-                description: 'Allow entering any valid EC2 instance type',
-                data_type: 'bool',
-                param_type: 'confirm',
-                default: this.state.allowCustomInstanceType,
-                validate: {
-                    required: true
-                },
-                when: {
-                    param: 'advanced_options',
-                    eq: true
-                }
-            })
-        }
-
-        formParams.push({
-            name: 'dcv_session_type',
-            title: 'Session type',
-            description: 'Leave this as it is unless your administrator says otherwise.',
-            data_type: 'str',
-            param_type: 'select',
-            readonly: this.state.dcvSessionTypeChoice.disabled,
-            default: this.state.dcvSessionTypeChoice.defaultChoice,
-            choices: this.state.dcvSessionTypeChoice.choices,
-            validate: {
-                required: true
-            },
-            when: {
-                param: 'advanced_options',
-                eq: true
-            }
-        })
-        formParams.push({
-            name: 'vpc_subnet_id',
-            title: 'Network subnet',
-            description: 'Leave this empty unless your administrator gave you a subnet to use.',
-            data_type: 'str',
-            param_type: 'text',
-            when: {
-                param: 'advanced_options',
-                eq: true
-            }
-        })
-
-        return formParams
+    /** What the desktop needs, or undefined when nothing was asked for and the plain sizes show. */
+    need(offered: any[]): SizeNeed | undefined {
+        const {minVcpus, minGib, gpu} = this.state
+        const atLeast = (typed: string) => Math.max(0, Number(typed) || 0)
+        // a GPU chosen for another stack counts only where this one offers it
+        const need = {vcpus: atLeast(minVcpus), gib: atLeast(minGib), gpu: gpuNames(offered).some(({name}) => name === gpu) ? gpu : ''}
+        return need.vcpus > 0 || need.gib > 0 || need.gpu ? need : undefined
     }
 
-    getSoftwareStack(stack_id: string): VirtualDesktopSoftwareStack | undefined {
-        if (!stack_id || !this.state.softwareStacks || !this.state.softwareStacks[stack_id]) {
-            return undefined;
+    matches(offered: any[], need: SizeNeed): any[] {
+        return sizesFor(offered, need, type => this.rateOf(type))
+    }
+
+    /** Picks the cheapest size that has what was asked for, or without a request the plain size to start on. */
+    selectSuggested(offered: any[]) {
+        const need = this.need(offered)
+        const type = need ? this.matches(offered, need).find(t => levelOf(t) !== 'unavailable')
+            : this.plainSizes(offered).find(size => size.preselected)?.type
+        this.update({instance_type: type?.InstanceType ?? ''})
+    }
+
+    ask(offered: any[], change: Partial<Pick<VirtualDesktopCreateSessionFormState, 'minVcpus' | 'minGib' | 'gpu'>>) {
+        this.setState(state => ({...state, ...change, allMatches: false}), () => this.selectSuggested(offered))
+    }
+
+    plainSizes(offered: any[]): PlainSize[] {
+        return plainSizes(offered, type => this.rateOf(type), this.wantsGpu())
+    }
+
+    money(amount: number): string {
+        return formatMoney(amount, this.props.costs?.currency ?? 'USD')
+    }
+
+    renderBudget() {
+        const project = this.state.budgetProject
+        const budget = project?.budget
+        if (!project?.enable_budgets || !budget?.budget_limit || budget.is_missing) return null
+        const limit = budget.budget_limit.amount
+        const left = limit - (budget.actual_spend?.amount ?? 0)
+        const amount = (value: number) => Utils.getFormattedAmount({amount: value, unit: budget.budget_limit?.unit})
+        // figures in mono, the words around them in the sans
+        return <div className="vd-launch__note" data-testid="launch-budget">
+            {left < 0
+                ? <span style={{color: 'var(--warn)'}}>Over budget by <Mono>{amount(-left)}</Mono> of <Mono>{amount(limit)}</Mono></span>
+                : <><Mono>{amount(left)}</Mono> of <Mono>{amount(limit)}</Mono> left</>}
+        </div>
+    }
+
+    renderSizes(offered: any[]) {
+        const {values, sizesLoading} = this.state
+        if (values.allow_custom_instance_type) {
+            return <FormField label="Desktop size" description="Enter any valid EC2 instance type" errorText={this.state.errors.instance_type}>
+                <Input value={values.instance_type} onChange={({detail}) => this.update({instance_type: detail.value})}/>
+            </FormField>
         }
-
-        // Return a clean object with only the properties that are defined
-        const stack = this.state.softwareStacks[stack_id];
-        return {
-            stack_id: stack.stack_id,
-            base_os: stack.base_os,
-            name: stack.name,
-            description: stack.description,
-            ami_id: stack.ami_id,
-            architecture: stack.architecture,
-            gpu: stack.gpu,
-            min_storage: stack.min_storage,
-            min_ram: stack.min_ram,
-            allowed_instance_types: stack.allowed_instance_types,
-        };
-    }
-
-    // Filter g4ad instance types based on OS compatibility
-    // the sizes the software allows, before the launch list's own filters
-    sizeListing: any[] = []
-
-    /** The Desktop size choices: GPU or CPU sizes by the GPU required box, sorted by availability. */
-    applySizeChoices() {
-        const shown = launchSizes(this.sizeListing ?? [], !!this.getForm()?.getValue('gpu_required'))
-        this.defaultInstanceTypeChoices = Utils.generateInstanceTypeListing(shown)
-        this.getForm()?.getFormField('instance_type')?.setOptions({listing: this.defaultInstanceTypeChoices})
-    }
-
-    filterG4adInstanceTypes(instanceTypes: any[], baseOs: string): any[] {
-        const g4adCompatibleOS = ['windows2019', 'windows2022', 'rocky8', 'rocky9'];
-
-        return instanceTypes.filter(instance => {
-            const instanceType = instance.InstanceType;
-            const instanceFamily = instanceType.split('.')[0];
-
-            // If it's a g4ad instance type, only allow it for compatible OS
-            if (instanceFamily === 'g4ad') {
-                return g4adCompatibleOS.includes(baseOs);
-            }
-
-            // For non-g4ad instance types, allow them for all OS
-            return true;
-        });
-    }
-
-    // Method to update OS choices based on project's accessible software stacks
-    updateSupportedOSChoices(project_id?: string) {
-        if (!project_id) {
-            return;
+        if (sizesLoading) {
+            return <Spinner ariaLabel="Loading desktop sizes"/>
         }
+        const need = this.need(offered)
+        const matches = need ? this.matches(offered, need) : []
+        // the first few matches, or all of them once asked for or once a later one is the choice
+        const few = this.state.allMatches || matches.findIndex(t => t.InstanceType === values.instance_type) >= MATCHES_SHOWN ? matches : matches.slice(0, MATCHES_SHOWN)
+        const plain: {name: string, type: any, rate?: number, level?: AvailabilityLevel}[] = need
+            ? few.map(type => ({name: sizeFacts(type, false), type, rate: this.rateOf(type.InstanceType), level: levelOf(type)}))
+            : this.plainSizes(offered)
+        const selected = this.instanceTypesInfo[values.instance_type]
+        const swap = selected && levelOf(selected) === 'unavailable' ? likeForLike(selected, offered) : undefined
+        // a type picked from the full list that is not one of the plain sizes keeps the list open, so the choice stays in view
+        const showAll = this.state.showAll || (!!values.instance_type && !plain.some(size => size.type.InstanceType === values.instance_type))
+        const priced = offered.some(t => this.rateOf(t.InstanceType) !== undefined)
+        return <fieldset className="vd-launch__sizes">
+            <legend className="ui-field__label">Desktop size</legend>
+            {offered.length === 0
+                ? <div className="vd-launch__note">No sizes to show. Choose your software first, or ask your administrator.</div>
+                : <>
+                    {this.renderNeed(offered)}
+                    {need && <div className="vd-launch__note" role="status">{matches.length === 0
+                        ? 'No size for this stack has all of that. Ask for less, or choose another software stack.'
+                        : <><Mono>{matches.length}</Mono> {matches.length === 1 ? 'size has' : 'sizes have'} what you need, cheapest first</>}</div>}
+                    {plain.length > 0 && <div className="vd-size-list"><Tiles columns={1} value={plain.some(size => size.type.InstanceType === values.instance_type) ? values.instance_type : null} ariaLabel="Desktop size"
+                        onChange={({detail}) => this.update({instance_type: detail.value})}
+                        items={plain.map(size => ({
+                            value: size.type.InstanceType,
+                            label: <span className="vd-size__head">
+                                <span className="vd-size__name">{size.name}</span>
+                                {size.rate !== undefined && <Mono className="vd-size__rate">{this.money(size.rate)}/h</Mono>}
+                            </span>,
+                            // the instance type is not hidden: it is what the size runs on, set as data beside the facts
+                            description: <span className="vd-size__line">
+                                {!need && <span className="vd-size__facts">{sizeFacts(size.type, false)}</span>}
+                                <Mono className="vd-size__type">{size.type.InstanceType}</Mono>
+                                {warning(size.level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(size.level!)}}><AvailabilityBars level={size.level!}/>{AVAILABILITY_TEXT[size.level!]}</span>}
+                            </span>
+                        }))}/></div>}
+                    {few.length < matches.length && <Button variant="inline-link" onClick={() => this.setState({allMatches: true})}>{`Show ${matches.length - few.length} more`}</Button>}
+                    {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
+                </>}
+            {this.state.errors.instance_type && <div className="ui-field__error" role="alert">{this.state.errors.instance_type}</div>}
+            {selected && levelOf(selected) === 'unavailable' && <div className="vd-launch__note" role="status">
+                {swap ? <>{selected.InstanceType} is unavailable right now and will probably not start. <Link variant="primary" onFollow={() => {
+                    this.setState({family: familyOf(swap)})
+                    this.update({instance_type: swap.InstanceType})
+                }}>Switch to {swap.InstanceType}</Link>, the same CPU and memory or more, available now.</> : `${selected.InstanceType} is unavailable right now and will probably not start.`}
+            </div>}
+            {offered.length > 0 && <ExpandableSection headerText={`Show all instance types (${offered.length})`} expanded={showAll}
+                onChange={({detail}) => this.setState({showAll: detail.expanded})}>
+                {this.renderAllTypes(offered)}
+            </ExpandableSection>}
+        </fieldset>
+    }
 
-        // First, get all supported OS options
-        this.getVirtualDesktopUtilsClient().listSupportedOS({}).then(osResult => {
-            // Now get all enabled software stacks for the project to determine which OS options have stacks
-            // Use a large page size to get all stacks in one request
-            return this.getVirtualDesktopClient().listSoftwareStacks({
-                disabled_also: false, // Only get enabled stacks
-                project_id: project_id,
-                paginator: {
-                    page_size: 100 // Ensure we get all stacks in one request
-                }
-            }).then(stackResult => {
-                // Only include stacks that are explicitly enabled
-                const projectEnabledStacks = stackResult.listing?.filter(stack => stack.enabled === true);
+    /** The question the size list answers: how much CPU and memory, and which GPU where the stack has them. */
+    renderNeed(offered: any[]) {
+        const {minVcpus, minGib} = this.state
+        const gpus = gpuNames(offered)
+        const options: SelectProps.Option[] = [{value: '', label: 'Any GPU'}, ...gpus.map(gpu => ({value: gpu.name, label: gpu.label}))]
+        const chosen = this.need(offered)?.gpu ?? ''
+        // Enter in the two inputs must not submit the form: that would launch the desktop
+        return <div className="vd-launch__need" onKeyDown={event => event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT' && event.preventDefault()}>
+            <FormField label="Min vCPU"><Input value={minVcpus} inputMode="numeric" autoComplete={false} placeholder="Any" onChange={({detail}) => this.ask(offered, {minVcpus: detail.value})}/></FormField>
+            <FormField label="Min memory"><Input value={minGib} inputMode="decimal" autoComplete={false} placeholder="Any" suffix="GiB" onChange={({detail}) => this.ask(offered, {minGib: detail.value})}/></FormField>
+            {gpus.length > 0 && <FormField label="GPU"><Select selectedOption={options.find(o => o.value === chosen) ?? null} options={options}
+                onChange={({detail}) => this.ask(offered, {gpu: detail.selectedOption.value ?? ''})}/></FormField>}
+        </div>
+    }
 
-                // Extract unique base OS values from available software stacks
-                const osWithStacksSet = new Set<string>();
-
-                // Create a map to store software stacks by OS
-                const softwareStacksByOS: { [os: string]: VirtualDesktopSoftwareStack[] } = {};
-
-                projectEnabledStacks?.forEach(stack => {
-                    if (stack.base_os) {
-                        osWithStacksSet.add(stack.base_os);
-
-                        // Group stacks by OS
-                        if (!softwareStacksByOS[stack.base_os]) {
-                            softwareStacksByOS[stack.base_os] = [];
-                        }
-                        softwareStacksByOS[stack.base_os].push(stack);
+    /** Every allowed instance type by family, cheapest first, for someone who knows which one they want. */
+    renderAllTypes(offered: any[]) {
+        const {values, family} = this.state
+        const present = FAMILIES.filter(f => offered.some(t => familyOf(t) === f.id))
+        const shown = cheapestFirst(offered.filter(t => familyOf(t) === family), type => this.rateOf(type))
+        return <div className="vd-launch__all">
+            {present.length > 1 && <SegmentedControl label="Size family" selectedId={family} options={present} onChange={({detail}) => this.setState({family: detail.selectedId as Family})}/>}
+            <Tiles columns={1} value={values.instance_type || null} ariaLabel="Instance type" onChange={({detail}) => this.update({instance_type: detail.value})}
+                items={shown.map(t => {
+                    const level = levelOf(t)
+                    const rate = this.rateOf(t.InstanceType)
+                    return {
+                        value: t.InstanceType,
+                        label: <Mono className="vd-launch__type">{t.InstanceType}</Mono>,
+                        description: <>
+                            <span className="vd-launch__facts">{sizeFacts(t)}</span>
+                            {(rate !== undefined || warning(level)) && <span className="vd-launch__size-meta">
+                                {rate !== undefined && <Mono className="vd-launch__rate">{this.money(rate)}/h</Mono>}
+                                {warning(level) && level && <span className="vd-inline" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
+                            </span>}
+                        </>
                     }
-                });
-
-                // Create choices array with only OS options that have stacks
-                const supportedOsChoices: SocaUserInputChoice[] = [];
-                osResult.listing?.forEach(os => {
-                    // Only add OS options that have software stacks
-                    if (osWithStacksSet.has(os)) {
-                        supportedOsChoices.push({
-                            title: Utils.getOsTitle(os),
-                            value: os
-                        });
-                    }
-                });
-
-                this.setState({
-                    supportedOsChoices,
-                    softwareStacksByOS, // Cache the software stacks by OS
-                    osChoicesLoaded: true
-                }, () => {
-                    this.getForm()?.getFormField('base_os')?.setOptions({
-                        listing: supportedOsChoices
-                    });
-                });
-            });
-        }).catch(this.loadFailed('The operating systems'));
+                })}/>
+            <div className="vd-launch__note"><Mono>{offered.length}</Mono> {offered.length === 1 ? 'type' : 'types'} allowed for this stack{(values.base_os ?? '').startsWith('windows') ? ' · Graviton types are hidden on Windows' : ''}</div>
+        </div>
     }
 
     render() {
-        return (
-            this.state.showModal &&
-            <IdeaForm
-                ref={this.form}
-                name="create-session"
-                modal={true}
-                title="Launch desktop"
-                primaryCtaTitle="Launch desktop"
-                submittingText="Requesting your desktop. This can take up to a minute."
-                modalSize="medium"
-                onStateChange={(event) => {
-                    if (event.param.name === 'base_os') {
-                        const hibernation = this.getForm()?.getFormField('hibernate_instance')
-
-                        // Set hibernation to disabled by default
-                        if (hibernation) {
-                            hibernation.setValue(false)
-                        }
-
-                        // Reset flag since this is a user-initiated OS change
-                        this.hibernationChangedByStackSelection = false;
-
-                        // Only consider enabling hibernation if we have both OS and software stack
-                        const softwareStackValue = this.getForm()?.getValue('software_stack');
-                        const osSelected = !!event.value;
-                        const stackSelected = !!softwareStackValue;
-
-                        if (osSelected && stackSelected) {
-                            if (event.value === 'windows2019' || event.value === 'windows2022' || event.value === 'windows2025' ||
-                                event.value === 'amazonlinux2023' ||
-                                event.value === 'rhel8' || event.value === 'rhel9' ||
-                                event.value === 'rocky8' || event.value === 'rocky9' ||
-                                event.value === 'ubuntu2204') {
-                                // Hibernation is supported for these OS types
-                                hibernation?.disable(false)
-                            } else {
-                                // Hibernation is not supported for other OS types
-                                hibernation?.disable(true)
-                            }
-                        } else {
-                            // If no stack is selected, keep hibernation disabled regardless of OS
-                            hibernation?.disable(true)
-                        }
-
-                        // Clear any previously selected software stack when OS changes
-                        const softwareStack = this.getForm()?.getFormField('software_stack');
-                        if (softwareStack) {
-                            softwareStack.setValue('');
-                        }
-
-                        // Clear any previously selected instance type when OS changes
-                        const instanceType = this.getForm()?.getFormField('instance_type');
-                        if (instanceType) {
-                            instanceType.setValue('');
-                            instanceType.setOptions({ listing: [] });
-                        }
-
-                        // Refresh instance types if software stack is already selected
-                        // This ensures g4ad filtering is applied when OS changes
-                        if (softwareStackValue && event.value && !this.state.allowCustomInstanceType) {
-                            const selectedSoftwareStack = this.getSoftwareStack(softwareStackValue);
-                            if (selectedSoftwareStack) {
-                                this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({
-                                    hibernation_support: this.getForm()?.getValue('hibernate_instance'),
-                                    software_stack: selectedSoftwareStack
-                                }).then(result => {
-                                    // Filter g4ad instance types based on OS compatibility
-                                    const g4adFilteredResults = this.filterG4adInstanceTypes(result.listing, event.value);
-
-                                    // Store instance types info for future reference
-                                    this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.sizeListing = g4adFilteredResults
-                                    let instance_type = this.getForm()?.getFormField('instance_type')
-                                    this.applySizeChoices()
-
-                                    // Make instance_type field required now that we have selected both OS and software stack
-                                    instance_type?.validate();
-                                }).catch(this.loadFailed('The desktop sizes'));
-                            }
-                        }
-
-                        // Only update session type choices if instance type is selected
-                        const instanceTypeName = this.getForm()?.getValue('instance_type');
-                        if (instanceTypeName && event.value) {
-                            this.updateSessionTypeChoicesIfRequired();
-                        }
-
-                        this.updateSoftwareStackOptions()
-                    } else if (event.param.name === 'gpu_required') {
-                        this.applySizeChoices()
-                    } else if (event.param.name === 'software_stack') {
-                        // Only fetch and update instance types if software stack and base OS are selected
-                        // Enable hibernation option when software stack is selected
-                        const hibernation = this.getForm()?.getFormField('hibernate_instance');
-                        const baseOs = this.getForm()?.getValue('base_os');
-
-                        // Only enable hibernation if we have both stack and OS selected
-                        if (hibernation && baseOs) {
-                            // Enable or disable based on OS compatibility with hibernation
-                            if (baseOs === 'windows2019' || baseOs === 'windows2022' || baseOs === 'windows2025' ||
-                                baseOs === 'amazonlinux2023' ||
-                                baseOs === 'rhel8' || baseOs === 'rhel9' ||
-                                baseOs === 'rocky8' || baseOs === 'rocky9' ||
-                                baseOs === 'ubuntu2204') {
-                                hibernation.disable(!event.value); // Enable if we have a value
-                            } else {
-                                // For other OS types that don't support hibernation
-                                hibernation.disable(true);
-                            }
-                        } else {
-                            // If OS isn't selected yet, keep hibernation disabled
-                            hibernation?.disable(true);
-                        }
-
-                        if (!this.state.allowCustomInstanceType && event.value) {
-                            const softwareStack = this.getSoftwareStack(event.value);
-                            const baseOs = this.getForm()?.getValue('base_os');
-
-                            if (baseOs) {
-                                // Set a flag to indicate this hibernation change was triggered by software stack selection
-                                // to prevent duplicate API calls
-                                this.hibernationChangedByStackSelection = true;
-
-                                this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({
-                                    hibernation_support: this.getForm()?.getValue('hibernate_instance'),
-                                    software_stack: softwareStack
-                                }).then(result => {
-                                    // Filter g4ad instance types based on OS compatibility
-                                    const g4adFilteredResults = baseOs ? this.filterG4adInstanceTypes(result.listing, baseOs) : result.listing;
-
-                                    // Store instance types info for future reference
-                                    this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.sizeListing = g4adFilteredResults
-                                    let instance_type = this.getForm()?.getFormField('instance_type')
-                                    this.applySizeChoices()
-
-                                    // Make instance_type field required now that we have selected both OS and software stack
-                                    instance_type?.validate();
-
-                                    this.updateRootVolumeSizeIfRequired()
-
-                                    // Only update session type choices if an instance type is actually selected
-                                    if (instance_type?.getValueAsString()) {
-                                        this.updateSessionTypeChoicesIfRequired();
-                                    }
-                                }).catch(this.loadFailed('The desktop sizes'))
-                            }
-                        } else {
-                            this.updateRootVolumeSizeIfRequired()
-                        }
-                    } else if (event.param.name === 'project_id') {
-                        // Reset flag since this is a user-initiated project change
-                        this.hibernationChangedByStackSelection = false;
-
-                        // Update OS choices when project changes
-                        this.updateSupportedOSChoices(event.value);
-
-                        // Clear the base_os selection when project changes
-                        const baseOs = this.getForm()?.getFormField('base_os');
-                        if (baseOs) {
-                            baseOs.setValue('');
-                        }
-
-                        // Clear the software stack selection when project changes
-                        const softwareStack = this.getForm()?.getFormField('software_stack');
-                        if (softwareStack) {
-                            softwareStack.setValue('');
-                            softwareStack.setOptions({ listing: [] });
-                        }
-
-                        // Clear the instance type selection as well
-                        const instanceType = this.getForm()?.getFormField('instance_type');
-                        if (instanceType) {
-                            instanceType.setValue('');
-                            instanceType.setOptions({ listing: [] });
-                        }
-
-                        // Disable hibernation again since software stack was cleared
-                        const hibernation = this.getForm()?.getFormField('hibernate_instance');
-                        if (hibernation) {
-                            hibernation.disable(true);
-                        }
-                    } else if (event.param.name === 'instance_type') {
-                        this.updateRootVolumeSizeIfRequired()
-                        // Only update session type choices if instance type and base_os are selected
-                        const baseOs = this.getForm()?.getValue('base_os');
-                        if (baseOs && event.value) {
-                            this.updateSessionTypeChoicesIfRequired();
-                        }
-                    } else if (event.param.name === 'root_storage_size') {
-                        let min_storage_gb = this.getMinRootVolumeSizeInGB(this.state.softwareStacks[this.getForm()?.getValue('software_stack')], this.getForm()?.getValue('hibernate_instance'), this.getForm()?.getValue('instance_type'))
-                        if (event.value < min_storage_gb.value) {
-                            event.ref.setState({
-                                errorMessage: `Storage size must be greater than or equal to: ${Utils.getFormattedMemory(min_storage_gb)}`
-                            })
-                        } else {
-                            event.ref.setState({
-                                errorMessage: ''
-                            })
-                        }
-                    } else if (event.param.name === 'hibernate_instance') {
-                        // Skip the API call if this change was triggered by software stack selection
-                        if (this.hibernationChangedByStackSelection) {
-                            // Reset the flag and skip the duplicate API call
-                            this.hibernationChangedByStackSelection = false;
-                            return;
-                        }
-
-                        // Only fetch and update instance types if not using custom instance type
-                        if (!this.state.allowCustomInstanceType) {
-                            const softwareStack = this.getSoftwareStack(this.getForm()?.getValue('software_stack'));
-                            const baseOs = this.getForm()?.getValue('base_os');
-
-                            // Only update instance types if both software stack and base OS are selected
-                            if (softwareStack && baseOs) {
-                                this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({
-                                    hibernation_support: event.value,
-                                    software_stack: softwareStack
-                                }).then(result => {
-                                    // Filter g4ad instance types based on OS compatibility
-                                    const g4adFilteredResults = baseOs ? this.filterG4adInstanceTypes(result.listing, baseOs) : result.listing;
-
-                                    // Update instance types info
-                                    this.instanceTypesInfo = this.generateInstanceTypeReverseIndex(result.listing)
-                                    this.sizeListing = g4adFilteredResults
-                                    let instance_type = this.getForm()?.getFormField('instance_type')
-                                    this.applySizeChoices()
-
-                                    this.updateRootVolumeSizeIfRequired()
-                                }).catch(this.loadFailed('The desktop sizes'))
-                            } else {
-                                // If either software stack or base OS is not selected yet, just clear instance type
-                                const instanceType = this.getForm()?.getFormField('instance_type');
-                                if (instanceType) {
-                                    instanceType.setValue('');
-                                    instanceType.setOptions({ listing: [] });
-                                }
-                            }
-                        } else {
-                            this.updateRootVolumeSizeIfRequired()
-                        }
-                    } else if (event.param.name === 'user_name') {
-                        this.getProjectsClient().getUserProjects({
-                            username: event.value || AppContext.get().auth().getUsername()
-                        }).then(result => {
-                            this.getForm()?.getFormField('project_id')?.setOptions({
-                                listing: this.buildProjectChoices(result.projects!)
-                            })
-                        }).catch(this.loadFailed("This person's projects"))
-                    } else if (event.param.name === 'allow_custom_instance_type') {
-                        // Just update the state - the field will be updated according to buildFormParams()
-                        this.setState({
-                            allowCustomInstanceType: event.value
-                        })
-                    }
-                }}
-                onSubmit={() => {
-                    this.getForm()?.clearError()
-                    if (!this.getForm()?.validate()) {
-                        return
-                    }
-                    const values = this.getForm()?.getValues()
-                    const storage_size = Utils.asNumber(values.root_storage_size, 10)
-                    const session_name = values.session_name
-                    const hibernation_enabled = Utils.asBoolean(values.hibernate_instance, false)
-                    const software_stack_id = values.software_stack
-                    const base_os = values.base_os
-                    const vpc_subnet_id = values.vpc_subnet_id
-                    const project_id = values.project_id
-                    const session_type = values.dcv_session_type
-                    const instance_type = values.instance_type
-                    let username = values.user_name
-
-                    // Pass admin_custom_instance_type flag to backend when admin has enabled custom instance types
-                    const admin_custom_instance_type = this.props.isAdminView && this.state.allowCustomInstanceType
-
-                    if (this.props.onSubmit) {
-                        return this.props.onSubmit(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id, admin_custom_instance_type)
-                    } else {
-                        return Promise.resolve(true)
-                    }
-                }}
-                onCancel={() => {
-                    this.hideForm()
-                }}
-                params={this.buildFormParams()}
-            />
-        )
+        if (!this.state.open) return null
+        const {values, errors, submitting} = this.state
+        const projects = this.state.userProjects ?? this.props.projects ?? []
+        const stacks = this.generateSoftwareStackListing(this.state.softwareStacksByOS[values.base_os])
+        const offered = offeredSizes(this.state.sizes, values.base_os, this.props.deniedInstanceTypes)
+        const hibernationAllowed = !!values.software_stack && HIBERNATION_OS.includes(values.base_os)
+        const sessionRule = this.sessionTypeRule(values)
+        const rate = values.instance_type ? this.rateOf(values.instance_type.trim()) : undefined
+        // Launch stays off until the form can succeed, and the footer says what is missing
+        const blocker = this.blocker(values)
+        const set = (key: keyof Values) => ({detail}: { detail: { value: string } }) => this.update({[key]: detail.value} as Partial<Values>)
+        return <>
+        {/* under 1200px the panel is a sheet over the page: the scrim dims the page and closes the sheet */}
+        <div className="vd-launch__scrim" aria-hidden="true" onClick={() => !submitting && this.hideForm()}/>
+        <aside className="vd-launch" aria-label="New desktop" onKeyDown={event => {
+            if (event.key === 'Escape' && !submitting) this.hideForm()
+        }}>
+            <form onSubmit={this.handleSubmit} noValidate>
+                <Form errorText={this.state.error || undefined}
+                    header={<div className="vd-launch__head"><h2>New desktop</h2><Button variant="icon" iconName="close" ariaLabel="Close new desktop" onClick={() => this.hideForm()}/></div>}
+                    actions={<div className="vd-launch__foot">
+                        {/* without a rate the size list already says prices are not known; no second line here */}
+                        {rate !== undefined && <div className="vd-launch__estimate">
+                            <span>About a workday, {WORKDAY_HOURS}h</span>
+                            <Mono className="vd-launch__total">{this.money(rate * WORKDAY_HOURS)}</Mono>
+                        </div>}
+                        {blocker && !submitting && <div className="vd-launch__missing" id="vd-launch-missing" role="status">{blocker}</div>}
+                        <Button variant="primary" formAction="submit" fullWidth disabled={!!blocker && !submitting} loading={submitting} loadingText="Requesting your desktop. This can take up to a minute.">
+                            {`Launch ${values.session_name.trim() || 'desktop'}`}
+                        </Button>
+                    </div>}>
+                    <div className="vd-launch__body"><SpaceBetween size="m">
+                        <FormField label="Desktop name" errorText={errors.session_name}
+                            description={this.state.nameEdited ? DESKTOP_NAME_RULE : `Filled in from ${this.props.isAdminView ? 'the' : 'your'} username, system and size. Type to use your own.`}>
+                            <Input value={values.session_name} autoFocus placeholder="username-system-size"
+                                onChange={({detail}) => this.update({session_name: detail.value}, {nameEdited: true})}/>
+                        </FormField>
+                        {this.props.isAdminView && <FormField label="User" description="Select the user to create the session for" errorText={errors.user_name}>
+                            <Autosuggest value={values.user_name} options={this.state.users.map(u => ({value: u.username!, description: u.email}))}
+                                onChange={({detail}) => this.update({user_name: detail.value})} onBlur={() => this.setUser(this.state.values.user_name)}/>
+                        </FormField>}
+                        <div>
+                            {this.renderSelect('project_id', 'Project', projects.map(p => ({title: p.title, value: p.project_id, description: p.description})),
+                                this.projectsEmptyLabel(), value => this.setProject(value), 'The project this desktop belongs to')}
+                            {this.renderBudget()}
+                        </div>
+                        {this.renderSelect('base_os', 'Operating system', this.state.osChoices,
+                            this.state.osChoicesLoaded ? 'No software is set up for this project. Ask your administrator.' : 'Choose a project first.', value => this.setOs(value))}
+                        {this.renderSelect('software_stack', 'Software stack', stacks, 'Choose an operating system first.', value => this.setStack(value))}
+                        {values.software_stack && this.renderSizes(offered)}
+                        {/* only where it works: most operating systems here cannot hibernate, and a dead switch explains nothing */}
+                        {hibernationAllowed && <Toggle checked={values.hibernate_instance} onChange={({detail}) => this.setHibernate(detail.checked)}
+                            description="Save your open work when the desktop stops. The size can't be changed later.">Hibernate</Toggle>}
+                        <FormField label="Storage (GB)" errorText={errors.root_storage_size}>
+                            <Input value={values.root_storage_size} inputMode="numeric" onChange={({detail}) => {
+                                this.update({root_storage_size: detail.value}, {}, () => {
+                                    const error = this.storageError(this.state.values)
+                                    if (error) this.setState(state => ({errors: {...state.errors, root_storage_size: error}}))
+                                })
+                            }}/>
+                        </FormField>
+                        <Toggle checked={values.advanced_options} onChange={({detail}) => this.update({advanced_options: detail.checked})}>Show advanced options</Toggle>
+                        {values.advanced_options && <>
+                            {this.props.isAdminView && <Toggle checked={values.allow_custom_instance_type} description="Allow entering any valid EC2 instance type"
+                                onChange={({detail}) => this.update({allow_custom_instance_type: detail.checked, instance_type: ''}, {}, () => this.loadSizes())}>Enable Custom Instance Types</Toggle>}
+                            <FormField label="Session type" description="Leave this as it is unless your administrator says otherwise.">
+                                <Select selectedOption={{value: values.dcv_session_type, label: values.dcv_session_type === 'CONSOLE' ? 'Console' : 'Virtual'}}
+                                    disabled={sessionRule.locked} options={sessionRule.choices.map(c => ({value: c, label: c === 'CONSOLE' ? 'Console' : 'Virtual'}))}
+                                    onChange={({detail}) => this.update({dcv_session_type: detail.selectedOption.value as VirtualDesktopSessionType})}/>
+                            </FormField>
+                            <FormField label="Network subnet" description="Leave this empty unless your administrator gave you a subnet to use.">
+                                <Input value={values.vpc_subnet_id} onChange={set('vpc_subnet_id')}/>
+                            </FormField>
+                        </>}
+                    </SpaceBetween></div>
+                </Form>
+            </form>
+        </aside>
+        </>
     }
 }
 

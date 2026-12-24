@@ -1,5 +1,5 @@
 import React, {Component, ReactNode} from 'react';
-import {Alert, Box, Button, SpaceBetween} from '@cloudscape-design/components';
+import {Alert, Box, Button, SpaceBetween} from "../../ui"
 import {reportClientError} from '../../common/client-error-reporter';
 import Utils from '../../common/utils';
 
@@ -7,6 +7,8 @@ interface IdeaErrorBoundaryProps {
     children: ReactNode
     // a new value clears the error, so moving to another page leaves the crash behind
     resetKey?: string
+    // inside the app shell: the alert takes the content area's own spacing, the shell around it stays
+    inline?: boolean
 }
 
 interface IdeaErrorBoundaryState {
@@ -42,8 +44,7 @@ class IdeaErrorBoundary extends Component<IdeaErrorBoundaryProps, IdeaErrorBound
         if (!this.state.crashed) {
             return this.props.children;
         }
-        return <Box padding="xl">
-            <Alert type="error" header="This page hit a problem">
+        const alert = <Alert type="error" header="This page hit a problem">
                 <SpaceBetween size="s">
                     <Box>Nothing you saved is affected. Reload the page to try again. If it keeps happening, tell your administrator which page it was.</Box>
                     <SpaceBetween direction="horizontal" size="xs">
@@ -51,8 +52,8 @@ class IdeaErrorBoundary extends Component<IdeaErrorBoundaryProps, IdeaErrorBound
                         <Button onClick={this.goHome}>Go to home</Button>
                     </SpaceBetween>
                 </SpaceBetween>
-            </Alert>
-        </Box>;
+            </Alert>;
+        return this.props.inline ? alert : <Box padding="xl">{alert}</Box>;
     }
 }
 

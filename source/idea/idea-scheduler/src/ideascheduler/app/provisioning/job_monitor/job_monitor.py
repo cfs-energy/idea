@@ -133,18 +133,6 @@ class JobMonitorState:
             queued=queued_jobs, modified=modified_jobs, running=running_jobs
         )
 
-    def clear_all(self):
-        with self._queued_lock:
-            self.queued_jobs.clear()
-
-        with self._modified_lock:
-            self.modified_jobs.clear()
-
-        with self._running_lock:
-            self.running_jobs.clear()
-
-        self._job_updates_available.clear()
-
     def is_job_update_available(self):
         return self._job_updates_available.is_set()
 

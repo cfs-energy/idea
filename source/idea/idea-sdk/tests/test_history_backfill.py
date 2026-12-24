@@ -55,3 +55,17 @@ def test_saved_status_has_no_floats_for_the_settings_table():
     assert saved
     for status in saved.values():
         assert not any(isinstance(v, float) for v in status.values()), status
+
+
+def test_a_run_records_the_days_it_covers(monkeypatch):
+    import arrow
+
+    context = Mock()
+    context.config().db = None
+    backfill = MetricsHistoryBackfill(context, 'jobs')
+    monkeypatch.setattr('ideasdk.metrics.history_backfill.threading.Thread', Mock())
+    status = backfill.start(
+        True, start=arrow.get('2026-11-01'), end=arrow.get('2026-12-01')
+    )
+    assert (status['range_start'], status['range_end']) == ('2026-11-01', '2026-11-30')
+    assert MetricsHistoryBackfill.empty_status()['range_start'] is None

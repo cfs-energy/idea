@@ -19,13 +19,15 @@ import {SchedulerAdminClient} from "../../client";
 import {AppContext} from "../../common";
 import Utils from "../../common/utils";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
-import {Alert, Box, Button, ColumnLayout, Container, ExpandableSection, Header, Link, SpaceBetween, Wizard} from "@cloudscape-design/components";
+import {Alert, Box, Button, ColumnLayout, Container, ExpandableSection, Header, Link, Mono, SpaceBetween} from "../../ui";
+import {Wizard} from "../../components/wizard/wizard";
 import IdeaForm from "../../components/form";
 import {Constants} from "../../common/constants";
 import {ClusterSettingsService} from "../../service";
 import {KeyValue} from "../../components/key-value";
 import {CopyToClipBoard} from "../../components/common";
 import {withRouter} from "../../navigation/navigation-utils";
+import {isNotFound, LoadFailed} from "./load-failed";
 
 export interface UpdateHpcLicenseProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -37,10 +39,21 @@ export interface UpdateHpcLicenseState {
     activeStepIndex: number
     errorMessage: string
     showForm: boolean
+    loadError?: string
+    // the link names no license, or one that does not exist
+    loadMissing?: string
 }
 
 const OPENPBS_RESOURCE_DEF_FILE = '/var/spool/pbs/server_priv/resourcedef'
 const OPENPBS_SCHED_CONFIG_FILE = '/var/spool/pbs/sched_priv/sched_config'
+
+/** One line to paste into a file or a shell: a code block with its own copy button, which copies the whole line. */
+export function ConfigSnippet({text}: {text: string}) {
+    return <div className="hpc-snippet">
+        <pre className="mono">{text}</pre>
+        <CopyToClipBoard text={text} feedback="Copied"/>
+    </div>
+}
 
 class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicenseState> {
 
@@ -81,9 +94,18 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
     }
 
     componentDidMount() {
+        this.load()
+    }
+
+    load = () => {
+        this.setState({loadError: undefined, loadMissing: undefined})
         if (this.isUpdate()) {
             const query = new URLSearchParams(this.props.location.search)
             const name = Utils.asString(query.get('name'))
+            if (Utils.isEmpty(name)) {
+                this.setState({loadMissing: 'No license was named in this link.'})
+                return
+            }
             this.schedulerAdmin().getHpcLicenseResource({
                 name: name
             }).then(result => {
@@ -92,7 +114,9 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                     licenseResourceName: name,
                     showForm: true
                 })
-            })
+            }).catch(error => isNotFound(error)
+                ? this.setState({loadMissing: `There is no license ${name}.`})
+                : this.setState({loadError: error?.message || ''}))
         } else {
             this.setState({
                 showForm: true
@@ -144,6 +168,9 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
         const getOpenPBSResourceDefText = () => {
             return `${this.state.license.name} type=long`
         }
+        const getOpenPBSResourcesText = () => {
+            return `resources: "${this.state.license.name}, ncpus, mem, arch, host, vnode, aoe, eoe, compute_node"`
+        }
         const getOpenPBSServerDynResourceText = () => {
             // availability_check_cmd already carries the interpreter, do not prefix another one
             return `server_dyn_res: "${this.state.license.name} !${this.state.license.availability_check_cmd}"`
@@ -152,9 +179,6 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -168,7 +192,7 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                         href: '#/'
                     },
                     {
-                        text: 'Scale-Out Computing',
+                        text: 'Manage jobs',
                         href: '#/soca/active-jobs'
                     },
                     {
@@ -176,13 +200,17 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                         href: '#/soca/licenses'
                     },
                     {
-                        text: (this.isCreate()) ? 'Create License Resource' : 'Update License Resource',
+                        text: (this.isCreate()) ? 'Add license' : 'Edit license',
                         href: '#'
                     }
                 ]}
                 contentType={"wizard"}
-                content={
-                    <Wizard
+                header={<Header variant="h2">{this.isCreate() ? 'Add license'
+                    : <>Edit license {this.state.licenseResourceName && <Mono>{this.state.licenseResourceName}</Mono>}</>}</Header>}
+                content={this.state.loadError !== undefined || this.state.loadMissing
+                    ? <LoadFailed what="license" message={this.state.loadError} missing={this.state.loadMissing} onRetry={this.load}
+                                  onBack={() => this.props.navigate('/soca/licenses')} backLabel="Back to licenses"/>
+                    : <Wizard
                         activeStepIndex={this.state.activeStepIndex}
                         onNavigate={(event) => {
                             if (event.detail.requestedStepIndex === 0) {
@@ -205,7 +233,7 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                         }}
                         steps={[
                             {
-                                title: 'Define License Resource',
+                                title: 'License',
                                 errorText: this.state.errorMessage,
                                 content: (
                                     <Container>
@@ -219,7 +247,7 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                                     {
                                                         name: 'title',
                                                         title: 'Title',
-                                                        description: 'Enter a user friendly license resource title',
+                                                        description: 'The name people see, for example ANSYS HPC.',
                                                         data_type: 'str',
                                                         param_type: 'text',
                                                         validate: {
@@ -228,9 +256,9 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                                     },
                                                     {
                                                         name: 'name',
-                                                        title: 'Resource Name',
-                                                        description: 'Enter name for the license resource',
-                                                        help_text: 'Name cannot contain white spaces or special characters and must be of format: {app}_lic_{feature}',
+                                                        title: 'Resource name',
+                                                        description: 'The name jobs ask for, as {app}_lic_{feature}.',
+                                                        help_text: this.isUpdate() ? 'Can\'t be changed after creation.' : 'Letters, digits and underscores only.',
                                                         data_type: 'str',
                                                         param_type: 'text',
                                                         readonly: this.isUpdate(),
@@ -241,15 +269,15 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                                     },
                                                     {
                                                         name: 'reserved_count',
-                                                        title: 'Reserved Licenses',
-                                                        description: 'Prevent HPC to consume all license by keeping a reserved pool for local usage',
+                                                        title: 'Reserved',
+                                                        description: 'Licenses kept back for local use. Jobs can\'t take these.',
                                                         data_type: 'int',
                                                         param_type: 'text'
                                                     },
                                                     {
                                                         name: 'availability_check_cmd',
-                                                        title: 'Availability Check Script',
-                                                        description: 'The script to be executed to with applicable parameters to get the available license count',
+                                                        title: 'Availability check',
+                                                        description: 'The command that prints how many licenses are free.',
                                                         data_type: 'str',
                                                         param_type: 'text',
                                                         validate: {
@@ -259,10 +287,10 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                                 ]}/>}
                                             <Alert onDismiss={() => false}
                                                    dismissAriaLabel="Close alert"
-                                                   header="Info">
-                                                <li>IDEA generates a template license check script when scheduler is deployed.</li>
-                                                <li>Ensure you have updated <Box variant="strong">{this.getPythonScriptPath()}</Box> as per your environment and requirements after first time deployment.</li>
-                                                <ExpandableSection header={"license_check.py Usage"}>
+                                                   header="The check script">
+                                                <li>The scheduler ships a template check script.</li>
+                                                <li>Edit <Mono>{this.getPythonScriptPath()}</Mono> for your license servers before the first use.</li>
+                                                <ExpandableSection header={"license_check.py usage"}>
                                                     <Box variant="code" display="block" className="idea-code-block">{[`python3 ${this.getPythonScriptPath()} --help`, 'usage: license_check.py [-h] -s [SERVER] -p [PORT] -f [FEATURE]', '', 'optional arguments:', '  -h, --help            show this help message and exit', '  -s [SERVER], --server [SERVER]', '  FlexLM hostname', '  -p [PORT], --port [PORT]', '  FlexLM Port', '  -f [FEATURE], --feature [FEATURE]', '  FlexLM Feature'].join('\n')}</Box>
                                                 </ExpandableSection>
                                             </Alert>
@@ -271,12 +299,12 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                 )
                             },
                             {
-                                title: 'Update OpenPBS Configuration',
+                                title: 'Configure OpenPBS',
                                 errorText: this.state.errorMessage,
                                 content: (
                                     <SpaceBetween size={"l"}>
                                         <Alert>
-                                            A few manual configuration steps are required to configure the license resource in OpenPBS. Review the License Resource definition and follow the steps outlined below.
+                                            OpenPBS needs a few manual steps before jobs can ask for this license. Check the license below, then follow the steps.
                                         </Alert>
                                         <Container header={<Header variant={"h3"} actions={<SpaceBetween size={"s"}>
                                             <Button variant={"normal"} onClick={() => {
@@ -284,89 +312,39 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                                                     activeStepIndex: 0
                                                 })
                                             }}>Edit</Button>
-                                        </SpaceBetween>}>License Resource</Header>}>
+                                        </SpaceBetween>}>License</Header>}>
                                             <ColumnLayout variant={"text-grid"} columns={2}>
                                                 <KeyValue title="Title" value={this.state.license.title}/>
-                                                <KeyValue title="Resource Name" value={this.state.license.name} clipboard={true}/>
-                                                <KeyValue title="Availability Check Script" value={this.state.license.availability_check_cmd} clipboard={true}/>
-                                                <KeyValue title="Reserved Licenses" value={this.state.license.reserved_count}/>
+                                                <KeyValue title="Resource name" value={this.state.license.name} clipboard={true}/>
+                                                <KeyValue title="Availability check" value={this.state.license.availability_check_cmd} clipboard={true}/>
+                                                <KeyValue title="Reserved" value={this.state.license.reserved_count}/>
                                             </ColumnLayout>
                                         </Container>
                                         <Container header={<Header variant={"h3"}>Connect to the scheduler with ECS Exec</Header>}>
                                             <p>Open the scheduler application container using the <Link external href="https://docs.idea-hpc.com/help-and-support/faq#cluster-management">ECS Exec procedure</Link> for your account, region, cluster, and scheduler task.</p>
                                             <p>The files below are in the scheduler's persistent EFS volume at /var/spool/pbs. Their changes survive task replacement.</p>
                                         </Container>
-                                        <Container header={<Header variant={"h3"}>Update resourcedef</Header>}>
-
-                                            <Box variant={"h4"}>
-                                                Edit: <Box variant="code">{OPENPBS_RESOURCE_DEF_FILE}</Box>
-                                                <CopyToClipBoard text={OPENPBS_RESOURCE_DEF_FILE} feedback={`${OPENPBS_RESOURCE_DEF_FILE} copied`}/>
-                                            </Box>
-                                            <p>
-                                                Resources created on this file will be visible by OpenPBS and will be usable at qsub time via the -l parameter. Add your new resource with <Box variant="code">type=long</Box>.
-                                            </p>
-                                            <p>
-                                                <code>
-                                                    {getOpenPBSResourceDefText()}
-                                                </code>
-                                                <CopyToClipBoard text={getOpenPBSResourceDefText()} feedback={`${getOpenPBSResourceDefText()} copied`}/>
-                                            </p>
-
-                                            <p>Save and Close</p>
+                                        <Container header={<Header variant={"h3"} description={<>Resources listed here can be asked for at qsub time with <Mono>-l</Mono>.</>}>Update resourcedef</Header>}>
+                                            <ol className="hpc-steps">
+                                                <li>Open <ConfigSnippet text={OPENPBS_RESOURCE_DEF_FILE}/></li>
+                                                <li>Add this line, then save the file:<ConfigSnippet text={getOpenPBSResourceDefText()}/></li>
+                                            </ol>
                                         </Container>
                                         <Container header={<Header variant={"h3"}>Update sched_config</Header>}>
-                                            <SpaceBetween size={"m"}>
-                                                <Box variant={"h4"}>
-                                                    Edit: <Box variant="code">{OPENPBS_SCHED_CONFIG_FILE}</Box>
-                                                    <CopyToClipBoard text={OPENPBS_SCHED_CONFIG_FILE} feedback={`${OPENPBS_SCHED_CONFIG_FILE} copied`}/>
-                                                </Box>
-                                                <Box>
-                                                    <p>
-                                                        <Box variant="strong">Edit 1)</Box>
-                                                        Find the relevant section containing <Box variant="code">resources</Box>.
-                                                        This line tells OpenPBS to honor the requested resources and do not start a job unless all resources requirements have been met.
-                                                    </p>
-                                                    <p>Edit the line as below:</p>
-                                                    <p>
-                                                        <code>
-                                                            resources: "{this.state.license.name}, ncpus, mem, arch, host, vnode, aoe, eoe, compute_node"
-                                                        </code>
-                                                        <CopyToClipBoard text={this.state.license.name!} feedback={`${this.state.license.name} copied`}/>
-                                                    </p>
-                                                    <Alert onDismiss={() => false}
-                                                           dismissAriaLabel="Close alert"
-                                                           type={"warning"}>
-                                                        If you have multiple license resources defined, ensure that you retain existing values in the resources section.
-                                                    </Alert>
-                                                </Box>
-                                                <Box>
-                                                    <p>
-                                                        <Box variant="strong">Edit 2)</Box>
-                                                        Find the relevant section containing <Box variant="code">server_dyn_res</Box>.
-                                                        This line tells OpenPBS what script/command to run when it detects the resources.
-                                                    </p>
-                                                    <p>Add a new line as below:</p>
-                                                    <p>
-                                                        <code>
-                                                            {getOpenPBSServerDynResourceText()}
-                                                        </code>
-                                                        <CopyToClipBoard text={getOpenPBSServerDynResourceText()} feedback={`${getOpenPBSServerDynResourceText()} copied`}/>
-                                                    </p>
-                                                    <p>Save and Close</p>
-                                                </Box>
-                                            </SpaceBetween>
+                                            <ol className="hpc-steps">
+                                                <li>Open <ConfigSnippet text={OPENPBS_SCHED_CONFIG_FILE}/></li>
+                                                <li>Add the license to the <Mono>resources</Mono> line, so a job starts only when its license is free. Keep any resources already there:
+                                                    <ConfigSnippet text={getOpenPBSResourcesText()}/></li>
+                                                <li>Add a <Mono>server_dyn_res</Mono> line, the command OpenPBS runs to count free licenses, then save the file:
+                                                    <ConfigSnippet text={getOpenPBSServerDynResourceText()}/></li>
+                                            </ol>
                                         </Container>
-                                        <Container header={<Header variant={"h3"}>Replace the scheduler task</Header>}>
-                                            From your administrator shell, replace the scheduler task to apply the changes. Substitute your account profile, region, ECS cluster, and scheduler service. Submissions pause while the task restarts.
-                                            <p>
-                                                <code>
-                                                    aws --profile PROFILE --region REGION ecs update-service --cluster ECS_CLUSTER --service SCHEDULER_SERVICE --force-new-deployment
-                                                </code>
-                                                <CopyToClipBoard text={'aws --profile PROFILE --region REGION ecs update-service --cluster ECS_CLUSTER --service SCHEDULER_SERVICE --force-new-deployment'} feedback={`aws --profile PROFILE --region REGION ecs update-service --cluster ECS_CLUSTER --service SCHEDULER_SERVICE --force-new-deployment copied`}/>
-                                            </p>
-                                            <Alert>
-                                                <Box variant="strong">Pro tip:</Box> If you are adding multiple license resources, create all license resources before replacing the scheduler task. Wait for the ECS service to stabilize and verify the license count before submitting jobs.
-                                            </Alert>
+                                        <Container header={<Header variant={"h3"} description="Submissions pause while the task restarts. Adding several licenses? Add them all first, then replace the task once.">Replace the scheduler task</Header>}>
+                                            <SpaceBetween size="s">
+                                                <p className="hpc-steps__text">From your administrator shell, with your profile, region, ECS cluster and scheduler service:</p>
+                                                <ConfigSnippet text={'aws --profile PROFILE --region REGION ecs update-service --cluster ECS_CLUSTER --service SCHEDULER_SERVICE --force-new-deployment'}/>
+                                                <p className="hpc-steps__text">Wait for the service to settle and check the license count on Licenses before submitting jobs.</p>
+                                            </SpaceBetween>
                                         </Container>
                                     </SpaceBetween>
                                 )
@@ -382,7 +360,7 @@ class UpdateHpcLicense extends Component<UpdateHpcLicenseProps, UpdateHpcLicense
                             cancelButton: "Cancel",
                             previousButton: "Previous",
                             nextButton: "Next",
-                            submitButton: (this.isCreate()) ? 'Create License Resource' : 'Update License Resource',
+                            submitButton: (this.isCreate()) ? 'Add license' : 'Save license',
                             optional: "optional"
                         }}/>
                 }

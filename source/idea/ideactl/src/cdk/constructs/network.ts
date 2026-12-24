@@ -251,8 +251,9 @@ export class BastionHostSecurityGroup extends SecurityGroup {
       'Allow SSH access from Cluster Prefix List to Bastion Host',
     );
 
-    // entries are not checked for emptiness here, unlike the external load balancer's
+    // an empty entry would become a rule with no source, which CloudFormation rejects
     for (const prefixListId of this.ctx.config.getList<string>('cluster.network.prefix_list_ids', [])) {
+      if (isEmpty(prefixListId)) continue;
       this.addIngressRule(
         ec2.Peer.prefixList(prefixListId),
         ec2.Port.tcp(22),

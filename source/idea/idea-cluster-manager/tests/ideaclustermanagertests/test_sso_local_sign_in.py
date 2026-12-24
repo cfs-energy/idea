@@ -113,3 +113,49 @@ def test_a_renewal_tells_a_refused_token_from_a_busy_user_pool(code, error_code)
         pool.initiate_refresh_token_auth('user', 'refresh-marker')
     assert refused.value.error_code == error_code
     assert 'marker' not in refused.value.message
+
+
+@pytest.mark.parametrize('sso', [False, True])
+@pytest.mark.parametrize('domain', [None, 'https://auth.example.com'])
+@pytest.mark.parametrize('block', [None, True, False])
+@pytest.mark.parametrize('confirmed', [None, True])
+def test_the_administrators_password_sign_in_works_in_every_state(
+    sso, domain, block, confirmed
+):
+    cognito = {
+        'sso_enabled': sso,
+        'sso_idp_provider_type': 'OIDC',
+        'domain_url': domain,
+        'block_public_access': block,
+        'sso_callback_confirmed': confirmed,
+    }
+    context = Mock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster': {'administrator_username': 'admin-marker'},
+            'identity-provider': {
+                'cognito': {k: v for k, v in cognito.items() if v is not None}
+            },
+        }
+    )
+    client = context.aws().cognito_idp()
+    client.admin_initiate_auth.return_value = {
+        'AuthenticationResult': {'AccessToken': 'access', 'ExpiresIn': 3600}
+    }
+    pool = CognitoUserPool(
+        context,
+        CognitoUserPoolOptions(
+            user_pool_id='pool',
+            admin_group_name='admins',
+            client_id='client',
+            client_secret='c' * 24,
+        ),
+    )
+    result = pool.initiate_username_password_auth(
+        InitiateAuthRequest(
+            auth_flow='USER_PASSWORD_AUTH', username='admin-marker', password='marker'
+        )
+    )
+    assert result.auth.access_token == 'access'
+    # an IAM-signed call on the local client: neither the domain nor the web ACL is in its way
+    assert client.admin_initiate_auth.call_args.kwargs['ClientId'] == 'client'

@@ -40,6 +40,8 @@ def store():
             BillingMode='PAY_PER_REQUEST',
         )
         yield TerminalStore(table, clock=lambda: 1000)
+        # inside the suite's session-wide moto mock a nested mock_aws does not reset
+        table.delete()
 
 
 def test_ticket_single_use_and_exact_expiry(store):
@@ -1895,6 +1897,7 @@ def test_ttl_failure_recovers_with_real_table_helpers(monkeypatch):
         restarted.initialize()
         assert restarted.initialized
         assert len(calls) == 2
+        client.delete_table(TableName=service.table.name)
 
 
 @pytest.mark.parametrize(

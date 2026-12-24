@@ -28,6 +28,8 @@ Period = Literal['this_month', 'last_month', 'last_30_days', 'custom']
 ReportingUsername = Annotated[
     str, Field(min_length=3, max_length=20, pattern=r'^[a-z0-9]+(?:[_.-]?[a-z0-9]+)*$')
 ]
+# a project row's key: its project id, or the key of a row with no project record
+ReportingProject = Annotated[str, Field(min_length=1, max_length=256)]
 Column = Literal[
     'key',
     'label',
@@ -145,6 +147,8 @@ class ReportingPaginator(SocaPayload):
 class ListReportingRowsRequest(SocaPayload):
     model_config = ConfigDict(extra='forbid')
     username: ReportingUsername | None = None
+    # one project's row; needs the project table
+    project: ReportingProject | None = None
     snapshot_id: str = Field(min_length=1, max_length=128)
     table: Table
     sort_by: Column = 'spend_total'
@@ -164,6 +168,8 @@ class ListReportingRowsResult(SocaPayload):
 class ExportReportingCsvRequest(SocaPayload):
     model_config = ConfigDict(extra='forbid')
     username: ReportingUsername | None = None
+    # one project's row; needs the project table
+    project: ReportingProject | None = None
     snapshot_id: str = Field(min_length=1, max_length=128)
     table: Table
     sort_by: Column = 'spend_total'

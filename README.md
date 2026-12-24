@@ -33,11 +33,11 @@ IDEA can be a good solution for any compute or VDI workflow but often specialize
 
 Refer to [IDEA Installation](https://docs.idea-hpc.com/first-time-users/install-idea) for installation instructions.
 
-This solution collects anonymous operational metrics to help AWS improve the quality of the solution.
-
 ***
 
 Copyright 2022 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+Modifications copyright Commonwealth Fusion Systems.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

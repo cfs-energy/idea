@@ -17,6 +17,12 @@ from ideadatamodel import (
     constants,
     exceptions,
 )
+from ideaclustermanager.app.costs.cost_explorer_bill import (
+    COMPUTE_BILL,
+    STORAGE_BILL,
+    cost_explorer_active,
+    read_bills,
+)
 from .snapshot_store import check_deadline
 
 
@@ -414,6 +420,13 @@ class ReportingSources:
             for row in users
             if subject(row.get('username'))
         }
+        # who has an account: users gains the owners of stored costs, deleted ones too
+        result['accounts'] = set(result['users'])
+        result['disabled_users'] = {
+            row['username']
+            for row in users
+            if subject(row.get('username')) and row.get('enabled') is False
+        }
         projects = optional(
             'projects',
             lambda: list(
@@ -654,5 +667,31 @@ class ReportingSources:
                     for owner in row.get('users') or {}:
                         if subject(owner):
                             result['users'].setdefault(owner, owner)
+        if cost_explorer_active(self.context):
+
+            def bills():
+                # the bill the cost metrics run keeps, one record per billed day
+                store = self.context.personal_costs_store
+                found = {
+                    name: read_bills(store, prefix, period.start_date, period.end_date)
+                    for name, prefix in (
+                        ('storage', STORAGE_BILL),
+                        ('compute', COMPUTE_BILL),
+                    )
+                }
+                check_deadline(deadline)
+                ends = [max(days) for days in found.values() if days]
+                found['billed_through'] = min(ends) if ends else None
+                found['modules'] = {
+                    facet: config.get_module_id(module)
+                    for facet, module in (
+                        ('jobs', constants.MODULE_SCHEDULER),
+                        ('desktops', constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER),
+                    )
+                    if config.is_module_enabled(module)
+                }
+                return found
+
+            result['bills'] = optional('bills', bills) or None
         check_deadline(deadline)
         return result

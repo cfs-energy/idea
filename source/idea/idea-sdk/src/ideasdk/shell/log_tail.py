@@ -13,8 +13,10 @@ from ideasdk.context import SocaCliContext
 from ideasdk.utils import Utils
 
 from typing import Optional, Union, List
-import sh
 import re
+import shlex
+import shutil
+import subprocess
 from rich.text import Text
 
 
@@ -69,8 +71,6 @@ class LogTail:
             return True
 
     def _print_logs(self):
-        tail = sh.Command('tail')
-
         tail_params = []
 
         if len(self.files) == 1:
@@ -83,9 +83,11 @@ class LogTail:
                 tail_params.append('-f')
 
         tail_params += self.files
+        tail = shlex.join([shutil.which('tail') or 'tail', *tail_params])
 
         tokens = self.search_tokens
         has_tokens = tokens and len(tokens) > 0
+        regex_expr = ''
 
         def print_line(line):
             if not has_tokens:
@@ -112,41 +114,34 @@ class LogTail:
             text.highlight_regex(regex_expr, style='green')
             self.context.print(text)
 
-        if has_tokens:
-            if self.is_and:
-                regex_expr = ''
-                for token in tokens:
-                    regex_expr += f'(?=.*?\\b{token}\\b)'
-                regex_expr += '.*'
-
-                tail = tail.bake(*tail_params, _iter=True, _bg=True, _out=print_line)
-
-                if not self._print_cmd(
-                    cmd=f'{tail} > custom regex filter: {regex_expr}'
-                ):
-                    return
-
-                process = tail()
-
-            else:
-                regex_expr = f'({"|".join(tokens)})'
-
-                tail = tail.bake(*tail_params, _iter=True, _bg=True, _out=print_line)
-
-                if not self._print_cmd(cmd=f"{tail} | grep -E '{regex_expr}'"):
-                    return
-
-                process = tail()
-
+        if has_tokens and self.is_and:
+            for token in tokens:
+                regex_expr += f'(?=.*?\\b{token}\\b)'
+            regex_expr += '.*'
+            cmd = f'{tail} > custom regex filter: {regex_expr}'
+        elif has_tokens:
+            regex_expr = f'({"|".join(tokens)})'
+            cmd = f"{tail} | grep -E '{regex_expr}'"
         else:
-            tail = tail.bake(*tail_params, _iter=True, _bg=True, _out=print_line)
-            if not self._print_cmd(cmd=str(tail)):
-                return
+            cmd = tail
 
-            process = tail()
+        if not self._print_cmd(cmd=cmd):
+            return
 
+        process = subprocess.Popen(
+            ['tail', *tail_params],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors='replace',
+        )
         try:
-            process.wait()
+            for line in process.stdout:
+                print_line(line)
+            if process.wait() != 0:
+                raise subprocess.CalledProcessError(
+                    process.returncode, cmd, stderr=process.stderr.read()
+                )
         except KeyboardInterrupt:
             print()
             process.kill()

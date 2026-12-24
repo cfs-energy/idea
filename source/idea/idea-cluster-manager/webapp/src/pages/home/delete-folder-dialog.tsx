@@ -1,5 +1,5 @@
 import React, {useRef, useState} from 'react';
-import {Alert, Box, Button, CopyToClipboard, FormField, Input, Modal, SpaceBetween} from '@cloudscape-design/components';
+import {Alert, Box, Button, CopyToClipboard, FormField, Input, Modal, SpaceBetween} from "../../ui";
 import {AppContext} from '../../common';
 import {storageAge, storageSize, useStorageUsage} from './storage-usage';
 
@@ -62,10 +62,10 @@ function ConfirmDelete(props: {path: string, name: string, onClose: () => void, 
     return <Modal visible header="Delete folder" onDismiss={() => { if (!deleting) props.onClose(); }}
         footer={<Box float="right"><SpaceBetween direction="horizontal" size="xs">
             <Button disabled={deleting} onClick={props.onClose}>Cancel</Button>
-            <Button variant="primary" disabled={!canDelete} loading={deleting} onClick={remove}>Delete folder</Button>
+            <Button variant="primary" className="ui-btn--danger" disabled={!canDelete} loading={deleting} onClick={remove}>Delete folder</Button>
         </SpaceBetween></Box>}>
         <SpaceBetween size="m">
-            <Box>Permanently delete {props.path} and everything inside it? This cannot be undone.</Box>
+            <Box>Permanently delete <span className="mono">{props.path}</span> and everything inside it? This can't be undone.</Box>
             {error ? <Alert type="error" action={<Button onClick={retry}>Retry storage usage</Button>}>{error}</Alert> :
                 (!usage || usage.state === 'computing') ? <Box>Computing storage usage...</Box> : null}
             {usage?.state === 'ready' && (!folder?.identity || folder.partial) &&

@@ -21,6 +21,7 @@
 * [Cluster operations](first-time-users/cluster-operations/README.md)
   * [Settings](first-time-users/cluster-operations/settings.md)
   * [Account synchronization](first-time-users/cluster-operations/account-reconciliation.md)
+  * [User pool access and single sign-on](first-time-users/cluster-operations/user-pool-access.md)
   * [Metrics history](first-time-users/cluster-operations/metrics-history.md)
   * [Cluster health metrics](first-time-users/cluster-operations/cluster-health-metrics.md)
   * [Daily configuration checks](first-time-users/cluster-operations/cluster-drift-checks.md)

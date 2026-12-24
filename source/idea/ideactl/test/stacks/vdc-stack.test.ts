@@ -1,26 +1,20 @@
 /**
- * The virtual desktop controller (`vdc`) stack, synthesized through `app.ts` with the captured
- * replay fixtures.
+ * The virtual desktop controller (`vdc`) stack, synthesized through `app.ts` on the committed
+ * sample cluster.
  *
- * The parity harness compares the template. These tests cover what a template diff cannot see:
- * the cloud-assembly manifest the CDK CLI deploys from (termination protection, stack tags,
+ * Covers the cloud-assembly manifest the CDK CLI deploys from (termination protection, stack tags,
  * environment, the bootstrap qualifier), the removal policy on every stateful resource, and the
- * config branches demo1 does not exercise (QUIC, a provided gateway certificate, GovCloud).
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored; every test that needs them skips
- * when they are absent so the suite still runs without them.
+ * config branches (QUIC, a provided gateway certificate, GovCloud).
  */
 
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { buildApp } from '../../src/cdk/app.ts';
 import { buildStack } from '../../src/cdk/stacks/vdc.ts';
-import { settingsLookup } from '../../tools/parity/intended-drift.ts';
 import {
   ECS_CAPACITY_PROVIDER,
   ECS_CPU_ARCHITECTURE,
@@ -28,54 +22,23 @@ import {
   ECS_SHARED_CAPACITY,
   TARGET_GROUP_HASH,
 } from '../support/ecs-harness.ts';
-import { optionalFixtures, requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
-import { withRetirements } from '../support/retirements.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  settingsLookup,
+  type Json,
+} from '../support/construct-harness.ts';
 import { cacheSetup } from '../support/setup-cache.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-vdc.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.vdc', 'manifest.json');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
 const MODULE_ID = 'vdc';
 const MODULE_NAME = 'virtual-desktop-controller';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
 const STACK_NAME = `${CLUSTER}-${MODULE_ID}`;
-
-/**
- * Every captured Python vdc template other than this cluster's, discovered rather than named: the
- * fixture directories are gitignored and their cluster names do not belong in a public file. Used
- * read-only, to cross-check the QUIC-on shape against templates Python actually produced.
- */
-function pythonVdcOracles(root: string): { cluster: string; template: string }[] {
-  return readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== CLUSTER)
-    .map((entry) => ({
-      cluster: entry.name,
-      template: join(root, entry.name, 'python', '_cdk', 'cdk.out.vdc', `${entry.name}-vdc.template.json`),
-    }))
-    .filter((oracle) => existsSync(oracle.template));
-}
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-const PYTHON_ORACLE_ROOT = join(PKG, 'tools', 'parity', 'fixtures');
-const runPythonOracleCoverage = optionalFixtures(
-  [PYTHON_ORACLE_ROOT],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
 
 const workdirs: string[] = [];
 
@@ -89,7 +52,7 @@ function scratch(prefix: string): string {
   return workdir;
 }
 
-/** Copies the demo1 settings scan, replacing the typed value of each named key (adding it if absent). */
+/** Copies the sample settings scan, replacing the typed value of each named key (adding it if absent). */
 function configWith(overrides: Record<string, Json>): string {
   overrides = { ...ECS_SHARED_CAPACITY, ...overrides };
   const scan = readJson(CONFIG_FILE);
@@ -109,7 +72,7 @@ function configWith(overrides: Record<string, Json>): string {
 interface SynthOptions {
   configFile?: string;
   terminationProtection?: boolean;
-  /** Extra CDK context, merged over the captured `cdk.context.json`. */
+  /** Extra CDK context, merged over the sample `cdk.context.json`. */
   context?: Record<string, unknown>;
   /**
    * Leaves the working directory behind. A build that throws leaves an un-synthesized `App`, whose
@@ -172,7 +135,7 @@ async function synthVdc(options: SynthOptions = {}): Promise<{ template: Json; a
   return synthVdcUncached(options);
 }
 
-/** Everything but `AWS::CDK::Metadata`, whose Analytics blob differs between the two runtimes. */
+/** Everything but `AWS::CDK::Metadata`. */
 function deployedResources(template: Json): Json {
   return Object.fromEntries(
     Object.entries(template.Resources as Json).filter(([, r]) => (r as Json).Type !== 'AWS::CDK::Metadata'),
@@ -186,10 +149,9 @@ function resourcesOfType(template: Json, type: string): Json {
 }
 
 /**
- * The removal policy on every resource that survives a stack update, spelled out rather than read
- * back from the capture. The deployed template has no `Retain` anywhere: a logical-id change on
- * any of these *deletes* the resource, which for the Cognito client secret and the two Secrets
- * Manager secrets means every running vdc process loses its credentials.
+ * The resources that delete with the stack. A logical-id change on any of these *deletes* the
+ * resource, which for the Cognito client secret and the two Secrets Manager secrets means every
+ * running vdc process loses its credentials.
  */
 const DELETE_ON_REPLACE = [
   'controllerendpointext',
@@ -197,7 +159,7 @@ const DELETE_ON_REPLACE = [
   'dcvbrokeragentendpoint',
   'dcvbrokerclientendpoint',
   'dcvbrokergatewayendpoint',
-  'ideademo1vdcsettings',
+  'sampleonevdcsettings',
   'vdcclientid',
   'vdcclientsecret',
   'virtualdesktopcontrollereventsqueue3DC7EB29',
@@ -207,44 +169,59 @@ const DELETE_ON_REPLACE = [
 ];
 
 /** The defused certificate custom resource, the one thing in this stack retained on delete. */
-const RETAINED_CERTIFICATE = 'ideademo1vdcexternalcertgateway';
+const RETAINED_CERTIFICATE = 'sampleonevdcexternalcertgateway';
 
 /** Stateful, but on the CloudFormation default: no policy is rendered at all. */
 const NO_REMOVAL_POLICY = [
-  'ideademo1userpoolresourceserverF2A5DA79',
-  'ideademo1userpooldcvsessionmanagerresourceserver7B3FDFB9',
-  'ideademo1userpoolvdcclient10C0BE1C',
+  'sampleoneuserpoolresourceserver618884B4',
+  'sampleoneuserpooldcvsessionmanagerresourceserver2DB8A1B5',
+  'sampleoneuserpoolvdcclient856332C3',
   'vdcadministratorsgroup',
   'vdcusersgroup',
 ];
 
-describe('vdc stack, demo1', () => {
+describe('vdc stack, sample cluster', () => {
 
-  test('the deploy-time manifest matches the one Python wrote', async () => {
+  test('the deploy-time manifest carries the stack name, tags and bootstrap qualifier', async () => {
     const { artifact } = await synthVdc();
-    const expected = readJson(PYTHON_MANIFEST).artifacts[STACK_NAME] as Json;
+    assert.equal(artifact.type, 'aws:cloudformation:stack');
+    assert.equal(artifact.environment, `aws://123456789012/${REGION}`);
+    assert.equal(artifact.displayName, STACK_NAME);
 
-    assert.equal(artifact.type, expected.type);
-    assert.equal(artifact.environment, expected.environment);
-    assert.equal(artifact.displayName, expected.displayName);
-
-    // The template asset hash covers the template body, which the resource comparison already
-    // pins; every other property drives how the CLI deploys the stack.
-    const volatile = new Set(['stackTemplateAssetObjectUrl']);
-    const strip = (properties: Json): Json =>
-      Object.fromEntries(Object.entries(properties).filter(([key]) => !volatile.has(key)));
-    assert.deepEqual(strip(artifact.properties as Json), strip(expected.properties as Json));
-
-    // and the parts of it worth naming, so a regression reads as itself
+    // shake_256('sample-one').hexdigest(5): the qualifier every bootstrap role name embeds
+    const qualifier = 'dab4a722a1';
+    const role = (name: string): string =>
+      `arn:\${AWS::Partition}:iam::123456789012:role/cdk-${qualifier}-${name}-role-123456789012-${REGION}`;
     const properties = artifact.properties as Json;
-    assert.equal(properties.terminationProtection, true);
-    assert.equal(properties.bootstrapStackVersionSsmParameter, '/cdk-bootstrap/d98389644e/version');
-    assert.deepEqual(properties.tags, {
-      'idea:ClusterName': CLUSTER,
-      'idea:ModuleId': MODULE_ID,
-      'idea:ModuleName': MODULE_NAME,
-      'idea:ModuleVersion': (readJson(LIVE_TEMPLATE).Description as string).split('Version: ')[1],
+    // The template asset hash covers the template body; every other property drives how the CLI
+    // deploys the stack.
+    assert.match(
+      properties.stackTemplateAssetObjectUrl as string,
+      new RegExp(`^s3://${CLUSTER}-cluster-${REGION}-123456789012/cdk/[0-9a-f]{64}\\.json$`),
+    );
+    const { stackTemplateAssetObjectUrl: _url, ...rest } = properties;
+    assert.deepEqual(rest, {
+      templateFile: `${STACK_NAME}.template.json`,
+      terminationProtection: true,
+      tags: {
+        'idea:ClusterName': CLUSTER,
+        'idea:ModuleId': MODULE_ID,
+        'idea:ModuleName': MODULE_NAME,
+        'idea:ModuleVersion': properties.tags['idea:ModuleVersion'],
+      },
+      validateOnSynth: false,
+      assumeRoleArn: role('deploy'),
+      cloudFormationExecutionRoleArn: role('cfn-exec'),
+      requiresBootstrapStackVersion: 6,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${qualifier}/version`,
+      additionalDependencies: [`${STACK_NAME}.assets`],
+      lookupRole: {
+        arn: role('lookup'),
+        requiresBootstrapStackVersion: 8,
+        bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${qualifier}/version`,
+      },
     });
+    assert.match(properties.tags['idea:ModuleVersion'], /^\d+\.\d+\.\d+/);
   });
 
   test('termination protection is a manifest property, invisible in the template', async () => {
@@ -258,14 +235,19 @@ describe('vdc stack, demo1', () => {
     );
   });
 
-  test('every stateful resource keeps its deployed removal policy', async () => {
+  test('every stateful resource keeps its removal policy', async () => {
     const { template } = await synthVdc();
     const resources = template.Resources as Json;
-    // The teardown side is asserted by value, because nothing here may become Retain on delete.
-    // The update-replace side is held against the deployed template with the retain policy this
-    // branch adds, so a stateful resource that lost it fails and a stateless one that gained it
-    // fails too.
-    const live = (withRetirements('vdc', withRetainedStateful(readJson(LIVE_TEMPLATE))) as Json).Resources as Json;
+    // Nothing here may become Retain on delete. On update-replace the stateful resources retain and
+    // the custom resources, which hold nothing of their own, delete.
+    const deleteOnReplace = new Set([
+      'controllerendpointext',
+      'controllerendpointint',
+      'dcvbrokeragentendpoint',
+      'dcvbrokerclientendpoint',
+      'dcvbrokergatewayendpoint',
+      'sampleonevdcsettings',
+    ]);
 
     // The gateway certificate resource is defused rather than deleted, so both policies retain:
     // the running gateway is serving the pair its secrets name.
@@ -276,16 +258,15 @@ describe('vdc stack, demo1', () => {
       const resource = resources[id] as Json | undefined;
       assert.ok(resource !== undefined, `${id} is missing from the synthesized template`);
       assert.equal(resource.DeletionPolicy, 'Delete', `${id}.DeletionPolicy`);
-      assert.equal(resource.UpdateReplacePolicy, (live[id] as Json).UpdateReplacePolicy, `${id}.UpdateReplacePolicy`);
+      assert.equal(resource.UpdateReplacePolicy, deleteOnReplace.has(id) ? 'Delete' : 'Retain', `${id}.UpdateReplacePolicy`);
     }
 
     for (const id of NO_REMOVAL_POLICY) {
       const resource = resources[id] as Json | undefined;
       assert.ok(resource !== undefined, `${id} is missing from the synthesized template`);
       assert.equal(resource.DeletionPolicy, undefined, `${id}.DeletionPolicy`);
-      assert.equal(resource.UpdateReplacePolicy, (live[id] as Json).UpdateReplacePolicy, `${id}.UpdateReplacePolicy`);
+      assert.equal(resource.UpdateReplacePolicy, 'Retain', `${id}.UpdateReplacePolicy`);
     }
-
   });
 
   test('the broker agent endpoint keeps the client endpoint name', async () => {
@@ -307,13 +288,16 @@ describe('vdc stack, demo1', () => {
 
   });
 
-  test('the controller role default policy passes both roles, in call order', async () => {
+  test('the controller task role default policy passes both roles, in call order', async () => {
     const { template } = await synthVdc();
-    const policy = (template.Resources as Json).vdccontrollerroleDefaultPolicy5F94E7B2 as Json;
+    const policy = (template.Resources as Json).controllertaskroleDefaultPolicy322683B5 as Json;
     assert.equal(policy.Type, 'AWS::IAM::Policy');
     // an IAM policy with no explicit name is named after its own logical id
-    assert.equal(policy.Properties.PolicyName, 'vdccontrollerroleDefaultPolicy5F94E7B2');
-    assert.deepEqual(policy.Properties.PolicyDocument.Statement, [
+    assert.equal(policy.Properties.PolicyName, 'controllertaskroleDefaultPolicy322683B5');
+    const passRole = (policy.Properties.PolicyDocument.Statement as Json[]).filter(
+      (statement) => statement.Action === 'iam:PassRole',
+    );
+    assert.deepEqual(passRole, [
       {
         Action: 'iam:PassRole',
         Effect: 'Allow',
@@ -332,7 +316,8 @@ describe('vdc stack, demo1', () => {
     const writes = Object.values(template.Resources as Json)
       .filter((resource) => (resource as Json).Type === 'AWS::IAM::Policy')
       .flatMap((resource) => (resource as Json).Properties.PolicyDocument.Statement as Json[])
-      .filter((statement) => [statement.Action].flat().includes('dynamodb:UpdateItem') && statement.Condition !== undefined);
+      .filter((statement) => [statement.Action].flat().includes('dynamodb:UpdateItem'))
+      .filter((statement) => statement.Condition?.['ForAllValues:StringEquals']?.['dynamodb:LeadingKeys'] !== undefined);
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0].Condition, {
       'ForAllValues:StringEquals': {
@@ -340,6 +325,7 @@ describe('vdc stack, demo1', () => {
           'base_stacks_seeded_release',
           'images_baked_release',
           'image_refresh_last_run_on',
+          'expiry_last_digest_on',
           'image_refresh_schedule.enabled',
           'image_refresh_schedule.day',
           'image_refresh_schedule.hour',
@@ -352,7 +338,7 @@ describe('vdc stack, demo1', () => {
 
   test('the cluster settings publish the deployment and desktop host profile', async () => {
     const { template } = await synthVdc();
-    const settings = (template.Resources as Json).ideademo1vdcsettings as Json;
+    const settings = (template.Resources as Json).sampleonevdcsettings as Json;
     assert.equal(settings.Properties.module_id, MODULE_ID);
     assert.equal(settings.Properties.settings.deployment_id, DEPLOYMENT_ID);
     // built by string concatenation, not GetAtt: the runtime parses this shape
@@ -364,7 +350,7 @@ describe('vdc stack, demo1', () => {
   });
 });
 
-describe('vdc stack, config branches demo1 does not deploy', () => {
+describe('vdc stack, config branches', () => {
 
   test('a provided gateway certificate drops the self-signed resource', async () => {
     const certificateSecretArn = 'arn:aws:secretsmanager:us-east-2:123456789012:secret:cert-AbCdEf';
@@ -384,8 +370,8 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
       0,
     );
 
-    const settings = (resources.ideademo1vdcsettings as Json).Properties.settings as Json;
-    // pyhocon's `ConfigTree.get_string` lowercases a boolean, so the setting is written as text
+    const settings = (resources.sampleonevdcsettings as Json).Properties.settings as Json;
+    // the boolean is published as lowercase text
     assert.equal(settings['dcv_connection_gateway.certificate.provided'], 'true');
     assert.equal(
       settings['dcv_connection_gateway.certificate.certificate_secret_arn'],
@@ -410,7 +396,7 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
     const { template } = await synthVdc({
       configFile: configWith({ 'cluster.aws.partition': { S: 'aws-us-gov' } }),
     });
-    const rule = (template.Resources as Json).ideademo1vdcschedulerule176D52B6 as Json;
+    const rule = (template.Resources as Json).sampleonevdcscheduleruleB35D9FB6 as Json;
     assert.equal(rule.Type, 'AWS::Events::Rule');
     assert.equal(rule.Properties.Tags, undefined);
     assert.equal(rule.Properties.Name, `${CLUSTER}-${MODULE_ID}-schedule-rule`);
@@ -418,7 +404,7 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
     // and the commercial partition keeps them
     const commercial = await synthVdc();
     assert.deepEqual(
-      ((commercial.template.Resources as Json).ideademo1vdcschedulerule176D52B6 as Json).Properties
+      ((commercial.template.Resources as Json).sampleonevdcscheduleruleB35D9FB6 as Json).Properties
         .Tags,
       [
         { Key: 'idea:ClusterName', Value: CLUSTER },
@@ -439,10 +425,9 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
   const GATEWAY_TASK_EXECUTION_ROLE = "dcvconnectiongatewaytaskexecutionroleD6FA88E6";
   /** The host gateway group, which the task ENI joins so it holds the position the host holds. */
   const GATEWAY_SECURITY_GROUP = "vdcgatewaysecuritygroup4695D876";
-  const GATEWAY_NLB_LISTENER = "ideademo1vdcexternalnlbdcvconnectiongatewaynlblistenerCD504164";
-  /** The self-signed certificate resource this stack has always created for the gateway. */
+  const GATEWAY_NLB_LISTENER = "sampleonevdcexternalnlbdcvconnectiongatewaynlblistener2A729ABB";
   // The two rows the deploy tool publishes, which the task reads instead of the resource's
-  // attributes. Read from the captured settings so the test cannot pass on a value it invented.
+  // attributes. Read from the sample settings so the test cannot pass on a value it invented.
   const GATEWAY_CERTIFICATE_SECRET_ARN = settingsLookup(CONFIG_FILE)(
     "vdc.dcv_connection_gateway.certificate.certificate_secret_arn",
   ) as string;
@@ -476,7 +461,7 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
     // rows, including its own session-validation events and the broker's. On the first migrated
     // cluster every desktop stayed INITIALIZING because the rows still named the host roles.
     const { template } = await synthVdc({ configFile: configWith(ECS_ENABLED) });
-    const settings = (template.Resources as Json).ideademo1vdcsettings.Properties.settings as Json;
+    const settings = (template.Resources as Json).sampleonevdcsettings.Properties.settings as Json;
     assert.deepEqual(settings.controller_iam_role_id, { "Fn::GetAtt": ["controllertaskroleF8EB1618", "RoleId"] });
     assert.deepEqual(settings.dcv_broker_role_id, { "Fn::GetAtt": ["dcvbrokertaskrole9460019F", "RoleId"] });
     // The DCV hosts stay instances, so their role does not move.
@@ -506,12 +491,20 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
       "gatewayasgASG04E7FFF1",
       "gatewayasgScalingPolicycpuutilizationscalingpolicy5CE7AF58",
       "dcvconnectiongatewaytargetgroupnlbEAFF76CA",
-      "vdccontrollersecuritygroupfromideademo1vdcbastionhostsecuritygroup60BF6C16224F13EA7E",
-      "vdcbrokersecuritygroupfromideademo1vdcbastionhostsecuritygroup60BF6C16227C759C66",
-      "vdcgatewaysecuritygroupfromideademo1vdcbastionhostsecuritygroup60BF6C1622031C4CF1",
+      // the host roles: each task runs as an identity this stack creates
+      "vdccontrollerroleB8A27FF1",
+      "vdcbrokerrole21DFD357",
+      "vdcgatewayroleDD58223F",
     ]) {
       assert.equal(resources[id], undefined, id);
     }
+    // nor the control-plane hosts' SSH ingress from the bastion; the DCV hosts keep theirs
+    assert.deepEqual(
+      Object.keys(resources).filter(
+        (id) => /^vdc(controller|broker|gateway)securitygroupfrom/.test(id) && id.includes("bastionhostsecuritygroup"),
+      ),
+      [],
+    );
 
     assert.equal(forwardedTargetGroupName(resources, "controllerendpointext"), CONTAINER_TARGET_GROUPS.controllerExternal);
     assert.equal(forwardedTargetGroupName(resources, "controllerendpointint"), CONTAINER_TARGET_GROUPS.controllerInternal);
@@ -519,23 +512,13 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
     assert.equal(forwardedTargetGroupName(resources, "dcvbrokeragentendpoint"), CONTAINER_TARGET_GROUPS.brokerAgent);
     assert.equal(forwardedTargetGroupName(resources, "dcvbrokergatewayendpoint"), CONTAINER_TARGET_GROUPS.brokerGateway);
     assert.deepEqual(
-      resources.ideademo1vdcexternalnlbdcvconnectiongatewaynlblistenerCD504164.Properties.DefaultActions,
+      resources.sampleonevdcexternalnlbdcvconnectiongatewaynlblistener2A729ABB.Properties.DefaultActions,
       [{ TargetGroupArn: { Ref: GATEWAY_TARGET_GROUP }, Type: "forward" }],
     );
 
-    // Each task runs as an identity this stack creates, so the host roles never trust the task
-    // service. Two sets of roles coexist through the transition.
-    for (const id of ["vdccontrollerroleB8A27FF1", "vdcbrokerrole21DFD357", "vdcgatewayroleDD58223F"]) {
-      assert.doesNotMatch(
-        JSON.stringify(resources[id].Properties.AssumeRolePolicyDocument),
-        /ecs-tasks\./,
-        id,
-      );
-    }
-
     // The three identities are the service names spelled out, not references to the services: each
     // service has to start after this resource, because its application reads these rows at boot.
-    const settings = resources.ideademo1vdcsettings.Properties.settings as Json;
+    const settings = resources.sampleonevdcsettings.Properties.settings as Json;
     for (const [key, component] of [
       ["controller", "controller"],
       ["dcv_broker", "broker"],
@@ -551,17 +534,17 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
 
     for (const id of [
       "vdcdcvhostsecuritygroup96258805",
-      "vdcdcvhostsecuritygroupfromideademo1vdcbastionhostsecuritygroup60BF6C1622E4AAD831",
+      "vdcdcvhostsecuritygroupfromsampleonevdcbastionhostsecuritygroup53C31859225D4F563E",
       "vdchostrole47D92D67",
       "vdchostinstanceprofile",
-      "ideademo1vdcexternalcertgateway",
-      "ideademo1vdcexternalnlbEB10C452",
+      "sampleonevdcexternalcertgateway",
+      "sampleonevdcexternalnlb98F8D191",
       "controllerendpointext",
       "controllerendpointint",
       "dcvbrokerclientendpoint",
       "dcvbrokeragentendpoint",
       "dcvbrokergatewayendpoint",
-      "ideademo1vdcsettings",
+      "sampleonevdcsettings",
     ]) {
       assert.ok(resources[id] !== undefined, id);
     }
@@ -650,6 +633,11 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
         Name: "DCV_GATEWAY_CERT_PEM",
         ValueFrom: GATEWAY_CERTIFICATE_SECRET_ARN,
       },
+      // the internal load balancer's certificate, so the gateway's resolver can verify the broker
+      {
+        Name: "IDEA_INTERNAL_ALB_CERTIFICATE_PEM",
+        ValueFrom: settingsLookup(CONFIG_FILE)("cluster.load_balancers.internal_alb.certificates.certificate_secret_arn"),
+      },
       {
         Name: "DCV_GATEWAY_KEY_PEM",
         ValueFrom: GATEWAY_PRIVATE_KEY_SECRET_ARN,
@@ -670,8 +658,7 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
       ],
     );
 
-    // The task trust differs from the host trust, which is why the task has its own role. The host
-    // roles keep theirs: both sets exist through the transition.
+    // The task trusts the task service, from this account only.
     for (const id of [GATEWAY_TASK_ROLE, GATEWAY_TASK_EXECUTION_ROLE]) {
       const statements = (resources[id] as Json).Properties.AssumeRolePolicyDocument
         .Statement as Json[];
@@ -686,13 +673,6 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
         String(statement.Condition?.StringEquals?.["aws:SourceAccount"]),
         /^\d{12}$/,
         `${id} trusts the task service only from this account`,
-      );
-    }
-    for (const id of ["vdccontrollerroleB8A27FF1", "vdcbrokerrole21DFD357", "vdcgatewayroleDD58223F"]) {
-      assert.doesNotMatch(
-        JSON.stringify((resources[id] as Json).Properties.AssumeRolePolicyDocument),
-        /ecs-tasks\./,
-        id,
       );
     }
   });
@@ -711,5 +691,61 @@ describe('vdc stack, config branches demo1 does not deploy', () => {
       (resources[GATEWAY_NLB_LISTENER] as Json).Properties.Protocol,
       "TCP_UDP",
     );
+  });
+});
+
+describe('vdc service token client', () => {
+  const added = [
+    'vdcserviceclient',
+    'vdcserviceclientid',
+    'vdcserviceclientsecret',
+  ];
+
+  test('with public access allowed, the template has no trace of it', async () => {
+    const { template } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { BOOL: false } }) });
+    for (const id of added) assert.equal(template.Resources[id], undefined, id);
+    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client|service_token_api/);
+  });
+
+  test('without a value it is on: it adds a client and its secrets and leaves everything else alone', async () => {
+    const { template: before } = await synthVdc();
+    const { template: after } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { NULL: true } }) });
+    const ids = (template: Json): string[] => Object.keys(deployedResources(template)).sort();
+    assert.deepEqual(ids(after).filter((id) => !ids(before).includes(id)), added);
+
+    // the old client and its secrets are what a rollback uses
+    for (const id of ids(before)) {
+      if (id === 'sampleonevdcsettings') continue;
+      assert.deepEqual(after.Resources[id], before.Resources[id], id);
+    }
+    const { service_token_api: tokenApi, service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
+      after.Resources.sampleonevdcsettings.Properties.settings;
+    assert.deepEqual(rest, before.Resources.sampleonevdcsettings.Properties.settings);
+    assert.deepEqual([tokenApi, clientId, clientSecret], [true, { Ref: added[1] }, { Ref: added[2] }]);
+
+    const client = after.Resources[added[0]!];
+    // Cognito refuses the token flow next to any other
+    assert.deepEqual(client.Properties.ExplicitAuthFlows, ['ALLOW_CLIENT_TOKEN_AUTH']);
+    assert.equal(client.Properties.GenerateSecret, true);
+    assert.deepEqual(client.Properties.AllowedOAuthFlows, ['client_credentials']);
+    assert.deepEqual(
+      client.Properties.AllowedOAuthScopes,
+      before.Resources.sampleoneuserpoolvdcclient856332C3.Properties.AllowedOAuthScopes,
+    );
+    assert.deepEqual(client.DependsOn, before.Resources.sampleoneuserpoolvdcclient856332C3.DependsOn);
+    assert.equal(client.UpdateReplacePolicy, 'Retain');
+
+    // the task role reads secrets by these tags
+    for (const id of added.slice(1)) {
+      const old = before.Resources[id.replace('service', '')];
+      assert.deepEqual(after.Resources[id].Properties.Tags, old.Properties.Tags, id);
+    }
+  });
+
+  test('off again after a deploy wrote its row, the client stays and the module is told not to use it', async () => {
+    const { template: on } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { NULL: true } }) });
+    const { template: off } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.block_public_access': { BOOL: false }, 'vdc.service_client_id': { S: 'arn:client-id' } }) });
+    on.Resources.sampleonevdcsettings.Properties.settings.service_token_api = false;
+    assert.deepEqual(off, on);
   });
 });

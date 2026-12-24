@@ -321,12 +321,6 @@ class SocaContext(SocaContextProtocol):
             'cluster.timezone', default='America/Los_Angeles'
         )
 
-    def get_aws_solution_id(self) -> str:
-        return constants.AWS_SOLUTION_ID
-
-    def get_cluster_home_dir(self) -> Optional[str]:
-        return self.config().get_string('cluster.home_dir')
-
     def aws(self) -> AwsClientProvider:
         return self._aws
 

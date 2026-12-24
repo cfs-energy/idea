@@ -12,10 +12,8 @@
  */
 
 import React, {Component} from "react";
-import {
-    Tabs
-} from "@cloudscape-design/components";
-import {TabsProps} from "@cloudscape-design/components/tabs";
+import {Tabs} from "../../ui"
+import {TabsProps} from "../../ui"
 
 export interface IdeaTabsProps {
     onRefresh?: () => void

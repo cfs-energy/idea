@@ -1,57 +1,56 @@
 /**
- * The identity-provider stack, synthesized through `app.ts` with the captured replay fixtures.
+ * The identity-provider stack, synthesized through `app.ts` on the committed sample cluster.
  *
  * The user pool, its domain and its two groups are stateful: a changed logical id, a changed
  * domain prefix or a lost `DeletionPolicy` is a replaced pool. The assertions below cover what a
  * template diff cannot: the stack-level manifest the CDK CLI deploys from, every resource's
  * deletion policies, that the domain prefix is stable rather than minted, and that a synth with
  * no replay of `cognito-idp:DescribeUserPool` fails instead of rewriting the invitation email.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored, and this whole file requires them.
  */
 
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { App } from 'aws-cdk-lib';
 
 import { buildApp, type StackBuildProps } from '../../src/cdk/app.ts';
 import { makeContext } from '../../src/cdk/constructs/base.ts';
-import { replaySynthReads, userPoolKey } from '../../src/cdk/synth-reads.ts';
+import { isStatefulType } from '../../src/cdk/stateful.ts';
+import { CLIENT_TOKEN_API_KEY, egressNetworkKey, replaySynthReads, userPoolKey, userPoolWebAclKey } from '../../src/cdk/synth-reads.ts';
 import { IdentityProviderStack, buildStack } from '../../src/cdk/stacks/identity-provider.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
 import { ideaVersion } from '../../src/version.ts';
-import { requireCapture } from '../support/fixtures.ts';
-import { withRetainedStateful } from '../support/retain-stateful.ts';
-import { withRetirements } from '../support/retirements.ts';
-import { NODE_NAG_SUPPRESSION, withNodeHandlers } from '../support/node-handlers.ts';
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const PYTHON_MANIFEST = join(FIXTURES, 'python', '_cdk', 'cdk.out.identity-provider', 'manifest.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-identity-provider.json');
-
-const CLUSTER = 'idea-demo1';
 const MODULE = 'identity-provider';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
 const STACK_NAME = `${CLUSTER}-${MODULE}`;
+const ACCOUNT = '123456789012';
+const QUALIFIER = 'dab4a722a1'; // shake_256('sample-one')[:5]
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE, PYTHON_MANIFEST],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
+/** The one suppression a ported Node handler carries. */
+const NODE_NAG_SUPPRESSION: [string, string] = [
+  'AwsSolutions-L1',
+  'Node 22 is the runtime the deploy tool is built and tested with.',
+];
 
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
+/** The invitation an operator left on the sample cluster's existing pool. */
+const STORED_INVITATION = {
+  EmailSubject: 'Welcome to sample-one',
+  EmailMessage: '<p>Stored on the pool: {username} {####}</p>',
+};
 
 const workdirs: string[] = [];
 const workdir = (prefix: string): string => {
@@ -64,7 +63,7 @@ after(() => {
   for (const dir of workdirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Copies the demo1 settings scan, setting the `S` value of each named key (adding it if absent). */
+/** Copies the sample cluster's settings scan, setting the `S` value of each named key (adding it if absent). */
 function configWith(overrides: Record<string, string>, drop: string[] = []): string {
   const scan = readJson(CONFIG_FILE);
   const dropped = new Set(drop);
@@ -83,12 +82,12 @@ function configWith(overrides: Record<string, string>, drop: string[] = []): str
   return file;
 }
 
-/** Copies the demo1 synth reads, replacing the invitation template of the demo1 user pool. */
+/** Copies the sample synth reads, answering the user pool read with the given invitation. */
 function synthReadsWith(invitation: { EmailSubject: string; EmailMessage: string } | null): string {
   const reads = readJson(SYNTH_READS);
   const key = userPoolKey(userPoolIdFromConfig());
   if (invitation === null) delete reads[key];
-  else reads[key].AdminCreateUserConfig.InviteMessageTemplate = invitation;
+  else reads[key] = { Id: userPoolIdFromConfig(), AdminCreateUserConfig: { InviteMessageTemplate: invitation } };
   const file = join(workdir('ideactl-idp-reads-'), 'synth-reads.json');
   writeFileSync(file, JSON.stringify(reads));
   return file;
@@ -101,25 +100,31 @@ function configValue(key: string): string | undefined {
 
 const userPoolIdFromConfig = (): string => configValue('identity-provider.cognito.user_pool_id') as string;
 
+/** The sample replay plus the existing pool's read; the default for every synth below. */
+let poolReads: string | undefined;
+const POOL_READS = (): string => (poolReads ??= synthReadsWith(STORED_INVITATION));
+
 interface SynthOptions {
   configFile?: string;
   synthReadsFile?: string;
   awsRegion?: string;
+  /** Extra CDK context, as `-c key=value` passes it. */
+  context?: Record<string, unknown>;
 }
 
 /**
  * Synthesizes the stack the way a deploy does: `idea-admin.sh:26` defaults
- * `IDEA_ADMIN_ENABLE_CDK_NAG_SCAN` to false, and the Python capture in the fixtures ran the same
- * way (no `aws:cdk:warning` / `aws:cdk:error` in any of its `*.metadata.json`). With the scan on,
- * cdk-nag 2.38.2's `AwsSolutions-COG8` fails the synth for both runtimes.
+ * `IDEA_ADMIN_ENABLE_CDK_NAG_SCAN` to false. With the scan on, cdk-nag 2.38.2's
+ * `AwsSolutions-COG8` fails the synth.
  */
 async function synthIdentityProvider(options: SynthOptions = {}): Promise<{ template: Json; manifest: Json }> {
   const dir = workdir('ideactl-idp-');
   cpSync(CONTEXT_FILE, join(dir, 'cdk.context.json'));
   // The CDK CLI turns asset metadata on for us; in process it has to be asked for, or the two
-  // lambdas lose their `aws:asset:*` metadata and the template stops matching what was deployed.
+  // lambdas lose their `aws:asset:*` metadata and the template differs from a deploy's.
   const cdkJson = readJson(join(PKG, 'cdk.json'));
   cdkJson.context['aws:cdk:enable-asset-metadata'] = true;
+  Object.assign(cdkJson.context, options.context);
   writeFileSync(join(dir, 'cdk.json'), JSON.stringify(cdkJson));
   const outdir = join(dir, `cdk.out.${MODULE}`);
 
@@ -128,7 +133,7 @@ async function synthIdentityProvider(options: SynthOptions = {}): Promise<{ temp
     outdir: process.env.CDK_OUTDIR,
     nag: process.env.IDEA_ADMIN_ENABLE_CDK_NAG_SCAN,
   };
-  const synthReadsFile = options.synthReadsFile ?? SYNTH_READS;
+  const synthReadsFile = options.synthReadsFile ?? POOL_READS();
   process.chdir(dir);
   process.env.CDK_OUTDIR = outdir;
   process.env.IDEA_ADMIN_ENABLE_CDK_NAG_SCAN = 'false';
@@ -173,7 +178,7 @@ function buildProps(options: SynthOptions = {}): StackBuildProps {
       awsRegion: options.awsRegion ?? REGION,
       moduleId: MODULE,
       releaseVersion: ideaVersion(),
-      synthReads: replaySynthReads(options.synthReadsFile ?? SYNTH_READS),
+      synthReads: replaySynthReads(options.synthReadsFile ?? POOL_READS()),
     }),
     moduleName: MODULE,
     deploymentId: DEPLOYMENT_ID,
@@ -195,7 +200,7 @@ async function build(options: SynthOptions = {}): Promise<void> {
   await buildStack(buildProps(options));
 }
 
-/** Everything but `AWS::CDK::Metadata`, whose Analytics blob differs between the two runtimes. */
+/** Everything but `AWS::CDK::Metadata`, whose Analytics blob changes with the CDK version. */
 function deployedResources(template: Json): Json {
   return Object.fromEntries(
     Object.entries(template.Resources as Json).filter(([, r]) => (r as Json).Type !== 'AWS::CDK::Metadata'),
@@ -211,11 +216,6 @@ function nagSuppressions(template: Json): Record<string, [string, string][]> {
   return Object.fromEntries(carried) as Record<string, [string, string][]>;
 }
 
-/** Lambda asset hashes are over the built package; they are a code update, not a replacement. */
-function maskAssetHashes(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value).replace(/[0-9a-f]{64}/g, '<asset>')) as unknown;
-}
-
 /** `DeletionPolicy` / `UpdateReplacePolicy` per logical id, `null` where the attribute is absent. */
 function deletionPolicies(template: Json): Record<string, [unknown, unknown]> {
   return Object.fromEntries(
@@ -227,101 +227,88 @@ function deletionPolicies(template: Json): Record<string, [unknown, unknown]> {
 }
 
 describe('identity-provider stack, cognito-idp provider', () => {
-  test('matches the deployed demo1 template, asset hashes aside', async () => {
+  test('the cdk-nag suppressions are exactly these, resource for resource', async () => {
+    // Every suppression is part of the template, so a lost one and an invented one are both a
+    // `cdk diff` on a stack that must not diff.
     const { template } = await synthIdentityProvider();
-    // The deployed side carries this branch's retain policy on its stateful resources, the one
-    // change to these attributes, itemised in tools/parity/intended-drift.ts.
-    assert.deepEqual(
-      maskAssetHashes(deployedResources(template)),
-      maskAssetHashes(
-        deployedResources(withNodeHandlers(withRetirements('identity-provider', withRetainedStateful(readJson(LIVE_TEMPLATE))))),
-      ),
-    );
-  });
+    const suppressions = nagSuppressions(template);
+    assert.deepEqual(suppressions, {
+      idtokenclaimpolicy3D23F897: [
+        ['AwsSolutions-IAM5', 'Wild-card policies are scoped with conditions and/or applicable prefixes.'],
+      ],
+      // The ported handler carries the Node suppression and runs the Node entry point.
+      idtokenclaim18B64AB5: [NODE_NAG_SUPPRESSION],
+      sampleoneuserpoolDA1677D2: [
+        ['AwsSolutions-COG2', 'Suppress MFA warning. MFA provided by customer IdP/SSO methods.'],
+        ['AwsSolutions-COG3', 'suppress advanced security rule 1/to save cost, 2/Not supported in GovCloud'],
+      ],
+    });
+    const handler = deployedResources(template).idtokenclaim18B64AB5.Properties;
+    assert.equal(handler.Runtime, 'nodejs22.x');
+    assert.equal(handler.Handler, 'index.handler');
 
-  test('the cdk-nag suppressions are the deployed ones, resource for resource', async () => {
-    // Every suppression is part of the deployed template, so a lost one and an invented one are
-    // both a `cdk diff` on a stack that must not diff. Driven off the live template, so a
-    // suppression removed from the stack fails here even if this list is never updated.
-    const { template } = await synthIdentityProvider();
-    const live = nagSuppressions(withNodeHandlers(withRetirements('identity-provider', readJson(LIVE_TEMPLATE))));
-    assert.deepEqual(nagSuppressions(template), live);
-
-    // Spelled out, so a change to both sides at once still fails.
-    assert.deepEqual(live.ideademo1userpoolDEB06C35, [
-      ['AwsSolutions-COG2', 'Suppress MFA warning. MFA provided by customer IdP/SSO methods.'],
-      ['AwsSolutions-COG3', 'suppress advanced security rule 1/to save cost, 2/Not supported in GovCloud'],
-    ]);
-    // The one ported handler left in this stack carries the Node suppression in place of the
-    // Python pair.
-    assert.deepEqual(live.idtokenclaim18B64AB5, [NODE_NAG_SUPPRESSION]);
-
-    // cdk-nag raises AwsSolutions-COG8 on the pool (no PLUS feature plan) and neither
-    // administrator suppresses it: idea-admin.sh defaults IDEA_ADMIN_ENABLE_CDK_NAG_SCAN to
-    // false, so no deploy has ever run the scan. A suppression here would add a rule to a
-    // Metadata block the deployed pool does not have.
-    for (const [id, reason] of live.ideademo1userpoolDEB06C35) {
+    // cdk-nag raises AwsSolutions-COG8 on the pool (no PLUS feature plan) and nothing suppresses
+    // it: idea-admin.sh defaults IDEA_ADMIN_ENABLE_CDK_NAG_SCAN to false, so no deploy runs the
+    // scan, and a suppression here would add a rule to the pool's Metadata block.
+    for (const [id, reason] of suppressions.sampleoneuserpoolDA1677D2) {
       assert.notEqual(id, 'AwsSolutions-COG8', reason);
     }
   });
 
-  test('every deletion policy is what the live stack has, including the ones it does not have', async () => {
+  test('every deletion policy, including the ones that are absent', async () => {
     const { template } = await synthIdentityProvider();
-    const live = withRetirements('identity-provider', withRetainedStateful(readJson(LIVE_TEMPLATE)));
-    assert.deepEqual(deletionPolicies(template), deletionPolicies(live));
-
-    // Spelled out, so a change to both sides at once still fails. The pool still deletes with the
-    // stack, and is never lost to a replacement: it holds every account and every enrolment.
-    const policies = deletionPolicies(template);
-    assert.deepEqual(policies.ideademo1userpoolDEB06C35, ['Delete', 'Retain']);
-    assert.deepEqual(policies.ideademo1identityprovidersettings, ['Delete', 'Delete']);
-    for (const id of [
-      'ideademo1userpooldomainCBD16087',
-      'ideademo1userpooladministratorsgroup',
-      'ideademo1userpoolmanagersgroup',
-    ]) {
-      assert.deepEqual(policies[id], [null, 'Retain'], id);
-    }
-    assert.deepEqual(policies.idtokenclaimroleF1630968, [null, null]);
+    // The pool deletes with the stack (removal_policy DESTROY) and is never lost to a
+    // replacement: it holds every account and every enrolment. Its domain and groups are
+    // retained on replacement too; the lambda, its role and the settings are not stateful.
+    assert.deepEqual(deletionPolicies(template), {
+      idtokenclaimroleF1630968: [null, null],
+      idtokenclaimpolicy3D23F897: [null, null],
+      idtokenclaim18B64AB5: [null, null],
+      sampleoneuserpoolPreTokenGenerationCognito550CFB7A: [null, null],
+      sampleoneuserpoolDA1677D2: ['Delete', 'Retain'],
+      sampleoneuserpooldomainD94684BA: [null, 'Retain'],
+      sampleoneuserpooladministratorsgroup: [null, 'Retain'],
+      sampleoneuserpoolmanagersgroup: [null, 'Retain'],
+      sampleoneidentityprovidersettings: ['Delete', 'Delete'],
+    });
   });
 
   test('removal_policy RETAIN reaches both policies on the pool', async () => {
     const configFile = configWith({ 'identity-provider.cognito.removal_policy': 'RETAIN' });
     const { template } = await synthIdentityProvider({ configFile });
     const policies = deletionPolicies(template);
-    assert.deepEqual(policies.ideademo1userpoolDEB06C35, ['Retain', 'Retain']);
+    assert.deepEqual(policies.sampleoneuserpoolDA1677D2, ['Retain', 'Retain']);
     // Only the pool follows the config key: the settings resource keeps the CDK default.
-    assert.deepEqual(policies.ideademo1identityprovidersettings, ['Delete', 'Delete']);
+    assert.deepEqual(policies.sampleoneidentityprovidersettings, ['Delete', 'Delete']);
   });
 
-  test('the stack manifest matches the one Python deployed from', async () => {
+  test('the stack manifest carries the deploy settings the template cannot', async () => {
     const { manifest } = await synthIdentityProvider();
     const artifact = manifest.artifacts[STACK_NAME] as Json;
-    const expected = readJson(PYTHON_MANIFEST).artifacts[STACK_NAME] as Json;
 
     assert.equal(artifact.type, 'aws:cloudformation:stack');
-    assert.equal(artifact.environment, expected.environment);
+    assert.equal(artifact.environment, `aws://${ACCOUNT}/${REGION}`);
     assert.equal(artifact.displayName, STACK_NAME);
     // None of these is visible in the template: the deploy role, the bootstrap version gate, the
     // stack tags CloudFormation stores, and the termination protection that guards the pool.
-    for (const key of [
-      'terminationProtection',
-      'tags',
-      'validateOnSynth',
-      'assumeRoleArn',
-      'cloudFormationExecutionRoleArn',
-      'requiresBootstrapStackVersion',
-      'bootstrapStackVersionSsmParameter',
-      'lookupRole',
-    ]) {
-      assert.deepEqual(artifact.properties[key], expected.properties[key], key);
-    }
-    assert.equal(artifact.properties.terminationProtection, true);
-    assert.deepEqual(artifact.properties.tags, {
+    const role = (name: string) => `arn:\${AWS::Partition}:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-${name}-${ACCOUNT}-${REGION}`;
+    const properties = artifact.properties as Json;
+    assert.equal(properties.terminationProtection, true);
+    assert.deepEqual(properties.tags, {
       'idea:ClusterName': CLUSTER,
       'idea:ModuleId': MODULE,
       'idea:ModuleName': MODULE,
       'idea:ModuleVersion': ideaVersion(),
+    });
+    assert.equal(properties.validateOnSynth, false);
+    assert.equal(properties.assumeRoleArn, role('deploy-role'));
+    assert.equal(properties.cloudFormationExecutionRoleArn, role('cfn-exec-role'));
+    assert.equal(properties.requiresBootstrapStackVersion, 6);
+    assert.equal(properties.bootstrapStackVersionSsmParameter, `/cdk-bootstrap/${QUALIFIER}/version`);
+    assert.deepEqual(properties.lookupRole, {
+      arn: role('lookup-role'),
+      requiresBootstrapStackVersion: 8,
+      bootstrapStackVersionSsmParameter: `/cdk-bootstrap/${QUALIFIER}/version`,
     });
   });
 
@@ -332,11 +319,11 @@ describe('identity-provider stack, cognito-idp provider', () => {
     const first = await synthIdentityProvider();
     const second = await synthIdentityProvider();
     const domainOf = (t: Json): string =>
-      deployedResources(t).ideademo1userpooldomainCBD16087.Properties.Domain as string;
+      deployedResources(t).sampleoneuserpooldomainD94684BA.Properties.Domain as string;
 
+    assert.equal(prefix, `${CLUSTER}-${ACCOUNT}`);
     assert.equal(domainOf(first.template), prefix);
     assert.equal(domainOf(second.template), prefix);
-    assert.equal(domainOf(first.template), domainOf(readJson(LIVE_TEMPLATE)));
     // A minted `<cluster>-<uuid4>` would differ between the two synths.
     assert.equal(domainOf(first.template), domainOf(second.template));
   });
@@ -347,23 +334,21 @@ describe('identity-provider stack, cognito-idp provider', () => {
       EmailMessage: '<p>An operator edited this in the console: {username} {####}</p>',
     };
     const { template } = await synthIdentityProvider({ synthReadsFile: synthReadsWith(invitation) });
-    const pool = deployedResources(template).ideademo1userpoolDEB06C35;
+    const pool = deployedResources(template).sampleoneuserpoolDA1677D2;
     assert.deepEqual(pool.Properties.AdminCreateUserConfig.InviteMessageTemplate, invitation);
 
-    // And the demo1 fixture's own values reach the template unchanged.
-    const fromLive = readJson(LIVE_TEMPLATE).Resources.ideademo1userpoolDEB06C35.Properties
-      .AdminCreateUserConfig.InviteMessageTemplate as Json;
+    // And the default replay's stored invitation reaches the template unchanged.
     const { template: unchanged } = await synthIdentityProvider();
     assert.deepEqual(
-      deployedResources(unchanged).ideademo1userpoolDEB06C35.Properties.AdminCreateUserConfig
+      deployedResources(unchanged).sampleoneuserpoolDA1677D2.Properties.AdminCreateUserConfig
         .InviteMessageTemplate,
-      fromLive,
+      STORED_INVITATION,
     );
   });
 
   test('the cluster settings carry the four keys downstream modules read', async () => {
     const { template } = await synthIdentityProvider();
-    const settings = deployedResources(template).ideademo1identityprovidersettings;
+    const settings = deployedResources(template).sampleoneidentityprovidersettings;
     assert.equal(settings.Type, 'Custom::ClusterSettings');
     assert.deepEqual(Object.keys(settings.Properties.settings), [
       'deployment_id',
@@ -372,16 +357,16 @@ describe('identity-provider stack, cognito-idp provider', () => {
       'cognito.domain_url',
     ]);
     assert.deepEqual(settings.Properties.settings['cognito.user_pool_id'], {
-      Ref: 'ideademo1userpoolDEB06C35',
+      Ref: 'sampleoneuserpoolDA1677D2',
     });
     assert.deepEqual(settings.Properties.settings['cognito.domain_url'], {
       'Fn::Join': [
         '',
-        ['https://', { Ref: 'ideademo1userpooldomainCBD16087' }, '.auth.us-east-2.amazoncognito.com'],
+        ['https://', { Ref: 'sampleoneuserpooldomainD94684BA' }, '.auth.us-east-2.amazoncognito.com'],
       ],
     });
     assert.deepEqual(settings.Properties.settings['cognito.provider_url'], {
-      'Fn::GetAtt': ['ideademo1userpoolDEB06C35', 'ProviderURL'],
+      'Fn::GetAtt': ['sampleoneuserpoolDA1677D2', 'ProviderURL'],
     });
   });
 });
@@ -409,7 +394,7 @@ describe('identity-provider stack, synth-time read-back', () => {
     process.env.IDEA_SYNTH_READS_FILE = decoy;
     try {
       const { template } = await synthIdentityProvider({ synthReadsFile: wantedFile });
-      const pool = deployedResources(template).ideademo1userpoolDEB06C35;
+      const pool = deployedResources(template).sampleoneuserpoolDA1677D2;
       assert.deepEqual(pool.Properties.AdminCreateUserConfig.InviteMessageTemplate, wanted);
     } finally {
       process.argv = previousArgv;
@@ -431,10 +416,10 @@ describe('identity-provider stack, other branches', () => {
     const albDns = configValue('cluster.load_balancers.external_alb.load_balancer_dns_name') as string;
     const endpoint = `https://${albDns}`;
     const domainOf = (t: Json): string =>
-      deployedResources(t).ideademo1userpooldomainCBD16087.Properties.Domain as string;
+      deployedResources(t).sampleoneuserpooldomainD94684BA.Properties.Domain as string;
 
     assert.deepEqual(
-      resources.ideademo1userpoolDEB06C35.Properties.AdminCreateUserConfig.InviteMessageTemplate,
+      resources.sampleoneuserpoolDA1677D2.Properties.AdminCreateUserConfig.InviteMessageTemplate,
       {
         EmailSubject: `Invitation to Join IDEA Cluster: ${CLUSTER}`,
         EmailMessage: [
@@ -451,16 +436,15 @@ describe('identity-provider stack, other branches', () => {
     );
     assert.match(
       domainOf(first.template),
-      /^idea-demo1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      /^sample-one-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
     assert.notEqual(domainOf(first.template), domainOf(second.template));
   });
 
-  // Python has no guard for this state: `build_cognito_idp` never looks at `domain_url`, and
-  // `directory_service.py:518-529` mints `f'{cluster_name}-{Utils.uuid()}'` whenever the key is
-  // empty, whether or not a pool already exists. Replacing the deployed domain is a real hazard,
-  // but refusing to synth is behaviour Python does not have, so the port does not add it.
-  test('an existing pool with an empty domain url still mints a fresh prefix, as Python does', async () => {
+  // There is no guard for this state: a `<cluster>-<uuid>` prefix is minted whenever the key is
+  // empty, whether or not a pool already exists. Replacing the deployed domain is a real hazard;
+  // this pins today's behaviour so a change to it is deliberate.
+  test('an existing pool with an empty domain url still mints a fresh prefix', async () => {
     const configFile = configWith({}, ['identity-provider.cognito.domain_url']);
     const stored = (configValue('identity-provider.cognito.domain_url') as string)
       .replace('https://', '')
@@ -469,32 +453,31 @@ describe('identity-provider stack, other branches', () => {
     const first = await synthIdentityProvider({ configFile });
     const second = await synthIdentityProvider({ configFile });
     const domainOf = (t: Json): string =>
-      deployedResources(t).ideademo1userpooldomainCBD16087.Properties.Domain as string;
+      deployedResources(t).sampleoneuserpooldomainD94684BA.Properties.Domain as string;
 
     assert.match(
       domainOf(first.template),
-      /^idea-demo1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      /^sample-one-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
     assert.notEqual(domainOf(first.template), domainOf(second.template));
     assert.notEqual(domainOf(first.template), stored);
     // The pool itself is untouched: the invitation email still comes from the replayed read.
     assert.equal(
-      deployedResources(first.template).ideademo1userpoolDEB06C35.Properties.AdminCreateUserConfig
+      deployedResources(first.template).sampleoneuserpoolDA1677D2.Properties.AdminCreateUserConfig
         .InviteMessageTemplate.EmailSubject,
-      readJson(SYNTH_READS)[userPoolKey(userPoolIdFromConfig())].AdminCreateUserConfig
-        .InviteMessageTemplate.EmailSubject,
+      STORED_INVITATION.EmailSubject,
     );
   });
 
   test('a FIPS region writes the fips domain url into the cluster settings', async () => {
     const { template } = await synthIdentityProvider({ awsRegion: 'us-gov-west-1' });
-    const settings = deployedResources(template).ideademo1identityprovidersettings;
+    const settings = deployedResources(template).sampleoneidentityprovidersettings;
     assert.deepEqual(settings.Properties.settings['cognito.domain_url'], {
       'Fn::Join': [
         '',
         [
           'https://',
-          { Ref: 'ideademo1userpooldomainCBD16087' },
+          { Ref: 'sampleoneuserpooldomainD94684BA' },
           '.auth-fips.us-gov-west-1.amazoncognito.com',
         ],
       ],
@@ -509,5 +492,155 @@ describe('identity-provider stack, other branches', () => {
   test('an unknown provider is rejected', () => {
     const configFile = configWith({ 'identity-provider.provider': 'okta' });
     assert.throws(() => construct({ configFile }), /identity provider: okta not supported$/m);
+  });
+});
+
+describe('identity-provider stack, public access blocked', () => {
+  const FLAG = 'identity-provider.cognito.block_public_access';
+  const POOL_ARN = `arn:aws:cognito-idp:${REGION}:${ACCOUNT}:userpool/${userPoolIdFromConfig()}`;
+  const NAT = { id: 'nat-1', state: 'available', connectivityType: 'public', publicIps: ['203.0.113.10'] };
+  const DEFAULT_ROUTE = { cidr: '0.0.0.0/0', state: 'active', natGatewayId: 'nat-1' };
+  const NETWORK = {
+    routeTables: [{ main: true, subnetIds: [], routes: [DEFAULT_ROUTE] }],
+    natGateways: [NAT],
+    endpointServices: [],
+  };
+
+  /** The sample cluster with no row for the setting, so what is tested is the default. */
+  async function synthBlocked(input: {
+    settings?: Record<string, string>; drop?: string[]; network?: Json; webAcl?: string; tokenApi?: boolean; context?: Record<string, unknown>;
+  } = {}): Promise<Json> {
+    const reads = readJson(POOL_READS());
+    reads[userPoolKey(userPoolIdFromConfig())].Arn = POOL_ARN;
+    reads[egressNetworkKey(configValue('cluster.network.vpc_id') as string)] = input.network ?? NETWORK;
+    reads[userPoolWebAclKey(POOL_ARN)] = input.webAcl === undefined ? {} : { arn: input.webAcl };
+    reads[CLIENT_TOKEN_API_KEY] = input.tokenApi ?? true;
+    const synthReadsFile = join(workdir('ideactl-idp-reads-'), 'synth-reads.json');
+    writeFileSync(synthReadsFile, JSON.stringify(reads));
+    const dropped = input.settings?.[FLAG] === undefined ? [FLAG] : [];
+    const { template } = await synthIdentityProvider({
+      configFile: configWith(input.settings ?? {}, [...dropped, ...input.drop ?? []]), synthReadsFile, context: input.context,
+    });
+    return template;
+  }
+  const NEW_CLUSTER = ['identity-provider.cognito.user_pool_id', 'identity-provider.cognito.domain_url'];
+  const ofType = (template: Json, type: string): Json[] =>
+    Object.values(deployedResources(template)).filter((resource) => (resource as Json).Type === type) as Json[];
+  const settingsOf = (template: Json): Json => deployedResources(template).sampleoneidentityprovidersettings.Properties.settings;
+  const allowed = (template: Json): string[] => ofType(template, 'AWS::WAFv2::WebACL')[0]!.Properties.Rules.map((rule: Json) => rule.Name);
+
+  test('a new cluster gets no domain from its first deploy, and admits only itself', async () => {
+    const template = await synthBlocked({ drop: NEW_CLUSTER });
+    assert.deepEqual(ofType(template, 'AWS::Cognito::UserPoolDomain'), []);
+    assert.equal(settingsOf(template)['cognito.domain_url'], undefined);
+    const [acl] = ofType(template, 'AWS::WAFv2::WebACL');
+    assert.deepEqual(acl!.Properties.DefaultAction, { Block: {} });
+    assert.equal(acl!.Properties.Scope, 'REGIONAL');
+    assert.deepEqual(allowed(template), ['cluster-egress']);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::IPSet')[0]!.Properties.Addresses, ['203.0.113.10/32']);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::WebACLAssociation')[0]!.Properties.ResourceArn, {
+      'Fn::GetAtt': ['sampleoneuserpoolDA1677D2', 'Arn'],
+    });
+  });
+
+  test('an existing cluster keeps its domain, with only the sign-in paths open to others', async () => {
+    const template = await synthBlocked();
+    const before = (await synthIdentityProvider()).template;
+    const domainId = 'sampleoneuserpooldomainD94684BA';
+    assert.deepEqual(deployedResources(template)[domainId], deployedResources(before)[domainId]);
+    assert.deepEqual(settingsOf(template)['cognito.domain_url'], settingsOf(before)['cognito.domain_url']);
+    assert.deepEqual(allowed(template), ['cluster-egress', 'hosted-sign-in']);
+    const paths = ofType(template, 'AWS::WAFv2::WebACL')[0]!.Properties.Rules[1].Statement.OrStatement.Statements;
+    assert.deepEqual(paths.map((entry: Json) => [entry.ByteMatchStatement.PositionalConstraint, entry.ByteMatchStatement.SearchString]), [
+      ['EXACTLY', '/authorize'], ['EXACTLY', '/oauth2/authorize'], ['EXACTLY', '/oauth2/idpresponse'],
+      ['EXACTLY', '/saml2/idpresponse'], ['EXACTLY', '/oauth2/token'],
+    ]);
+  });
+
+  test('a deploy told to remove the domain drops it and its paths, and nothing else stateful', async () => {
+    const kept = deployedResources(await synthBlocked());
+    const template = await synthBlocked({ context: { 'idea:remove-user-pool-domain': 'true' } });
+    const removed = deployedResources(template);
+    assert.deepEqual(Object.keys(kept).filter((id) => !(id in removed)), ['sampleoneuserpooldomainD94684BA']);
+    assert.deepEqual(Object.keys(removed).filter((id) => !(id in kept)), []);
+    assert.deepEqual(allowed(template), ['cluster-egress']);
+    assert.equal(settingsOf(template)['cognito.domain_url'], undefined);
+    assert.equal(settingsOf(template)['cognito.retired_domain_url'], configValue('identity-provider.cognito.domain_url'));
+  });
+
+  test('allowing public access again creates the same domain and removes the web ACL and triggers', async () => {
+    const template = await synthBlocked({
+      settings: {
+        [FLAG]: 'false',
+        'identity-provider.cognito.retired_domain_url': configValue('identity-provider.cognito.domain_url') as string,
+        'identity-provider.cognito.sso_challenge_secret_arn': 'arn:challenge',
+        'identity-provider.cognito.web_acl_arn': 'arn:ours',
+      },
+      drop: ['identity-provider.cognito.domain_url'],
+      webAcl: 'arn:ours',
+    });
+    assert.equal(ofType(template, 'AWS::Cognito::UserPoolDomain')[0]!.Properties.Domain, `${CLUSTER}-${ACCOUNT}`);
+    // the change-set guard refuses to remove a stateful or custom resource, so turning it off removes none
+    const blocked = deployedResources(await synthBlocked());
+    const refused = Object.entries(blocked).filter(([id, resource]) => !(id in deployedResources(template)) &&
+      (isStatefulType((resource as Json).Type) || (resource as Json).Type.startsWith('Custom::')));
+    assert.deepEqual(refused.map(([id]) => id), []);
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::WebACL'), []);
+    assert.deepEqual(Object.keys(ofType(template, 'AWS::Cognito::UserPool')[0]!.Properties.LambdaConfig), ['PreTokenGeneration']);
+    // a deploy may not remove a secret
+    assert.equal(ofType(template, 'AWS::SecretsManager::Secret').length, 1);
+  });
+
+  test('the pool runs the sign-in challenge, whose key only the function and the cluster manager read', async () => {
+    const template = await synthBlocked();
+    const triggers = ofType(template, 'AWS::Cognito::UserPool')[0]!.Properties.LambdaConfig;
+    assert.deepEqual(Object.keys(triggers).sort(), [
+      'CreateAuthChallenge', 'DefineAuthChallenge', 'PreTokenGeneration', 'VerifyAuthChallengeResponse',
+    ]);
+    const [secret] = ofType(template, 'AWS::SecretsManager::Secret');
+    assert.ok(secret!.Properties.Tags.some((tag: Json) => tag.Key === 'idea:ModuleName' && tag.Value === 'cluster-manager'));
+    assert.equal(secret!.Properties.SecretString, undefined);
+    assert.deepEqual(settingsOf(template)['cognito.sso_challenge_secret_arn'], { Ref: 'ssochallengekey' });
+    const grants = ofType(template, 'AWS::IAM::Policy').flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+      .filter((statement: Json) => JSON.stringify(statement.Action).includes('secretsmanager'));
+    assert.deepEqual(grants.map((statement: Json) => statement.Resource), [{ Ref: 'ssochallengekey' }]);
+  });
+
+  test('without known cluster addresses no web ACL is attached, unless the operator lists them', async () => {
+    const network = { ...NETWORK, routeTables: [{ main: true, subnetIds: [], routes: [{ cidr: '0.0.0.0/0', state: 'active' }] }] };
+    const without = await synthBlocked({ network });
+    assert.deepEqual(ofType(without, 'AWS::WAFv2::WebACLAssociation'), []);
+    assert.equal(settingsOf(without)['cognito.web_acl_arn'], undefined);
+
+    const configFile = configWith({}, [FLAG]);
+    const scan = readJson(configFile);
+    scan.Items.push({ key: { S: 'identity-provider.cognito.allowed_egress_cidrs' }, value: { L: [{ S: '198.51.100.0/24' }] }, version: { N: '1' } });
+    writeFileSync(configFile, JSON.stringify(scan));
+    const reads = readJson(POOL_READS());
+    reads[userPoolKey(userPoolIdFromConfig())].Arn = POOL_ARN;
+    reads[egressNetworkKey(configValue('cluster.network.vpc_id') as string)] = network;
+    reads[userPoolWebAclKey(POOL_ARN)] = {};
+    const synthReadsFile = join(workdir('ideactl-idp-reads-'), 'synth-reads.json');
+    writeFileSync(synthReadsFile, JSON.stringify(reads));
+    const { template } = await synthIdentityProvider({ configFile, synthReadsFile });
+    assert.deepEqual(ofType(template, 'AWS::WAFv2::IPSet')[0]!.Properties.Addresses, ['198.51.100.0/24']);
+  });
+
+  test("an operator's own web ACL is not replaced, nor detached when it replaced ours", async () => {
+    const theirs = await synthBlocked({ webAcl: 'arn:theirs' });
+    assert.deepEqual(ofType(theirs, 'AWS::WAFv2::WebACLAssociation'), []);
+
+    const ours = await synthBlocked({ webAcl: 'arn:ours', settings: { 'identity-provider.cognito.web_acl_arn': 'arn:ours' } });
+    assert.equal(ofType(ours, 'AWS::WAFv2::WebACLAssociation').length, 1);
+    const replaced = await synthBlocked({ webAcl: 'arn:theirs', settings: { 'identity-provider.cognito.web_acl_arn': 'arn:ours' } });
+    // the unchanged association resource is one CloudFormation does not touch
+    assert.deepEqual(ofType(replaced, 'AWS::WAFv2::WebACLAssociation'), ofType(ours, 'AWS::WAFv2::WebACLAssociation'));
+  });
+
+  test('where Cognito cannot issue service tokens the domain is created and stays', async () => {
+    const created = await synthBlocked({ drop: NEW_CLUSTER, tokenApi: false });
+    assert.equal(ofType(created, 'AWS::Cognito::UserPoolDomain').length, 1);
+    const asked = await synthBlocked({ tokenApi: false, context: { 'idea:remove-user-pool-domain': 'true' } });
+    assert.equal(ofType(asked, 'AWS::Cognito::UserPoolDomain').length, 1);
   });
 });

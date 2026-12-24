@@ -23,16 +23,11 @@ from ideascheduler.app.images.compute_node_ami_builder import (  # noqa: F401  r
 )
 
 import click
-from prettytable import PrettyTable
 import os
 
 
-def plan_table(rows) -> PrettyTable:
-    table = PrettyTable(['Name', 'Value'])
-    table.align = 'l'
-    for name, value in rows:
-        table.add_row([name, value])
-    return table
+def plan_table(rows) -> str:
+    return Utils.ascii_table(['Name', 'Value'], [[name, value] for name, value in rows])
 
 
 @click.group()
@@ -136,7 +131,7 @@ def build(no_stop: bool, no_terminate: bool, security_group_ids: str, **kwargs):
         )
         if builder.get_image_by_name() is None and not builder.force:
             print(plan_table(builder.describe()))
-            if not context.prompt(
+            if not click.confirm(
                 'Are you sure you want to proceed with Compute Node AMI creation with above parameters?'
             ):
                 context.info('AMI Builder aborted.')

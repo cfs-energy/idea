@@ -11,6 +11,7 @@
 
 import ideaclustermanager
 import ideaclustermanager.app.app_messages as app_messages
+from ideaclustermanager.app.accounts.oidc_sign_in import OidcSignIn, signs_in_directly
 
 from ideasdk.utils import Utils, EnvironmentUtils, Jinja2Utils, ModuleMetadataHelper
 from ideasdk.server import SocaServer
@@ -48,6 +49,11 @@ class WebPortal:
     # sign-in cookies one browser keeps: starting another clears the oldest, so
     # abandoned sign-ins cannot grow the request header past the server's limit
     SSO_SIGN_INS_KEPT = 4
+    # the bundle's hashed files change name with every build, so a browser keeps them;
+    # the page and the other files it names keep their names, so a browser asks again
+    # each time and an open tab picks up a new release on its next load
+    CACHE_HASHED = 'public, max-age=31536000, immutable'
+    CACHE_REVALIDATE = 'no-cache'
 
     def __init__(self, context: ideaclustermanager.AppContext, server: SocaServer):
         self.context = context
@@ -68,6 +74,7 @@ class WebPortal:
             max_workers=self.SSO_WORKERS, thread_name_prefix='web-portal-sso'
         )
         self._sso_pending = threading.BoundedSemaphore(self.SSO_PENDING)
+        self._oidc_sign_in = OidcSignIn(context)
 
     @classmethod
     def sso_cookie_name(cls, state: str) -> Optional[str]:
@@ -148,7 +155,10 @@ class WebPortal:
             'cluster-manager.web_portal.copyright_text'
         )
 
-        if Utils.is_empty(copyright_text):
+        if (
+            Utils.is_empty(copyright_text)
+            or copyright_text.strip() in constants.FORMER_DEFAULT_COPYRIGHT_TEXTS
+        ):
             copyright_text = constants.DEFAULT_COPYRIGHT_TEXT
 
         copyright_text = copyright_text.replace('{year}', str(datetime.now().year))
@@ -285,15 +295,6 @@ class WebPortal:
             return sanic.response.redirect(self.web_resources_context_path)
 
         try:
-            domain_url = self.context.config().get_string(
-                'identity-provider.cognito.domain_url', required=True
-            )
-            sso_client_id = self.context.config().get_string(
-                'identity-provider.cognito.sso_client_id', required=True
-            )
-            sso_idp_provider_name = self.context.config().get_string(
-                'identity-provider.cognito.sso_idp_provider_name', required=True
-            )
             external_endpoint_url = (
                 self.context.config().get_cluster_external_endpoint()
             )
@@ -301,28 +302,23 @@ class WebPortal:
             redirect_uri = (
                 f'{external_endpoint_url}{self.make_route_path("/sso/oauth2/callback")}'
             )
-            query_params = [
-                'response_type=code',
-                f'redirect_uri={Utils.url_encode(redirect_uri)}',
-                f'state={state}',
-                f'client_id={sso_client_id}',
-                f'identity_provider={sso_idp_provider_name}',
-            ]
-            authorization_url = f'{domain_url}/authorize?{"&".join(query_params)}'
+            sso_state = {'state': state, 'redirect_uri': redirect_uri}
+            if signs_in_directly(self.context.config()):
+                authorization_url, one_time = await self._off_loop(
+                    self._oidc_sign_in.begin, state, redirect_uri
+                )
+                sso_state.update(one_time, direct=True)
+            else:
+                authorization_url = self._hosted_authorization_url(state, redirect_uri)
 
             browser_key = secrets.token_urlsafe(32)
 
             sso_state_dao = self.context.accounts.sso_state_dao
             await self._off_loop(
                 sso_state_dao.create_sso_state,
-                {
-                    'state': state,
-                    'redirect_uri': redirect_uri,
-                    'browser_key_hash': Utils.sha256(browser_key),
-                },
+                {**sso_state, 'browser_key_hash': Utils.sha256(browser_key)},
             )
 
-            self.logger.debug(f'redirecting: {authorization_url}')
             response = sanic.response.redirect(authorization_url)
             # Lax: the identity provider's redirect back is a top-level navigation
             response.add_cookie(
@@ -354,6 +350,27 @@ class WebPortal:
             return sanic.response.redirect(
                 f'{self.web_resources_context_path}?sso_auth_status=FAIL'
             )
+
+    def _hosted_authorization_url(self, state: str, redirect_uri: str) -> str:
+        """the sign-in through the user pool's public domain"""
+        config = self.context.config()
+        domain_url = config.get_string(
+            'identity-provider.cognito.domain_url', required=True
+        )
+        sso_client_id = config.get_string(
+            'identity-provider.cognito.sso_client_id', required=True
+        )
+        sso_idp_provider_name = config.get_string(
+            'identity-provider.cognito.sso_idp_provider_name', required=True
+        )
+        query_params = [
+            'response_type=code',
+            f'redirect_uri={Utils.url_encode(redirect_uri)}',
+            f'state={state}',
+            f'client_id={sso_client_id}',
+            f'identity_provider={sso_idp_provider_name}',
+        ]
+        return f'{domain_url}/authorize?{"&".join(query_params)}'
 
     async def sso_oauth2_callback_route(self, http_request):
         sso_enabled = self.context.config().get_bool(
@@ -424,10 +441,23 @@ class WebPortal:
                 f'sso state not found for this browser: {state}'
             )
 
-        auth_result = self.context.token_service.get_access_token_using_sso_auth_code(
-            authorization_code=authorization_code,
-            redirect_uri=sso_state['redirect_uri'],
-        )
+        # the way this sign-in started, whatever the settings say by now
+        if sso_state.get('direct'):
+            sso_state = self.context.accounts.sso_state_dao.claim_sso_state(
+                state, Utils.sha256(browser_key)
+            )
+            if sso_state is None:
+                raise exceptions.invalid_params(f'sso state already used: {state}')
+            auth_result = self.context.user_pool.sign_in_sso_user(
+                self._oidc_sign_in.finish(authorization_code, sso_state)
+            )
+        else:
+            auth_result = (
+                self.context.token_service.get_access_token_using_sso_auth_code(
+                    authorization_code=authorization_code,
+                    redirect_uri=sso_state['redirect_uri'],
+                )
+            )
 
         # decode the access token and check if the username matches to the user that exists in DB
         claims = self.context.token_service.decode_token(auth_result.access_token)
@@ -475,7 +505,29 @@ class WebPortal:
 
         return f'{self.web_resources_context_path.rstrip("/")}{path}'
 
+    def cache_headers(self, http_request, response):
+        """
+        response middleware: every portal response passes here, so each file class
+        gets its caching rule in one place. other routes and errors are left alone.
+        """
+        route = getattr(http_request, 'route', None)
+        if route is None or response.status not in (200, 206, 304):
+            return
+        name = route.name.rpartition('.')[2]
+        if name in ('index', 'index_html'):
+            # the page with a one-time code has already chosen no-store
+            response.headers.setdefault('Cache-Control', self.CACHE_REVALIDATE)
+        elif name == 'static-content':
+            # replaces the framework's own default, which is no-cache for every file
+            file_uri = http_request.match_info.get('__file_uri__', '')
+            response.headers['Cache-Control'] = (
+                self.CACHE_HASHED
+                if file_uri.startswith('static/')
+                else self.CACHE_REVALIDATE
+            )
+
     def initialize(self):
+        self.server.http_app.register_middleware(self.cache_headers, 'response')
         # index route
         self.server.http_app.add_route(
             self.index_route, self.web_resources_context_path, name='index'

@@ -5,7 +5,7 @@ import {beforeEach, vi} from 'vitest';
 import App from '../App';
 import IdeaAppLayout from '../components/app-layout';
 import {initTestAppContext} from '../test-support';
-import {clearSignedOut, markSignedOut} from '../common/session-return';
+import {clearSessionReturn, clearSignedOut, markSignedOut, peekReturnPath} from '../common/session-return';
 
 vi.mock('../components/navbar', () => ({default: () => null}));
 vi.mock('../pages/user-management/users', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>Users content</p>}/>}));
@@ -24,14 +24,14 @@ vi.mock('../pages/hpc/update-hpc-application', () => ({default: (props: any) => 
 vi.mock('../pages/hpc/submit-job', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>SubmitJob content</p>}/>}));
 vi.mock('../pages/account/account-settings', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>AccountSettings content</p>}/>}));
 vi.mock('../pages/home/ssh-access', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>SSHAccess content</p>}/>}));
-vi.mock('../pages/home/my-costs', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>MyCosts content</p>}/>}));
+vi.mock('../pages/home/home', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<h1>Home content</h1>}/>}));
+vi.mock('../pages/costs/costs-page', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>Costs content</p>}/>}));
 vi.mock('../pages/home/custom-dashboard', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>CustomDashboard content</p>}/>}));
 vi.mock('../pages/hpc/hpc-nodes', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>HpcNodes content</p>}/>}));
 vi.mock('../pages/hpc/scratch-cleanup', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ScratchCleanup content</p>}/>}));
 vi.mock('../pages/cluster-admin/reconciliation-runs', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ReconciliationRuns content</p>}/>}));
 vi.mock('../pages/cluster-admin/cluster-status', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ClusterStatus content</p>}/>}));
 vi.mock('../pages/cluster-admin/projects', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>Projects content</p>}/>}));
-vi.mock('../pages/cluster-admin/user-costs', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>UserCostsPage content</p>}/>}));
 vi.mock('../pages/hpc/hpc-licenses', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>HpcLicenses content</p>}/>}));
 vi.mock('../pages/hpc/hpc-custom-amis', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>HpcCustomAmis content</p>}/>}));
 vi.mock('../pages/hpc/update-hpc-license', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>UpdateHpcLicense content</p>}/>}));
@@ -65,22 +65,37 @@ function History() {
 }
 function open(path: string) {return render(<MemoryRouter initialEntries={[path]}><App/><History/></MemoryRouter>);}
 
-describe.each(['/', '/home'])('landing route %s', path => {
+describe('landing route /', () => {
     it.each([
-        [undefined, undefined, '/home/my-costs'],
+        [undefined, undefined, '/home'],
         [undefined, 'files', '/home/file-browser'],
         ['my-jobs', 'files', '/home/active-jobs'],
-        ['home', 'files', '/home/my-costs'],
-        [undefined, 'home', '/home/my-costs'],
+        ['home', 'files', '/home'],
+        [undefined, 'home', '/home'],
         ['files', 'home', '/home/file-browser'],
-        ['unknown', 'unknown', '/home/my-costs']
+        ['unknown', 'unknown', '/home']
     ])('resolves user=%s and cluster=%s to %s', async (userChoice, clusterChoice, expected) => {
         vi.spyOn(context.auth(), 'getUser').mockResolvedValue({landing_page: userChoice});
         vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({web_portal: {default_landing_page: clusterChoice}});
-        open(path);
-        await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent(expected));
-        expect(screen.queryByRole('link', {name: 'Home'})).not.toBeInTheDocument();
+        open('/');
+        await waitFor(() => expect(screen.getByTestId('url').textContent).toBe(expected));
     });
+});
+
+it('opens Home at /home with one heading, its own, and a Home link in the navigation', async () => {
+    open('/home');
+    expect(await screen.findByRole('heading', {level: 1})).toHaveTextContent('Home content');
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+    expect(screen.getByTestId('url').textContent).toBe('/home');
+    expect(screen.getByRole('link', {name: 'Home'})).toHaveAttribute('href', '#/home');
+});
+
+it('sends a signed-out visitor to sign-in from a report and brings them back after', async () => {
+    vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+    open('/costs/all?period=last_month');
+    await waitFor(() => expect(screen.getByTestId('url').textContent).toBe('/auth/login'));
+    expect(peekReturnPath()).toBe('/costs/all?period=last_month');
+    clearSessionReturn();
 });
 
 it.each([
@@ -94,8 +109,9 @@ it.each([
     ['/home/file-browser', 'Files'],
     ['/home/file-browser/tail', 'Files'],
     ['/home/ssh-access', 'SSH access'],
-    ['/home/my-costs', 'My costs'],
-    ['/home/custom-dashboard', 'Reports'],
+    ['/costs', 'Costs'],
+    ['/costs/all', 'Costs'],
+    ['/home/custom-dashboard', 'Dashboards'],
     ['/virtual-desktop/dashboard', 'Manage desktops'],
     ['/virtual-desktop/sessions', 'Manage desktops'],
     ['/virtual-desktop/sessions/record%2Fid', 'Manage desktops'],
@@ -119,7 +135,6 @@ it.each([
     ['/cluster/projects', 'Projects'],
     ['/cluster/users', 'People and access'],
     ['/cluster/groups', 'People and access'],
-    ['/cluster/user-costs', 'Costs and usage'],
     ['/cluster/status', 'Operations'],
     ['/cluster/settings', 'Settings'],
     ['/virtual-desktop/settings', 'Settings'],
@@ -140,10 +155,15 @@ it.each([
     if (path !== '/dashboard' && !/view=(services?|reconciliation)|tab=(controller|general)/.test(path)) expect(screen.getByTestId('url').textContent).toBe(path);
 });
 
-it('redirects the retired AI cost page to By user', async () => {
-    open('/cluster/ai-usage');
-    expect(await screen.findByRole('heading', {name: 'Costs and usage', level: 1})).toBeInTheDocument();
-    expect(screen.getByTestId('url')).toHaveTextContent('/cluster/user-costs');
+it.each([
+    ['/home/my-costs', '/costs'],
+    ['/reporting/projects?period=last_month', '/costs/all?period=last_month&view=breakdown&by=project'],
+    ['/cluster/user-costs', '/costs/all?view=breakdown&by=user'],
+    ['/cluster/ai-usage', '/costs/all?view=ai']
+])('redirects the retired cost page %s into Costs', async (path, target) => {
+    open(path);
+    expect(await screen.findByRole('heading', {name: 'Costs', level: 1})).toBeInTheDocument();
+    expect(screen.getByTestId('url')).toHaveTextContent(target);
 });
 
 it('preserves query parameters and selection through task tabs, back and forward', async () => {
@@ -160,14 +180,18 @@ it('preserves query parameters and selection through task tabs, back and forward
 
 it('keeps submission and script actions under My jobs for administrators', async () => {
     open('/home/active-jobs');
-    await userEvent.click(await screen.findByRole('button', {name: 'Submit'}));
+    // the My jobs title carries no Submit / Write script pair: its tabs are the way in
+    expect(await screen.findByRole('heading', {name: 'My jobs', level: 1})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Submit'})).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', {name: 'Submit job'}));
     expect(await screen.findByText('SubmitJob content')).toBeInTheDocument();
     expect(screen.getByRole('heading', {name: 'My jobs', level: 1})).toBeInTheDocument();
     expect(screen.getByRole('tab', {name: 'Active'})).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', {name: 'Submit job'})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Breadcrumbs')).toHaveTextContent('Submit job');
-    await userEvent.click(screen.getByRole('button', {name: 'Write script'}));
+    await userEvent.click(screen.getByRole('tab', {name: 'Write script'}));
     expect(await screen.findByText('ScriptWorkbench content')).toBeInTheDocument();
-    expect(screen.getByRole('tab', {name: 'Active'})).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', {name: 'Write script'})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Breadcrumbs')).toHaveTextContent('Write script');
 });
 
@@ -187,39 +211,12 @@ it('denies an admin route before its page mounts for a plain user', async () => 
     expect(screen.queryByText('All active jobs')).not.toBeInTheDocument();
 });
 
-it.each(['/reporting', '/reporting/projects', '/reporting/facets'])('denies %s without requesting reporting data', async path => {
-    vi.spyOn(context.auth(), 'isReportingResolved').mockReturnValue(true);
-    vi.spyOn(context.auth(), 'canReadReporting').mockReturnValue(false);
-    const insights = vi.spyOn(context.reporting(), 'getInsights');
-    const summary = vi.spyOn(context.reporting(), 'getSummary');
-    const rows = vi.spyOn(context.reporting(), 'listRows');
-    open(path);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Access denied');
-    expect(summary).not.toHaveBeenCalled();
-    expect(insights).not.toHaveBeenCalled();
-    expect(rows).not.toHaveBeenCalled();
-});
-
-it('waits for Reporting capability resolution before mounting a direct view', async () => {
-    vi.spyOn(context.auth(), 'isReportingResolved').mockReturnValue(false);
-    const insights = vi.spyOn(context.reporting(), 'getInsights');
-    const summary = vi.spyOn(context.reporting(), 'getSummary');
-    open('/reporting/projects');
-    expect(await screen.findByText('Checking Reporting access')).toBeInTheDocument();
-    expect(summary).not.toHaveBeenCalled();
-    expect(insights).not.toHaveBeenCalled();
-});
-
-it.each(['operations only', 'administrator', 'manager', 'module with explicit grant', 'custom group grant'])('opens Reporting for %s without adding administrative access', async role => {
-    vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(role === 'administrator' || role === 'manager');
-    vi.spyOn(context.auth(), 'isReportingResolved').mockReturnValue(true);
-    vi.spyOn(context.auth(), 'canReadReporting').mockReturnValue(true);
-    vi.spyOn(context.reporting(), 'getInsights').mockRejectedValue(new Error('Could not load the report.'));
-    vi.spyOn(context.reporting(), 'getSummary').mockRejectedValue({message: "Couldn't load the report. Check your connection and try again."});
-    open('/reporting/projects');
-    expect(await screen.findByRole('heading', {name: 'Reporting', level: 1})).toBeInTheDocument();
-    expect(await screen.findByText("Couldn't load the report. Check your connection and try again.")).toBeInTheDocument();
-    if (role !== 'administrator' && role !== 'manager') expect(screen.queryByText('Administration')).not.toBeInTheDocument();
+it('opens Costs for any signed-in user and leaves the All costs gate to the page', async () => {
+    vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(false);
+    open('/costs/all');
+    expect(await screen.findByText('Costs content')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+    expect(screen.queryByText('Administration')).not.toBeInTheDocument();
 });
 
 it.each([
@@ -268,8 +265,12 @@ it('preserves canonical service selection through back and forward after replaci
 
 it('focuses the service group retained by a legacy bookmark', async () => {
     open('/soca/settings?view=service');
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
     const heading = await screen.findByRole('heading', {name: 'Job service'});
     await waitFor(() => expect(document.activeElement).toBe(heading));
+    // a group already on screen stays put: 'start' slid the app header off the top of the page
+    expect(scroll).toHaveBeenCalledWith({block: 'nearest'});
 });
 
 it('denies Costs to desktop-only administrators before mounting its content', async () => {
@@ -301,14 +302,15 @@ describe('startup failure and unknown pages', () => {
         vi.mocked(context.getClusterSettingsService().initialize).mockResolvedValue(false);
         context.getClusterSettingsService().clusterModules = [{name: 'scheduler', status: 'deployed'}];
         open('/nothing/here');
-        expect(await screen.findByText('This page does not exist')).toBeInTheDocument();
+        expect(await screen.findByRole('heading', {level: 1, name: 'Page not found'})).toBeInTheDocument();
     });
 
     it('answers an unknown address with a way home and clears the startup spinner', async () => {
         const loading = spinner();
         open('/no/such/page');
-        expect(await screen.findByText('This page does not exist')).toBeInTheDocument();
-        expect(screen.getByRole('link', {name: 'Go to Home'})).toHaveAttribute('href', '#/');
+        expect(await screen.findByRole('heading', {level: 1, name: 'Page not found'})).toBeInTheDocument();
+        expect(screen.getByRole('link', {name: 'Go to Home'})).toHaveAttribute('href', '#/home');
+        expect(screen.getByRole('button', {name: 'Search pages'})).toBeInTheDocument();
         expect(loading.style.display).toBe('none');
     });
 
@@ -317,7 +319,7 @@ describe('startup failure and unknown pages', () => {
         vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(false);
         open('/soca/active-jobs');
         expect(await screen.findByText('You do not have access to this page')).toBeInTheDocument();
-        expect(screen.getByRole('link', {name: 'Go to Home'})).toBeInTheDocument();
+        expect(screen.getByRole('link', {name: 'Go to home'})).toBeInTheDocument();
         expect(loading.style.display).toBe('none');
     });
 });
@@ -347,7 +349,7 @@ describe('returning after the session ends', () => {
         await screen.findByText('Users content');
         markSignedOut();
         act(() => {void onLogout();});
-        await screen.findByRole('button', {name: 'Sign In'});
+        await screen.findByRole('button', {name: 'Sign in'});
         expect(screen.queryByText('Your session ended. Sign in to continue.')).not.toBeInTheDocument();
         expect(sessionStorage.getItem('idea.return-path')).toBeNull();
         clearSignedOut();

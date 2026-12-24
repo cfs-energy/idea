@@ -43,7 +43,7 @@ from typing import (
     TypeVar,
 )
 from logging import Logger
-from cacheout import Cache
+from ideasdk.ttl_cache import Cache
 import warnings
 import functools
 
@@ -55,25 +55,6 @@ SocaConfigType = TypeVar('SocaConfigType', bound=SocaConfig)
 SocaContextProtocolType = TypeVar(
     'SocaContextProtocolType', bound='SocaContextProtocol'
 )
-
-
-def deprecated(func):
-    """This is a decorator which can be used to mark functions
-    as deprecated. It will result in a warning being emitted
-    when the function is used."""
-
-    @functools.wraps(func)
-    def new_func(*args, **kwargs):
-        warnings.simplefilter('always', DeprecationWarning)  # turn off filter
-        warnings.warn(
-            'Call to deprecated function {}.'.format(func.__name__),
-            category=DeprecationWarning,
-            stacklevel=2,
-        )
-        warnings.simplefilter('default', DeprecationWarning)  # reset filter
-        return func(*args, **kwargs)
-
-    return new_func
 
 
 class SocaBaseProtocol(ABC): ...
@@ -101,9 +82,6 @@ class AwsClientProviderProtocol(SocaBaseProtocol):
 
     @abstractmethod
     def aws_account_id(self) -> str: ...
-
-    @abstractmethod
-    def aws_dns_suffix(self) -> str: ...
 
     @abstractmethod
     def aws_profile(self) -> str: ...
@@ -199,9 +177,6 @@ class AwsClientProviderProtocol(SocaBaseProtocol):
     def kinesis(self): ...
 
     @abstractmethod
-    def resource_groups_tagging_api(self): ...
-
-    @abstractmethod
     def backup(self): ...
 
 
@@ -218,10 +193,6 @@ class SocaCacheProtocol(SocaBaseProtocol):
     @property
     @abstractmethod
     def name(self) -> str: ...
-
-    @property
-    @abstractmethod
-    def size_in_bytes(self) -> int: ...
 
     @property
     @abstractmethod
@@ -354,35 +325,9 @@ class AWSUtilProtocol(SocaBaseProtocol):
     def s3_bucket_has_access(self, bucket_name: str) -> Dict: ...
 
     @abstractmethod
-    def invoke_aws_listing(
-        self,
-        fn: Callable,
-        result_cb: Callable[..., List[T]],
-        max_results: int = 1000,
-        marker_based_paging=False,
-        **result_cb_kwargs,
-    ) -> List[T]: ...
-
-    @abstractmethod
     def ec2_describe_instances(
         self,
         filters: list = None,
-        page_size: int = None,
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2Instance]]: ...
-
-    @abstractmethod
-    def ec2_describe_compute_instances(
-        self,
-        instance_states: Optional[List[str]],
-        page_size: int = None,
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2Instance]]: ...
-
-    @abstractmethod
-    def ec2_describe_dcv_instances(
-        self,
-        instance_states: Optional[List[str]],
         page_size: int = None,
         paging_callback: Optional[PagingCallback] = None,
     ) -> Optional[List[EC2Instance]]: ...
@@ -396,15 +341,6 @@ class AWSUtilProtocol(SocaBaseProtocol):
     def ec2_modify_spot_fleet_request(
         self, spot_fleet_request_id: str, target_capacity: int
     ): ...
-
-    @abstractmethod
-    def ec2_describe_spot_fleet_instances(
-        self,
-        spot_fleet_request_id: str,
-        page_size: Optional[int],
-        max_results: Optional[int],
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2SpotFleetInstance]]: ...
 
     @abstractmethod
     def ec2_terminate_instances(
@@ -461,19 +397,24 @@ class AWSUtilProtocol(SocaBaseProtocol):
     def get_instance_profile_arn(self, instance_profile_name: str) -> Dict: ...
 
     @abstractmethod
-    def get_purchased_ri_count(self, instance_type: str) -> int: ...
-
-    @abstractmethod
     def get_ec2_instance_type_unit_price(
         self, instance_type: str
     ) -> Optional[EC2InstanceUnitPrice]: ...
+
+    @abstractmethod
+    def read_ec2_unit_prices(self, operating_system: str = 'Linux') -> bool: ...
 
     @abstractmethod
     def budgets_get_budget(self, budget_name: str) -> Optional[AwsProjectBudget]: ...
 
     @abstractmethod
     def cost_explorer_get_tagged_service_spend(
-        self, tag_key: str, tag_value: str, days: Optional[int] = None
+        self,
+        tag_key: str,
+        tag_value: str,
+        days: Optional[int] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
     ) -> Optional[Dict[str, float]]: ...
 
     @abstractmethod
@@ -534,12 +475,6 @@ class SocaContextProtocol(SocaBaseProtocol):
 
     @abstractmethod
     def cluster_timezone(self) -> str: ...
-
-    @abstractmethod
-    def get_aws_solution_id(self) -> str: ...
-
-    @abstractmethod
-    def get_cluster_home_dir(self) -> str: ...
 
     @abstractmethod
     def aws(self) -> Optional[AwsClientProviderType]: ...

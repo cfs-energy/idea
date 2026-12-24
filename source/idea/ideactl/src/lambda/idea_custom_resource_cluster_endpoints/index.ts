@@ -73,7 +73,7 @@ export interface ClusterEndpointsElbv2 {
     deleteRule(input: DeleteRuleCommandInput): Promise<DeleteRuleCommandOutput>;
 }
 
-/** Logging surface with Python logger.warning parity. */
+/** Logging surface matching Python logger.warning. */
 export interface ClusterEndpointsLogger extends CfnLogger {
     warning(message: string): void;
 }

@@ -21,7 +21,7 @@ from ideadatamodel import ImageKind
 from ideasdk.aws.image_builds import ImageRowsCollector
 from ideasdk.metrics.health import CollectorRunner
 from ideasdk.utils import Utils, GroupNameHelper
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import TokenService, TokenServiceOptions, service_token_options
 from ideasdk.server import SocaServerOptions
 
 import ideavirtualdesktopcontroller
@@ -31,6 +31,7 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
 from ideavirtualdesktopcontroller.app.api import VirtualDesktopApiInvoker
 from ideavirtualdesktopcontroller.app import instance_availability
 from ideavirtualdesktopcontroller.app.virtual_desktop_controller_utils import (
+    VirtualDesktopControllerUtils,
     preferred_subnet_pin_warning,
     switch_dcv_broker_tables_to_on_demand,
 )
@@ -294,7 +295,7 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             'identity-provider.cognito.provider_url', required=True
         )
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         administrators_group_name = group_name_helper.get_cluster_administrators_group()
         managers_group_name = group_name_helper.get_cluster_managers_group()
@@ -322,8 +323,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
                 ],
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                **service_token_options(
+                    self.context.config(),
+                    constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+                ),
             ),
         )
+        self.context.token_service.check_service_token()
 
         internal_endpoint = self.context.config().get_cluster_internal_endpoint()
         self.context.projects_client = ProjectsClient(
@@ -390,6 +396,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         while not self._bootstrap_exit.is_set():
             # Reuse the minute loop so a later election or failover still rebuilds once.
             self._reindex_software_stacks()
+            # on every replica, so the first person to pick a desktop size does not wait for EC2
+            try:
+                VirtualDesktopControllerUtils(self.context).warm_instance_types()
+            except Exception as e:
+                self.context.logger('virtual-desktop-controller-app').warning(
+                    f'Instance type read failed: {" ".join(str(e).splitlines())}'
+                )
             try:
                 if time.monotonic() >= next_refresh and self.context.is_leader():
                     next_refresh = time.monotonic() + 6 * 60 * 60

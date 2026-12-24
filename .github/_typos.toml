@@ -13,6 +13,10 @@ certifi = "certifi"
 terminat = "terminat"
 braket = "braket"
 Sur = "Sur"
+# OpenType table tags in the font subsetter
+loca = "loca"
+Loca = "Loca"
+trak = "trak"
 
 [default]
 extend-ignore-re = [
@@ -20,10 +24,11 @@ extend-ignore-re = [
   # the r7iz EC2 instance family
   "\\br7iz\\b",
   "fs-[0-9a-f]+",
-  # CDK logical ids end in an eight-character hex hash whose letters read as words.
-  "[a-z]+[0-9A-F]{8}\\b",
-  # Cloudscape class names are generated and carry a per-release build hash.
-  "awsui_[A-Za-z0-9_]+",
+  # CDK logical ids end in an eight-character hex hash whose letters read as words; an
+  # ingress rule id carries its peer's hash after its own.
+  "[a-z]+[0-9A-F]{8,}\\b",
   # ASCII-armoured PGP key bodies are base64, not prose.
-  "(?m)^[A-Za-z0-9+/]{64}$"
+  "(?m)^[A-Za-z0-9+/]{64}$",
+  # SHA-512 crypt hashes (test vectors) are a salt and a crypt-base64 digest
+  "\\$6\\$(rounds=[0-9]+\\$)?[^$'\"]{0,16}\\$[./0-9A-Za-z]{86}"
 ]

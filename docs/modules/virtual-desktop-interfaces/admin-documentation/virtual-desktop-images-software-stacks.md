@@ -77,6 +77,8 @@ You will be asked to enter a name, description and other parameters specific to 
 
 You will also need to specify which IDEA Projects are authorized to use this image. Refer to[projects-management.md](../../cluster-manager/projects-management.md "mention") for more information on IDEA Projects.
 
+Set **GPU** to NVIDIA or AMD for a stack people should run on GPU instances. A stack with a GPU offers only sizes with that maker's GPU, and a stack without one offers no GPU sizes. To add a GPU version of a stack you already have, clone it and change **GPU**.
+
 {% hint style="warning" %}
 Storage Size (GB) must match the size of the EBS volumes attached at the time of the image creation
 {% endhint %}

@@ -481,10 +481,10 @@ export class ClusterStack extends IdeaBaseStack {
 
   /**
    * Anonymous telemetry is off and the handler now answers without sending anything. The function
-   * itself stays for one release: job stacks created before the upgrade carry a SendAnonymousData
-   * resource whose service token is this ARN, and a Delete against a missing service token wedges
-   * their teardown. Delete this method, the policy and the published
-   * `solution.solution_metrics_lambda_arn` row once no job stack carries that resource.
+   * itself stays: job stacks created before 26.09.1 can carry a SendAnonymousData resource whose
+   * service token is this ARN, and a Delete against a missing service token wedges their teardown.
+   * Delete this method, the policy and the published `solution.solution_metrics_lambda_arn` row
+   * once no job stack carries that resource.
    */
   buildSolutionMetricsLambda(): void {
     const lambdaName = 'solution-metrics';

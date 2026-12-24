@@ -242,16 +242,6 @@ class VirtualDesktopAPI(BaseAPI):
             )
         return True, ''
 
-    @staticmethod
-    def _validate_session_permission_update_request(
-        permission: VirtualDesktopSessionPermission,
-    ) -> tuple[VirtualDesktopSession, bool]:
-        is_valid = True
-        if Utils.is_empty(permission.idea_session_id):
-            permission.failure_reason = 'missing idea_session_id'
-            is_valid = False
-        return permission, is_valid
-
     def _validate_session_permission_create_request(
         self, permission: VirtualDesktopSessionPermission
     ) -> tuple[VirtualDesktopSessionPermission, bool]:

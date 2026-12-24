@@ -1,22 +1,30 @@
 """Insights aggregation, source boundaries, caching and authorization."""
 
 import copy
+import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from ideadatamodel import ReportingPeriodRequest, exceptions
+from ideadatamodel import (
+    GetReportingInsightsRequest,
+    ReportingPeriodRequest,
+    exceptions,
+)
 from ideaclustermanager.app.reporting import insights_service
 from ideaclustermanager.app.reporting.insights_service import (
     InsightsService,
     ranked,
     budget_row,
 )
-from ideaclustermanager.app.reporting.reporting_service import resolve_period
+from ideaclustermanager.app.reporting.reporting_service import (
+    resolve_period,
+    selected_money,
+)
 from ideaclustermanager.app.api.reporting_api import ReportingAPI
 from ideaclustermanager.app.api.my_costs_api import MyCostsAPI
 from ideaclustermanagertests.test_reporting_api import invocation
@@ -251,6 +259,9 @@ def test_desktops_storage_scope_and_unknown_tiers():
     result = build(value)
     assert result.desktops.cost == 15
     assert len(result.desktops.daily_top_users) == 2
+    # no Cost Explorer bill kept: the list-price estimate, marked as one. These rows
+    # carry no daily rate, so each user keeps My costs' figure for the period
+    assert result.fallback_estimate is True
     assert result.storage.cost == 15
     assert result.storage.used_bytes == 40
     assert result.storage.by_user[0].name == 'user-b'
@@ -259,7 +270,7 @@ def test_desktops_storage_scope_and_unknown_tiers():
         ('capacity_pool', 80),
     ]
     personal = build(value, 'user-a')
-    assert personal.desktops.cost == personal.storage.cost == 5
+    assert personal.desktops.cost == 5 and personal.storage.cost == 5
     assert personal.storage.used_bytes == 15
     assert personal.storage.by_user == personal.storage.tier_daily == []
     assert {p.user for p in personal.desktops.daily_top_users} == {'user-a'}
@@ -297,6 +308,7 @@ def test_cache_scope_expiry_membership_and_budget_filter(monkeypatch):
     project.model_dump.return_value = dict(
         project_id='project-a',
         name='project-a',
+        title='Project A',
         enable_budgets=True,
         budget={'budget_name': 'budget-a'},
     )
@@ -321,7 +333,9 @@ def test_cache_scope_expiry_membership_and_budget_filter(monkeypatch):
     )
     service = InsightsService(context, sources)
     result = service.get_insights(request(), lambda: True, 'user-a')
-    assert [r.project for r in result.budgets] == ['project-a']
+    assert [r.project for r in result.budgets] == ['Project A']
+    # the budget carries the reporting key, so a client can match it to the project row
+    assert [r.project_id for r in result.budgets] == ['project-a']
     context.aws_util().budgets_get_budget.assert_called_once_with(
         budget_name='budget-a'
     )
@@ -392,55 +406,318 @@ def test_reporting_denies_non_reporting_user():
     api.insights.get_insights.assert_not_called()
 
 
-def test_storage_share_costs_cover_older_dates_and_do_not_add_projection_twice():
+def billed_context():
+    config = SimpleNamespace(
+        get_config=lambda key, default=None: (
+            {
+                'home': {
+                    'provider': 'fsx_netapp_ontap',
+                    'fsx_netapp_ontap': {'file_system_id': 'fs-a'},
+                }
+            }
+            if key == 'shared-storage'
+            else default
+        ),
+        get_float=lambda key, default=None: default,
+    )
+    context = Mock()
+    context.config.return_value = config
+    return context
+
+
+def test_storage_is_the_billed_days_allocated_by_quota_share():
     value = data()
     value['projections'] = {'user-a': projection('99')}
     value['storage'] = [
         dict(
-            date='2024-02-01',
+            date=day,
             filesystem_id='fs-a',
             complete=True,
-            users={'user-a': 20, 'user-b': 30},
+            users=users,
             total_bytes=100,
-            daily_rate='10',
-        ),
-        dict(
-            date='2024-02-02',
-            filesystem_id='fs-a',
-            complete=True,
-            users={'user-a': 40, 'user-b': 10},
-            total_bytes=100,
-            daily_rate='10',
-        ),
-        dict(
-            date='2024-01-31',
-            filesystem_id='fs-a',
-            complete=True,
-            users={'user-a': 100},
-            total_bytes=100,
-            daily_rate='1000',
-        ),
+        )
+        for day, users in (
+            ('2024-02-01', {'user-a': 20, 'user-b': 30}),
+            ('2024-02-02', {'user-a': 40, 'user-b': 10}),
+            ('2024-02-03', {'user-a': 50}),
+            ('2024-01-31', {'user-a': 100}),
+        )
     ]
-    result = build(value)
+    value['bills'] = dict(
+        storage={
+            '2024-02-01': {'use2-storage.saz_2n:ssd': 6, 'use2-backupusage': 4},
+            '2024-02-02': {'use2-storage.saz_2n:ssd': 10},
+        },
+        compute={},
+        billed_through='2024-02-02',
+        modules={},
+    )
+    result = build(value, context=billed_context())
+    # 2024-02-03 is not billed: pending, not estimated
     assert result.storage.cost == 10
+    assert result.billed_through.isoformat() == '2024-02-02'
+    assert {(c.category, c.cost) for c in result.storage.by_category} == {
+        ('ssd', Decimal('8')),
+        ('backups', Decimal('2')),
+    }
+    assert sum(d.cost for d in result.storage.daily_by_category) == 10
     assert result.storage.used_bytes == 50
-    assert result.storage.by_user[0].cost == 6
-    assert build(value, 'user-a').storage.cost == 6
+    assert result.storage.by_user[0].cost == Decimal('6')
+    assert build(value, 'user-a', billed_context()).storage.cost == 6
 
 
-def test_daily_project_dates_use_cluster_timezone():
+def test_job_and_desktop_rows_are_scaled_to_the_billed_spend():
+    value = data()
+    value['projections'] = {'user-a': projection('5'), 'user-b': projection('10')}
+    value['bills'] = dict(
+        storage={},
+        compute={
+            '2024-02-01': {
+                'rows': [
+                    ['scheduler', 'project-a', 'user-a', 2.0],
+                    ['scheduler', 'project-a', 'user-b', 18.0],
+                    # the scheduler host carries no owner: no one's job spend
+                    ['scheduler', 'unknown', 'unknown', 100.0],
+                ]
+            }
+        },
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler', 'desktops': 'vdc'},
+    )
+    value['desktops'] = [
+        {
+            '_history': True,
+            '_source': dict(
+                idea_session_id='session-a',
+                owner='user-a',
+                project_id='project-a',
+                instance_type='c7i.large',
+                created_on='2024-01-31T23:00:00Z',
+                stopped_on='2024-02-01T02:00:00Z',
+                deleted_on='2024-02-01T03:00:00Z',
+            ),
+        }
+    ]
+    context = billed_context()
+    context.aws_util().get_ec2_instance_type_unit_price.return_value = SimpleNamespace(
+        ondemand=2
+    )
+    result = build(value, context=context)
+    # two hours at 2 is the estimate; the billed desktop spend is 15
+    assert result.desktops.by_project[0].cost == 15
+    # the estimates (10 + 30) are scaled by 20 / 40
+    assert result.jobs.cost == 20
+    assert [r.cost for r in result.jobs.by_user] == [15, 5]
+    assert result.jobs.costliest[0].cost == 15
+    personal = build(value, 'user-a', billed_context())
+    # user-a's estimate of 10 is scaled to their own billed 2
+    assert personal.jobs.cost == 2
+
+
+def owner_and_fleet(fleet_gate=None):
+    """a cluster of user-a and user-b with a bill, served as the sources serve it"""
+    value = data()
+    value['projections'] = {'user-a': projection('5'), 'user-b': projection('10')}
+    value['bills'] = dict(
+        storage={},
+        compute={
+            '2024-02-01': {
+                'rows': [
+                    ['scheduler', 'project-a', 'user-a', 2.0],
+                    ['scheduler', 'project-a', 'user-b', 18.0],
+                ]
+            }
+        },
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler', 'desktops': 'vdc'},
+    )
+    value['desktops'] = [
+        {
+            '_history': True,
+            '_source': dict(
+                idea_session_id='session-a',
+                owner='user-a',
+                project_id='project-a',
+                instance_type='c7i.large',
+                created_on='2024-01-31T23:00:00Z',
+                stopped_on='2024-02-01T02:00:00Z',
+                deleted_on='2024-02-01T03:00:00Z',
+            ),
+        }
+    ]
+    context = billed_context()
+    context.config.return_value.get_string = lambda *args, **kwargs: 'UTC'
+    context.aws_util().get_ec2_instance_type_unit_price.return_value = SimpleNamespace(
+        ondemand=2
+    )
+    context.projects.get_user_projects.return_value = SimpleNamespace(projects=[])
+
+    def read(period, deadline, username=None, insights=False):
+        # a person's read holds only their own jobs, desktops and costs, as the sources do
+        if username is None:
+            if fleet_gate is not None:
+                fleet_gate.wait(5)
+            return copy.deepcopy(value)
+        mine = copy.deepcopy(value)
+        mine['jobs'] = [j for j in mine['jobs'] if j['_source']['owner'] == username]
+        mine['desktops'] = [
+            d for d in mine['desktops'] if d['_source']['owner'] == username
+        ]
+        mine['projections'] = {username: mine['projections'][username]}
+        return mine
+
+    stored = {}
+    context.personal_costs_store.get.side_effect = lambda subject, record: stored.get(
+        (subject, record)
+    )
+    context.personal_costs_store.put.side_effect = lambda subject, record, value: (
+        stored.__setitem__((subject, record), value)
+    )
+    sources = Mock()
+    sources.read.side_effect = read
+    service = InsightsService(context, sources)
+    service.budgets = lambda *args, **kwargs: []
+    return service, sources, context, stored
+
+
+def test_a_job_costs_the_same_for_its_owner_and_the_fleet(monkeypatch):
+    """one cluster ratio scales every scope's rows; a person's gap to their bill is a line"""
+    service, sources, context, _ = owner_and_fleet()
+    mine = service.get_insights(request(), lambda: True, 'user-a')
+    everyone = service.get_insights(request(), lambda: True)
+    cost = {row.job_id: row.cost for row in everyone.jobs.costliest}
+    # the fleet's ratio is 20 over 40: user-a's estimate of 10 is 5 on both pages
+    assert [(row.job_id, row.cost) for row in mine.jobs.costliest] == [('1', cost['1'])]
+    assert cost['1'] == 5
+    # the total stays user-a's bill of 2; the line takes the rows to it
+    assert mine.jobs.cost == 2
+    assert (
+        sum(row.cost for row in mine.jobs.by_project) + mine.jobs.billed_adjustment == 2
+    )
+    assert everyone.jobs.billed_adjustment is None
+    # desktops follow the same rule: the session's project row matches the fleet's
+    assert [r.cost for r in mine.desktops.by_project] == [
+        r.cost for r in everyone.desktops.by_project
+    ]
+    assert (
+        sum(r.cost for r in mine.desktops.by_project) + mine.desktops.billed_adjustment
+        == mine.desktops.cost
+        == 5
+    )
+    # the fleet build that answered the person's page is reused, not read again
+    reads = sources.read.call_count
+    service.get_insights(request(), lambda: True, 'user-b')
+    assert sources.read.call_count == reads + 1
+    # a personal summary's job rows take the same ratio, from the same build
+    monkeypatch.setattr(insights_service, 'cost_explorer_active', lambda context: True)
+    assert InsightsService(context, sources).job_ratio(period()) == 0.5
+    assert sources.read.call_count == reads + 1
+
+
+def fleet_reads(sources):
+    return sum(
+        1 for call in sources.read.call_args_list if not call.kwargs.get('username')
+    )
+
+
+def test_cold_pages_share_one_fleet_build_and_show_list_prices_meanwhile(monkeypatch):
+    gate = threading.Event()
+    service, sources, context, _ = owner_and_fleet(gate)
+    monkeypatch.setattr(insights_service, 'FLEET_WAIT_SECONDS', 0.05)
+    mine = service.get_insights(request(), lambda: True, 'user-a')
+    # the page did not wait for the fleet: list prices, labelled, and never user-a's
+    # own ratio (2 over 10) in place of the cluster's
+    assert insights_service.CLUSTER_RATE in mine.unavailable
+    assert [(row.job_id, row.cost) for row in mine.jobs.costliest] == [('1', 10)]
+    assert mine.jobs.cost == 2 and mine.jobs.billed_adjustment == -8
+    again = InsightsService(context, sources)
+    again.budgets = service.budgets
+    again.get_insights(request(), lambda: True, 'user-a')
+    # a second cold page, from another service, shares the build still running
+    assert fleet_reads(sources) == 1
+    build = next(iter(insights_service._FLEET_BUILDS.values()))
+    gate.set()
+    build.result(timeout=5)
+    warm = service.get_insights(request(), lambda: True, 'user-a')
+    assert insights_service.CLUSTER_RATE not in warm.unavailable
+    assert [(row.job_id, row.cost) for row in warm.jobs.costliest] == [('1', 5)]
+    assert fleet_reads(sources) == 1
+
+
+def test_a_warmed_ratio_serves_another_replica_without_a_fleet_build(monkeypatch):
+    service, sources, context, stored = owner_and_fleet()
+    monkeypatch.setattr(insights_service, 'cost_explorer_active', lambda context: True)
+    service.warm_ratios()
+    # the leader keeps the usual periods built and stored
+    assert len(stored) == len(insights_service.WARM_PERIODS)
+    service.fleet_build(period(), 'USD', 'UTC').result(timeout=5)
+    builds = fleet_reads(sources)
+    # another replica: nothing in its process, the stored ratio is read
+    insights_service._FLEET_RATIOS.clear()
+    replica = InsightsService(context, sources)
+    replica.budgets = service.budgets
+    mine = replica.get_insights(request(), lambda: True, 'user-a')
+    assert [(row.job_id, row.cost) for row in mine.jobs.costliest] == [('1', 5)]
+    assert replica.job_ratio(period()) == 0.5
+    assert fleet_reads(sources) == builds
+    # a stored ratio older than an hour is not trusted
+    for value in stored.values():
+        value['as_of'] -= insights_service.STORED_RATIO_SECONDS + 1
+    insights_service._FLEET_RATIOS.clear()
+    assert replica.stored_ratios(('2024-02-01', '2024-02-29', 'UTC', 'USD')) is None
+
+
+def test_period_bounds_are_cluster_timezone_days():
+    """A job that ended 20:09 on Nov 30 in Los Angeles (04:09 Dec 1 UTC) is not a December job"""
+    value = data()
+    december = resolve_period(
+        ReportingPeriodRequest(period='this_month'),
+        'America/Los_Angeles',
+        datetime(2026, 12, 16, 20, tzinfo=timezone.utc),
+    )
+    value['jobs'] = [job('nov30'), job('dec1')]
+    value['jobs'][0]['_source'].update(end_time='2026-12-01T04:09:00Z')
+    value['jobs'][1]['_source'].update(end_time='2026-12-01T08:00:00Z')
+    result = InsightsService(Mock()).build(
+        value, december, 'USD', 'America/Los_Angeles', time.monotonic() + 30
+    )
+    assert [row.job_id for row in result.jobs.costliest] == ['dec1']
+    assert result.jobs.count == 1
+
+
+def test_us_cluster_keys_jobs_on_the_utc_day_of_their_bill():
+    """20:00 in New York on Feb 1 is Feb 2 UTC: the job pairs with Feb 2's bill"""
     value = data()
     selected = resolve_period(
         request(), 'America/New_York', datetime(2024, 3, 1, 12, tzinfo=timezone.utc)
     )
+    value['jobs'] = value['jobs'][:1]
     value['jobs'][0]['_source'].update(
         start_time='2024-02-02T00:00:00Z', end_time='2024-02-02T01:00:00Z'
+    )
+    value['bills'] = dict(
+        compute={'2024-02-01': {'rows': [['scheduler', 'p', 'user-a', 4.0]]}},
+        storage={},
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler'},
     )
     result = InsightsService(Mock()).build(
         value, selected, 'USD', 'America/New_York', time.monotonic() + 30
     )
     assert result.jobs.count == 1
-    assert result.jobs.daily_by_project[0].date.isoformat() == '2024-02-01'
+    assert result.jobs.daily_by_project[0].date.isoformat() == '2024-02-02'
+    # Feb 2 is not billed: the job is pending, so it is in no total and keeps its estimate
+    assert result.jobs.cost is None
+    assert result.jobs.daily_by_project[0].cost == result.jobs.costliest[0].cost == 10
+    value['bills']['compute']['2024-02-02'] = {
+        'rows': [['scheduler', 'p', 'user-a', 5.0]]
+    }
+    value['bills']['billed_through'] = '2024-02-02'
+    result = InsightsService(Mock()).build(
+        value, selected, 'USD', 'America/New_York', time.monotonic() + 30
+    )
+    # the ratio is the billed spend (4 + 5) over the billed days' estimate (10)
+    assert result.jobs.cost == 9
 
 
 def test_desktop_top_ten_users_uses_period_totals():
@@ -864,6 +1141,20 @@ def test_desktop_idle_time_cost_and_rows():
     assert 'c' not in rows
 
 
+def test_desktop_idle_count_is_taken_before_the_list_is_cut():
+    value = idle_data()
+    names = [f'd{i}' for i in range(30)]
+    value['desktops'] = [desktop(name, 'user-a') for name in names]
+    value['desktop_activity'] = [
+        activity(
+            '2024-02-01', **{name: ('user-a', 'g6.xlarge', 4, 2) for name in names}
+        )
+    ]
+    result = build(value, context=priced_context()).desktops
+    assert len(result.least_efficient) == 25
+    assert result.idle_desktops == 30
+
+
 def test_desktop_idle_scope_hides_other_users():
     personal = build(idle_data(), 'user-a', context=priced_context()).desktops
     assert personal.desktops_with_activity == 1
@@ -1066,3 +1357,440 @@ def test_daily_desktop_chart_adds_up_when_more_than_ten_people_have_costs():
         == result.desktops.cost
     )
     assert any(point.user == 'Other' for point in result.desktops.daily_top_users)
+
+
+def test_desktop_ratio_is_the_billed_days_over_their_own_estimate():
+    value = data()
+    value['projections'] = {'user-a': projection('15')}
+    value['bills'] = dict(
+        storage={},
+        compute={'2024-02-01': {'rows': []}},
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler', 'desktops': 'vdc'},
+    )
+    value['desktops'] = [
+        {
+            '_history': True,
+            '_source': dict(
+                idea_session_id='session-a',
+                owner='user-a',
+                project_id='project-a',
+                instance_type='c7i.large',
+                created_on='2024-02-01T00:00:00Z',
+                stopped_on='2024-02-03T00:00:00Z',
+                deleted_on='2024-02-03T01:00:00Z',
+            ),
+        }
+    ]
+    context = billed_context()
+    context.aws_util().get_ec2_instance_type_unit_price.return_value = SimpleNamespace(
+        ondemand=2
+    )
+    result = build(value, context=context)
+    assert result.desktops.hours == 48
+    # billed 15 over the billed day's estimate (24 h at 2), applied to that day only:
+    # Feb 2 is pending and in no total
+    assert result.desktops.by_project[0].cost == 15
+
+
+def test_without_a_bill_rows_take_the_effective_rate_and_are_marked(monkeypatch):
+    monkeypatch.setattr(insights_service, 'fallback_multiplier', lambda context: 0.5)
+    result = build(data())
+    assert result.fallback_estimate is True
+    # the list-price estimates (10 + 30) at half the rate
+    assert result.jobs.cost == 20
+    monkeypatch.setattr(insights_service, 'fallback_multiplier', lambda context: 1.0)
+    value = data()
+    value['bills'] = dict(
+        storage={},
+        compute={'2024-02-01': {'rows': [['scheduler', 'p', 'user-a', 8.0]]}},
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler'},
+    )
+    billed = build(value)
+    # with the bill, the bill wins and nothing is marked
+    assert billed.fallback_estimate is False and billed.jobs.cost == 8
+
+
+def budget(unit, limit='300', forecast='240', first=None, last=None):
+    return dict(
+        budget_name='budget-a',
+        budget_limit=dict(amount=limit),
+        actual_spend=dict(amount='100'),
+        forecasted_spend=dict(amount=forecast),
+        time_unit=unit,
+        time_period_start=first,
+        time_period_end=last,
+    )
+
+
+@pytest.mark.parametrize(
+    'unit,monthly_limit,monthly_forecast,start,end',
+    [
+        ('MONTHLY', '300', '240', '2024-02-01', '2024-02-29'),
+        ('QUARTERLY', '100', '80', '2024-01-01', '2024-03-31'),
+        ('ANNUALLY', '25', '20', '2024-01-01', '2024-12-31'),
+    ],
+)
+def test_budgets_carry_their_time_unit_and_a_monthly_equivalent(
+    unit, monthly_limit, monthly_forecast, start, end
+):
+    row = budget_row(
+        'project-a', budget(unit, first='2020-01-01'), 'USD', today=date(2024, 2, 15)
+    )
+    assert row['time_unit'] == unit
+    assert row['monthly_limit'] == Decimal(monthly_limit)
+    assert row['monthly_forecast'] == Decimal(monthly_forecast)
+    assert (row['period_start'].isoformat(), row['period_end'].isoformat()) == (
+        start,
+        end,
+    )
+    # 1200 a period is 1200, 400 or 100 a month
+    assert (
+        insights_service.monthly_equivalent(Decimal(1200), unit)
+        == Decimal(1200) * Decimal(monthly_limit) / 300
+    )
+
+
+def test_budget_periods_repeat_from_the_budget_start():
+    today = date(2024, 2, 15)
+    period = insights_service.budget_period
+    # an annual budget started mid year runs July to June
+    assert period('ANNUALLY', '2023-07-01', None, today) == (
+        date(2023, 7, 1),
+        date(2024, 6, 30),
+    )
+    assert period('QUARTERLY', '2023-11-01', None, today) == (
+        date(2024, 2, 1),
+        date(2024, 4, 30),
+    )
+    # the budget's own end date caps the period
+    assert period('MONTHLY', '2024-01-01', '2024-02-20', today)[1] == date(2024, 2, 20)
+    assert period('CUSTOM', '2024-01-10', '2024-03-10', today) == (
+        date(2024, 1, 10),
+        date(2024, 3, 10),
+    )
+    assert period(None, None, None, today) == (None, None)
+
+
+def test_a_budget_without_a_known_unit_has_no_monthly_equivalent():
+    for unit in (None, 'CUSTOM', 'FORTNIGHTLY'):
+        row = budget_row('project-a', budget(unit), 'USD', today=date(2024, 2, 15))
+        assert row['monthly_limit'] is None and row['monthly_forecast'] is None
+        # the budget is still reported, as before
+        assert row['limit'] == 300 and row['status'] == 'ok'
+    assert budget_row('project-a', budget('FORTNIGHTLY'), 'USD')['time_unit'] is None
+
+
+def test_efficiency_and_unused_core_spend_cover_the_same_jobs():
+    """a pending job in the efficiency tile and not in the waste sentence read as X of X"""
+    value = data()
+    # user-a's job (50% CPU) ends on the billed day; user-b's (100%) on a pending one
+    value['jobs'][1]['_source'].update(
+        start_time='2024-02-02T00:00:00Z', end_time='2024-02-02T01:00:00Z'
+    )
+    value['bills'] = dict(
+        storage={},
+        compute={'2024-02-01': {'rows': [['scheduler', 'project-a', 'user-a', 10.0]]}},
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler'},
+    )
+    jobs = build(value).jobs
+    assert jobs.count == 2
+    assert jobs.jobs_with_efficiency == 1
+    assert jobs.wasted_cost == 5 and jobs.efficiency_cost == 10
+    assert jobs.wasted_cost < jobs.efficiency_cost
+    # the share of spend on unused cores is what the efficiency tile leaves over
+    assert 1 - jobs.wasted_cost / jobs.efficiency_cost == Decimal(
+        str(jobs.cpu_efficiency_pct / 100)
+    )
+    assert jobs.cpu_efficiency_pct == jobs.cpu_efficiency_weighted_pct == 50
+    assert jobs.wasted_core_hours == 2
+    # the pending job is still listed, at its estimate
+    assert {row.job_id for row in jobs.costliest} == {'1', '2'}
+
+
+def orphan_data():
+    value = data()
+    value['coverage'] = {'accounts': 'ready'}
+    value['users'] = {'user-a': 'user-a', 'user-off': 'user-off'}
+    value['accounts'] = {'user-a', 'user-off'}
+    value['disabled_users'] = {'user-off'}
+    value['storage'] = [
+        dict(
+            date='2024-02-01',
+            filesystem_id='fs-a',
+            complete=True,
+            total_bytes=100,
+            daily_rate=1,
+            users={'user-a': 10, 'user-gone': 20, 'user-off': 30, 'root': 5},
+        )
+    ]
+    return value
+
+
+def volume(identity, owner, created, size=100):
+    return dict(
+        VolumeId=identity,
+        VolumeType='gp3',
+        Size=size,
+        CreateTime=created,
+        Tags=[
+            dict(Key='Name', Value=f'{owner} desktop'),
+            dict(Key='idea:JobOwner', Value=owner),
+        ],
+    )
+
+
+def orphan_context(volumes=(), fails=False):
+    context = Mock()
+    paginate = context.aws().ec2().get_paginator().paginate
+    if fails:
+        paginate.side_effect = RuntimeError('AccessDenied')
+    else:
+        paginate.return_value = [dict(Volumes=list(volumes))]
+    return context
+
+
+def build_orphans(context, value=None, username=None):
+    service = InsightsService(context)
+    service._disk_pricing = SimpleNamespace(_volume_price=lambda volume_type: 0.08)
+    return service.build(
+        value or orphan_data(), period(), 'USD', 'UTC', time.monotonic() + 30, username
+    )
+
+
+def test_orphaned_storage_is_detached_disks_and_departed_accounts_data():
+    context = orphan_context(
+        [
+            volume('vol-1', 'user-gone', '2024-01-01T00:00:00Z'),
+            volume('vol-2', 'user-a', '2024-02-15T00:00:00Z'),
+            # created after the period: it cost nothing in it
+            volume('vol-3', 'user-a', '2024-03-02T00:00:00Z'),
+        ]
+    )
+    orphaned = build_orphans(context).storage.orphaned
+    assert [(item.kind, item.name) for item in orphaned.items] == [
+        ('desktop_disk', 'user-gone desktop'),
+        ('desktop_disk', 'user-a desktop'),
+        ('user_storage', 'user-off'),
+        ('user_storage', 'user-gone'),
+    ]
+    disks = {item.name: item for item in orphaned.items if item.kind == 'desktop_disk'}
+    # 100 GB at 0.08 a GB-month: the whole of February, then its last 15 of 29 days
+    assert disks['user-gone desktop'].cost == Decimal('8')
+    assert disks['user-a desktop'].cost == Decimal('4.1379')
+    assert all(item.estimate for item in disks.values())
+    stored = {
+        item.owner: item for item in orphaned.items if item.kind == 'user_storage'
+    }
+    # no bill: user storage is the list-price estimate too
+    assert stored['user-off'].bytes == 30 and stored['user-off'].estimate is True
+    assert stored['user-gone'].cost == Decimal('0.2')
+    assert orphaned.cost == Decimal('12.6379')
+    assert orphaned.bytes == 2 * 100 * 1024**3 + 50
+    # active accounts and system owners are not orphaned
+    assert {item.owner for item in orphaned.items} == {
+        'user-gone',
+        'user-a',
+        'user-off',
+    }
+    filter_ = context.aws().ec2().get_paginator().paginate.call_args.kwargs['Filters']
+    assert {'Name': 'status', 'Values': ['available']} in filter_
+
+
+def test_orphaned_storage_is_scoped_to_the_user_asked_about():
+    context = orphan_context([volume('vol-1', 'user-gone', '2024-01-01T00:00:00Z')])
+    value = orphan_data()
+    # the sources add a deleted owner of stored costs to the names, never to the accounts
+    value['users'] = {'user-gone': 'user-gone'}
+    value['accounts'] = set()
+    orphaned = build_orphans(context, value, 'user-gone').storage.orphaned
+    assert {item.owner for item in orphaned.items} == {'user-gone'}
+    assert {item.kind for item in orphaned.items} == {'desktop_disk', 'user_storage'}
+
+
+def test_orphaned_storage_is_unknown_when_a_source_cannot_be_read():
+    assert build_orphans(orphan_context(fails=True)).storage.orphaned is None
+    value = orphan_data()
+    value['coverage'] = {'accounts': 'unavailable'}
+    # without the accounts list everyone would look deleted
+    assert build_orphans(orphan_context(), value).storage.orphaned is None
+    # nothing orphaned is an empty answer, not an unknown one
+    value = orphan_data()
+    value['storage'] = []
+    empty = build_orphans(orphan_context(), value).storage.orphaned
+    assert empty.items == [] and empty.cost is None and empty.bytes == 0
+
+
+def test_a_project_filter_narrows_jobs_and_keeps_the_bill_ratio():
+    value = data()
+    value['jobs'][1]['_source']['project'] = 'project-b'
+    value['projections'] = {'user-a': projection('5')}
+    value['bills'] = dict(
+        storage={},
+        compute={
+            '2024-02-01': {
+                'rows': [
+                    ['scheduler', 'project-a', 'user-a', 8.0],
+                    ['scheduler', 'project-b', 'user-b', 12.0],
+                ]
+            }
+        },
+        billed_through='2024-02-01',
+        modules={'jobs': 'scheduler'},
+    )
+    whole = build(value)
+    scoped = InsightsService(Mock()).build(
+        value, period(), 'USD', 'UTC', time.monotonic() + 30, project='project-b'
+    )
+    assert scoped.jobs.count == 1
+    # project-b's job at the ratio of the whole bill (20 over the estimates of 40)
+    assert [r.cost for r in scoped.jobs.by_project] == [15]
+    assert scoped.jobs.costliest[0].cost == 15
+    assert [(r.name, r.cost) for r in whole.jobs.by_project] == [
+        ('project-b', 15),
+        ('project-a', 5),
+    ]
+    assert [r.job_id for r in scoped.jobs.costliest] == ['2']
+    # desktop and storage spend is not attributed to projects yet
+    assert scoped.desktops.cost is None and whole.desktops.cost == 5
+    assert scoped.storage.cost is None
+    assert scoped.notes == [insights_service.PROJECT_NOTE]
+    assert whole.notes == []
+
+
+def test_a_project_and_a_person_reconcile_their_job_rows_to_the_bill():
+    """rows keep the cluster's ratio; an Adjustment to billed takes them to the bill"""
+    value = data()
+    value['jobs'][1]['_source']['project'] = 'project-b'
+    # project-b's job on a second, billed day; its id is not its tag in the bill
+    value['jobs'][1]['_source']['end_time'] = '2024-02-02T01:00:00Z'
+    value['project_names'] = {'Project B': 'project-b'}
+    value['projects'] = {'project-b': 'Project B'}
+    value['bills'] = dict(
+        storage={},
+        compute={
+            '2024-02-01': {'rows': [['scheduler', 'project-a', 'user-a', 8.0]]},
+            '2024-02-02': {
+                'rows': [
+                    ['scheduler', 'project_b', 'user-b', 12.0],
+                    ['scheduler', 'project_b', 'user-a', 1.0],
+                ]
+            },
+        },
+        billed_through='2024-02-02',
+        modules={'jobs': 'scheduler'},
+    )
+    service = InsightsService(Mock())
+    project = service.build(
+        value, period(), 'USD', 'UTC', time.monotonic() + 30, project='project-b'
+    )
+    # 21 over 40: project-b's job of 30 is 15.75, its bill 13
+    assert project.jobs.cost == 13
+    assert project.jobs.billed_adjustment == Decimal('-2.75')
+    for split in ('by_user', 'by_project', 'by_queue', 'by_instance_family'):
+        rows = getattr(project.jobs, split)
+        assert sum(r.cost for r in rows) + project.jobs.billed_adjustment == 13
+    # the unused-core share is of the measured rows, so never over 100% of them
+    assert project.jobs.wasted_cost <= project.jobs.efficiency_cost
+    daily = {}
+    for row in project.jobs.daily_by_project:
+        daily[row.project] = daily.get(row.project, 0) + row.cost
+    assert daily == {
+        'Project B': Decimal('15.75'),
+        'Adjustment to billed': Decimal('-2.75'),
+    }
+    person = service.build(
+        value, period(), 'USD', 'UTC', time.monotonic() + 30, 'user-a', ratios={}
+    )
+    bars = {r.name: r.cost for r in person.jobs.by_project}
+    # user-a's bill is 9; their one row, at the cluster's ratio, 5.25
+    assert person.jobs.cost == 9
+    daily = {}
+    for row in person.jobs.daily_by_project:
+        daily[row.project] = daily.get(row.project, 0) + row.cost
+    adjustment = daily.pop('Adjustment to billed')
+    # each project's days add up to its bar, and the days add up to the bill
+    assert daily == bars
+    assert adjustment == person.jobs.billed_adjustment
+    assert sum(daily.values()) + adjustment == person.jobs.cost
+
+
+def test_a_project_filter_scopes_the_cache_and_the_budgets():
+    context, sources = Mock(), Mock()
+    context.config().get_string.return_value = 'UTC'
+    value = data()
+    value['project_records'] = [
+        dict(project_id=name, name=name, enable_budgets=True, budget={})
+        for name in ('project-a', 'project-b')
+    ]
+    sources.read.return_value = value
+    service = InsightsService(context, sources)
+    seen = []
+    service.budgets = lambda projects, *args: (
+        seen.append([p['project_id'] for p in projects]) or []
+    )
+    request = GetReportingInsightsRequest(
+        period='custom', start_date='2024-02-01', end_date='2024-02-29'
+    )
+    service.get_insights(request, lambda: True)
+    service.get_insights(
+        request.model_copy(update=dict(project='project-a')), lambda: True
+    )
+    assert sources.read.call_count == 2
+    assert seen == [['project-a', 'project-b'], ['project-a']]
+
+
+def test_disk_and_ai_days_add_up_to_the_summary_totals():
+    def line(*amounts, status='ready'):
+        return dict(
+            daily=[
+                dict(date=f'2024-02-0{index + 1}', amount=amount, status=status)
+                for index, amount in enumerate(amounts)
+            ]
+            + [dict(date='2024-01-31', amount='999', status='ready')]
+        )
+
+    value = data()
+    for owner, disks, ai in (('user-a', ('1', '2'), ('0.5',)), ('user-b', ('3',), ())):
+        value['projections'][owner] = dict(
+            costs=dict(
+                currency='USD',
+                timezone='UTC',
+                previous=dict(desktop_disks=line()),
+                current=dict(desktop_disks=line(*disks), ai=line(*ai)),
+            )
+        )
+    value['projections']['user-c'] = dict(
+        costs=dict(
+            currency='USD',
+            timezone='UTC',
+            current=dict(ai=line('7', status='unavailable')),
+        )
+    )
+    result = build(value)
+    assert [(p.date.isoformat(), p.facet, p.cost) for p in result.daily_by_facet] == [
+        ('2024-02-01', 'ai', Decimal('0.5')),
+        ('2024-02-01', 'desktop_disks', Decimal('4')),
+        ('2024-02-02', 'desktop_disks', Decimal('2')),
+    ]
+    # the same days and the same rule as the summary's facet totals
+    period_ = period()
+    for facet, expected in (('desktop_disks', 6), ('ai', Decimal('0.5'))):
+        total = sum(
+            (
+                selected_money(projection, facet, period_, 'USD', 'UTC')[0] or 0
+                for projection in value['projections'].values()
+            ),
+            Decimal(0),
+        )
+        assert (
+            total
+            == expected
+            == sum(p.cost for p in result.daily_by_facet if p.facet == facet)
+        )
+    personal = build(value, 'user-b')
+    assert [(p.facet, p.cost) for p in personal.daily_by_facet] == [
+        ('desktop_disks', Decimal('3'))
+    ]

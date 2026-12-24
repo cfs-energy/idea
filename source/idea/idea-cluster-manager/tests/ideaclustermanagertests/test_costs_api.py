@@ -8,7 +8,9 @@ to ask about whom, which is the whole reason the admin API is a separate class.
 
 from ideaclustermanager.app.api.costs_api import CostsAPI
 from ideaclustermanager.app.api.my_costs_api import MyCostsAPI
+from types import SimpleNamespace
 from unittest.mock import Mock
+from pydantic import ValidationError
 from ideadatamodel import (
     exceptions,
     GetMyCostsResult,
@@ -29,12 +31,26 @@ class FakeLogger:
         pass
 
 
+class FakeConfig:
+    def get_string(self, key, default=None, **_kwargs):
+        return 'UTC' if key == 'cluster.timezone' else default
+
+
 class FakeAppContext:
     def module_id(self) -> str:
         return 'cluster-manager'
 
+    def config(self):
+        return FakeConfig()
+
     def logger(self, _name=None):
         return FakeLogger()
+
+    def aws_util(self):
+        return SimpleNamespace(read_ec2_unit_prices=self.listings.append)
+
+    def __init__(self):
+        self.listings = []
 
 
 class FakeApiInvocationContext:
@@ -44,14 +60,24 @@ class FakeApiInvocationContext:
     """
 
     def __init__(
-        self, namespace, username, payload=None, elevated=False, authorized_user=True
+        self,
+        namespace,
+        username,
+        payload=None,
+        elevated=False,
+        authorized_user=True,
+        reporting=False,
     ):
         self.namespace = namespace
         self._username = username
         self._payload = payload if payload is not None else {}
         self._elevated = elevated
         self._authorized_user = authorized_user
+        self._reporting = reporting
         self.response_payload = None
+
+    def can_read_reporting(self) -> bool:
+        return self._reporting
 
     def is_authorized(self, elevated_access: bool, scopes=None) -> bool:
         return elevated_access and self._elevated
@@ -78,13 +104,15 @@ class RecordingService:
     def __init__(self):
         self.summary_calls = []
         self.list_calls = 0
+        self.list_periods = []
 
     def get_summary(self, username):
         self.summary_calls.append(username)
         return GetMyCostsSummaryResult(username=username)
 
-    def list_user_costs(self, heads=None):
+    def list_user_costs(self, heads=None, period=None):
         self.list_calls += 1
+        self.list_periods.append(period)
         return ListUserCostsResult(listing=[])
 
 
@@ -142,7 +170,9 @@ def test_list_user_costs_rejects_a_non_elevated_caller():
     assert service.list_calls == 0
 
 
-def test_get_user_summary_serves_the_named_user_to_an_elevated_caller():
+def test_get_user_summary_serves_the_named_user_to_an_elevated_caller(
+    period_summaries,
+):
     api, service = build_costs_api()
     context = FakeApiInvocationContext(
         'Costs.GetUserSummary', 'admin', {'username': 'user-b'}, elevated=True
@@ -150,7 +180,8 @@ def test_get_user_summary_serves_the_named_user_to_an_elevated_caller():
 
     api.invoke(context)
 
-    assert service.summary_calls == ['user-b']
+    # the trailing window, calibrated the same way as a period
+    assert [(u, p) for u, p, _ in period_summaries] == [('user-b', None)]
     assert context.response_payload.username == 'user-b'
 
 
@@ -425,6 +456,71 @@ def test_costs_api_rejects_an_unknown_namespace():
         api.invoke(context)
 
 
+def reporting_reader(namespace, payload=None, reporting=True):
+    return FakeApiInvocationContext(
+        namespace, 'lead-a', payload, elevated=False, reporting=reporting
+    )
+
+
+def test_a_reporting_reader_may_read_every_costs_method(period_summaries):
+    api, service = build_costs_api()
+    api.monthly_costs = stored_costs()
+    api.monthly_costs.get_costs.return_value = GetMyCostsResult(
+        currency='USD', state='ready'
+    )
+
+    api.invoke(reporting_reader('Costs.ListUserCosts'))
+    api.invoke(reporting_reader('Costs.GetUserSummary', {'username': 'user-b'}))
+    api.invoke(reporting_reader('Costs.GetUserCosts', {'username': 'user-b'}))
+
+    assert service.list_calls == 1
+    assert [u for u, _, _ in period_summaries] == ['user-b']
+    api.monthly_costs.get_costs.assert_called_once_with('user-b')
+
+
+@pytest.mark.parametrize(
+    'namespace,payload',
+    [
+        ('Costs.ListUserCosts', None),
+        ('Costs.GetUserSummary', {'username': 'user-b'}),
+        ('Costs.GetUserCosts', {'username': 'user-b'}),
+    ],
+)
+def test_a_user_without_the_reporting_capability_is_refused(namespace, payload):
+    api, service = build_costs_api()
+    api.monthly_costs = stored_costs()
+
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(reporting_reader(namespace, payload, reporting=False))
+
+    assert service.list_calls == 0 and service.summary_calls == []
+    api.monthly_costs.get_costs.assert_not_called()
+
+
+def test_the_reporting_capability_opens_no_unknown_namespace():
+    api, _ = build_costs_api()
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(reporting_reader('Costs.UpdateUserCosts'))
+
+
+def test_costs_api_holds_reads_only():
+    # the reporting capability is read only: a write method here would inherit it
+    api, _ = build_costs_api()
+    assert set(api.acl) == {
+        'Costs.ListUserCosts',
+        'Costs.GetUserSummary',
+        'Costs.GetUserCosts',
+    }
+    assert {entry['scope'] for entry in api.acl.values()} == {api.SCOPE_READ}
+
+
+def test_my_costs_ignores_the_reporting_capability_for_admin_namespaces():
+    api, service = build_my_costs_api()
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(reporting_reader('Costs.ListUserCosts'))
+    assert service.list_calls == 0
+
+
 # self scoped api
 
 
@@ -530,3 +626,150 @@ def test_collector_storage_estimate_is_available_when_amount_is_known(amount):
     assert row.storage_cost == amount
     assert row.total_cost == 4.0 + (amount or 0)
     assert row.total_cost_excludes_storage is (amount is None)
+
+
+# a reporting period instead of the trailing window
+
+
+@pytest.fixture(autouse=True)
+def period_summaries(monkeypatch):
+    # what the APIs hand to the calibrated summary; read_costs is called only when asked
+    calls = []
+
+    def record(context, username, period, read_costs, job_ratio=None):
+        calls.append((username, period, read_costs))
+        return GetMyCostsSummaryResult(
+            username=username, window=period.period if period else None
+        )
+
+    from ideaclustermanager.app.api import costs_api, my_costs_api
+
+    monkeypatch.setattr(my_costs_api, 'period_summary', record)
+    monkeypatch.setattr(costs_api, 'period_summary', record)
+    return calls
+
+
+def test_my_costs_summary_for_a_period_is_measured_and_calibrated(period_summaries):
+    api, service = build_my_costs_api()
+    api.monthly_costs = stored_costs()
+    api.monthly_costs.get_costs.return_value = 'stored'
+    context = FakeApiInvocationContext(
+        'MyCosts.GetSummary', 'user-a', {'period': 'last_month', 'username': 'user-b'}
+    )
+
+    api.invoke(context)
+
+    # still the caller's own, whatever the payload says
+    assert [(u, p.period, c()) for u, p, c in period_summaries] == [
+        ('user-a', 'last_month', 'stored')
+    ]
+    api.monthly_costs.get_costs.assert_called_once_with('user-a')
+    assert service.summary_calls == []
+    assert context.response_payload.window == 'last_month'
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        {'start_date': '2024-01-01'},
+        {'period': 'this_month', 'end_date': '2024-01-01'},
+        {'period': 'custom', 'start_date': '2024-01-02', 'end_date': '2024-01-01'},
+        {'period': 'custom', 'start_date': '2024-01-01'},
+        {'period': 'next_month'},
+    ],
+)
+def test_a_summary_period_is_validated_as_reporting_validates_it(
+    payload, period_summaries
+):
+    api, service = build_my_costs_api()
+    # the invocation context turns a ValidationError into invalid params
+    with pytest.raises((exceptions.SocaException, ValidationError)):
+        api.invoke(FakeApiInvocationContext('MyCosts.GetSummary', 'user-a', payload))
+    assert period_summaries == [] and service.summary_calls == []
+
+
+def test_admin_summary_and_listing_take_a_period(period_summaries):
+    api, service = build_costs_api()
+    api.monthly_costs = stored_costs()
+    api.monthly_costs.get_costs.return_value = 'stored'
+    payload = {'period': 'custom', 'start_date': '2024-01-01', 'end_date': '2024-01-31'}
+
+    api.invoke(
+        reporting_reader('Costs.GetUserSummary', dict(payload, username='user-b'))
+    )
+    api.invoke(reporting_reader('Costs.ListUserCosts', payload))
+    api.invoke(reporting_reader('Costs.ListUserCosts'))
+
+    assert [(u, p.start_date, p.end_date, c()) for u, p, c in period_summaries] == [
+        ('user-b', '2024-01-01', '2024-01-31', 'stored')
+    ]
+    api.monthly_costs.get_costs.assert_called_once_with('user-b')
+    assert service.summary_calls == []
+    first, default = service.list_periods
+    assert (first.start_date, first.end_date) == ('2024-01-01', '2024-01-31')
+    # no period is the trailing window, as before
+    assert default is None
+
+
+def test_instance_type_rates_price_unrun_sizes_and_leave_out_unpriced(monkeypatch):
+    from ideaclustermanager.app.costs.my_costs_service import MyCostsService
+
+    prices = {'m7i.xlarge': 0.2016, 'g6.xlarge': 0.8048}
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, t, base_os=None: prices.get(t)
+    )
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge', 'g6.xlarge', 'x9z.huge']},
+    )
+    api.invoke(ctx)
+    assert ctx.response_payload.rates == prices
+    assert ctx.response_payload.currency == 'USD'
+
+
+@pytest.mark.parametrize(
+    'types', [['../etc'], ['M7I.XLARGE'], [f'm7i.size{i}' for i in range(201)]]
+)
+def test_instance_type_rates_refuse_anything_but_size_names(types):
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates', 'alice', payload={'instance_types': types}
+    )
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(ctx)
+
+
+def test_instance_type_rates_price_windows_sizes_at_the_windows_rate(monkeypatch):
+    from ideaclustermanager.app.costs.my_costs_service import MyCostsService
+
+    asked = []
+
+    def price(self, kind, base_os=None):
+        asked.append(base_os)
+        return {None: 0.2016, 'windows2022': 0.3856}[base_os]
+
+    monkeypatch.setattr(MyCostsService, '_ondemand_price', price)
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge'], 'base_os': 'windows2022'},
+    )
+    api.invoke(ctx)
+    assert ctx.response_payload.rates == {'m7i.xlarge': 0.3856}
+    assert asked == ['windows2022']
+    # one listing for the whole request, for the OS the desktop runs
+    assert api.context.listings == ['Windows']
+
+
+def test_instance_type_rates_refuse_a_malformed_base_os():
+    api, _ = build_my_costs_api()
+    ctx = FakeApiInvocationContext(
+        'MyCosts.GetInstanceTypeRates',
+        'alice',
+        payload={'instance_types': ['m7i.xlarge'], 'base_os': '../Windows'},
+    )
+    with pytest.raises(exceptions.SocaException):
+        api.invoke(ctx)

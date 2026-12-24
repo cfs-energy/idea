@@ -18,6 +18,7 @@ import {
   evaluateChangeSet,
   isEmptyChangeSet,
   isStatefulType,
+  removableUserPoolDomain,
   STATEFUL_TYPE_PREFIXES,
 } from '../../src/cli/cdk-invoker.ts';
 import { change, fakeDeps, withTempIdeaHome, type FakeDepsOptions } from '../support/deploy-harness.ts';
@@ -216,8 +217,8 @@ describe('evaluateChangeSet', () => {
 
 describe('the built-in allow list', () => {
   it('covers the analytics dashboard target group, whose Name changes on every synth', () => {
-    const allowed = builtInAllowedReplacements('idea-demo1');
-    assert.equal(allowed.get('ideademo1dashboardtargetgroup'), 'AWS::ElasticLoadBalancingV2::TargetGroup');
+    const allowed = builtInAllowedReplacements('sample-one');
+    assert.equal(allowed.get('sampleonedashboardtargetgroup'), 'AWS::ElasticLoadBalancingV2::TargetGroup');
   });
 
   it('is scoped to that resource type, so a different resource with the same id is still refused', () => {
@@ -260,6 +261,36 @@ describe('the built-in allow list', () => {
       'dashboardendpoint',
       'opensearchprivateips',
     ]);
+  });
+});
+
+describe('removing the user pool domain', () => {
+  const change = (over: Record<string, string> = {}) => ({
+    Status: 'CREATE_COMPLETE',
+    Changes: [{
+      ResourceChange: {
+        Action: 'Remove', LogicalResourceId: 'userpooldomain', PhysicalResourceId: 'sample-0a1b', ResourceType: 'AWS::Cognito::UserPoolDomain', ...over,
+      },
+    }],
+  });
+  const refusals = (description: ReturnType<typeof change>, prefix: string | undefined) =>
+    evaluateChangeSet(description, [], removableUserPoolDomain(description, prefix)).refusals.length;
+
+  it('is allowed only for the one domain the deploy was asked to remove', () => {
+    assert.equal(refusals(change(), 'sample-0a1b'), 0);
+    // an ordinary deploy, another domain, and a replacement of the named one
+    assert.equal(refusals(change(), undefined), 1);
+    assert.equal(refusals(change(), ''), 1);
+    assert.equal(refusals(change({ PhysicalResourceId: 'another' }), 'sample-0a1b'), 1);
+    assert.equal(refusals(change({ Action: 'Modify', Replacement: 'True' }), 'sample-0a1b'), 1);
+  });
+
+  it('allows nothing else beside it', () => {
+    for (const type of ['AWS::Cognito::UserPool', 'AWS::Cognito::UserPoolClient', 'AWS::SecretsManager::Secret']) {
+      const description = change();
+      description.Changes.push(...change({ LogicalResourceId: 'other', ResourceType: type }).Changes);
+      assert.equal(refusals(description, 'sample-0a1b'), 1, type);
+    }
   });
 });
 

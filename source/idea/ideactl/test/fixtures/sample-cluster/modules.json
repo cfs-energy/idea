@@ -1,0 +1,244 @@
+{
+  "Items": [
+    {
+      "module_id": {
+        "S": "global-settings"
+      },
+      "name": {
+        "S": "global-settings"
+      },
+      "type": {
+        "S": "config"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "NULL": true
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "cluster"
+      },
+      "name": {
+        "S": "cluster"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-cluster"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "analytics"
+      },
+      "name": {
+        "S": "analytics"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-analytics"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "identity-provider"
+      },
+      "name": {
+        "S": "identity-provider"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-identity-provider"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "directoryservice"
+      },
+      "name": {
+        "S": "directoryservice"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-directoryservice"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "shared-storage"
+      },
+      "name": {
+        "S": "shared-storage"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-shared-storage"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "ecs"
+      },
+      "name": {
+        "S": "ecs"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-ecs"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "cluster-manager"
+      },
+      "name": {
+        "S": "cluster-manager"
+      },
+      "type": {
+        "S": "app"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-cluster-manager"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "scheduler"
+      },
+      "name": {
+        "S": "scheduler"
+      },
+      "type": {
+        "S": "app"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-scheduler"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "vdc"
+      },
+      "name": {
+        "S": "virtual-desktop-controller"
+      },
+      "type": {
+        "S": "app"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-vdc"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "metrics"
+      },
+      "name": {
+        "S": "metrics"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-metrics"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    },
+    {
+      "module_id": {
+        "S": "bastion-host"
+      },
+      "name": {
+        "S": "bastion-host"
+      },
+      "type": {
+        "S": "stack"
+      },
+      "status": {
+        "S": "deployed"
+      },
+      "stack_name": {
+        "S": "sample-one-bastion-host"
+      },
+      "version": {
+        "S": "26.12.2"
+      }
+    }
+  ]
+}

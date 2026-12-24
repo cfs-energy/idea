@@ -56,7 +56,12 @@ class InputTests(unittest.TestCase):
             ('deployment/ecr/idea-control-plane/Dockerfile', True, False, False),
             ('source/idea/ideactl/scripts/ideactl-linux.Dockerfile', True, True, False),
             ('source/idea/idea-bootstrap/bootstrap.py', True, True, False),
-            ('source/idea/idea-cluster-manager/webapp/yarn.lock', True, False, False),
+            (
+                'source/idea/idea-cluster-manager/webapp/package-lock.json',
+                True,
+                False,
+                False,
+            ),
             ('software_versions.yml', True, True, True),
             ('.github/workflows/build_push.yaml', True, True, True),
             ('docs/README.md', False, False, False),

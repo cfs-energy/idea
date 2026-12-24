@@ -289,7 +289,6 @@ class SocaJobParams(SocaBaseModel):
     enable_ht_support: Optional[bool] = Field(default=None)
     enable_placement_group: Optional[bool] = Field(default=None)
     enable_system_metrics: Optional[bool] = Field(default=None)
-    enable_anonymous_metrics: Optional[bool] = Field(default=None)
     licenses: Optional[List[SocaJobLicenseAsk]] = Field(default=None)
     compute_stack: Optional[str] = Field(default=None)
     stack_id: Optional[str] = Field(default=None)
@@ -342,7 +341,6 @@ class SocaJobProvisioningOptions(SocaBaseModel):
     ssh_key_pair: Optional[str] = Field(default=None)
     auth_provider: Optional[str] = Field(default=None)
     tags: Optional[Dict[str, str]] = Field(default=None)
-    anonymous_metrics_lambda_arn: Optional[str] = Field(default=None)
     instance_types: Optional[List[SocaInstanceTypeOptions]] = Field(default=None)
 
 
@@ -482,14 +480,6 @@ class SocaJobEstimatedBOMCost(SocaBaseModel):
         )
         return line_item
 
-    def get_savings_line_item(
-        self, service: str, product: str
-    ) -> Optional[SocaJobEstimatedBOMCostLineItem]:
-        index, line_item = self._get_line_item(
-            line_items=self.savings, service=service, product=product
-        )
-        return line_item
-
     def add_line_item(self, update=False, **kwargs):
         line_item = self._build_line_item(**kwargs)
 
@@ -511,56 +501,6 @@ class SocaJobEstimatedBOMCost(SocaBaseModel):
             line_items.append(line_item)
 
         self._compute_total()
-
-    def remove_line_item(self, service: str, product: str) -> bool:
-        index, line_item = self._get_line_item(
-            line_items=self.line_items, service=service, product=product
-        )
-
-        if index == -1:
-            return False
-
-        del self.line_items[index]
-
-        self._compute_total()
-
-        return True
-
-    def add_savings(self, update=False, **kwargs):
-        line_item = self._build_line_item(**kwargs)
-
-        savings = self.savings
-        if savings is None:
-            savings = []
-            self.savings = savings
-
-        existing = self.get_savings_line_item(
-            service=line_item.service, product=line_item.product
-        )
-
-        if existing:
-            if update:
-                existing.update(line_item)
-            else:
-                existing.replace(line_item)
-        else:
-            savings.append(line_item)
-
-        self._compute_total()
-
-    def remove_savings(self, service: str, product: str):
-        index, line_item = self._get_line_item(
-            line_items=self.savings, service=service, product=product
-        )
-
-        if index == -1:
-            return False
-
-        del self.savings[index]
-
-        self._compute_total()
-
-        return True
 
     def savings_percent(self) -> float:
         if self.line_items_total is None:
@@ -650,26 +590,6 @@ class SocaJobExecutionRun(SocaBaseModel):
 class SocaJobExecution(SocaBaseModel):
     run_count: Optional[int] = Field(default=None)
     runs: Optional[List[SocaJobExecutionRun]] = Field(default=None)
-
-    def get_or_create_run(self, run_id: str) -> Optional[SocaJobExecutionRun]:
-        if self.runs is None:
-            self.runs = []
-        for run in self.runs:
-            if run.run_id == run_id:
-                return run
-        if self.run_count is None:
-            self.run_count = 1
-        else:
-            self.run_count += 1
-
-        # do not support more than 10 job runs, to prevent out of memory
-        # increment run count and return None
-        if self.run_count > 10:
-            return None
-
-        run = SocaJobExecutionRun(run_id=run_id)
-        self.runs.append(run)
-        return run
 
 
 class SocaJobExecutionHost(SocaBaseModel):
@@ -782,33 +702,6 @@ class SocaJob(SocaBaseModel):
             return None
 
         return ModelUtils.walltime_to_seconds(self.params.walltime)
-
-    def get_or_create_execution_host(self, host: str) -> SocaJobExecutionHost:
-        if self.execution_hosts is None:
-            self.execution_hosts = []
-        for execution_host in self.execution_hosts:
-            if execution_host.host == host:
-                return execution_host
-        execution_host = SocaJobExecutionHost(host=host)
-        self.execution_hosts.append(execution_host)
-        return execution_host
-
-    def is_execution_complete(self) -> bool:
-        if self.execution_hosts is None:
-            return False
-        total = len(self.execution_hosts)
-        current = 0
-        for execution_host in self.execution_hosts:
-            execution = execution_host.execution
-            if execution is None:
-                continue
-            if execution.runs is None or len(execution.runs) == 0:
-                continue
-            for run in execution.runs:
-                if run.status is None:
-                    continue
-                current += 1
-        return current >= total
 
     @property
     def log_tag(self) -> str:
@@ -1026,7 +919,8 @@ class SocaJob(SocaBaseModel):
             flag(self.params.enable_instance_store),
             flag(self.params.enable_placement_group),
             flag(self.params.enable_system_metrics),
-            flag(self.params.enable_anonymous_metrics),
+            # held the anonymous metrics flag; the constant keeps existing signatures unchanged
+            'false',
             flag(self.params.enable_scratch),
             opt(self.params.scratch_provider),
             opt(self.params.scratch_storage_size),
@@ -1072,12 +966,6 @@ class SocaJob(SocaBaseModel):
         if capacity_type is None:
             return None
         return capacity_type == SocaCapacityType.SPOT
-
-    def is_ondemand_capacity(self) -> Optional[bool]:
-        capacity_type = self.capacity_type()
-        if capacity_type is None:
-            return None
-        return capacity_type == SocaCapacityType.ONDEMAND
 
     def is_mixed_capacity(self) -> Optional[bool]:
         capacity_type = self.capacity_type()
@@ -1152,12 +1040,6 @@ class SocaJob(SocaBaseModel):
         if values is None:
             return None
         return min(values)
-
-    def max_memory(self) -> Optional[SocaMemory]:
-        values = self._memory_values()
-        if values is None:
-            return None
-        return max(values)
 
     def has_licenses(self) -> bool:
         if self.params is None:
@@ -1261,14 +1143,6 @@ class SocaJob(SocaBaseModel):
         raise exceptions.invalid_job(
             f'{instance_type} not found in provisioning_options.instance_types[]'
         )
-
-    def get_spot_price(self) -> Optional[SocaAmount]:
-        if self.params is None:
-            return None
-        spot = ModelUtils.get_as_bool(self.params.spot, False)
-        if not spot:
-            return None
-        return self.params.spot_price
 
     def get_fsx_lustre_export_path(self) -> Optional[str]:
         fsx_lustre_config = self.params.fsx_lustre
@@ -1387,7 +1261,6 @@ class SocaComputeNode(SocaBaseModel):
     enable_efa_support: Optional[bool] = Field(default=None)
     force_reserved_instances: Optional[bool] = Field(default=None)
     enable_system_metrics: Optional[bool] = Field(default=None)
-    enable_anonymous_metrics: Optional[bool] = Field(default=None)
     fsx_lustre: Optional[SocaFSxLustreConfig] = Field(default=None)
     resources_available: Optional[SocaComputeNodeResources] = Field(default=None)
     resources_assigned: Optional[SocaComputeNodeResources] = Field(default=None)
@@ -1415,10 +1288,6 @@ class SocaComputeNode(SocaBaseModel):
 
     def __hash__(self):
         return hash(self.host)
-
-    def seconds_since_launch(self) -> int:
-        delta = arrow.utcnow() - self.launch_time
-        return int(delta.total_seconds())
 
     def has_state(self, *state: SocaComputeNodeState) -> bool:
         if self.states is None:
@@ -1469,12 +1338,6 @@ class SocaComputeNode(SocaBaseModel):
             SocaComputeNodeState.BUSY,
             SocaComputeNodeState.JOB_BUSY,
         )
-
-    def get_spot_price(self) -> Optional[SocaAmount]:
-        spot = ModelUtils.get_as_bool(self.spot, False)
-        if not spot:
-            return None
-        return self.spot_price
 
     @staticmethod
     def from_ec2_instance(instance: EC2Instance) -> Optional['SocaComputeNode']:
@@ -1697,11 +1560,6 @@ class LimitCheckResult(SocaBaseModel):
             s += f'GroupLimit: {self.group_threshold}'
         return s
 
-    def is_group_limit(self) -> bool:
-        if self.group_threshold is None:
-            return False
-        return self.group_current > self.group_threshold
-
     def is_queue_limit(self) -> bool:
         if self.queue_threshold is None:
             return False
@@ -1730,15 +1588,6 @@ class JobValidationResult(SocaBaseModel):
                 continue
             s += f'- {entry.message}{os.linesep}'
         return s
-
-    def as_string(self, pad_left: int = 0):
-        s = str(self)
-        if pad_left == 0:
-            return s
-        ret = ''
-        for line in s.splitlines(keepends=True):
-            ret += line.rjust(pad_left, ' ')
-        return ret
 
 
 class JobValidationDebugEntry(SocaBaseModel):
@@ -1781,20 +1630,6 @@ class JobMetrics(SocaBaseModel):
     def negate(self):
         self.active_jobs = -self.active_jobs
         self.desired_capacity = -self.desired_capacity
-
-    def get_delta(self, other: 'JobMetrics') -> 'JobMetrics':
-        """
-        computes the deltas for JobMetrics.
-        """
-
-        return JobMetrics(
-            active_jobs=other.active_jobs - self.active_jobs,
-            desired_capacity=other.desired_capacity - self.desired_capacity,
-        )
-
-    def apply_delta(self, delta: 'JobMetrics'):
-        self.active_jobs += delta.active_jobs
-        self.desired_capacity += delta.desired_capacity
 
 
 JobMetricEntries = Dict[JobId, JobMetrics]
@@ -1915,13 +1750,6 @@ class ProvisioningCapacityInfo(SocaBaseModel):
             s += f', max_provisioned_capacity: {self.max_provisioned_instances}'
 
         return s
-
-    def is_capacity_increased(self) -> bool:
-        return self.capacity_increased > 0
-
-    @property
-    def capacity_increased(self) -> int:
-        return self.target_capacity - self.provisioned_capacity
 
     def init_zero(self):
         self.desired_capacity = 0

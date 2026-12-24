@@ -1,0 +1,57 @@
+/* SSH access: numbered steps, commands in sunken wells with their copy button. Tokens only. */
+.ssh-quiet, .ssh-text {margin: 0; color: var(--text-2); max-width: 75ch;}
+.ssh-text strong {color: var(--text); font-weight: 500;}
+.ssh-code {font-family: var(--font-mono); font-size: 0.92em; color: var(--text); overflow-wrap: anywhere;}
+.ssh-actions {display: flex; flex-wrap: wrap; gap: var(--space-2);}
+.ssh-stack {display: flex; flex-direction: column; gap: var(--space-4);}
+
+.ssh-steps {list-style: none; margin: 0; padding: 0; counter-reset: ssh-step; display: flex; flex-direction: column; gap: var(--space-5);}
+.ssh-step {
+    counter-increment: ssh-step; position: relative; padding-inline-start: 40px; min-width: 0;
+    &::before {
+        content: counter(ssh-step); position: absolute; inset-inline-start: 0; top: -2px;
+        width: 24px; height: 24px; display: grid; place-items: center; box-sizing: border-box;
+        border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface-2);
+        font-family: var(--font-mono); font-size: 12px; color: var(--text-2);
+    }
+    .ssh-step__title {margin: 0 0 var(--space-2); font-size: 14px; font-weight: 500; color: var(--text);}
+    .ssh-step__optional {font-weight: 400; font-size: 12px; color: var(--text-3);}
+    .ssh-step__body {display: flex; flex-direction: column; gap: var(--space-3); min-width: 0;}
+}
+
+.ssh-label {margin-bottom: var(--space-1); font-size: 12px; color: var(--text-2);}
+.ssh-labelled {min-width: 0;}
+/* A command is one line: it scrolls sideways rather than wrap, so a hyphen never reads as a break between two
+   arguments. The edge that hides more text shows a soft shadow (the backgrounds below), gone once scrolled to it. */
+.ssh-command .ui-copy__text, .ssh-config__text {
+    overflow-x: auto; white-space: pre; scrollbar-width: thin;
+    background:
+        linear-gradient(to right, var(--bg-sunken) 30%, transparent) left / 24px 100% no-repeat local,
+        linear-gradient(to left, var(--bg-sunken) 30%, transparent) right / 24px 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 35%), transparent) left / 10px 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 35%), transparent) right / 10px 100% no-repeat scroll;
+}
+.ssh-command {
+    display: flex; min-width: 0; max-width: 100%;
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg-sunken);
+    .ui-copy {display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: var(--space-3);}
+    .ui-copy__text {flex: 1; min-width: 0; font-size: 13px; line-height: 1.6; color: var(--text); overflow-wrap: normal;}
+    .ui-copy > .ui-btn {flex: none;}
+    .ui-copy__status {position: absolute; inset-inline-end: 36px;}
+}
+.ssh-config {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3);
+    padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--bg-sunken);
+    /* min-width 0 lets a long hostname scroll inside the well instead of pushing it wider */
+    .ssh-config__text {flex: 1; margin: 0; min-width: 0; font-size: 13px; line-height: 1.6; color: var(--text);}
+    .ui-copy {flex: none;}
+}
+.ssh-putty {margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line);}
+.ssh-putty .ssh-steps {margin-top: var(--space-4);}
+.ssh-list {margin: 0; padding-inline-start: 18px; color: var(--text-2); display: flex; flex-direction: column; gap: var(--space-1);}
+.ssh-list li::marker {color: var(--text-3);}
+
+@media (max-width: 640px) {
+    .ssh-step {padding-inline-start: 32px;}
+}

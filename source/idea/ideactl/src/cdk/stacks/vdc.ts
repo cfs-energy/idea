@@ -84,7 +84,12 @@ import {
   STREAM_PREFIX_GATEWAY,
   type ContainerScope,
 } from '../constructs/container.ts';
-import { OAuthClientIdAndSecret } from '../constructs/directory-service.ts';
+import {
+  buildServiceTokenClient,
+  OAuthClientIdAndSecret,
+  serviceTokenApi,
+  serviceTokenSettings,
+} from '../constructs/directory-service.ts';
 import {
   ExistingSocaCluster,
   lookupBackupRole,
@@ -151,6 +156,9 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   readonly clusterEndpointsLambdaArn: string;
 
   oauth2ClientSecret!: OAuthClientIdAndSecret;
+  serviceTokenClient: OAuthClientIdAndSecret | undefined;
+  /** Service tokens come from the Cognito API, not the user pool domain. */
+  private readonly tokenApi: boolean;
 
   dcvHostRole!: Role;
   /** Task role identities used to authenticate controller queue messages. */
@@ -191,7 +199,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
 
   backupPlan: BackupPlan | undefined;
 
-  constructor(props: StackBuildProps) {
+  constructor(props: StackBuildProps, tokenApi = false) {
     super({
       scope: props.app,
       ctx: props.ctx,
@@ -200,6 +208,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       terminationProtection: props.terminationProtection,
       env: props.env,
     });
+    this.tokenApi = tokenApi;
 
     const config = this.context.config;
     // the host hooks' checksums are read by the desktop and bake bootstraps; refuse a bad one here
@@ -766,21 +775,22 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       },
     );
 
+    const scopes = [
+      `${this.moduleId}/read`,
+      `${this.moduleId}/write`,
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`,
+      // image validation creates its service user and hidden project (Accounts.CreateUser,
+      // Projects.CreateProject); the cluster manager has no narrower scope for that
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`,
+      'dcv-session-manager/sm_scope',
+    ];
     const client = this.userPool.addClient(`${this.moduleId}-client`, {
       accessTokenValidity: Duration.hours(1),
       generateSecret: true,
       idTokenValidity: Duration.hours(1),
       oAuth: {
         flows: { clientCredentials: true },
-        scopes: [
-          cognito.OAuthScope.custom(`${this.moduleId}/read`),
-          cognito.OAuthScope.custom(`${this.moduleId}/write`),
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`),
-          // image validation creates its service user and hidden project (Accounts.CreateUser,
-          // Projects.CreateProject); the cluster manager has no narrower scope for that
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`),
-          cognito.OAuthScope.custom('dcv-session-manager/sm_scope'),
-        ],
+        scopes: scopes.map((scope) => cognito.OAuthScope.custom(scope)),
       },
       refreshTokenValidity: Duration.days(30),
       userPoolClientName: this.moduleId,
@@ -799,6 +809,14 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       client.userPoolClientId,
       clientSecret,
     );
+    this.serviceTokenClient = buildServiceTokenClient(this.context, this.stack, {
+      userPoolId: this.userPool.userPoolId,
+      moduleId: this.moduleId,
+      moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+      scopes,
+      resourceServers: [resourceServer, sessionManagerResourceServer],
+      tokenApi: this.tokenApi,
+    });
   }
 
   // --- DCV host (VDI) ---------------------------------------------------------------------------
@@ -1380,6 +1398,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       deployment_id: this.deploymentId,
       client_id: this.oauth2ClientSecret.clientId.ref,
       client_secret: this.oauth2ClientSecret.clientSecret.ref,
+      ...serviceTokenSettings(this.serviceTokenClient, this.tokenApi),
       dcv_host_security_group_id: this.dcvHostSecurityGroup.securityGroupId,
       dcv_host_role_arn: this.dcvHostRole.roleArn,
       dcv_host_role_name: this.dcvHostRole.roleName,
@@ -1468,6 +1487,6 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   }
 }
 
-export function buildStack(props: StackBuildProps): void {
-  new VirtualDesktopControllerStack(props);
+export async function buildStack(props: StackBuildProps): Promise<void> {
+  new VirtualDesktopControllerStack(props, await serviceTokenApi(props.ctx, props.app));
 }

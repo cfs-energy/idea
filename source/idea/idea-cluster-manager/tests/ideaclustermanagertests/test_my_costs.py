@@ -15,12 +15,18 @@ from ideaclustermanager.app.projects.db.bedrock_usage_dao import build_day_key
 
 from ideadatamodel import (
     exceptions,
-    locale,
     ListProjectsResult,
     Project,
     ProjectBedrockConfig,
     SocaAmount,
 )
+
+from datetime import datetime, timezone
+
+from ideadatamodel import ReportingPeriodRequest
+from ideaclustermanager.app.reporting.reporting_service import resolve_period
+
+import time
 
 import arrow
 import pytest
@@ -43,13 +49,7 @@ def empty_running_hours_cache():
     getattr(my_costs_service, '_cpu_hours_cache', {}).clear()
 
 
-@pytest.fixture(autouse=True)
-def initialized_locale():
-    # SocaAmount reads the currency code the app context normally initializes.
-    try:
-        locale.get_currency_code()
-    except Exception:
-        locale.init('C')
+pytestmark = pytest.mark.usefixtures('initialized_locale')
 
 
 class FakeUsageDAO:
@@ -114,8 +114,11 @@ class FakeProjectsService:
         self.projects = projects
         self.spend = spend
         self.projects_dao = FakeProjectsDAO(projects)
+        # the dates each spend read asked for; None is the trailing window
+        self.spend_dates = []
 
-    def apply_bedrock_spend(self, usage, project_name):
+    def apply_bedrock_spend(self, usage, project_name, start_date=None, end_date=None):
+        self.spend_dates.append((start_date, end_date) if start_date else None)
         if self.spend is not None:
             usage.spend = SocaAmount(amount=self.spend)
         else:
@@ -125,8 +128,17 @@ class FakeProjectsService:
         assert request.username == USER
         return type('Result', (), {'projects': self.projects})()
 
-    def get_project_bedrock_usage(self, project_id, username=None, project_name=None):
-        start_date, end_date = usage_window_dates()
+    def get_project_bedrock_usage(
+        self,
+        project_id,
+        username=None,
+        project_name=None,
+        start_date=None,
+        end_date=None,
+    ):
+        self.spend_dates.append((start_date, end_date) if start_date else None)
+        if start_date is None:
+            start_date, end_date = usage_window_dates()
         usage = get_project_window_usage(
             self.usage_dao, project_id, start_date, end_date, username=username
         )
@@ -178,9 +190,13 @@ class FakeAwsUtil:
     def __init__(self, prices):
         self.prices = prices
 
-    def get_ec2_instance_type_unit_price(self, instance_type):
+    def get_ec2_instance_type_unit_price(self, instance_type, operating_system='Linux'):
         # the shipped helper reports an unanswered lookup as 0.0, not as an error.
-        return type('Price', (), {'ondemand': self.prices.get(instance_type, 0.0)})()
+        # a windows rate is keyed 'windows:<type>'
+        key = (
+            instance_type if operating_system == 'Linux' else f'windows:{instance_type}'
+        )
+        return type('Price', (), {'ondemand': self.prices.get(key, 0.0)})()
 
 
 class FakeLogger:
@@ -554,6 +570,34 @@ def test_desktops_report_hours_without_cost_when_the_price_is_unavailable():
     assert session.cost is None
     assert session.hours == pytest.approx(1.0, abs=0.01)
     assert desktops.cost == 0.0
+
+
+def windows_session(prices):
+    now = arrow.utcnow()
+    hit = session_hit(
+        'sess-w',
+        'STOPPED',
+        'm5.large',
+        now.shift(hours=-4).int_timestamp * 1000,
+        now.shift(hours=-2).int_timestamp * 1000,
+    )
+    hit['_source']['base_os'] = 'windows2022'
+    service, _ = build_service(
+        os_responses={'user_sessions': {'hits': {'hits': [hit]}}}, prices=prices
+    )
+    return service.get_summary(USER).desktops.sessions[0]
+
+
+def test_a_windows_desktop_is_priced_at_the_windows_rate():
+    session = windows_session({'m5.large': 0.1, 'windows:m5.large': 0.19})
+    # 2 hours at the license-included windows rate, not the linux one
+    assert session.cost == pytest.approx(0.38, abs=0.01)
+
+
+def test_a_windows_desktop_without_a_windows_rate_is_unpriced_not_free():
+    session = windows_session({'m5.large': 0.1})
+    assert session.price_unavailable is True
+    assert session.cost is None
 
 
 def test_desktops_query_is_scoped_to_the_caller():
@@ -1815,8 +1859,11 @@ class RateConfig(FakeConfig):
     def get(self, key, default=None, required=False, module_id=None):
         return self.values.get(key, default)
 
+    def get_bool(self, key, default=None, required=False, module_id=None):
+        return self.values.get(key, default)
 
-def priced_session_service(multiplier):
+
+def priced_session_service(multiplier, billed=False):
     now = arrow.utcnow()
     created = now.shift(hours=-4).int_timestamp * 1000
     updated = now.shift(hours=-2).int_timestamp * 1000
@@ -1825,6 +1872,9 @@ def priced_session_service(multiplier):
     }
     if multiplier is not None:
         values['cluster.costs.compute_rate_multiplier'] = multiplier
+    if billed:
+        values['cluster-manager.metrics.cost.enabled'] = True
+        values['metrics.provider'] = 'dogstatsd'
     service, _ = build_service(
         os_responses={
             'user_sessions': {
@@ -1845,6 +1895,7 @@ def priced_session_service(multiplier):
         prices={'m5.large': 0.1},
     )
     service.context._config = RateConfig(values)
+    service.context._aws.aws_partition = lambda: 'aws'
     return service
 
 
@@ -1861,9 +1912,18 @@ def priced_session_service(multiplier):
         ('cheap', 0.2),
     ],
 )
-def test_desktop_hours_are_priced_at_the_effective_compute_rate(multiplier, expected):
+def test_without_the_bill_desktop_hours_are_priced_at_the_effective_rate(
+    multiplier, expected
+):
     session = priced_session_service(multiplier).get_summary(USER).desktops.sessions[0]
     assert session.cost == pytest.approx(expected, abs=0.002)
+
+
+def test_with_the_bill_desktop_hours_are_priced_at_the_list_rate():
+    # the Cost Explorer bill scales the rows, so the rate is not priced in
+    service = priced_session_service(0.72, billed=True)
+    session = service.get_summary(USER).desktops.sessions[0]
+    assert session.cost == pytest.approx(0.2, abs=0.002)
 
 
 def test_the_listing_applies_the_rate_once():
@@ -1871,9 +1931,6 @@ def test_the_listing_applies_the_rate_once():
     rows = {row.username: row for row in service.list_user_costs().listing}
     # 2 hours x 0.1 x 0.5, not x 0.25
     assert rows[USER].desktop_cost == pytest.approx(0.1, abs=0.002)
-
-
-# desktops deleted before runs were recorded
 
 
 def test_a_backfilled_deleted_desktop_bills_what_cloudwatch_saw():
@@ -1989,3 +2046,259 @@ def test_admin_prefetch_is_batched_across_owners_with_one_deadline(
     assert len(cloudwatch.calls[0]['MetricDataQueries']) == 2
     if timeout:
         assert all(row.desktop_hours == pytest.approx(480) for row in rows.values())
+
+
+# a reporting period instead of the trailing window
+
+
+def february():
+    return resolve_period(
+        ReportingPeriodRequest(
+            period='custom', start_date='2024-02-01', end_date='2024-02-29'
+        ),
+        'UTC',
+        datetime(2024, 3, 5, tzinfo=timezone.utc),
+    )
+
+
+def test_a_period_summary_reads_tokens_spend_and_jobs_for_the_same_days():
+    usage_dao = FakeUsageDAO()
+    usage_dao.add(USER, MODEL_A, 2, 100, 50, '2024-02-10')
+    usage_dao.add(USER, MODEL_A, 1, 10, 10, '2024-03-02')
+    service, os_client = build_service(usage_dao=usage_dao, spend=12.0)
+
+    result = service.get_summary(USER, february())
+
+    assert (result.window, result.start_date, result.end_date) == (
+        'custom',
+        '2024-02-01',
+        '2024-02-29',
+    )
+    # March's tokens are outside the period
+    assert result.ai.total_tokens == 150
+    # the spend the tokens are a share of covers the same days
+    assert service.context.projects.spend_dates == [('2024-02-01', '2024-02-29')]
+    assert result.ai.cost == pytest.approx(12.0)
+    window = next(
+        clause['range']['end_time']
+        for index, body in os_client.queries
+        if 'jobs' in index
+        for clause in body['query']['bool']['filter']
+        if 'range' in clause
+    )
+    assert arrow.get(window['gte']) == arrow.get('2024-02-01T00:00:00+00:00')
+    assert arrow.get(window['lte']) == arrow.get('2024-03-01T00:00:00+00:00')
+
+
+def test_without_a_period_the_summary_keeps_its_trailing_window():
+    service, _ = build_service(spend=1.0)
+    service.get_summary(USER)
+    assert set(service.context.projects.spend_dates) <= {None}
+
+
+def test_a_period_listing_reads_each_project_for_the_period():
+    usage_dao = FakeUsageDAO()
+    usage_dao.add(USER, MODEL_A, 2, 100, 50, '2024-02-10')
+    usage_dao.add(OTHER_USER, MODEL_A, 8, 700, 350, '2024-03-02')
+    service, _ = build_service(usage_dao=usage_dao, spend=10.0)
+
+    result = service.list_user_costs(period=february())
+
+    assert (result.window, result.start_date, result.end_date) == (
+        'custom',
+        '2024-02-01',
+        '2024-02-29',
+    )
+    rows = {row.username: row for row in result.listing}
+    assert rows[USER].ai_tokens == 150 and OTHER_USER not in rows
+    assert service.context.projects.spend_dates == [('2024-02-01', '2024-02-29')]
+
+
+def test_a_period_summary_is_calibrated_like_the_stored_one(monkeypatch):
+    from ideaclustermanager.app.costs import personal_costs_collector as collector
+
+    calibrated = []
+    monkeypatch.setattr(
+        collector.MyCostsService,
+        'get_summary',
+        lambda self, username, period=None: collector.GetMyCostsSummaryResult(
+            username=username
+        ),
+    )
+    monkeypatch.setattr(
+        collector,
+        'calibrate_summary',
+        lambda summary, costs, context, job_ratio=None: calibrated.append(costs),
+    )
+    service, _ = build_service()
+    monkeypatch.setattr(collector, '_period_summaries', fresh_period_cache())
+    monkeypatch.setattr(collector, 'cost_explorer_active', lambda context: True)
+    summary = collector.period_summary(
+        service.context, USER, february(), lambda: 'stored'
+    )
+    assert calibrated == ['stored'] and summary.fallback_estimate is None
+    # a cluster that keeps no bill marks the summary an estimate, as the collector does
+    monkeypatch.setattr(collector, '_period_summaries', fresh_period_cache())
+    monkeypatch.setattr(collector, 'cost_explorer_active', lambda context: False)
+    summary = collector.period_summary(
+        service.context, USER, february(), lambda: 'stored'
+    )
+    assert summary.fallback_estimate is True and calibrated == ['stored']
+
+
+def fresh_period_cache():
+    from ideasdk.ttl_cache import Cache
+    from ideaclustermanager.app.costs import personal_costs_collector as collector
+
+    return Cache(
+        maxsize=collector.PERIOD_SUMMARY_ENTRIES, ttl=collector.PERIOD_SUMMARY_SECONDS
+    )
+
+
+def stored_february(jobs_per_day, desktops_per_day, billed_days):
+    """a stored projection whose first billed_days of February are billed, the rest pending"""
+    from ideadatamodel import (
+        GetMyCostsResult,
+        MyCostsAmount,
+        MyCostsDaily,
+        MyCostsMonth,
+    )
+
+    def amount(per_day):
+        return MyCostsAmount(
+            daily=[
+                MyCostsDaily(
+                    date=f'2024-02-{day:02d}',
+                    day=day,
+                    amount=per_day,
+                    status='ready' if day <= billed_days else 'pending',
+                )
+                for day in range(1, 30)
+            ]
+        )
+
+    return GetMyCostsResult(
+        currency='USD',
+        state='ready',
+        current=MyCostsMonth(
+            start_date='2024-02-01',
+            end_date='2024-02-29',
+            jobs=amount(jobs_per_day),
+            desktops=amount(desktops_per_day),
+            desktop_disks=MyCostsAmount(),
+            shared_storage=MyCostsAmount(),
+            ai=MyCostsAmount(),
+        ),
+    )
+
+
+def test_listing_rows_add_up_to_each_users_calibrated_summary(monkeypatch):
+    from ideadatamodel import MyCostsAi, MyCostsDesktops, MyCostsJobs
+    from ideaclustermanager.app.costs import personal_costs_collector as collector
+
+    # list-price estimates a day, per user; both readers measure the same way, as the
+    # per-user and all-user searches do
+    rates = {USER: (4.0, 1.0, 2.5), OTHER_USER: (5.0, 0.5, 0.0)}
+
+    def days(lower, upper):
+        return (arrow.get(upper) - arrow.get(lower)).total_seconds() / 86400
+
+    def jobs(self, username, lower, upper):
+        return MyCostsJobs(cost=rates[username][0] * days(lower, upper))
+
+    def desktops(self, username, lower, upper):
+        return MyCostsDesktops(cost=rates[username][1] * days(lower, upper))
+
+    def jobs_by_user(self, row_for, lower, upper):
+        for name, (rate, _, _) in rates.items():
+            row_for(name).job_cost += rate * days(lower, upper)
+        return False
+
+    def desktops_by_user(self, row_for, start_ms, end_ms):
+        for name, (_, rate, _) in rates.items():
+            row_for(name).desktop_cost += rate * days(start_ms / 1000, end_ms / 1000)
+        return False
+
+    def ai_by_user(self, row_for, *dates):
+        for name, (_, _, cost) in rates.items():
+            row_for(name).ai_cost += cost
+        return False
+
+    service_class = collector.MyCostsService
+    monkeypatch.setattr(service_class, '_jobs', jobs)
+    monkeypatch.setattr(service_class, '_desktops', desktops)
+    monkeypatch.setattr(service_class, '_jobs_by_user', jobs_by_user)
+    monkeypatch.setattr(service_class, '_desktops_by_user', desktops_by_user)
+    monkeypatch.setattr(service_class, '_ai_by_user', ai_by_user)
+    monkeypatch.setattr(
+        service_class,
+        '_ai',
+        lambda self, name, *args, **kw: MyCostsAi(cost=rates[name][2]),
+    )
+    monkeypatch.setattr(collector, 'cost_explorer_active', lambda context: True)
+    monkeypatch.setattr(collector, 'fallback_multiplier', lambda context: 0.8)
+    monkeypatch.setattr(collector, '_period_summaries', fresh_period_cache())
+    # the bill has user-a's first 20 days; user-b has nothing stored yet
+    stored = {
+        USER: stored_february(3.0, 2.0, 20),
+        OTHER_USER: stored_february(None, None, 0),
+    }
+    service, _ = build_service()
+    period = february()
+
+    summaries = {
+        name: collector.period_summary(
+            service.context, name, period, lambda name=name: stored[name]
+        )
+        for name in stored
+    }
+    listing = service.list_user_costs(None, period)
+    collector.calibrate_listing(listing, stored.get, service.context)
+    rows = {row.username: row for row in listing.listing}
+
+    for name, summary in summaries.items():
+        row = rows[name]
+        assert row.job_cost == pytest.approx(summary.jobs.cost)
+        assert row.desktop_cost == pytest.approx(summary.desktops.cost)
+        assert row.ai_cost == pytest.approx(summary.ai.cost)
+        assert row.fallback_estimate is bool(summary.fallback_estimate)
+    assert sum(row.total_cost for row in listing.listing) == pytest.approx(
+        sum(s.ai.cost + s.jobs.cost + s.desktops.cost for s in summaries.values())
+    )
+    # billed days take the bill and pending days stay out; no bill is an estimate
+    assert rows[USER].job_cost == pytest.approx(60.0)
+    assert rows[USER].desktop_cost == pytest.approx(40.0)
+    assert rows[USER].fallback_estimate is False
+    whole = days(period.start, period.end)
+    assert rows[OTHER_USER].job_cost == pytest.approx(5.0 * whole * 0.8)
+    assert rows[OTHER_USER].fallback_estimate is True
+    assert listing.fallback_estimate is True
+
+
+def test_a_period_summary_is_measured_once_per_user_and_dates(monkeypatch):
+    from ideaclustermanager.app.costs import personal_costs_collector as collector
+
+    measured = []
+    monkeypatch.setattr(collector, '_period_summaries', fresh_period_cache())
+    monkeypatch.setattr(collector, 'cost_explorer_active', lambda context: False)
+    monkeypatch.setattr(
+        collector.MyCostsService,
+        'get_summary',
+        lambda self, username, period=None: (
+            measured.append(username)
+            or collector.GetMyCostsSummaryResult(username=username)
+        ),
+    )
+    service, _ = build_service()
+    first = collector.period_summary(service.context, USER, february(), None)
+    first.username = 'changed by a caller'
+    again = collector.period_summary(service.context, USER, february(), None)
+    collector.period_summary(service.context, USER, None, None)
+    assert measured == [USER, USER] and again.username == USER
+    # past its lifetime the entry is measured again
+    from ideasdk import ttl_cache
+
+    later = time.time() + collector.PERIOD_SUMMARY_SECONDS + 1
+    monkeypatch.setattr(ttl_cache.time, 'time', lambda: later)
+    collector.period_summary(service.context, USER, february(), None)
+    assert measured == [USER, USER, USER]

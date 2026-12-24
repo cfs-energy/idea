@@ -492,11 +492,6 @@ class ApiInvocationHandler:
         )
 
     @staticmethod
-    def get_namespace(payload: Dict) -> str:
-        header = Utils.get_value_as_dict('header', payload)
-        return Utils.get_value_as_string('namespace', header, 'Unknown')
-
-    @staticmethod
     def get_error_code(response: Dict) -> str:
         return Utils.get_value_as_string(
             'error_code', response, errorcodes.GENERAL_ERROR
@@ -555,10 +550,6 @@ class ApiInvocationHandler:
 
     def get_token(self, http_request) -> Optional[Dict]:
         return self.server.get_authorization_header(http_request)
-
-    def is_authenticated_request(self, http_request) -> bool:
-        username = self.get_username(http_request)
-        return Utils.is_not_empty(username)
 
     def get_username(self, http_request) -> Optional[str]:
         try:

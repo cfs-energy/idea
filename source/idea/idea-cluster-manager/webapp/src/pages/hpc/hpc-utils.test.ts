@@ -1,4 +1,6 @@
 import {
+    clusterNodesPerJob,
+    nodesPerJobLimit,
     prepareQueueProfileForSave,
     allowNewFsxLustreInitialValue,
     clearQueueDefault,
@@ -12,7 +14,8 @@ import {
     getJobWaitingSignals,
     JobUtils,
     ncpusExceedsCoresMessage,
-    parseWalltimeSeconds
+    parseWalltimeSeconds,
+    formatShortDateTime
 } from './hpc-utils';
 import {SocaJob} from '../../client/data-model';
 
@@ -56,10 +59,10 @@ describe('formatDurationMinutes', () => {
     });
 
     it('renders a dash when there is no duration to show', () => {
-        expect(formatDurationMinutes(null)).toBe('-');
-        expect(formatDurationMinutes(undefined)).toBe('-');
-        expect(formatDurationMinutes(-1)).toBe('-');
-        expect(formatDurationMinutes(Number.NaN)).toBe('-');
+        expect(formatDurationMinutes(null)).toBe('—');
+        expect(formatDurationMinutes(undefined)).toBe('—');
+        expect(formatDurationMinutes(-1)).toBe('—');
+        expect(formatDurationMinutes(Number.NaN)).toBe('—');
     });
 });
 
@@ -469,4 +472,19 @@ describe('prepareQueueProfileForSave (the queue form save)', () => {
         expect(body.projects).toEqual([{project_id: 'p1'}])
         expect(body.fsx_lustre_throughput).toBeUndefined()
     });
+});
+
+it('writes a short date and time in the locale clock, the same clock as the Updated time', () => {
+    const value = '2026-12-14T19:10:00Z';
+    expect(formatShortDateTime(value)).toBe(new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}));
+    expect(formatShortDateTime(undefined)).toBe('\u2013');
+});
+
+it('names the nodes-per-job limit a queue enforces: its own, else the cluster-wide one', () => {
+    expect(nodesPerJobLimit(8, 100)).toBe(8);
+    expect(nodesPerJobLimit(0, 100)).toBe('Cluster limit (100)');
+    expect(nodesPerJobLimit(0, 0)).toBe('No limit');
+    expect(nodesPerJobLimit(0, undefined)).toBe('Cluster limit');
+    expect(clusterNodesPerJob({})).toBe(100);
+    expect(clusterNodesPerJob({job_provisioning: {max_nodes_per_job: 40}})).toBe(40);
 });

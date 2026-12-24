@@ -27,19 +27,19 @@ from ideadatamodel import (
     CloudFormationStackResources,
     EC2Instance,
     EC2SpotFleetRequestConfig,
-    EC2SpotFleetInstance,
     EC2InstanceUnitPrice,
     AwsProjectBudget,
     SocaJob,
 )
 from ideasdk.aws import EC2InstanceTypesDB
-from ideasdk.aws.ec2_price_list import get_ec2_price_list
+from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS, get_ec2_price_list
 
-from typing import Dict, List, Optional, Tuple, Set, Callable, TypeVar
+from typing import Dict, List, Optional, Tuple, Set, TypeVar
 import arrow
 import botocore.exceptions
-from threading import RLock
+from threading import Lock, RLock
 from ast import literal_eval
+import json
 import time
 
 T = TypeVar('T')
@@ -64,6 +64,12 @@ COST_EXPLORER_CACHE_TTL_SECS = 6 * 60 * 60
 # again on every project read. any request to it is billed.
 COST_EXPLORER_UNAVAILABLE = 'cost-explorer-unavailable'
 PRICING_CACHE_TTL_SECS = 6 * 60 * 60
+# a throttled read, or a listing that failed, is worth asking for again soon
+PRICING_RETRY_TTL_SECS = 5 * 60
+# one entry holds every size: the long term cache keeps 1000 entries, fewer than the sizes
+EC2_PRICES_CACHE_KEY = 'aws.pricing.ec2-sizes.{}'
+EC2_PRICES_MAX_PAGES = 100
+_EC2_PRICES_LOCK = Lock()
 # cached in place of an answer, so a pricing api that cannot be read is not asked
 # again for every instance type on every page load.
 PRICING_UNAVAILABLE = 'pricing-unavailable'
@@ -468,66 +474,6 @@ class AWSUtil(AWSUtilProtocol):
 
         return result
 
-    def invoke_aws_listing(
-        self,
-        fn: Callable,
-        result_cb: Callable[..., List[T]],
-        fn_kwargs: Dict = None,
-        max_results: int = 1000,
-        marker_based_paging=False,
-        page_size_supported=True,
-        **result_cb_kwargs,
-    ) -> List[T]:
-        """
-        Generic method to invoke AWS paginated APIs
-
-        :param fn: the AWS function to invoke
-        :param result_cb: a callback that processes the listing result and returns a List[SocaClusterResource]
-        :param fn_kwargs: Arguments to be passed to the function
-        :param max_results: the total results that can be returned (not to be confused with page_size).
-        :param marker_based_paging: specify if the AWS API uses marker based paging instead of token
-        :param page_size_supported: indicates if MaxResults or MaxItems is supported in request.
-        :return: list of SocaClusterResource
-        """
-
-        has_more_results = True
-        next_token = None
-        result = []
-        page_size = 20
-
-        while has_more_results:
-            if fn_kwargs is None:
-                fn_kwargs = {}
-
-            if next_token:
-                if marker_based_paging:
-                    fn_kwargs['Marker'] = next_token
-                    if page_size_supported:
-                        fn_kwargs['MaxItems'] = page_size
-                else:
-                    fn_kwargs['NextToken'] = next_token
-                    if page_size_supported:
-                        fn_kwargs['MaxResults'] = page_size
-
-            response = fn(**fn_kwargs)
-
-            current_result = result_cb(response, **result_cb_kwargs)
-            if current_result is not None:
-                result += current_result
-
-            if marker_based_paging:
-                next_token = Utils.get_value_as_string('Marker')
-            else:
-                next_token = Utils.get_value_as_string('NextToken')
-
-            if next_token is None:
-                has_more_results = False
-
-            if len(result) >= max_results:
-                break
-
-        return result
-
     def ec2_describe_instances(
         self,
         filters: list = None,
@@ -596,62 +542,6 @@ class AWSUtil(AWSUtilProtocol):
 
         return result
 
-    def ec2_describe_compute_instances(
-        self,
-        instance_states: Optional[List[str]],
-        page_size: int = PAGE_SIZE,
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2Instance]]:
-        if instance_states is None or len(instance_states) == 0:
-            instance_states = ['running']
-
-        return self.ec2_describe_instances(
-            filters=[
-                {'Name': 'instance-state-name', 'Values': instance_states},
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_NODE_TYPE}',
-                    'Values': [constants.NODE_TYPE_COMPUTE],
-                },
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_KEEP_FOREVER}',
-                    'Values': ['true', 'false'],
-                },
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_CLUSTER_NAME}',
-                    'Values': [self._context.cluster_name()],
-                },
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_MODULE_ID}',
-                    'Values': [str(self._context.module_id())],
-                },
-            ],
-            page_size=page_size,
-        )
-
-    def ec2_describe_dcv_instances(
-        self,
-        instance_states: Optional[List[str]],
-        page_size: int = PAGE_SIZE,
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2Instance]]:
-        if instance_states is None or len(instance_states) == 0:
-            instance_states = ['running']
-
-        return self.ec2_describe_instances(
-            filters=[
-                {'Name': 'instance-state-name', 'Values': instance_states},
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_NODE_TYPE}',
-                    'Values': [constants.NODE_TYPE_DCV_HOST],
-                },
-                {
-                    'Name': f'tag:{constants.IDEA_TAG_CLUSTER_NAME}',
-                    'Values': [self._context.cluster_name()],
-                },
-            ],
-            page_size=page_size,
-        )
-
     def ec2_describe_spot_fleet_request(
         self, spot_fleet_request_id: str
     ) -> Optional[EC2SpotFleetRequestConfig]:
@@ -671,63 +561,6 @@ class AWSUtil(AWSUtilProtocol):
         self.aws().ec2().modify_spot_fleet_request(
             SpotFleetRequestId=spot_fleet_request_id, TargetCapacity=target_capacity
         )
-
-    def ec2_describe_spot_fleet_instances(
-        self,
-        spot_fleet_request_id: str,
-        page_size: int = PAGE_SIZE,
-        max_results: int = PAGE_SIZE,
-        paging_callback: Optional[PagingCallback] = None,
-    ) -> Optional[List[EC2SpotFleetInstance]]:
-        token = True
-        next_token = None
-
-        result: Optional[List[EC2SpotFleetInstance]] = None
-        if paging_callback is None:
-            result = []
-
-        while token is True:
-            instances = []
-
-            if next_token:
-                response = (
-                    self.aws()
-                    .ec2()
-                    .describe_spot_fleet_instances(
-                        SpotFleetRequestId=spot_fleet_request_id,
-                        MaxResults=page_size,
-                        NextToken=next_token,
-                    )
-                )
-            else:
-                response = (
-                    self.aws()
-                    .ec2()
-                    .describe_spot_fleet_instances(
-                        SpotFleetRequestId=spot_fleet_request_id, MaxResults=page_size
-                    )
-                )
-
-            if 'NextToken' in response:
-                next_token = response['NextToken']
-            else:
-                token = False
-
-            if 'ActiveInstances' not in response:
-                break
-
-            for instance in response['ActiveInstances']:
-                instances.append(EC2SpotFleetInstance(**instance))
-
-            if paging_callback is None:
-                result += instances
-            else:
-                paging_callback(instances)
-
-            if len(result) >= max_results:
-                return result
-
-        return result
 
     def ec2_terminate_instances(
         self,
@@ -999,20 +832,8 @@ class AWSUtil(AWSUtilProtocol):
 
         return result
 
-    def get_purchased_ri_count(self, instance_type: str) -> int:
-        cache_key = f'aws.ec2.purchased_ri.{instance_type}.count'
-        result = self._context.cache().short_term().get(key=cache_key)
-        if result is not None:
-            return result[instance_type]
-
-        result = self.ec2_describe_reserved_instances(instance_types=[instance_type])
-        if result is None or instance_type not in result:
-            result = {instance_type: 0}
-        self._context.cache().short_term().set(key=cache_key, value=result)
-        return result[instance_type]
-
     def _price_list_unit_price(
-        self, instance_type: str
+        self, instance_type: str, operating_system: str = 'Linux'
     ) -> Optional[EC2InstanceUnitPrice]:
         """
         the rate from the region's public price list offer file. the map is built on a
@@ -1022,32 +843,162 @@ class AWSUtil(AWSUtilProtocol):
             price_list = get_ec2_price_list(
                 region=self.aws().aws_region(), logger=self._logger
             )
-            return price_list.get(instance_type)
+            if operating_system == 'Linux':
+                return price_list.get(instance_type)
+            return price_list.get(instance_type, operating_system)
         except Exception as e:
             self._logger.warning(
                 f'failed to read the public price list for {instance_type}: {e}'
             )
             return None
 
+    @staticmethod
+    def _rates_in_products(
+        products: List[Dict], instance_type: str, operating_system: str
+    ) -> Tuple[float, float]:
+        """(on-demand, 1 year no upfront reserved) hourly rates; 0.0 where none matched"""
+        # the description names the OS; 'windows with sql server' and 'windows byol'
+        # descriptions do not match these, nor do 'red hat enterprise linux' ones
+        ondemand_text = (
+            f'on demand {operating_system.lower()} {instance_type} instance hour'
+        )
+        reserved_text = (
+            'Windows (Amazon VPC)'
+            if operating_system == 'Windows'
+            else 'Linux/UNIX (Amazon VPC)'
+        )
+        ondemand = 0.0
+        reserved = 0.0
+        for product in products:
+            for kind, offers in product['terms'].items():
+                for offer in offers.values():
+                    if kind != 'OnDemand':
+                        term = offer['termAttributes']
+                        if (
+                            term['OfferingClass'] != 'standard'
+                            or term['LeaseContractLength'] != '1yr'
+                            or term['PurchaseOption'] != 'No Upfront'
+                        ):
+                            continue
+                    for dimension in offer['priceDimensions'].values():
+                        rate = dimension['pricePerUnit'].get('USD')
+                        if rate is None:
+                            continue
+                        if kind == 'OnDemand':
+                            if ondemand_text in dimension['description'].lower():
+                                ondemand = float(rate)
+                        elif reserved_text in dimension['description']:
+                            reserved = float(rate)
+        return ondemand, reserved
+
+    def read_ec2_unit_prices(self, operating_system: str = 'Linux') -> bool:
+        """
+        read every size's rate in this region in one paged listing, so a caller pricing
+        many sizes makes about a dozen calls instead of one per size, which the pricing
+        api throttles. get_ec2_instance_type_unit_price answers from it afterwards.
+        False when the list could not be read; sizes are then priced one at a time.
+        """
+        if (
+            operating_system not in PRICED_OPERATING_SYSTEMS
+            or self.aws().aws_partition() != AWS_PARTITION_COMMERCIAL
+        ):
+            return False
+        cache = self._context.cache().long_term()
+        cache_key = EC2_PRICES_CACHE_KEY.format(operating_system.lower())
+        failed_key = f'{cache_key}.failed'
+        # one reader at a time: requests that arrive meanwhile wait and use its answer
+        with _EC2_PRICES_LOCK:
+            if cache.get(key=cache_key) is not None:
+                return True
+            if cache.get(key=failed_key) is not None:
+                return False
+            region = self.aws().aws_region()
+            request = {
+                'ServiceCode': 'AmazonEC2',
+                'MaxResults': 100,
+                'Filters': [
+                    {'Type': 'TERM_MATCH', 'Field': field, 'Value': value}
+                    for field, value in {
+                        'regionCode': region,
+                        'operatingSystem': operating_system,
+                        'preInstalledSw': 'NA',
+                        'tenancy': 'Shared',
+                        'capacitystatus': 'Used',
+                    }.items()
+                ],
+            }
+            products: Dict[str, List[Dict]] = {}
+            try:
+                # about 13 pages today; the bound only stops a listing that never ends
+                for _ in range(EC2_PRICES_MAX_PAGES):
+                    response = self.aws().pricing().get_products(**request)
+                    for entry in response['PriceList']:
+                        product = json.loads(entry)
+                        name = product['product']['attributes'].get('instanceType')
+                        products.setdefault(name, []).append(product)
+                    if not response.get('NextToken'):
+                        break
+                    request['NextToken'] = response['NextToken']
+                else:
+                    raise ValueError('the price listing did not end')
+                prices = {}
+                for name, entries in products.items():
+                    ondemand, reserved = self._rates_in_products(
+                        entries, name, operating_system
+                    )
+                    if ondemand > 0.0:
+                        prices[name] = EC2InstanceUnitPrice(
+                            ondemand=ondemand, reserved=reserved
+                        )
+                if not prices:
+                    raise ValueError('the price listing had no on-demand rates')
+            except Exception as err:
+                self._logger.warning(
+                    f'Failure trying to list {operating_system} pricing for {region}: {err}'
+                )
+                cache.set(key=failed_key, value=True, ttl=PRICING_RETRY_TTL_SECS)
+                return False
+            cache.set(key=cache_key, value=prices)
+            return True
+
     def get_ec2_instance_type_unit_price(
-        self, instance_type: str
+        self, instance_type: str, operating_system: str = 'Linux'
     ) -> Optional[EC2InstanceUnitPrice]:
         """
         public on-demand and reserved hourly rates for one instance type, or None when
         there is no answer. None is not a price of zero: a caller showing money must say
-        the price is unavailable rather than show free.
+        the price is unavailable rather than show free. operating_system is 'Linux' or
+        'Windows' (license included); jobs run Linux, a Windows desktop pays the Windows
+        rate.
         """
+        if operating_system not in PRICED_OPERATING_SYSTEMS:
+            return None
         if self.aws().aws_partition() != AWS_PARTITION_COMMERCIAL:
             # the pricing api is a single commercial endpoint; the published price list
             # files are the only rates reachable from any other partition.
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
-        cache_key = f'aws.pricing.instance-type.{instance_type}'
+        # a whole list already read answers without a call. a size it does not have has no
+        # on-demand rate, so there is nothing more to ask for.
+        listed = (
+            self._context.cache()
+            .long_term()
+            .get(key=EC2_PRICES_CACHE_KEY.format(operating_system.lower()))
+        )
+        if listed is not None:
+            return listed.get(instance_type)
+
+        # one entry per operating system: a Linux rate must never answer for Windows
+        cache_key = (
+            f'aws.pricing.instance-type.{instance_type}'
+            if operating_system == 'Linux'
+            else f'aws.pricing.instance-type.{operating_system.lower()}.{instance_type}'
+        )
 
         pricing = self._context.cache().long_term().get(key=cache_key)
         if pricing is not None:
             if pricing == PRICING_UNAVAILABLE:
-                return self._price_list_unit_price(instance_type)
+                return self._price_list_unit_price(instance_type, operating_system)
             return pricing
 
         # todo - move external / autodiscovery
@@ -1105,51 +1056,28 @@ class AWSUtil(AWSUtilProtocol):
             )
             # cached as unavailable rather than as a price of 0.00, which would read as
             # a free instance for the life of the process.
+            # being throttled passes, so it is not remembered for hours.
             self._context.cache().long_term().set(
-                key=cache_key, value=PRICING_UNAVAILABLE, ttl=PRICING_CACHE_TTL_SECS
+                key=cache_key,
+                value=PRICING_UNAVAILABLE,
+                ttl=PRICING_RETRY_TTL_SECS
+                if 'ThrottlingException' in str(err)
+                else PRICING_CACHE_TTL_SECS,
             )
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
-        ondemand = 0.0
-        reserved = 0.0
-        for data in response['PriceList']:
-            data = literal_eval(data)
-            for k, v in data['terms'].items():
-                if k == 'OnDemand':
-                    for skus in v.keys():
-                        for ratecode in v[skus]['priceDimensions'].keys():
-                            instance_data = v[skus]['priceDimensions'][ratecode]
-                            if (
-                                f'on demand linux {instance_type} instance hour'
-                                in instance_data['description'].lower()
-                            ):
-                                ondemand = float(instance_data['pricePerUnit']['USD'])
-                else:
-                    for skus in v.keys():
-                        if (
-                            v[skus]['termAttributes']['OfferingClass'] == 'standard'
-                            and v[skus]['termAttributes']['LeaseContractLength']
-                            == '1yr'
-                            and v[skus]['termAttributes']['PurchaseOption']
-                            == 'No Upfront'
-                        ):
-                            for ratecode in v[skus]['priceDimensions'].keys():
-                                instance_data = v[skus]['priceDimensions'][ratecode]
-                                if (
-                                    'Linux/UNIX (Amazon VPC)'
-                                    in instance_data['description']
-                                ):
-                                    reserved = float(
-                                        instance_data['pricePerUnit']['USD']
-                                    )
+        ondemand, reserved = self._rates_in_products(
+            [literal_eval(product) for product in response['PriceList']],
+            instance_type,
+            operating_system,
+        )
 
         if ondemand <= 0.0:
             # no on-demand rate matched: the same as a failed lookup, not a free instance
-            # (SLP-19)
             self._context.cache().long_term().set(
                 key=cache_key, value=PRICING_UNAVAILABLE, ttl=PRICING_CACHE_TTL_SECS
             )
-            return self._price_list_unit_price(instance_type)
+            return self._price_list_unit_price(instance_type, operating_system)
 
         pricing = EC2InstanceUnitPrice(ondemand=ondemand, reserved=reserved)
         self._context.cache().long_term().set(key=cache_key, value=pricing)
@@ -1218,11 +1146,19 @@ class AWSUtil(AWSUtilProtocol):
                 amount=forecasted_spend_amount, unit=forecasted_spend_unit
             )
 
+        time_period = Utils.get_value_as_dict('TimePeriod', response_budget) or {}
+
+        def utc_date(value):
+            return arrow.get(value).to('UTC').format('YYYY-MM-DD') if value else None
+
         budget = AwsProjectBudget(
             budget_name=budget_name,
             budget_limit=budget_limit_result,
             actual_spend=actual_spend_result,
             forecasted_spend=forecasted_spend_result,
+            time_unit=Utils.get_value_as_string('TimeUnit', response_budget),
+            time_period_start=utc_date(time_period.get('Start')),
+            time_period_end=utc_date(time_period.get('End')),
         )
 
         self._context.cache().short_term().set(key=cache_key, value=budget)
@@ -1230,7 +1166,12 @@ class AWSUtil(AWSUtilProtocol):
         return budget
 
     def cost_explorer_get_tagged_service_spend(
-        self, tag_key: str, tag_value: str, days: Optional[int] = None
+        self,
+        tag_key: str,
+        tag_value: str,
+        days: Optional[int] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
     ) -> Optional[Dict[str, float]]:
         """
         unblended cost per AWS service for everything carrying one cost allocation tag
@@ -1244,12 +1185,21 @@ class AWSUtil(AWSUtilProtocol):
         :param tag_value: the one tag value to report on
         :param days: trailing window of this many days ending today, instead of the
             calendar month to date. cached separately from the month to date answer.
+        :param start_date: with end_date, the inclusive YYYY-MM-DD days to read instead
+            of days. cached per pair of dates.
         """
         if self.aws().aws_partition() != AWS_PARTITION_COMMERCIAL:
             # cost explorer has no endpoint outside the commercial partition.
             return None
 
-        window = 'mtd' if days is None else f'{days}d'
+        dated = start_date is not None and end_date is not None
+        window = (
+            f'{start_date}_{end_date}'
+            if dated
+            else 'mtd'
+            if days is None
+            else f'{days}d'
+        )
         cache_key = f'aws_cost_explorer.{tag_key}.{tag_value}.{window}'
         cached = self._context.cache().long_term().get(key=cache_key)
         if cached is not None:
@@ -1261,7 +1211,13 @@ class AWSUtil(AWSUtilProtocol):
             )
 
         today = arrow.utcnow()
-        if days is None:
+        last = today
+        if dated:
+            # days that do not sit on month boundaries are read daily and summed
+            start = arrow.get(start_date)
+            last = arrow.get(end_date)
+            granularity = 'DAILY'
+        elif days is None:
             start = today.floor('month')
             granularity = 'MONTHLY'
         else:
@@ -1275,10 +1231,10 @@ class AWSUtil(AWSUtilProtocol):
                 .cost_explorer()
                 .get_cost_and_usage(
                     TimePeriod={
-                        # End is exclusive, so today is only included by asking for
-                        # tomorrow.
+                        # End is exclusive, so the last day is only included by
+                        # asking for the day after it.
                         'Start': start.format('YYYY-MM-DD'),
-                        'End': today.shift(days=1).format('YYYY-MM-DD'),
+                        'End': last.shift(days=1).format('YYYY-MM-DD'),
                     },
                     Granularity=granularity,
                     Metrics=['UnblendedCost'],

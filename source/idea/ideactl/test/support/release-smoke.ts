@@ -35,7 +35,11 @@ export function smokeRelease(executable: string, runtimePath?: string): void {
     };
     const json = (name: string, value: unknown): void => writeFileSync(join(work, name), JSON.stringify(value));
     json('settings.json', { Items: Object.entries(settings).map(([key, value]) => ({ key: { S: key }, value: { S: value } })) });
-    json('reads.json', { 'sts:GetCallerIdentity:{}': { account, arn: `arn:aws:iam::${account}:root` } });
+    json('reads.json', {
+      'sts:GetCallerIdentity:{}': { account, arn: `arn:aws:iam::${account}:root` },
+      'cognito-idp:GetClientToken:{}': true,
+      'ec2:DescribeEgressNetwork:{"VpcId":"vpc-test"}': { routeTables: [], natGateways: [], endpointServices: [] },
+    });
     json('cdk.context.json', {
       [`vpc-provider:account=${account}:filter.vpc-id=vpc-test:region=${region}:returnAsymmetricSubnets=true`]: {
         vpcId: 'vpc-test', vpcCidrBlock: '192.0.2.0/24', availabilityZones: [region + 'a'], subnetGroups: [],

@@ -32,15 +32,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - name: Set up pinned tools
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.14
-          install_args: node python uv pypi:pip-tools npm:yarn
-      - name: Regenerate the npm and yarn locks
+          version: 2026.12.12
+          install_args: node python uv
+      - name: Regenerate the npm locks
         run: |
           (cd source/idea/ideactl && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
-          (cd source/idea/idea-cluster-manager/webapp && yarn install --ignore-scripts --non-interactive --ignore-engines)
+          (cd source/idea/idea-cluster-manager/webapp && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
       - name: Regenerate the Python locks
         run: |
           mise run req:update
@@ -49,9 +49,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/locks"
-          git diff --stat -- source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/yarn.lock requirements
+          git diff --stat -- source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/package-lock.json requirements
           changed=false
-          for path in source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/yarn.lock requirements/*.txt; do
+          for path in source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/package-lock.json requirements/*.txt; do
             if ! git diff --quiet -- "$path"; then
               mkdir -p "$RUNNER_TEMP/locks/$(dirname "$path")"
               cp "$path" "$RUNNER_TEMP/locks/$path"
@@ -105,7 +105,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-          git add -- source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/yarn.lock requirements
+          git add -- source/idea/ideactl/package-lock.json source/idea/idea-cluster-manager/webapp/package-lock.json requirements
           if git diff --cached --quiet; then echo "locks already current"; exit 0; fi
           test -z "$(git status --porcelain --untracked-files=all | grep -v '^M  ' || true)"
           git diff --cached --stat

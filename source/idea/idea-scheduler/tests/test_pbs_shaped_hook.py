@@ -294,7 +294,8 @@ def test_the_group_stored_at_submission_is_the_one_the_first_read_computes(
         raising=False,
     )
     subnets = set()
-    for _ in range(6):
+    # job uids are random: enough jobs that all of them drawing one subnet cannot happen by chance
+    for _ in range(30):
         result, hook_context = submit({'select': '2:ncpus=1'})
         assert result.accept is True, result.formatted_user_message
         stored = result.resources_updated

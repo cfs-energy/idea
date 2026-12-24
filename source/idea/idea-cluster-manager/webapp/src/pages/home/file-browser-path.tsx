@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
-import {Button, CopyToClipboard, FormField, Input} from "@cloudscape-design/components";
-import {InputProps} from "@cloudscape-design/components/input";
+import {Button, CopyToClipboard, FormField, Input} from "../../ui";
+import type {InputProps} from "../../ui";
 import Utils from "../../common/utils";
 
 /** The current directory, as a trail of clickable ancestors that can be swapped for a text field and
@@ -193,6 +193,14 @@ function FileBrowserPath(props: FileBrowserPathProps) {
                         </span>
                     ))}
                 </nav>
+                {/* right after the last crumb, so it reads as copying this path */}
+                <CopyToClipboard
+                    variant="icon"
+                    textToCopy={props.path}
+                    copyButtonAriaLabel="Copy path"
+                    copySuccessText="Path copied"
+                    copyErrorText="Path not copied"
+                />
                 {/* The empty space beside the trail, which is where a path bar
                     is clicked to type in one. A real button so that it is also
                     reachable by keyboard, with a label that is read but not
@@ -209,13 +217,6 @@ function FileBrowserPath(props: FileBrowserPathProps) {
                 >
                     <span className="soca-file-browser-path-edit-label">Edit path</span>
                 </button>
-                <CopyToClipboard
-                    variant="icon"
-                    textToCopy={props.path}
-                    copyButtonAriaLabel="Copy path"
-                    copySuccessText="Path copied"
-                    copyErrorText="Path not copied"
-                />
             </div>
         </div>
     )

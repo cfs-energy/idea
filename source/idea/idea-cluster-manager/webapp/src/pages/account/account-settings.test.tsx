@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react';
+import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import AccountSettings from './account-settings';
@@ -31,9 +31,6 @@ const renderAccountSettings = () => {
         <MemoryRouter>
             <AccountSettings
                 ideaPageId="account-settings"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{text: 'IDEA', href: '#/'}}
                 sideNavItems={[]}
@@ -55,8 +52,8 @@ describe('account settings my projects models', () => {
         const context = initTestAppContext();
         stubAccountPage(context, {bedrock: {enabled: true}});
         renderAccountSettings();
-        await userEvent.click(await screen.findByText('My Projects'));
-        expect(await screen.findByText('AI Models')).toBeInTheDocument();
+        await userEvent.click(await screen.findByText('Projects'));
+        expect(await screen.findByText('AI models')).toBeInTheDocument();
         expect(await screen.findByText('vendor.model-a')).toBeInTheDocument();
     });
 
@@ -64,21 +61,21 @@ describe('account settings my projects models', () => {
         const context = initTestAppContext();
         stubAccountPage(context, {});
         renderAccountSettings();
-        await userEvent.click(await screen.findByText('My Projects'));
+        await userEvent.click(await screen.findByText('Projects'));
         expect(await screen.findByText('Project A')).toBeInTheDocument();
-        expect(screen.queryByText('AI Models')).toBeNull();
+        expect(screen.queryByText('AI models')).toBeNull();
         expect(screen.queryByText('vendor.model-a')).toBeNull();
     });
 
-    it('shows a stored home preference as My costs and omits Home from landing options', async () => {
+    it('offers Home as a landing page and shows a stored home preference as Home', async () => {
         const context = initTestAppContext();
         stubAccountPage(context, {});
         vi.mocked(context.auth().getUser).mockResolvedValue({username: 'user-a', landing_page: 'home'});
         renderAccountSettings();
         await userEvent.click(await screen.findByRole('button', {name: /Landing page/}));
-        expect(screen.getByRole('option', {name: 'My costs', selected: true})).toBeInTheDocument();
+        expect(screen.getByRole('option', {name: 'Home', selected: true})).toBeInTheDocument();
         expect(screen.getByRole('option', {name: 'Cluster default'})).toBeInTheDocument();
-        expect(screen.queryByRole('option', {name: 'Home'})).not.toBeInTheDocument();
+        expect(screen.getByRole('option', {name: 'My costs', selected: false})).toBeInTheDocument();
     });
 
     it('never shows Reports as chosen when it is not offered', async () => {
@@ -88,7 +85,7 @@ describe('account settings my projects models', () => {
         vi.mocked(context.auth().getUser).mockResolvedValue({username: 'user-a', landing_page: 'reports'});
         renderAccountSettings();
         await userEvent.click(await screen.findByRole('button', {name: /Landing page/}));
-        expect(screen.queryByRole('option', {name: 'Reports'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('option', {name: 'Dashboards'})).not.toBeInTheDocument();
         expect(screen.getByRole('option', {name: 'Cluster default', selected: true})).toBeInTheDocument();
     });
 });
@@ -132,7 +129,7 @@ describe('account settings model invocation guidance', () => {
         // referenced. the page shows both strings, so it has to say which one works.
         stubWithProject(PROVISIONED_PROJECT);
         renderAccountSettings();
-        await userEvent.click(await screen.findByText('My Projects'));
+        await userEvent.click(await screen.findByText('Projects'));
 
         expect(await screen.findByText(/on its own is refused/i)).toBeInTheDocument();
     });
@@ -140,7 +137,7 @@ describe('account settings model invocation guidance', () => {
     it('shows the profile arn alongside the model id', async () => {
         stubWithProject(PROVISIONED_PROJECT);
         renderAccountSettings();
-        await userEvent.click(await screen.findByText('My Projects'));
+        await userEvent.click(await screen.findByText('Projects'));
 
         expect(await screen.findByText(/application-inference-profile\/abcd1234/)).toBeInTheDocument();
         expect(await screen.findByText('vendor.model-a')).toBeInTheDocument();
@@ -197,7 +194,7 @@ describe('account settings profile', () => {
         renderAccountSettings();
 
         await screen.findByText('Linux account');
-        expect(screen.queryByRole('button', {name: 'Change Password'})).toBeNull();
+        expect(screen.queryByRole('button', {name: 'Change password'})).toBeNull();
     });
 
     it('offers a password change without single sign-on', async () => {
@@ -206,6 +203,42 @@ describe('account settings profile', () => {
         (window as any).idea.app.sso = false;
         renderAccountSettings();
 
-        expect(await screen.findByRole('button', {name: 'Change Password'})).toBeInTheDocument();
+        expect(await screen.findByRole('button', {name: 'Change password'})).toBeInTheDocument();
+    });
+
+    it('says None when nobody else is in your group', async () => {
+        const context = initTestAppContext();
+        stubAccountPage(context, {});
+        renderAccountSettings();
+        expect(await screen.findByText('None')).toBeInTheDocument();
+    });
+
+    it('checks the new password against the rules and twice before sending, and sends only the two the API takes', async () => {
+        const context = initTestAppContext();
+        stubAccountPage(context, {});
+        (window as any).idea.app.sso = false;
+        const change = vi.spyOn(context.client().auth(), 'changePassword').mockResolvedValue({} as any);
+        vi.spyOn(context.client().auth(), 'globalSignOut').mockResolvedValue({} as any);
+        vi.spyOn(context.auth(), 'logout').mockResolvedValue(undefined as any);
+        renderAccountSettings();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', {name: 'Change password'}));
+        const dialog = within(screen.getByRole('dialog'));
+        const submit = dialog.getByRole('button', {name: 'Change password'});
+        expect(dialog.getByText('Your password needs')).toBeInTheDocument();
+        await user.type(dialog.getByLabelText('Current password'), 'Old-pass1');
+        await user.type(dialog.getByLabelText('New password'), 'weak');
+        expect(submit).toBeDisabled();
+        await user.clear(dialog.getByLabelText('New password'));
+        await user.type(dialog.getByLabelText('New password'), 'New-pass1');
+        await user.type(dialog.getByLabelText('Confirm new password'), 'New-pass2');
+        expect(dialog.getByText('The two passwords do not match.')).toBeInTheDocument();
+        expect(submit).toBeDisabled();
+        expect(change).not.toHaveBeenCalled();
+        await user.clear(dialog.getByLabelText('Confirm new password'));
+        await user.type(dialog.getByLabelText('Confirm new password'), 'New-pass1');
+        expect(submit).toBeEnabled();
+        await user.click(submit);
+        await vi.waitFor(() => expect(change).toHaveBeenCalledWith({old_password: 'Old-pass1', new_password: 'New-pass1'}));
     });
 });

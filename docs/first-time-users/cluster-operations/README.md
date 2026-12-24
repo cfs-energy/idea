@@ -1,5 +1,6 @@
 # Cluster operations
 
+* [User pool access and single sign-on](user-pool-access.md)
 * [Backfill metrics history](metrics-history.md)
 * [Cluster health metrics](cluster-health-metrics.md)
 * [Application levels and Datadog container logs](logging.md)

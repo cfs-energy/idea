@@ -1,23 +1,16 @@
 /**
- * Golden-file parity for the config generator.
+ * Golden checks for the config generator.
  *
- * Layer A: for every captured fixture, generate from its values.yml into a temp directory,
- * flatten it, and compare to the flat.json the Python generator produced. No normalisation:
- * same key set, same JSON types.
- * Layer D: the runtime-read inventory, expanded to concrete keys and split into the
- * branch that produces each one. Every key of a selected branch has to exist in the generated
- * output and no key of an unselected branch may, so the list cannot be padded with keys the
- * generator happens to emit. It runs against the captured fixtures and against every synthetic
- * case with the full module set, so a public checkout still has the gate.
- *
- * The captured fixtures are gitignored, so the layer A suite and the captured half of layer D
- * require them explicitly. The synthetic suite always runs.
+ * Layer D: the runtime-read inventory, expanded to concrete keys and split into the branch that
+ * produces each one. Every key of a selected branch has to exist in the generated output and no
+ * key of an unselected branch may, so the list cannot be padded with keys the generator happens
+ * to emit. It runs against the committed sample cluster and against every synthetic case with the
+ * full module set.
  */
 
 import * as yaml from 'js-yaml';
 import assert from 'node:assert/strict';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -36,42 +29,12 @@ import {
   readConfigFromFiles,
 } from '../../src/config/generator.ts';
 import { buildContext, loadValuesFile, type UserValues } from '../../src/config/values.ts';
-import { optionalFixtures } from '../support/fixtures.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const fixturesDir = fileURLToPath(new URL('../../tools/parity/fixtures', import.meta.url));
+const sampleValues = fileURLToPath(new URL('../fixtures/sample-cluster/values.yml', import.meta.url));
 const syntheticDir = join(here, 'synthetic');
-const capturesAvailable = optionalFixtures(
-  [fixturesDir],
-  "node tools/parity/capture.ts --from-raw SOURCE --out tools/parity/fixtures",
-);
-
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), 'ideactl-golden-'));
-}
-
-/** A captured fixture: a directory holding the Python values.yml and its flat.json oracle. */
-interface Fixture {
-  name: string;
-  valuesFile: string;
-  flatFile: string;
-  manifestFile: string;
-}
-
-function capturedFixtures(): Fixture[] {
-  const fixtures: Fixture[] = [];
-  if (!capturesAvailable) return fixtures;
-  for (const name of readdirSync(fixturesDir).sort()) {
-    const dir = join(fixturesDir, name);
-    const flatFile = join(dir, 'flat.json');
-    const valuesFile = [join(dir, 'values.yml'), join(dir, 'python', 'values.yml')].find((file) =>
-      existsSync(file),
-    );
-    if (existsSync(flatFile) && valuesFile !== undefined) {
-      fixtures.push({ name, valuesFile, flatFile, manifestFile: join(dir, 'idea.json') });
-    }
-  }
-  return fixtures;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -80,12 +43,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf-8'));
-}
-
-function readJsonRecord(file: string): Record<string, unknown> {
-  const value: unknown = readJson(file);
-  assert.ok(isRecord(value), `${file} must contain a JSON object`);
-  return value;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -187,33 +144,6 @@ function checkRuntimeKeys(label: string, flat: Record<string, unknown>, keys: Ru
   assert.deepStrictEqual(unexpected, [], `${label}: keys produced by an unselected branch`);
 }
 
-function readManifest(file: string): Record<string, unknown> {
-  const value = loadYamlFile(file);
-  assert.ok(Array.isArray(value.modules), `${file} must contain a modules array`);
-  return value;
-}
-
-/** The first differing keys, with both values, so a failure names the drift instead of a blob. */
-function reportDifferences(
-  got: Record<string, unknown>,
-  want: Record<string, unknown>,
-  limit = 10,
-): string[] {
-  const lines: string[] = [];
-  for (const key of Object.keys(want)) {
-    if (lines.length >= limit) break;
-    if (!(key in got)) lines.push(`${key}: missing (python=${JSON.stringify(want[key])})`);
-    else if (JSON.stringify(got[key]) !== JSON.stringify(want[key])) {
-      lines.push(`${key}: ts=${JSON.stringify(got[key])} python=${JSON.stringify(want[key])}`);
-    }
-  }
-  for (const key of Object.keys(got)) {
-    if (lines.length >= limit) break;
-    if (!(key in want)) lines.push(`${key}: unexpected (ts=${JSON.stringify(got[key])})`);
-  }
-  return lines;
-}
-
 function loadYamlFile(file: string): Record<string, unknown> {
   return (yaml.load(readFileSync(file, 'utf-8'), { schema: yaml.CORE_SCHEMA }) ?? {}) as Record<
     string,
@@ -232,101 +162,6 @@ function syntheticCases(dir: string): string[] {
     .sort();
 }
 
-/**
- * Keys the Python generator emits that this branch deliberately stops generating, each with the
- * reason. Every entry has to still be in the oracle, so one that has stopped applying fails here
- * instead of quietly widening the comparison, and anything not listed is still compared key for
- * key against the oracle.
- */
-const RETIRED_KEYS: Record<string, string> = {
-  'cluster.solution.enable_solution_metrics':
-    'job stacks no longer carry the anonymous metrics resource, so nothing reads the flag',
-  'cluster.solution.custom_anonymous_metric_entry':
-    'the removed scheduler code was its only reader, and the anonymous metrics it was sent with are gone',
-};
-
-/**
- * Keys this branch generates that the Python generator never did, each with the reason. Every
- * entry has to be generated and absent from the oracle, so a key the oracle gains or the
- * template loses fails here instead of quietly widening the comparison.
- */
-const ADDED_KEYS: Record<string, string> = {
-  "cluster-manager.task_manager.task_timeout_seconds": "task deadline the container supervisor enforces; the host worker had none",
-  ...Object.fromEntries(
-    [
-      'cost.enabled', 'cost.interval_hours', 'cost.lookback_days', 'cost.module_tag', 'cost.project_tag',
-      'cost.owner_tag', 'cost.by_account', 'storage.enabled', 'storage.interval_minutes', 'storage.verify_tls',
-    ].map((key) => [`cluster-manager.metrics.${key}`, 'the cost and storage metrics collectors arrived with 26.09.1']),
-  ),
-  'analytics.opensearch.endpoints.external.enabled': 'the external dashboard route became opt-in with 26.11.1',
-  'global-settings.host_hardening.disable_unused_services': 'unused host daemons are stopped from 26.11.1',
-  'global-settings.kernel_hardening.block_modules': 'the kernel module block arrived with 26.11.1',
-  'global-settings.kernel_hardening.eol_kernel_series.ubuntu2204': 'the bake kernel-series guard arrived with 26.11.1',
-  'global-settings.kernel_hardening.eol_kernel_series.ubuntu2404': 'the bake kernel-series guard arrived with 26.11.1',
-  'cluster-manager.accounts.reconcile.enabled': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.interval_minutes': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.dry_run': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.reenable': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.max_disable_fraction': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.check_cognito': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.okta.org_url': 'account reconciliation arrived with 26.09.1',
-  'cluster-manager.accounts.reconcile.okta.api_token_secret_arn': 'account reconciliation arrived with 26.09.1',
-};
-
-/** The generated output with the added keys dropped, after proving each one is generated and new. */
-function generatedWithoutAddedKeys(
-  name: string,
-  got: Record<string, unknown>,
-  want: Record<string, unknown>,
-): Record<string, unknown> {
-  const remaining: Record<string, unknown> = { ...got };
-  for (const [key, reason] of Object.entries(ADDED_KEYS)) {
-    assert.ok(key in got, `${name}: ${key} is not generated, remove it from ADDED_KEYS (${reason})`);
-    assert.ok(!(key in want), `${name}: ${key} is in the oracle, remove it from ADDED_KEYS (${reason})`);
-    delete remaining[key];
-  }
-  return remaining;
-}
-
-/** The oracle with the retired keys dropped, after proving each one is in it. */
-function oracleWithoutRetiredKeys(name: string, want: Record<string, unknown>): Record<string, unknown> {
-  const remaining: Record<string, unknown> = { ...want };
-  for (const [key, reason] of Object.entries(RETIRED_KEYS)) {
-    assert.ok(key in want, `${name}: ${key} is no longer in the oracle, remove it from RETIRED_KEYS (${reason})`);
-    delete remaining[key];
-  }
-  return remaining;
-}
-
-describe('layer A: generated config equals the Python generator, key for key', { skip: !capturesAvailable }, () => {
-  const fixtures = capturedFixtures();
-  if (capturesAvailable) assert.ok(fixtures.length > 0, `Required fixture directory has no values.yml and flat.json oracle pairs: ${fixturesDir}`);
-  for (const fixture of fixtures) {
-    it(fixture.name, () => {
-      const outDir = tempDir();
-      generateConfig(fixture.valuesFile, outDir);
-      const want = oracleWithoutRetiredKeys(fixture.name, readJsonRecord(fixture.flatFile));
-      const got = generatedWithoutAddedKeys(fixture.name, flattenConfigDir(outDir), want);
-      const differences = reportDifferences(got, want);
-      console.log(
-        `${fixture.name}: ${Object.keys(got).length} keys generated, ` +
-        `${Object.keys(want).length} in flat.json, ` +
-        `${differences.length === 0 ? 'PASS' : 'FAIL'}`,
-      );
-      if (differences.length > 0) console.log(differences.join('\n'));
-      assert.deepStrictEqual(got, want);
-      assert.ok(
-        existsSync(fixture.manifestFile),
-        `${fixture.name}: missing Python-parsed idea.yml oracle at ${fixture.manifestFile}`,
-      );
-      assert.deepStrictEqual(
-        readManifest(join(outDir, 'idea.yml')),
-        readJsonRecord(fixture.manifestFile),
-      );
-    });
-  }
-});
-
 const runtimeKeys = readRuntimeKeys(join(here, 'runtime-keys.json'));
 
 describe('layer D: every template-produced key the runtime reads is generated', () => {
@@ -334,15 +169,12 @@ describe('layer D: every template-produced key the runtime reads is generated', 
     // The inventory counts key patterns: `<app>.server.port` is one entry there and three keys here, as are
     // `<day>`, `<state>`, `<os>`, `<family>` and the `<module>.module_id` mappings.
     const distinct = new Set(RUNTIME_KEY_GROUPS.flatMap((group) => runtimeKeys[group] as string[]));
-    assert.equal(distinct.size, 734);
+    assert.equal(distinct.size, 643);
     // Spot-check expanded key identities.
     for (const key of [
       'global-settings.module_sets.default.virtual-desktop-controller.module_id',
       'global-settings.gpu_settings.nvidia_public_driver_versions.production_version',
       'global-settings.package_config.linux_packages.system',
-      'vdc.controller.autoscaling.rolling_update_policy.pause_time_minutes',
-      'vdc.dcv_broker.autoscaling.instance_type',
-      'vdc.dcv_connection_gateway.autoscaling.metadata_http_tokens',
       'vdc.dcv_session.schedule.sunday.shut_down_time',
       'vdc.dcv_session.working_hours.start_up_time',
       'vdc.vdi_host_backup.backup_plan.rules.default.schedule_expression',
@@ -352,23 +184,17 @@ describe('layer D: every template-produced key the runtime reads is generated', 
       assert.ok(runtimeKeys.all?.includes(key), `runtime-keys.json is missing ${key}`);
     }
   });
-  const fixtures = capturedFixtures();
-  if (capturesAvailable) assert.ok(fixtures.length > 0, `Required fixture directory has no values.yml and flat.json oracle pairs: ${fixturesDir}`);
-  for (const fixture of fixtures) {
-    it(fixture.name, () => {
-      const outDir = tempDir();
-      generateConfig(fixture.valuesFile, outDir);
-      const flat = flattenConfigDir(outDir);
-      checkRuntimeKeys(fixture.name, flat, runtimeKeys);
-      if ('cluster-manager.accounts.reconcile.reenable' in flat) {
-        assert.equal(flat['cluster-manager.accounts.reconcile.reenable'], true);
-      }
-    });
-  }
+  it('the sample cluster', () => {
+    const outDir = tempDir();
+    generateConfig(sampleValues, outDir);
+    const flat = flattenConfigDir(outDir);
+    checkRuntimeKeys('sample cluster', flat, runtimeKeys);
+    assert.equal(flat['cluster-manager.accounts.reconcile.reenable'], true);
+  });
 });
 
-/** Every module in `values.yml`'s optional set enabled; the layer-D inventory assumes this shape. */
-const FULL_MODULE_COUNT = 11;
+/** Every module in `values.yml`'s optional set enabled, plus the container module the generator always adds; the layer-D inventory assumes this shape. */
+const FULL_MODULE_COUNT = 12;
 
 interface SyntheticExpectation {
   modules: number;

@@ -22,7 +22,6 @@ import {
 import { ScriptedPromptDriver } from "../../src/cli/prompts.ts";
 import { configGenerate } from "../../src/cli/commands/config.ts";
 import type { Deps } from "../../src/cli/cdk-invoker.ts";
-import { optionalFixtures } from "../support/fixtures.ts";
 
 const IDENTITY: InstallerIdentity = {
   accountId: "123456789012",
@@ -340,25 +339,6 @@ describe("installer parameters", () => {
     ];
     for (const overrides of requiredOverrides) {
       await assert.rejects(run({ ...existing, ...overrides }, { existingResources: true }), InstallerValidationError);
-    }
-  });
-
-  const root = new URL("../../tools/parity/fixtures/installer/", import.meta.url);
-  const fixtures = [
-    "new-network.values.yml",
-    "existing-network.values.yml",
-    "conditional.values.yml",
-  ];
-  const runCapturedFixtureCoverage = optionalFixtures(
-    fixtures.map((name) => new URL(name, root).pathname),
-    "Regenerate installer values captures from the source flow",
-  );
-
-  it("compares replay fixtures with the values shape captured from the source flow", { skip: !runCapturedFixtureCoverage }, () => {
-    for (const name of fixtures) {
-      const file = new URL(name, root);
-      const captured = yaml.load(readFileSync(file, "utf-8"));
-      assert.equal(typeof captured, "object", `${name} is a YAML map`);
     }
   });
 });

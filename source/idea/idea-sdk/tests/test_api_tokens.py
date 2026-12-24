@@ -388,3 +388,23 @@ def test_a_token_minted_while_its_owners_tokens_were_deleted_is_refused(env):
     env.service._api_token_cache.clear()
     with pytest.raises(exceptions.SocaException):
         api_token_invocation(env, 'Auth.GetUser').get_authorization()
+
+
+def test_payload_tracing_masks_credentials_wherever_they_are_nested(env):
+    logger = Mock()
+    invocation = api_token_invocation(env, 'Auth.GetUser')
+    invocation._logger = logger
+    invocation.is_payload_tracing_enabled = lambda: True
+    invocation.response = {
+        'success': True,
+        'payload': {
+            'auth': {'access_token': 'at-1', 'refresh_token': 'rt-1'},
+            'items': [{'client_secret': 's-1', 'token_id': 'tid-1'}],
+        },
+    }
+    invocation.log_request({'payload': {'username': 'user-a', 'password': 'hunter2'}})
+    invocation.log_response()
+    lines = ' '.join(str(call) for call in logger.info.call_args_list)
+    for secret in ('hunter2', 'at-1', 'rt-1', 's-1'):
+        assert secret not in lines
+    assert 'user-a' in lines and 'tid-1' in lines

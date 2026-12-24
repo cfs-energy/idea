@@ -28,6 +28,7 @@ import { retryDelayMs } from './aws-client-options.ts';
 import { STATEFUL_TYPE_PREFIXES, isStatefulType } from '../cdk/stateful.ts';
 import type { ConfigEntry, ModuleSpec } from '../config/cluster-config-db.ts';
 import { ClusterConfig, GeneralException, type ModuleInfo, type TableScanner } from '../config/cluster-config.ts';
+import { REMOVE_DOMAIN_CONTEXT } from '../config/user-pool-access.ts';
 import type { VpcEndpointServices } from '../config/vpc-endpoints.ts';
 import {
   bootstrapPackagePlans,
@@ -428,6 +429,18 @@ export function builtInAllowedReplacements(clusterName: string): Map<string, str
 }
 
 /**
+ * The one stateful removal a deploy can be asked for: the user pool domain with this prefix, which
+ * is its physical ID, and only its removal. Any other domain, and any replacement, is still refused.
+ */
+export function removableUserPoolDomain(description: ChangeSetDescription, prefix: string | undefined): Map<string, string> {
+  const type = 'AWS::Cognito::UserPoolDomain';
+  return new Map((description.Changes ?? []).flatMap(({ ResourceChange: change }): Array<[string, string]> =>
+    prefix !== undefined && prefix !== '' && change?.Action === 'Remove' && change.ResourceType === type &&
+      change.PhysicalResourceId === prefix && change.LogicalResourceId !== undefined
+      ? [[change.LogicalResourceId, type]] : []));
+}
+
+/**
  * CloudFormation reports Replacement=Conditional when a recreation-capable property takes its value
  * from another resource's attribute (`Endpoint: !GetAtt queue.Arn`), because at plan time it cannot
  * know whether that attribute changes. The change set does know whether that resource is replaced.
@@ -604,6 +617,8 @@ export interface CdkInvokerOptions {
   allowReplacement?: readonly string[];
   /** Resource type -> the component name the replace verb was given. Empty for every other path. */
   allowReplacementOfType?: ReadonlyMap<string, string>;
+  /** The prefix of the one user pool domain an identity-provider deploy is asked to remove. */
+  removeUserPoolDomain?: string;
   /** Poll interval while waiting for the executed change set. */
   pollIntervalMs?: number;
   deps: Deps;
@@ -624,6 +639,7 @@ export class CdkInvoker {
   readonly rollback: boolean;
   readonly allowReplacement: readonly string[];
   readonly allowReplacementOfType: ReadonlyMap<string, string>;
+  readonly removeUserPoolDomain: string | undefined;
   readonly deploymentDir: string;
   readonly cdkHome: string;
   private readonly pollIntervalMs: number;
@@ -642,6 +658,7 @@ export class CdkInvoker {
     this.rollback = options.rollback ?? true;
     this.allowReplacement = options.allowReplacement ?? [];
     this.allowReplacementOfType = options.allowReplacementOfType ?? new Map();
+    this.removeUserPoolDomain = this.moduleName === 'identity-provider' ? options.removeUserPoolDomain : undefined;
     this.pollIntervalMs = options.pollIntervalMs ?? STACK_POLL_INTERVAL_MS;
     this.deps = options.deps;
     this.config = options.config;
@@ -811,7 +828,7 @@ export class CdkInvoker {
     const verdict = evaluateChangeSet(
       description,
       this.allowReplacement,
-      builtInAllowedReplacements(this.clusterName),
+      new Map([...builtInAllowedReplacements(this.clusterName), ...removableUserPoolDomain(description, this.removeUserPoolDomain)]),
       this.allowReplacementOfType,
     );
 
@@ -1075,6 +1092,7 @@ export class CdkInvoker {
     if (this.moduleName === 'bastion-host') this.assertPrerequisiteDeployed(config.modules(), 'scheduler');
 
     const contextParams = await this.publishPackages(config, options.forceBuildBootstrap === true);
+    if (this.removeUserPoolDomain !== undefined) contextParams[REMOVE_DOMAIN_CONTEXT] = 'true';
     await this.deployThroughChangeSet(contextParams);
   }
 }

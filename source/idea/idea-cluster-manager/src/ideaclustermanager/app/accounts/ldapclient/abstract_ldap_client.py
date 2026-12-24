@@ -352,9 +352,6 @@ class AbstractLDAPClient:
             'directoryservice.provider', required=True
         )
 
-    def is_openldap(self) -> bool:
-        return self.ds_provider == constants.DIRECTORYSERVICE_OPENLDAP
-
     def is_activedirectory(self) -> bool:
         return self.ds_provider in (
             constants.DIRECTORYSERVICE_AWS_MANAGED_ACTIVE_DIRECTORY,
@@ -834,22 +831,6 @@ class AbstractLDAPClient:
     @abstractmethod
     def remove_sudo_user(self, username: str): ...
 
-    def list_sudo_users(self) -> List[str]:
-        result = []
-
-        ldap_result = self.search_s(
-            base=self.ldap_sudoers_base,
-            filterstr=self.ldap_sudoer_filterstr,
-            attrlist=['cn'],
-        )
-
-        for entry in ldap_result:
-            sudo_user = entry[1]
-            username = LdapUtils.get_string_value('cn', sudo_user)
-            result.append(username)
-
-        return result
-
     def get_user(self, username: str, trace=True) -> Optional[Dict]:
         results = self.search_s(
             base=self.ldap_user_base,
@@ -883,11 +864,6 @@ class AbstractLDAPClient:
             (ldap.MOD_REPLACE, 'description', [Utils.to_bytes(description)])
         ]
         self.modify_s(computer_dn, computer_attrs)
-
-    def update_email(self, username: str, email: str):
-        user_dn = self.build_user_dn(username)
-        user_attrs = [(ldap.MOD_REPLACE, 'mail', [Utils.to_bytes(email)])]
-        self.modify_s(user_dn, user_attrs)
 
     def delete_user(self, username: str):
         user_dn = self.build_user_dn(username)
@@ -935,15 +911,3 @@ class AbstractLDAPClient:
                 result.append(user)
 
         return result, SocaPaginator(page_size=page_size, start=start, total=total)
-
-    def authenticate_user(self, username: str, password: str) -> bool:
-        try:
-            user_dn = self.build_user_dn(username)
-            conn = ldap.initialize(self.ldap_uri)
-            # try bind
-            conn.bind_s(who=user_dn, cred=password, method=ldap.AUTH_SIMPLE)
-            # free resources
-            conn.unbind_ext_s()
-            return True
-        except ldap.INVALID_CREDENTIALS:
-            return False

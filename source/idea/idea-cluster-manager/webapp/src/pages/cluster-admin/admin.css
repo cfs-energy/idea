@@ -1,0 +1,138 @@
+/* Admin pages: settings hub layout, group lists, availability week. Colors come from ui/tokens.css only. */
+
+.admin-group-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); max-height: 240px; overflow-y: auto; }
+
+.admin-muted { color: var(--text-3); }
+.admin-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.admin-inline { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+/* instance type catalog: one bar per day */
+.admin-week { display: inline-flex; gap: 2px; }
+.admin-week__day { width: 8px; height: 16px; border-radius: 2px; background: var(--line); }
+.admin-week__day--available { background: var(--ok); }
+.admin-week__day--limited { background: var(--warn); }
+.admin-week__day--unavailable { background: var(--danger); }
+
+/* settings hub */
+.portal-settings { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: var(--space-6, 24px); min-width: 0; }
+.portal-settings > * { min-width: 0; }
+.portal-settings--group p { max-width: 72ch; }
+.portal-settings__nav { align-self: start; position: sticky; top: var(--space-4); display: grid; gap: var(--space-3); }
+.portal-settings__groups { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.portal-settings__caps { margin: var(--space-3) 0 var(--space-1); font-size: 12px; font-weight: 500; color: var(--text-2); }
+.portal-settings__group {
+    display: block; padding: 6px var(--space-3); border-radius: var(--radius-control); color: var(--text-2); text-decoration: none; font-size: 14px;
+}
+.portal-settings__group:hover { background: var(--hover); color: var(--text); }
+.portal-settings__group[aria-current="page"] { background: var(--surface-raised); color: var(--text); font-weight: 500; box-shadow: inset 2px 0 0 var(--text); }
+.portal-settings__group:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.portal-settings section { scroll-margin-top: 100px; }
+.portal-settings .settings-values, .portal-settings .setting-editor, .portal-settings .settings-subgroup,
+.portal-settings td, .portal-settings dd, .portal-settings p { min-width: 0; overflow-wrap: break-word; }
+.portal-settings .setting-editor, #backfill-history { scroll-margin-top: 100px; }
+.setting-highlight { background: var(--selected); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); }
+.portal-settings [role="alert"]:focus { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+/* the backfill card takes focus when Operations opens it; the "Opened from Operations" line marks it, not a lasting ring */
+#backfill-history:focus { outline: none; }
+.backfill-origin { margin: 0 0 var(--space-3); color: var(--text-2); }
+/* a day count, not a sentence: the input is as wide as the date pickers beside it */
+.backfill-days { max-width: 10rem; }
+.backfill-block { min-width: 0; }
+.admin-error { color: var(--danger); }
+.portal-settings input, .portal-settings textarea { max-width: 100%; }
+.settings-key { font-size: 11px; color: var(--text-3); }
+.settings-key--below { display: block; margin-top: 2px; }
+@media (max-width: 1000px) {
+    .portal-settings { grid-template-columns: minmax(0, 1fr); }
+    .portal-settings__nav { position: static; }
+    /* inside a group the form comes first; the breadcrumb leads back */
+    .portal-settings--group .portal-settings__groups, .portal-settings--group .portal-settings__caps { display: none; }
+    .portal-settings__group { min-height: 44px; display: flex; align-items: center; padding: 12px; }
+}
+
+/* health: a category is plain secondary text; only state columns carry status dots */
+.admin-category { color: var(--text-2); }
+.admin-summary { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.admin-summary--failed { color: var(--danger); }
+
+/* project budget: spend of limit, a 4px bar and the share on one line */
+.admin-budget { display: grid; gap: 2px; min-width: 0; }
+.admin-budget__line { display: grid; grid-template-columns: 19ch 120px 4ch; /* 19ch holds "$100,000 of $100,000" in mono */ align-items: center; gap: var(--space-2); white-space: nowrap; }
+.admin-budget__amount { text-align: right; }
+.admin-budget__bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.admin-budget__bar > span { display: block; height: 100%; background: var(--info); }
+.admin-budget__bar--near > span { background: var(--warn); }
+.admin-budget__bar--over > span { background: var(--danger-line); }
+.admin-budget__share { min-width: 4ch; text-align: right; color: var(--text-2); }
+.admin-budget__share--near { color: var(--warn); }
+.admin-budget__share--over { color: var(--danger); }
+.admin-budget__forecast { font-size: 12px; color: var(--warn); }
+/* danger only once actual spend is past the limit; a forecast alone is a warning */
+.admin-budget__forecast--over { color: var(--danger); }
+
+/* settings section title: its own on/off state, then when a change applies, both sentence case beside the title */
+.settings-state + .settings-effect { margin-left: var(--space-3); }
+.settings-state, .settings-effect { font-size: 12px; font-weight: 500; vertical-align: middle; }
+.settings-state { padding: 2px var(--space-2); border-radius: var(--radius-control); background: var(--surface-2); border: 1px solid var(--line); }
+.settings-state--on { color: var(--ok); }
+.settings-state--off { color: var(--text-2); }
+.settings-state--warn { color: var(--warn); }
+.settings-effect { color: var(--text-2); font-weight: 400; }
+/* a section that is off, or a value that only matters while another is on */
+.settings-values--off .ui-kv__value { color: var(--text-3); }
+.settings-unavailable { margin: 0; font-size: 12px; color: var(--text-2); }
+.settings-reading { color: var(--text-2); font-family: var(--font-sans); }
+.settings-list { overflow-wrap: break-word; }
+.settings-list__item { display: block; }
+.settings-schedule-summary { margin: 0; color: var(--text-1); }
+
+.settings-template { overflow-wrap: anywhere; }
+
+/* notifications: one table per service; the event name links to its template */
+.notif-service { display: grid; gap: var(--space-1); }
+.notif-service__title { margin: 0 0 var(--space-1); font-size: 14px; font-weight: 500; }
+/* a template: its title (a link to its editor) over the part of its id that tells it apart */
+.notif-template { display: grid; gap: 2px; min-width: 0; }
+.notif-template__id { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.notif-missing { font-size: 12px; color: var(--warn); }
+.notif-label { font-size: 12px; color: var(--text-2); margin-bottom: 2px; }
+/* email templates: the title opens the editor, the template id sits under it; rows get room to breathe */
+.email-template-cell { padding-block: var(--space-2); }
+.email-template-cell { display: grid; gap: 2px; min-width: 0; }
+.email-template-cell__name { font-size: 12px; color: var(--text-2); }
+.email-template-cell__name .settings-template { font-size: 12px; }
+
+/* services ?group= deep link: the named panel is tinted for two seconds, so the jump has a visible target */
+.admin-target > .ui-panel { animation: admin-target 2s ease-out; }
+@keyframes admin-target { from { background: var(--selected); border-color: var(--line-strong); } }
+@media (prefers-reduced-motion: reduce) { .admin-target > .ui-panel { animation: none; border-color: var(--line-strong); } }
+/* service details: a module id ("virtual-desktop-controller") never splits at its hyphen; narrow screens take one column */
+.admin-services .ui-columns { --min-col: 240px !important; } /* KeyValuePairs sets it inline and takes no width prop */
+.admin-services .mono { overflow-wrap: break-word; }
+
+/* a generated id beside a sans title: smaller and secondary, so the id does not outweigh the name */
+.admin-id { font-size: 13px; color: var(--text-2); }
+/* a status that opens its detail: the dotted underline the popover trigger cannot pass into the inline-flex status */
+.admin-popover-trigger .ui-status__text { text-decoration: underline dotted; text-underline-offset: 3px; }
+/* service cards share one 3-column grid: a card with two fields keeps the third track empty instead of stretching to halves */
+.admin-services .ui-columns--text-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--min-col), calc((100% - (var(--cols) - 1) * var(--space-6)) / var(--cols)))), 1fr)); }
+/* the services deep link brings the whole panel into view, clear of the app header */
+.admin-target { scroll-margin-top: 72px; scroll-margin-bottom: var(--space-4); }
+.admin-nowrap { white-space: nowrap; }
+/* a backfill record reads as one column on a phone: two columns of 160px squeeze the labels at 440 */
+@media (max-width: 480px) { .backfill-record .ui-columns { --min-col: 240px !important; } }
+/* a title with its id under it, in one cell */
+.admin-stack { display: grid; gap: 2px; min-width: 0; }
+/* the over-limit line wraps under the bar instead of running past the cell */
+.admin-budget__forecast { white-space: normal; }
+.admin-report-summary { max-width: 480px; }
+/* service cards: two to a row on a wide screen, one column on a phone; ports and ids read as tabular mono */
+.admin-services__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--space-4); align-items: start; }
+.admin-services__wide { grid-column: 1 / -1; }
+.admin-services .mono { font-variant-numeric: tabular-nums; }
+/* a dependent setting says when it takes effect: muted helper under the value, not a parenthesis */
+.settings-note { display: block; font-family: var(--font-sans); font-size: 12px; color: var(--text-3); margin-top: 2px; }
+/* a duration: the number, then its unit */
+.settings-duration { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: var(--space-2); }
+/* a phone card has no room for fixed tracks: the bar takes what the amount leaves */
+@media (max-width: 480px) { .admin-budget__line { grid-template-columns: auto minmax(24px, 1fr) 4ch; } .admin-budget__amount { text-align: start; } }

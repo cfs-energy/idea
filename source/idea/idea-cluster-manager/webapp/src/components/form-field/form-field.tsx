@@ -23,22 +23,12 @@ import {
 } from "../../client/data-model";
 
 import Utils from '../../common/utils'
-import Input, {InputProps} from "@cloudscape-design/components/input";
-import FormField, {FormFieldProps} from "@cloudscape-design/components/form-field";
-import {
-    Autosuggest,
-    Button,
-    ColumnLayout, DatePicker, Grid, HelpPanel, Link,
-    Multiselect,
-    RadioGroup,
-    Select,
-    SelectProps, SpaceBetween,
-    Textarea,
-    Toggle
-} from "@cloudscape-design/components";
-import {faAdd, faRemove} from "@fortawesome/free-solid-svg-icons";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
+import {Autosuggest, Button, ColumnLayout, DatePicker, FormField, Grid, Input, Link, Multiselect, RadioGroup, Select, SpaceBetween, Textarea, TextContent, Toggle, unitLabel} from "../../ui"
+import type {CancelableCustomEvent, FormFieldProps, InputProps, KeyDetail, SelectProps} from "../../ui"
 import ReactMarkdown from "react-markdown";
+
+/** param names whose values are paths, cloud ids or instance types */
+const MONO_NAME = /(^|_)(path|paths|dir|directory|folder|file|cwd|ami|ami_id|instance_type|instance_types|subnet_id|subnet_ids|security_group_ids?|arn|cidr|cidr_block)$/
 import {AvailabilityBars, availabilityLabel, isAvailabilityLevel} from "../availability/availability";
 
 // a desktop size's signal bars before its name and the level word at the right
@@ -809,11 +799,15 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                 displayTitle = this.props.param.name
             }
             switch (result) {
-                case 'REQUIRED':
-                    errorMessage = `${displayTitle} is required.`
+                case 'REQUIRED': {
+                    // a param can say what is missing in its own words ("Choose at least one permission.")
+                    const own = (this.props.param.validate as {message?: unknown} | undefined)?.message
+                    // a list title is plural ("Projects"): "Projects is required." reads wrong, so a pick list asks for one
+                    errorMessage = typeof own === 'string' && own ? own : this.props.param.multiple ? `${displayTitle}: pick at least one.` : `${displayTitle} is required.`
+                }
                     break
                 case 'MISMATCH':
-                    errorMessage = 'Passwords do not match'
+                    errorMessage = 'The passwords do not match.'
                     break
                 case 'NUMBER_RANGE':
                     errorMessage = `${displayTitle} must be between ${this.props.param.validate?.min}
@@ -931,9 +925,10 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
     }
 
     buildHelpPanel() {
-        return <HelpPanel header={<h2>{this.props.param.title}</h2>}>
-            <ReactMarkdown children={this.props.param.markdown!}/>
-        </HelpPanel>
+        return <div className="idea-help">
+            <h2 className="idea-help__title">{this.props.param.title}</h2>
+            <TextContent><ReactMarkdown children={this.props.param.markdown!}/></TextContent>
+        </div>
     }
 
     buildFormField(field: React.ReactNode, props?: FormFieldProps, key?: string): React.ReactNode {
@@ -976,10 +971,20 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                            }
                        }}>Info</Link>}
                        errorText={this.getErrorMessage()}
+                       className={this.isMono() ? 'ui-field--mono' : undefined}
                        secondaryControl={secondaryControl}>
                 {field}
             </FormField>
         )
+    }
+
+    // numbers, paths and cloud ids edit in the mono face, as their read views show them; custom.mono overrides
+    isMono(): boolean {
+        const param = this.props.param
+        const own = param.custom?.mono
+        if (typeof own === 'boolean') return own
+        const textual = param.param_type == null || param.param_type === 'text'
+        return textual && (['int', 'float', 'memory'].includes(param.data_type ?? '') || MONO_NAME.test(param.name ?? ''))
     }
 
     validateRegex(value?: string): boolean {
@@ -1100,7 +1105,7 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         }
     }
 
-    onKeyDown = (event: CustomEvent<InputProps.KeyDetail>) => {
+    onKeyDown = (event: CancelableCustomEvent<KeyDetail>) => {
         if (event.detail.key === 'Enter' && this.props.onKeyEnter) {
             this.props.onKeyEnter({
                 ref: this
@@ -1143,16 +1148,21 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         )
     }
 
+    /** "Add scheduler queue" for a list titled "Scheduler queues"; custom.add_label overrides it */
+    addLabel(): string {
+        const own = this.props.param.custom?.add_label
+        if (typeof own === 'string') return own
+        const title = (this.props.param.title ?? 'value').trim()
+        const singular = /[^s]s$/i.test(title) ? title.slice(0, -1) : title
+        return `Add ${singular.charAt(0).toLowerCase()}${singular.slice(1)}`
+    }
+
     buildInputArray(props: FormFieldProps) {
         return this.buildFormField(
             <ColumnLayout columns={1}>
-                {this.getValueAsStringArray().length === 0 && <Button variant="normal" onClick={() => {
-                    this.setState({
-                        value: ['']
-                    }, this.setStateCallback)
-                }}><FontAwesomeIcon icon={faAdd}/></Button>}
                 {this.getValueAsStringArray().length > 0 && this.getValueAsStringArray().map((value, index) => {
-                    return <ColumnLayout columns={2} key={`${this.props.param.name}-${index}`}>
+                    // the value and its remove on one row at every width: a 2-column layout put remove under the input on a phone
+                    return <div className="ui-list-row" key={`${this.props.param.name}-${index}`}>
                         <Input name={this.props.param.name}
                                value={value}
                                type={this.getInputType()}
@@ -1168,24 +1178,21 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                                        value: values
                                    }, this.setStateCallback)
                                }}/>
-                        <SpaceBetween size="xs" direction="horizontal">
-                            <Button variant="normal" onClick={() => {
-                                const values: string[] = this.state.value
-                                values.push('')
-                                this.setState({
-                                    value: values
-                                }, this.setStateCallback)
-                            }}><FontAwesomeIcon icon={faAdd}/></Button>
-                            <Button variant="normal" onClick={() => {
-                                const values: string[] = this.state.value
-                                values.splice(index, 1)
-                                this.setState({
-                                    value: values
-                                }, this.setStateCallback)
-                            }}><FontAwesomeIcon icon={faRemove}/></Button>
-                        </SpaceBetween>
-                    </ColumnLayout>
+                        <Button variant="normal" iconName="remove" ariaLabel={value ? `Remove ${value}` : `Remove value ${index + 1}`} onClick={() => {
+                            const values: string[] = this.state.value
+                            values.splice(index, 1)
+                            this.setState({
+                                value: values
+                            }, this.setStateCallback)
+                        }}/>
+                    </div>
                 })}
+                {/* one labelled add under the list, instead of a lone "+" and a "+" on every row */}
+                <div><Button variant="normal" iconName="add-plus" onClick={() => {
+                    this.setState({
+                        value: [...this.getValueAsStringArray(), '']
+                    }, this.setStateCallback)
+                }}>{this.addLabel()}</Button></div>
             </ColumnLayout>,
             props
         )
@@ -1230,8 +1237,11 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
         let description = this.props.param.description
         let value = () => this.state.stringVal()
         if (value2) {
-            label = `Verify ${label}`
-            description = `Re-${description}`
+            // the second box is named for what it does; the first box's description is not repeated.
+            // A page can name it itself with custom.confirm_title.
+            const own = this.props.param.custom?.confirm_title
+            label = typeof own === 'string' ? own : `Confirm ${(label ?? 'password').replace(/^[A-Z](?![A-Z])/, c => c.toLowerCase())}`
+            description = undefined
             value = () => this.state.stringVal2()
         }
         let key
@@ -1386,17 +1396,7 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                 readOnly={this.isReadOnly()}
                 autoFocus={this.isAutoFocus()}
                 value={this.state.stringVal()}
-                disabled={this.state.disabled}
-                openCalendarAriaLabel={selectedDate =>
-                    "Choose Date" +
-                    (selectedDate
-                        ? `, selected date is ${selectedDate}`
-                        : "")
-                }
-                placeholder="YYYY/MM/DD"
-                nextMonthAriaLabel="Next month"
-                previousMonthAriaLabel="Previous month"
-                todayAriaLabel="Today"/>, props
+                disabled={this.state.disabled}/>, props
         )
     }
 
@@ -1418,7 +1418,6 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                 autoFocus={this.isAutoFocus()}
                 value={this.state.stringVal()}
                 disabled={this.state.disabled}
-                placeholder={`Enter ${this.props.param.title} ...`}
             />,
             props
         )
@@ -1432,7 +1431,6 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                 readOnly={this.isReadOnly()}
                 autoFocus={this.isAutoFocus()}
                 value={this.state.stringVal()}
-                placeholder={`Enter ${this.props.param.title} ...`}
             />,
             props
         )
@@ -1455,6 +1453,8 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                     onChange={(event) => {
                         this.onToggleStateChange(event.detail.checked)
                     }}>
+                {/* the state in words (custom.on_label / custom.off_label); the switch itself already announces it */}
+                <span aria-hidden="true">{String(this.state.booleanVal() ? this.props.param.custom?.on_label ?? 'On' : this.props.param.custom?.off_label ?? 'Off')}</span>
             </Toggle>,
             props
         )
@@ -1586,8 +1586,8 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
     buildMemory(props: FormFieldProps) {
         // todo - support multiple units
         return this.buildFormField(
-            <Grid gridDefinition={[{colspan: 10}, {colspan: 2}]}>
                 <Input name={this.props.param.name}
+                       suffix={unitLabel(this.getMemoryUnit())}
                        value={this.state.memoryVal()}
                        type="number"
                        inputMode="numeric"
@@ -1598,9 +1598,7 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                        onKeyDown={this.onKeyDown}
                        onChange={(event) => {
                            this.onMemoryValueStateChange(event.detail.value)
-                       }}/>
-                <span>{this.getMemoryUnit()}</span>
-            </Grid>,
+                       }}/>,
             props
         )
     }
@@ -1621,8 +1619,8 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
 
     buildAmount(props: FormFieldProps) {
         return this.buildFormField(
-            <Grid gridDefinition={[{colspan: 10}, {colspan: 2}]}>
                 <Input name={this.props.param.name}
+                       suffix="USD"
                        value={this.state.amountVal()}
                        type="number"
                        inputMode="decimal"
@@ -1633,34 +1631,22 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
                        onKeyDown={this.onKeyDown}
                        onChange={(event) => {
                            this.onAmountStateChange(event.detail.value)
-                       }}/>
-                <span>USD</span>
-            </Grid>,
+                       }}/>,
             props
         )
     }
 
     buildStaticText() {
-        let textBlock
-        const paramType = this.props.param.param_type
-        if (paramType === 'heading1') {
-            textBlock = <h1>{this.getParamMeta().title}</h1>
-        } else if (paramType === 'heading2') {
-            textBlock = <h2>{this.getParamMeta().title}</h2>
-        } else if (paramType === 'heading3') {
-            textBlock = <h3>{this.getParamMeta().title}</h3>
-        } else if (paramType === 'heading4') {
-            textBlock = <h4>{this.getParamMeta().title}</h4>
-        } else if (paramType === 'heading5') {
-            textBlock = <h5>{this.getParamMeta().title}</h5>
-        } else if (paramType === 'heading6') {
-            textBlock = <h6>{this.getParamMeta().title}</h6>
-        } else if (paramType === 'paragraph') {
-            textBlock = <p>{this.getParamMeta().title}</p>
-        }
-        return <div>
+        const paramType = this.props.param.param_type ?? ''
+        const level = paramType.startsWith('heading') ? Number(paramType.slice(7)) : 0
+        const title = this.getParamMeta().title
+        // a form's own headings sit under the page and panel titles, so they are section sized, not browser sized
+        const Heading = `h${level}` as React.ElementType
+        const textBlock = level ? <Heading className={`ui-form-heading ui-form-heading--${level}`}>{title}</Heading>
+            : paramType === 'paragraph' ? <p className="ui-form-paragraph">{title}</p> : null
+        return <div className="ui-form-static">
             {textBlock}
-            {Utils.isNotEmpty(this.getParamMeta().description) && <p>{this.getParamMeta().description}</p>}
+            {Utils.isNotEmpty(this.getParamMeta().description) && <p className="ui-form-static__description">{this.getParamMeta().description}</p>}
         </div>
     }
 

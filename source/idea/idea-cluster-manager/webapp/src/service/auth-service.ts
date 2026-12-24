@@ -366,8 +366,9 @@ class AuthService {
         })
     }
 
-    confirmForgotPassword(verificationCode: string, password: string): Promise<boolean> {
-        const username = this.props.localStorage.getItem(KEY_FORGOT_PASSWORD_USERNAME)
+    /** The username is the one the forgot-password step stored; a person who opened this step without it types it. */
+    confirmForgotPassword(verificationCode: string, password: string, typedUsername?: string): Promise<boolean> {
+        const username = this.props.localStorage.getItem(KEY_FORGOT_PASSWORD_USERNAME) || typedUsername?.trim() || null
         if (username == null) {
             return Promise.resolve(false)
         }

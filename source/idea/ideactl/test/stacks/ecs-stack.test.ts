@@ -50,6 +50,9 @@ const SYNTH_READS: SynthReads = {
   describeListener: async () => ({}),
   describeUserPool: async () => ({}),
   listServiceLinkedRoles: async () => [],
+  egressNetwork: async () => ({ routeTables: [], natGateways: [], endpointServices: [] }),
+  userPoolWebAcl: async () => ({}),
+  clientTokenApiAvailable: async () => true,
 };
 
 function vpcContext(): Json {
@@ -304,7 +307,7 @@ test("keeps the observability task definition for a rollback and runs the daemon
     assert.equal(task["DeletionPolicy"], "Retain", `${id} retained`);
     assert.equal(task["UpdateReplacePolicy"], "Retain", `${id} retained on replacement`);
   }
-  // ECS refuses a capacity provider strategy on the DAEMON scheduling strategy (idea-demo1-ecs
+  // ECS refuses a capacity provider strategy on the DAEMON scheduling strategy (sample-one-ecs
   // rolled back on exactly that, 2026-09-15); a daemon names the launch type instead.
   for (const [id, service] of byType(resources, "AWS::ECS::Service")) {
     const properties = record(service["Properties"], `${id} properties`);

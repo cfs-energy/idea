@@ -88,14 +88,6 @@ class SocaListingPayload(SocaPayload):
             return 0
         return ModelUtils.get_as_int(self.paginator.start)
 
-    def get_filter(self, key: str) -> Optional[SocaFilter]:
-        if self.filters is None:
-            return None
-        for filter_ in self.filters:
-            if ModelUtils.are_equal(key, filter_.key):
-                return filter_
-        return None
-
     def add_filter(self, filter_: SocaFilter):
         if self.filters is None:
             self.filters = []
@@ -120,11 +112,6 @@ class SocaEnvelope(SocaBaseModel):
     error_code: Optional[str] = Field(default=None)
     message: Optional[str] = Field(default=None)
     payload: Optional[Any] = Field(default=None)
-
-    def payload_as(
-        self, payload_type: Type[SocaPayloadType]
-    ) -> Optional[SocaPayloadType]:
-        return get_payload_as(payload=self.payload, payload_type=payload_type)
 
     @property
     def namespace(self) -> Optional[str]:

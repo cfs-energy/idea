@@ -621,7 +621,7 @@ No command-specific options. **Example:** `ideactl sso -h`
 
 ## `sso show-idp-info`
 
-Print the Cognito redirect URL, and for SAML the entity id.
+Print the redirect URL to register at the identity provider, and for SAML the entity id. With `identity-provider.cognito.block_public_access` on, OIDC prints the portal's own redirect URL too, and on a cluster without the public sign-in domain only that one.
 
 **Usage:** `ideactl sso show-idp-info [options]`
 
@@ -635,6 +635,39 @@ Print the Cognito redirect URL, and for SAML the entity id.
 **Reads:** DynamoDB identity-provider keys. **Changes:** nothing. **Example:** `ideactl sso show-idp-info --cluster-name sample-cluster --aws-region us-east-2 --provider-type OIDC`
 
 `--provider-type` must be `SAML` or `OIDC` (case is folded for the check, then compared as given for the URL path). Help has no description text for this command or its flags.
+
+## `sso confirm-callback`
+
+Confirm that the OIDC identity provider accepts the portal's own redirect URL. The portal then runs single sign-on itself; the user pool's public sign-in domain stays until `sso remove-domain`.
+
+**Usage:** `ideactl sso confirm-callback [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--undo` | no | off | no |
+
+**Reads:** cluster config, Cognito users. **Changes:** `cognito.sso_callback_confirmed`. It cannot check the identity provider: register the URL there first. It refuses when the cluster is not on this release, does not use OIDC, or has two enabled accounts, other than the administrator, with one email address. `--undo` goes back to the public sign-in domain while it still exists.
+
+**Example:** `ideactl sso confirm-callback --cluster-name sample-cluster --aws-region us-east-2`
+
+## `sso remove-domain`
+
+Remove the user pool's public sign-in domain once nothing uses it. `upgrade-cluster` does the same at its end.
+
+**Usage:** `ideactl sso remove-domain [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+
+**Reads:** cluster config, and the checks of `verify-cluster`. **Changes:** deploys the identity-provider stack without the domain. If anything still needs the domain it changes nothing, prints what is left to do, and exits 0.
+
+**Example:** `ideactl sso remove-domain --cluster-name sample-cluster --aws-region us-east-2`
 
 ## `sso configure`
 
@@ -663,7 +696,7 @@ Create or update the Cognito identity provider and app client, store the client 
 | `--saml-metadata-url <url>` | yes | none | no |
 | `--saml-metadata-file <file>` | yes | none | no |
 
-**Reads:** cluster config, optional SAML metadata file. **Changes:** Cognito IdP and user pool client, Secrets Manager secret `<cluster>-sso-client-secret`, identity-provider settings keys. OIDC requires client id, secret, and issuer. SAML requires metadata URL or file. Invalid SSO input is printed to stdout and the command still exits 0.
+**Reads:** cluster config, optional SAML metadata file. **Changes:** Cognito IdP and user pool client, Secrets Manager secret `<cluster>-sso-client-secret`, identity-provider settings keys. OIDC requires client id, secret, and issuer. SAML requires metadata URL or file. Invalid SSO input is printed to stdout and the command still exits 0. SAML is refused on a cluster without the user pool's public sign-in domain.
 
 **Example:** `ideactl sso configure --cluster-name sample-cluster --aws-region us-east-2 --provider-name ExampleIdp --provider-type OIDC --provider-email-attribute email --oidc-client-id example-client --oidc-client-secret example-secret --oidc-issuer https://idp.example.invalid`
 

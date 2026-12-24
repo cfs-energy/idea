@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import VirtualDesktopSessionCard, { describeSchedule, primaryAction } from './components/virtual-desktop-session-card';
+import VirtualDesktopSessionCard, { describeSchedule, primaryAction, stoppedAgo } from './components/virtual-desktop-session-card';
 import { initTestAppContext } from '../../test-support';
 import { desktopTerminalReason, shellStore } from '../home/terminal/shell-store';
 
@@ -41,16 +40,21 @@ describe('primaryAction', () => {
         ['READY', 'Connect', 'connect'],
         ['STOPPED', 'Start', 'start'],
         ['ERROR', 'Show info', 'info'],
-        ['PROVISIONING', 'Setting up', undefined],
-        ['RESUMING', 'Starting', undefined],
-        ['STOPPING', 'Stopping', undefined],
-        ['DELETING', 'Terminating', undefined]
+        // on its way: nothing to do yet, so no action
+        ['PROVISIONING', 'Connect', undefined],
+        ['RESUMING', 'Connect', undefined],
+        ['STOPPING', 'Start', undefined],
+        ['DELETING', 'Connect', undefined]
     ])('%s leads with %s', (state, label, action) => {
         expect(primaryAction({ state } as any, true, false)).toEqual({ label, action });
     });
 
     it('does not offer Start when the desktop cannot be started from here', () => {
-        expect(primaryAction({ state: 'STOPPED' } as any, false, false)).toEqual({ label: 'Stopped' });
+        expect(primaryAction({ state: 'STOPPED' } as any, false, false)).toEqual({ label: 'Connect' });
+    });
+
+    it('leads a failed desktop with Reboot when the owner can reboot it', () => {
+        expect(primaryAction({ state: 'ERROR' } as any, true, false, true)).toEqual({ label: 'Reboot', action: 'reboot' });
     });
 });
 
@@ -89,7 +93,7 @@ describe('virtual desktop session card', () => {
         expect(screen.getByText('Preview unavailable. Connect to unlock.')).toBeInTheDocument();
         expect(screen.queryByAltText('Desktop preview')).not.toBeInTheDocument();
         const placeholder = screen.getByText('Preview unavailable. Connect to unlock.');
-        expect(placeholder.closest('.virtual-desktop-placeholder-image')).toHaveStyle({cursor: 'pointer'});
+        expect(placeholder.closest('button')).toHaveAccessibleName(/^Connect to /);
         await userEvent.setup().click(placeholder);
         expect(handlers.onLaunchSession).toHaveBeenCalledWith(expect.objectContaining({idea_session_id: BASE.idea_session_id}));
     });
@@ -143,9 +147,9 @@ describe('virtual desktop session card', () => {
         fireEvent.click(button);
         fireEvent.click(button);
         expect(request).toHaveBeenCalledTimes(1);
-        await waitFor(() => expect(createWrapper(button.parentElement!).findButton()!.findLoadingIndicator()).not.toBeNull());
+        await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
         await act(async () => answer(true));
-        expect(createWrapper(button.parentElement!).findButton()!.findLoadingIndicator()).toBeNull();
+        expect(button).not.toHaveAttribute('aria-busy');
         fireEvent.click(button);
         expect(request).toHaveBeenCalledTimes(2);
     });
@@ -158,9 +162,10 @@ describe('virtual desktop session card', () => {
         expect(request).toHaveBeenCalledTimes(1);
     });
 
-    it('disables the primary button while a desktop is changing state', () => {
+    it('draws no Start or Connect while a desktop is stopping, and says when Start comes back', () => {
         renderCard('STOPPING');
-        expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: /^(Start|Connect)$/ })).not.toBeInTheDocument();
+        expect(screen.getByText('You can start it again once it has stopped.')).toBeInTheDocument();
     });
 
     it('shows a placeholder that matches the state', () => {
@@ -178,9 +183,44 @@ describe('virtual desktop session card', () => {
     it('connects from the not-captured placeholder like the preview', async () => {
         const handlers = renderCard('READY');
         const placeholder = screen.getByText('Preview not captured yet');
-        expect(placeholder.closest('.virtual-desktop-placeholder-image')).toHaveStyle({cursor: 'pointer'});
+        expect(placeholder.closest('button')).toHaveAccessibleName(/^Connect to /);
         await userEvent.setup().click(placeholder);
         expect(handlers.onLaunchSession).toHaveBeenCalled();
+    });
+
+    it('connects from the preview with the keyboard too', async () => {
+        const handlers = renderCard('READY', { screenshot: 'running' });
+        const user = userEvent.setup();
+        const preview = screen.getByAltText('Desktop preview').closest('button')!;
+        preview.focus();
+        await user.keyboard('{Enter}');
+        expect(handlers.onLaunchSession).toHaveBeenCalled();
+    });
+
+    it('groups the client file with the menu, and leaves it out until the desktop runs', async () => {
+        renderCard('READY');
+        const file = screen.getByRole('button', {name: 'DCV client file'});
+        expect(file.closest('.vd-card__tools')).toContainElement(screen.getByRole('button', {name: 'Actions'}));
+        expect(screen.queryByRole('button', {name: 'About the DCV client file'})).not.toBeInTheDocument();
+    });
+
+    it('gives a stopped desktop one row: Start, then the menu', () => {
+        renderCard('STOPPED');
+        const start = screen.getByRole('button', {name: 'Start'});
+        expect(start).toHaveClass('ui-btn--primary');
+        expect(start.closest('.vd-card__pair')).toContainElement(screen.getByRole('button', {name: 'Actions'}));
+        expect(screen.queryByRole('button', {name: 'DCV client file'})).not.toBeInTheDocument();
+        expect(document.querySelector('.vd-card__row')).toBeNull();
+    });
+
+    it('groups the state actions in an expandable menu group', async () => {
+        renderCard('READY');
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', {name: 'Actions'}));
+        const group = screen.getByRole('menuitem', {name: 'Desktop state'});
+        expect(group).toHaveAttribute('aria-expanded', 'false');
+        await user.click(group);
+        expect(screen.getByRole('menuitem', {name: 'Reboot'})).toBeInTheDocument();
     });
 
     it('drops the last capture once the desktop stops', () => {
@@ -188,29 +228,57 @@ describe('virtual desktop session card', () => {
         expect(screen.getByAltText('Desktop preview')).toBeInTheDocument();
         card.rerender({ session: { ...BASE, state: 'STOPPED' } });
         expect(screen.queryByAltText('Desktop preview')).not.toBeInTheDocument();
-        expect(screen.getAllByText('Stopped').length).toBe(2);
+        expect(screen.getAllByText('Stopped').length).toBe(1);
     });
 
-    it('shows a stopped placeholder for a stopped desktop', () => {
-        renderCard('STOPPED');
-        // status indicator and preview both say it
-        expect(screen.getAllByText('Stopped').length).toBe(2);
-        expect(screen.queryByText('No preview available.')).not.toBeInTheDocument();
+    it('gives a stopped desktop a resting screen that starts on click', async () => {
+        const fourDaysAgo = new Date(Date.now() - 4 * 86400e3).toISOString();
+        const handlers = renderCard('STOPPED', { session: { ...BASE, state: 'STOPPED', hibernation_enabled: true, stopped_on: fourDaysAgo, updated_on: new Date().toISOString() } });
+        expect(screen.getByText('Stopped · hibernated')).toBeInTheDocument();
+        const slot = screen.getByText('Memory saved').closest('.vd-card__preview')!;
+        expect(slot).toHaveClass('vd-card__preview--rest');
+        expect(screen.getByText('Stopped 4 days ago')).toBeInTheDocument();
+        // name, state and OS come first
+        expect(document.querySelector('.vd-card__head')!.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Start my-desktop' }));
+        expect(handlers.onStartSession).toHaveBeenCalled();
+    });
+
+    it('has the same preview slot in every state', () => {
+        for (const state of ['READY', 'STOPPED', 'ERROR', 'RESUMING', 'STOPPING']) {
+            const { unmount } = render(<VirtualDesktopSessionCard virtualDesktopClient={{} as any} isActiveDirectory={false} session={{ ...BASE, state }}
+                onLaunchSession={vi.fn()} onDownloadDcvSessionFile={vi.fn()} onConnectHelp={vi.fn()}/>);
+            expect(document.querySelectorAll('.vd-card__preview').length).toBe(1);
+            unmount();
+        }
+    });
+
+    it('never puts Terminate beside Start; it is in the Actions menu', async () => {
+        renderCard('STOPPED', { onDeleteSession: vi.fn().mockResolvedValue(true) });
+        expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Terminate' })).not.toBeInTheDocument();
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: 'Actions' }));
+        await user.click(screen.getByText('Desktop state'));
+        expect(screen.getByRole('menuitem', { name: 'Terminate' })).toBeInTheDocument();
     });
 
     it('puts OS and instance type in one line and the project in one badge', () => {
         renderCard('READY');
-        expect(screen.getByText('Amazon Linux 2023 · m6i.xlarge')).toBeInTheDocument();
+        expect(document.querySelector('.vd-card__spec')).toHaveTextContent('Amazon Linux 2023 · m6i.xlarge');
+        // the OS is a name in the sans; only the instance type is data in the mono face
+        expect(screen.getByText('m6i.xlarge')).toHaveClass('mono');
+        expect(document.querySelector('.vd-card__spec')).not.toHaveClass('mono');
         expect(screen.getByText('Project A')).toBeInTheDocument();
     });
 
-    it('labels the DCV client file and links to client setup', async () => {
+    it('labels the DCV client file and links to client setup from the menu', async () => {
         const handlers = renderCard('READY');
         const user = userEvent.setup();
         await user.click(screen.getByRole('button', { name: 'DCV client file' }));
         expect(handlers.onDownloadDcvSessionFile).toHaveBeenCalled();
-        await user.click(screen.getByText('Info'));
-        await user.click(await screen.findByText('Get the client and setup steps'));
+        await user.click(screen.getByRole('button', { name: 'Actions' }));
+        await user.click(screen.getByRole('menuitem', { name: /Use the DCV client app/ }));
         expect(handlers.onConnectHelp).toHaveBeenCalled();
     });
 
@@ -226,10 +294,10 @@ describe('virtual desktop session card', () => {
         for (const hidden of ['DCV session ID', 'AMI ID', 'Tenancy']) {
             expect(screen.queryByText(hidden)).not.toBeInTheDocument();
         }
-        const section = createWrapper().findExpandableSection()!;
-        expect(section.findExpandedContent()).toBeNull();
-        expect(section.findHeaderText()!.getElement()).toHaveTextContent('Technical details');
-        await user.click(screen.getByText('Technical details'));
+        const section = screen.getByRole('button', { name: 'Technical details' });
+        expect(section).toHaveAttribute('aria-expanded', 'false');
+        await user.click(section);
+        expect(section).toHaveAttribute('aria-expanded', 'true');
         for (const label of ['Desktop ID', 'Remote session ID', 'Instance ID', 'Private IP', 'Image ID']) {
             expect(screen.getByText(label)).toBeInTheDocument();
         }
@@ -261,11 +329,14 @@ describe('virtual desktop session card', () => {
 });
 
 describe('a failed desktop', () => {
-    const NEXT_STEP = 'This desktop failed. Reboot it, or terminate it and launch a new one. Your shared storage is not affected.';
+    const NEXT_STEP = 'This desktop failed. Your shared storage is not affected.';
 
-    it('says what to do even when no reason was recorded', () => {
-        renderCard('ERROR', { session: { ...BASE, state: 'ERROR' } });
-        expect(screen.getByText(NEXT_STEP)).toBeInTheDocument();
+    it('says what to do even when no reason was recorded, and leads with Reboot', async () => {
+        const onRebootSession = vi.fn().mockResolvedValue(true);
+        renderCard('ERROR', { session: { ...BASE, state: 'ERROR' }, onRebootSession });
+        expect(screen.getByText(NEXT_STEP).closest('.vd-card__preview')).not.toBeNull();
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Reboot' }));
+        expect(onRebootSession).toHaveBeenCalled();
     });
 
     it('adds the reason without the log location meant for administrators', () => {
@@ -283,68 +354,59 @@ describe('a failed desktop', () => {
 
 describe('preview placeholder', () => {
     const preview = (text: string) => {
-        const status = screen.getByText(text).closest('.virtual-desktop-placeholder-status');
+        const status = screen.getByText(text).closest('.vd-card__placeholder-body');
         expect(status).not.toBeNull();
-        expect(status!.closest('.virtual-desktop-placeholder-image')).not.toBeNull();
+        expect(status!.closest('.vd-card__placeholder')).not.toBeNull();
         return status as HTMLElement;
     };
 
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+
     it.each([
-        ['CREATING', {}, 'Setting up…'],
-        ['INITIALIZING', {}, 'Setting up…'],
-        ['PROVISIONING', {}, 'Setting up…'],
-        ['RESUMING', {}, 'Starting…'],
-        ['STOPPING', {}, 'Stopping…'],
-        ['STOPPING', { hibernation_enabled: true }, 'Hibernating…'],
-        ['DELETING', {}, 'Terminating…'],
-        ['DELETED', {}, 'Terminating…'],
-        ['READY', { recovering: true }, 'Restarting…']
-    ])('%s %o shows a spinner over a short centered line', (state, extra: any, text) => {
-        renderCard(state, { session: { ...BASE, state, ...extra } });
-        expect(createWrapper(preview(text)).findSpinner()).not.toBeNull();
-        expect(preview(text)).toHaveTextContent(extra.recovering ? 'Try again in a few minutes.' : 'You can leave this page.');
+        ['CREATING', {}], ['INITIALIZING', {}], ['PROVISIONING', {}], ['RESUMING', {}]
+    ])('%s %o shows a spinner and how long it has waited, not the state word again', (state, extra: any) => {
+        renderCard(state, { session: { ...BASE, state, updated_on: minutesAgo(14), ...extra } });
+        expect(preview('14 min').querySelector('.ui-spinner')).not.toBeNull();
+        expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
     });
 
     it.each([
-        ['PROVISIONING', {}, 'Setting up', 'Setting up'],
-        ['CREATING', {}, 'Setting up', 'Setting up'],
-        ['INITIALIZING', {}, 'Setting up', 'Setting up'],
-        ['RESUMING', {}, 'Starting', 'Starting'],
-        ['STOPPING', {}, 'Stopping', 'Stopping'],
-        ['DELETING', {}, 'Terminating', 'Terminating']
-    ])('%s %o says the same word on the button and the status line', (state, extra, button, status) => {
-        renderCard(state, { session: { ...BASE, state, ...extra } });
-        expect(screen.getByRole('button', { name: button })).toBeDisabled();
-        expect(screen.getAllByText(status).length).toBe(2);
+        ['PROVISIONING', 'Setting up', "Connect opens when it's ready."],
+        ['RESUMING', 'Starting', "Connect opens when it's ready."],
+        ['STOPPING', 'Stopping', 'You can start it again once it has stopped.'],
+        ['DELETING', 'Terminating', 'This desktop is being terminated.']
+    ])('%s says its state once, on the status line, and says what it waits for in place of the buttons', (state, status, waiting) => {
+        renderCard(state, { session: { ...BASE, state } });
+        expect(screen.getByText(waiting)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^(Start|Connect)$|shell/i })).not.toBeInTheDocument();
+        expect(screen.getAllByText(status).length).toBe(1);
         expect(screen.queryByText(/Provisioning|Initializing|Creating|Resuming|Deleting/)).not.toBeInTheDocument();
     });
 
     it.each([
-        ['READY', {}, 'Preview not captured yet'],
-        ['STOPPED', {}, 'Stopped'],
-        ['STOPPED', { hibernation_enabled: true }, 'Hibernated'],
-        ['ERROR', {}, 'No preview']
-    ])('%s %o shows centered text without a spinner', (state, extra, text) => {
+        ['READY', {}, 'Preview not captured yet']
+    ])('%s %o shows a line without a spinner', (state, extra, text) => {
         renderCard(state, { session: { ...BASE, state, ...extra } });
-        const status = screen.getAllByText(text).map(node => node.closest('.virtual-desktop-placeholder-status')).find(Boolean) as HTMLElement;
+        const status = screen.getAllByText(text).map(node => node.closest('.vd-card__placeholder-body')).find(Boolean) as HTMLElement;
         expect(status).toBeTruthy();
-        expect(createWrapper(status).findSpinner()).toBeNull();
+        expect(status.querySelector('.ui-spinner')).toBeNull();
     });
 
     it('drops the spinner once the desktop is ready', () => {
-        const card = renderCard('RESUMING');
-        expect(createWrapper(preview('Starting…')).findSpinner()).not.toBeNull();
+        const card = renderCard('RESUMING', { session: { ...BASE, state: 'RESUMING', updated_on: minutesAgo(5) } });
+        expect(preview('5 min').querySelector('.ui-spinner')).not.toBeNull();
         card.rerender({ session: { ...BASE, state: 'READY' } });
-        expect(createWrapper(preview('Preview not captured yet')).findSpinner()).toBeNull();
+        expect(preview('Preview not captured yet').querySelector('.ui-spinner')).toBeNull();
     });
 });
 
 describe('desktop recovery', () => {
     it('explains why Connect is unavailable while the session restarts', () => {
         renderCard('INITIALIZING', { session: { ...BASE, state: 'INITIALIZING', recovering: true } });
-        expect(screen.getByText('Restarting…')).toBeInTheDocument();
-        expect(createWrapper().findSpinner()).not.toBeNull();
-        expect(screen.getByRole('button', { name: 'Restarting' })).toBeDisabled();
+        expect(screen.getByText('Restarting')).toBeInTheDocument();
+        expect(screen.getByText('Try again in a few minutes.').closest('.vd-card__placeholder-body')!.querySelector('.ui-spinner')).not.toBeNull();
+        expect(screen.getByText("Connect opens when it's ready.")).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
         expect(screen.queryByText('Preview not captured yet')).not.toBeInTheDocument();
     });
 
@@ -361,10 +423,11 @@ describe('desktop recovery', () => {
     });
 });
 
-describe('Terminal action', () => {
+describe('Shell action', () => {
     const terminal = async (session: any, targets: any[] = [{ id: 'bastion', label: 'Bastion' }, { id: 'desktop:session-1', label: 'my-desktop' }], props: any = {}) => {
         const context = initTestAppContext();
         vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(true);
+        vi.spyOn(context.auth(), 'getUsername').mockReturnValue(BASE.owner);
         const listTargets = vi.spyOn(context.client().terminal(), 'listTargets').mockResolvedValue({ targets });
         render(<VirtualDesktopSessionCard virtualDesktopClient={{} as any} isActiveDirectory={false} session={{ ...BASE, ...session }}
             onLaunchSession={vi.fn()} onDownloadDcvSessionFile={vi.fn()} onConnectHelp={vi.fn()} {...props}/>);
@@ -379,47 +442,43 @@ describe('Terminal action', () => {
         await terminal({ state: 'READY' });
         const button = await screen.findByRole('button', { name: SHELL });
         await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
-        expect(button).toHaveAttribute('title', SHELL);
         fireEvent.click(button);
         expect(shellStore.get().tabs).toEqual([{ target: 'desktop:session-1', label: 'my-desktop' }]);
         shellStore.close('desktop:session-1');
         await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
-        await userEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
+        await userEvent.click(screen.getByRole('menuitem', { name: 'Shell' }));
         expect(shellStore.get().active).toBe('desktop:session-1');
     });
 
-    it('sits immediately before the primary button, icon only, in the card header', async () => {
+    it('pairs with the primary button: outlined in copper, right after it', async () => {
         await terminal({ state: 'READY' });
         const shell = await screen.findByRole('button', { name: SHELL });
         const connect = screen.getByRole('button', { name: 'Connect' });
-        expect(shell.textContent).toBe('');
-        const group = shell.closest('div[style*="flex-shrink: 0"]') as HTMLElement;
-        // two children: the shell button, then the primary button
-        expect(group.children).toHaveLength(2);
-        expect(group.children[0]).toContainElement(shell);
-        expect(group.children[1]).toContainElement(connect);
-        // the group keeps its buttons on one line; the name column takes any wrapping
-        expect(group.style.whiteSpace).toBe('nowrap');
-        expect((group.previousElementSibling as HTMLElement).style.minWidth).toBe('0px');
-        expect(group.previousElementSibling).toHaveTextContent('my-desktop');
+        expect(shell.textContent).toBe('Shell');
+        expect(connect.nextElementSibling).toBe(shell);
+        expect(shell).toHaveClass('ui-btn--accent', 'vd-card__key');
+        expect(connect).toHaveClass('vd-card__key');
     });
 
-    it('no longer puts a Terminal button in the bottom row', async () => {
-        await terminal({ state: 'READY' });
-        await waitFor(() => expect(shellStore.get().targets).toBeDefined());
-        const download = screen.getByRole('button', { name: 'DCV client file' });
-        const row = download.closest('div[style*="space-between"]') as HTMLElement;
-        expect(row).toContainElement(screen.getByRole('button', { name: 'Actions' }));
-        expect(within(row).queryByRole('button', { name: /terminal|shell/i })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument();
+    it('leaves Windows desktops without one, so Connect has the row', async () => {
+        await terminal({ state: 'READY', base_os: 'windows2022' });
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
     });
 
     it.each([
-        ['a Windows desktop', { state: 'READY', base_os: 'windows' }, 'Terminal is for Linux desktops.'],
-        ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Terminal.'],
+        ['a stopped desktop', { state: 'STOPPED' }, 'Start this desktop to use Shell.'],
         ['a broken desktop', { state: 'ERROR' }, 'This desktop is in an error or deleting state.'],
-        ['a starting desktop', { state: 'RESUMING' }, 'Terminal opens when the desktop is ready.'],
-        ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Terminal becomes available after this desktop next starts.'],
+    ])('keeps the shell button, disabled, on %s and says why in the menu', async (_name, session, reason) => {
+        await terminal(session);
+        expect(screen.getByRole('button', { name: SHELL })).toHaveAttribute('aria-disabled', 'true');
+        await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
+        expect(screen.getByRole('menuitem', { name: 'Shell' })).toHaveAttribute('aria-disabled', 'true');
+        expect(desktopTerminalReason({ ...BASE, ...session } as any, shellStore.get())).toBe(reason);
+    });
+
+    it.each([
+        ['a desktop whose trust the refresh has not installed yet', { state: 'READY', idea_session_id: 'old' }, 'Shell becomes available after this desktop next starts.'],
     ])('disables the shell button with its reason in the tooltip for %s', async (_name, session, reason) => {
         await terminal(session);
         if (session.state === 'READY') await waitFor(() => expect(shellStore.get().targets).toBeDefined());
@@ -432,10 +491,22 @@ describe('Terminal action', () => {
         expect((await screen.findAllByText(reason))[0]).toBeInTheDocument();
     });
 
+    it('waits with Connect while the desktop starts: one line, no buttons', async () => {
+        await terminal({ state: 'RESUMING' });
+        expect(screen.getByText("Connect and Shell open when it's ready.")).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+    });
+
     it('opens once the refresh has published the desktop as a target', async () => {
         await terminal({ state: 'READY', idea_session_id: 'old' }, [{ id: 'desktop:old', label: 'my-desktop' }]);
         const button = await screen.findByRole('button', { name: SHELL });
         await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'));
+    });
+
+    it("is not offered on a desktop that is someone else's: the server opens it for its owner only", async () => {
+        await terminal({ state: 'READY', owner: 'another-person' });
+        expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
     });
 
     it('is not offered on shared desktops or when Terminal is disabled', async () => {
@@ -452,5 +523,23 @@ describe('Terminal action', () => {
         render(<VirtualDesktopSessionCard virtualDesktopClient={{} as any} isActiveDirectory={false} session={{ ...BASE, state: 'READY' }}
             onLaunchSession={vi.fn()} onDownloadDcvSessionFile={vi.fn()} onConnectHelp={vi.fn()}/>);
         expect(screen.queryByRole('button', { name: SHELL })).not.toBeInTheDocument();
+    });
+});
+
+describe('stoppedAgo and compact Home form', () => {
+    it('formats how long ago a desktop stopped', () => {
+        const now = Date.parse('2026-12-22T12:00:00Z');
+        expect(stoppedAgo('2026-12-22T11:59:30Z', now)).toBe('Stopped just now');
+        expect(stoppedAgo('2026-12-18T12:00:00Z', now)).toBe('Stopped 4 days ago');
+        expect(stoppedAgo(undefined, now)).toBeUndefined();
+    });
+
+    it('keeps Home compact: project and Manage stay, addresses, cost and menu stay out', () => {
+        renderCard('READY', { compact: true, manageHref: '#/home/virtual-desktops', cost: { rate: '$0.90', window: '$116', windowLabel: 'this month' } });
+        expect(screen.getByText('Project A')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Manage my-desktop' })).toHaveAttribute('href', '#/home/virtual-desktops');
+        expect(screen.queryByLabelText('Connection details')).not.toBeInTheDocument();
+        expect(screen.queryByText('$0.90/h')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument();
     });
 });

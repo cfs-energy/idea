@@ -1,18 +1,20 @@
-import React, { Component, createRef, RefObject } from "react";
+import React, { Component, createRef } from "react";
 import {
     Alert,
     Box,
     Button,
+    ALL_EDITOR_THEMES,
     CodeEditor,
+    CodeEditorProps,
     ColumnLayout,
     Container,
     FormField,
+    ButtonDropdown,
     Header,
     Link,
     SpaceBetween,
     Table
-} from "@cloudscape-design/components";
-import { v4 as uuid } from "uuid";
+} from "../../ui";
 import { Project, SubmitJobResult } from "../../client/data-model";
 import { FileBrowserClient, ProjectsClient, SchedulerClient } from "../../client";
 import { ProjectBedrockModels } from "../../components/common";
@@ -23,40 +25,12 @@ import { IdeaSideNavigationProps } from "../../components/side-navigation";
 import IdeaAppLayout, { IdeaAppLayoutProps } from "../../components/app-layout";
 import { withRouter } from "../../navigation/navigation-utils";
 import type { NavigateFunction } from "react-router-dom";
-import { CodeEditorProps } from "@cloudscape-design/components/code-editor";
-import 'ace-builds/css/ace.css';
-import 'ace-builds/css/theme/github_light_default.css';
-import 'ace-builds/css/theme/github_dark.css';
-import 'ace-builds/css/theme/chrome.css';
-import 'ace-builds/css/theme/xcode.css';
-import 'ace-builds/css/theme/dawn.css';
-import 'ace-builds/css/theme/textmate.css';
-import 'ace-builds/css/theme/solarized_light.css';
-import 'ace-builds/css/theme/tomorrow.css';
-import 'ace-builds/css/theme/monokai.css';
-import 'ace-builds/css/theme/dracula.css';
-import 'ace-builds/css/theme/tomorrow_night.css';
-import 'ace-builds/css/theme/solarized_dark.css';
-import 'ace-builds/css/theme/twilight.css';
-import 'ace-builds/css/theme/vibrant_ink.css';
-
-// Import Ace editor directly
-import ace from 'ace-builds';
-// Registers mode/theme/ext loaders. Workers are not covered; this page only uses
-// mode-sh, which has no worker (see src/common/ace-worker-urls.ts).
-import 'ace-builds/esm-resolver';
-// Import sh mode for shell script syntax highlighting
-import 'ace-builds/src-noconflict/mode-sh';
-// Import themes
-import 'ace-builds/src-noconflict/theme-github_dark';
-import 'ace-builds/src-noconflict/theme-github_light_default';
+import {uuid} from "../../common/uuid";
+import "./hpc.css";
 
 export interface ScriptWorkbenchProps extends IdeaSideNavigationProps {
     navigate: NavigateFunction;
     ideaPageId: string;
-    toolsOpen: boolean;
-    tools: React.ReactNode;
-    onToolsChange: (event: any) => void;
     onPageChange: (event: any) => void;
     onFlashbarChange: (event: any) => void;
     flashbarItems: any[];
@@ -70,8 +44,7 @@ export interface ScriptWorkbenchState {
     submitJobLoading: boolean;
     dryRunLoading: boolean;
     submitJobResult?: SubmitJobResult;
-    ace: any;
-    preferences: any;
+    preferences: CodeEditorProps.Preferences;
     fileUploadError: string;
     isLoading: boolean;
     scriptModifiedSinceDryRun: boolean;
@@ -113,7 +86,6 @@ echo "Job completed on $(date)"
 
 class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchState> {
     private fileInputRef = createRef<HTMLInputElement>();
-    private editorRef: RefObject<any> = createRef();
 
     constructor(props: ScriptWorkbenchProps) {
         super(props);
@@ -123,8 +95,7 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
             errorMessage: "",
             submitJobLoading: false,
             dryRunLoading: false,
-            ace: undefined,
-            preferences: undefined,
+            preferences: {wrapLines: true},
             fileUploadError: "",
             isLoading: false,
             scriptModifiedSinceDryRun: false,
@@ -133,24 +104,6 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
     }
 
     componentDidMount() {
-        // Detect current mode and set appropriate theme
-        const isDarkMode = AppContext.get().isDarkMode();
-        const editorTheme = isDarkMode ? 'github_dark' : 'github_light_default';
-
-        // Set initial preferences with appropriate theme
-        this.setState({
-            ace: ace,
-            preferences: {
-                wrapLines: true,
-                theme: editorTheme,
-                showGutter: true,
-                showLineNumbers: true,
-                showInvisibles: false,
-                showPrintMargin: false
-            },
-            isLoading: false
-        });
-
         this.getProjectsClient().getUserProjects({
             username: AppContext.get().auth().getUsername()
         }).then((result) => {
@@ -165,10 +118,6 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
         if (filePath) {
             this.loadFileFromPath(filePath);
         }
-    }
-
-    componentWillUnmount() {
-        // Cleanup if needed in the future
     }
 
     getProjectsClient(): ProjectsClient {
@@ -694,80 +643,86 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
             }
         ];
 
+        const filePath = this.props.searchParams.get('file');
+        // editor first, like any code editor: its file actions and run actions sit on one bar above it,
+        // and the reference sits beside it on a wide screen and after it otherwise
         const content = (
-            <Container>
-                <SpaceBetween size="l" direction="vertical">
-                    <Box variant="p">
-                        Write or paste a PBS job script with #PBS directives and submit it to a queue. It is checked
-                        before it is submitted. See{' '}
-                        <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/submit-a-job">
-                            Submitting a job
-                        </Link>{' '}and{' '}
-                        <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/supported-ec2-parameters">
-                            Supported EC2 parameters
-                        </Link>.
-                    </Box>
-
-                    {this.buildDirectivesSection()}
-                    {this.buildProjectAiModelsSection()}
-
-                    <FormField
-                        label="Job script"
-                        description={
-                            <SpaceBetween size="xs" direction="vertical">
-                                <SpaceBetween size="s" direction="horizontal">
-                                    <Button
-                                        variant="normal"
-                                        onClick={() => {
-                                            const hadSuccessfulDryRun = this.isDryRunSuccessful();
-                                            const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
-                                            this.setState({
-                                                jobScript: this.getSampleScript(),
-                                                scriptModifiedSinceDryRun: shouldMarkAsModified,
-                                                submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
-                                            });
-                                        }}
-                                        iconName="add-plus"
-                                    >
-                                        Insert sample script
-                                    </Button>
-                                    <Button
-                                        variant="normal"
-                                        onClick={this.triggerFileInput}
-                                        iconName="upload"
-                                    >
-                                        Upload file
-                                    </Button>
-                                    <Button
-                                        variant="normal"
-                                        onClick={() => {
-                                            this.props.navigate('/home/file-browser');
-                                        }}
-                                        iconName="folder"
-                                    >
-                                        Browse files
-                                    </Button>
-                                    <input
-                                        type="file"
-                                        ref={this.fileInputRef}
-                                        style={{ display: 'none' }}
-                                        onChange={this.handleFileUpload}
-                                        accept="text/plain,.sh,.que"
-                                    />
-                                </SpaceBetween>
-                                {this.hasFileUploadError() && (
-                                    <Box color="text-status-error">
-                                        {this.state.fileUploadError}
-                                    </Box>
-                                )}
-                            </SpaceBetween>
-                        }
-                        stretch={true}
-                    >
+            <div className="hpc-wb">
+                <SpaceBetween size="l">
+                <Container header={<Header variant="h2"
+                                           description={filePath ? <span className="mono">{filePath}</span> : 'Check script runs it past the scheduler without queueing it. Submit job unlocks once it passes.'}
+                                           actions={<div className="hpc-wb-actions">
+                        {/* where the script comes from: one menu, so the run actions share its row */}
+                        <ButtonDropdown
+                            iconName="folder"
+                            items={[
+                                {id: 'sample', text: 'Insert sample script'},
+                                {id: 'upload', text: 'Upload from computer'},
+                                {id: 'browse', text: 'Browse files'}
+                            ]}
+                            onItemClick={({detail}) => {
+                                if (detail.id === 'sample') {
+                                    const hadSuccessfulDryRun = this.isDryRunSuccessful();
+                                    const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
+                                    this.setState({
+                                        jobScript: this.getSampleScript(),
+                                        scriptModifiedSinceDryRun: shouldMarkAsModified,
+                                        submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
+                                    });
+                                } else if (detail.id === 'upload') {
+                                    this.triggerFileInput();
+                                } else if (detail.id === 'browse') {
+                                    this.props.navigate('/home/file-browser');
+                                }
+                            }}
+                        >Open</ButtonDropdown>
+                        {/* the two run actions share one row on a phone, under Open */}
+                        <div className="hpc-wb-run">
+                        <Button
+                            variant="normal"
+                            loading={this.state.dryRunLoading}
+                            onClick={this.onDryRun}
+                            disabled={Utils.isEmpty(this.state.jobScript) || (this.isDryRunSuccessful() && !this.state.scriptModifiedSinceDryRun)}
+                            disabledReason={Utils.isEmpty(this.state.jobScript) ? 'Write or open a script first' : 'This script already passed the check'}
+                        >
+                            Check script
+                        </Button>
+                        <Button
+                            variant="primary"
+                            loading={this.state.submitJobLoading}
+                            onClick={this.onSubmitJob}
+                            disabled={!this.canSubmitJob()}
+                            disabledReason="Check the script first: it is submitted once it passes"
+                        >
+                            Submit job
+                        </Button>
+                        </div>
+                    </div>}>Job script</Header>}>
+                    <SpaceBetween size="s">
+                        <input
+                            type="file"
+                            ref={this.fileInputRef}
+                            hidden
+                            style={{display: 'none'}}
+                            onChange={this.handleFileUpload}
+                            accept="text/plain,.sh,.que"
+                        />
+                        {/* an empty editor says how to start and why both run buttons wait */}
+                        {Utils.isEmpty(this.state.jobScript) && !this.state.isLoading && <div className="hpc-wb-empty">
+                            <Box variant="p" color="text-body-secondary">
+                                Type a script with #PBS directives, or start from a sample.
+                            </Box>
+                            <Button onClick={() => this.setState({jobScript: this.getSampleScript()})}>Insert sample script</Button>
+                        </div>}
+                        {this.hasFileUploadError() && (
+                            <Box color="text-status-error">
+                                {this.state.fileUploadError}
+                            </Box>
+                        )}
                         <CodeEditor
-                            ref={this.editorRef}
                             id="job-script-editor"
-                            ace={this.state.ace}
+                            ariaLabel="Job script"
+                            themes={ALL_EDITOR_THEMES}
                             language={this.getCodeEditorLanguage()}
                             value={this.state.jobScript}
                             preferences={this.state.preferences}
@@ -785,80 +740,36 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
                                     submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
                                 });
                             }}
-                            loading={!this.state.ace || this.state.isLoading}
-                            themes={{
-                                light: [
-                                    'github_light_default',
-                                    'chrome',
-                                    'xcode',
-                                    'dawn',
-                                    'textmate',
-                                    'solarized_light',
-                                    'tomorrow'
-                                ],
-                                dark: [
-                                    'github_dark',
-                                    'monokai',
-                                    'dracula',
-                                    'tomorrow_night',
-                                    'solarized_dark',
-                                    'twilight',
-                                    'vibrant_ink'
-                                ]
-                            }}
-                            i18nStrings={{
-                                loadingState: "Loading code editor",
-                                errorState: "There was an error loading the code editor.",
-                                errorStateRecovery: "Retry",
-                                editorGroupAriaLabel: "Code editor",
-                                statusBarGroupAriaLabel: "Status bar",
-                                cursorPosition: (row: number, column: number) => `Ln ${row}, Col ${column}`,
-                                errorsTab: "Errors",
-                                warningsTab: "Warnings",
-                                preferencesButtonAriaLabel: "Preferences",
-                                paneCloseButtonAriaLabel: "Close",
-                                preferencesModalHeader: "Preferences",
-                                preferencesModalCancel: "Cancel",
-                                preferencesModalConfirm: "Confirm",
-                                preferencesModalWrapLines: "Wrap lines",
-                                preferencesModalTheme: "Theme",
-                                preferencesModalLightThemes: "Light themes",
-                                preferencesModalDarkThemes: "Dark themes"
-                            }}
+                            loading={this.state.isLoading}
                         />
-                    </FormField>
-
-                    <SpaceBetween size="xs" direction="horizontal">
-                        <Button
-                            variant="normal"
-                            loading={this.state.dryRunLoading}
-                            onClick={this.onDryRun}
-                            disabled={Utils.isEmpty(this.state.jobScript) || (this.isDryRunSuccessful() && !this.state.scriptModifiedSinceDryRun)}
-                        >
-                            Check script
-                        </Button>
-                        <Button
-                            variant="primary"
-                            loading={this.state.submitJobLoading}
-                            onClick={this.onSubmitJob}
-                            disabled={!this.canSubmitJob()}
-                        >
-                            Submit job
-                        </Button>
                     </SpaceBetween>
-
-                    {this.buildScriptModifiedWarning()}
-
-                    {this.buildSubmitJobResults()}
+                </Container>
+                {this.buildScriptModifiedWarning()}
+                {this.buildSubmitJobResults()}
                 </SpaceBetween>
-            </Container>
+                <Container header={<Header variant="h2">Reference</Header>}>
+                    <SpaceBetween size="l">
+                        <Box variant="p" color="text-body-secondary">
+                            See{' '}
+                            <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/submit-a-job">
+                                Submitting a job
+                            </Link>{' '}and{' '}
+                            <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/supported-ec2-parameters">
+                                Supported EC2 parameters
+                            </Link>.
+                        </Box>
+                        {this.buildDirectivesSection()}
+                        {this.buildProjectAiModelsSection()}
+                    </SpaceBetween>
+                </Container>
+            </div>
         );
 
         const appLayoutProps: IdeaAppLayoutProps = {
             ...this.props,
             contentType: "default",
             breadcrumbItems: breadcrumbs,
-            header: <Header variant="h1">Write script</Header>,
+            // no header: the My jobs tab already says Write script, and the panel below says Job script
             content: content
         };
 

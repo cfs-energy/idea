@@ -1,25 +1,18 @@
 [tools]
-node = "26.13.1"
-python = "3.13.15"
-uv = "0.13.10"
-hk = "2.14.0"
-pkl = "0.33.1"
-ruff = "0.17.6"
-hadolint = "2.15.1"
-shellcheck = "0.11.0"
+node = "26.15.0"
+python = "3.13.18"
+uv = "0.14.0"
+hk = "2.17.0"
+ruff = "0.17.8"
+hadolint = "2.16.1"
+shellcheck = "0.12.0"
 actionlint = "1.7.12"
 yamlfmt = "0.21.0"
-typos = "1.52.2"
-trufflehog = "3.100.1"
-java = "temurin-21.0.13+9.0.LTS"
-"npm:yarn" = "1.22.22"
-"npm:oxc-parser" = "0.160.0"
+typos = "1.53.0"
+trufflehog = "3.100.2"
+"npm:oxc-parser" = "0.163.0"
 "npm:json-schema-to-typescript" = "16.0.0"
-"pypi:identify" = "2.6.20"
-"pypi:texthooks" = "1.0.0"
-"pypi:yamllint" = "1.38.0"
 "pypi:j2lint" = "1.3.0"
-"pypi:pip-tools" = { version = "7.7.0", with = ["click==8.5.0"] }
 
 [tasks.lint]
 description = "Check every tracked file"
@@ -54,7 +47,7 @@ run = "node scripts/tooling/test-service.mjs virtual-desktop-controller"
 
 [tasks."test:web-portal"]
 dir = "source/idea/idea-cluster-manager/webapp"
-run = "yarn install --frozen-lockfile && yarn test"
+run = "npm ci --strict-allow-scripts --no-audit --no-fund && npm test --"
 
 [tasks.build]
 description = "Build service artifacts (optional module name, defaults to all)"
@@ -82,7 +75,7 @@ run = "node scripts/tooling/typings.mjs"
 
 [tasks."web-portal:serve"]
 dir = "source/idea/idea-cluster-manager/webapp"
-run = "yarn serve"
+run = "npm run serve"
 
 [tasks."test:all"]
 description = "Run all service and portal suites"

@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import createWrapper, { ModalWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { POPUP_BLOCKED_MESSAGE } from './desktop-connection';
 import MyVirtualDesktopSessions, { matchesOsFilter, mergeSessions, needsQuickRefresh } from './my-virtual-desktop-sessions';
 import { initTestAppContext } from '../../test-support';
@@ -61,9 +60,6 @@ async function startSessionAndCaptureFlashbar(resumeSessionsResult: any, getProj
         <MemoryRouter>
             <MyVirtualDesktopSessions
                 ideaPageId="my-virtual-desktop-sessions"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -74,7 +70,7 @@ async function startSessionAndCaptureFlashbar(resumeSessionsResult: any, getProj
         </MemoryRouter>
     );
 
-    // the first render in a file pays the cloudscape/ace module load, so allow for it.
+    // the first render in a file pays the module load, so allow for it.
     await screen.findByText('my-desktop', {}, { timeout: 10000 });
     // a stopped desktop leads with Start
     await user.click(await screen.findByRole('button', { name: 'Start' }));
@@ -104,7 +100,7 @@ describe('my virtual desktop sessions', () => {
         }
         await user.click(screen.getByText('Desktop state'));
         for (const item of ['Stop', 'Reboot', 'Terminate']) {
-            expect(screen.getByText(item)).toBeInTheDocument();
+            expect(screen.getByRole('menuitem', { name: item })).toBeInTheDocument();
         }
     });
 
@@ -194,9 +190,6 @@ async function renderSessionWithSchedule(scheduleType: 'START_ALL_DAY' | 'WORKIN
         <MemoryRouter initialEntries={[path]}>
             <MyVirtualDesktopSessions
                 ideaPageId="my-virtual-desktop-sessions"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -276,9 +269,6 @@ async function renderSessionsInBedrockProject(recordedInstanceProfileArns: (stri
         <MemoryRouter>
             <MyVirtualDesktopSessions
                 ideaPageId="my-virtual-desktop-sessions"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -331,8 +321,7 @@ describe('desktop connection failures', () => {
         if (action === 'connect') {
             await user.click(screen.getByRole('button', { name: 'Connect' }));
         } else {
-            await user.click(screen.getByRole('button', { name: /Actions/i }));
-            await user.click(screen.getByText('DCV client file'));
+            await user.click(screen.getByRole('button', { name: 'DCV client file' }));
         }
         await waitFor(() => expect(flashbarItems.some(item => flashbarText(item).includes('Your desktop session is restarting.'))).toBe(true));
         expect(request).toHaveBeenCalledWith({ connection_info: { idea_session_id: 'session-1', idea_session_owner: 'someuser', dcv_session_id: 'dcv-1' } });
@@ -348,7 +337,7 @@ describe('desktop connection failures', () => {
 });
 
 /** Renders the page with whatever the listing answers, for 20 desktops or none. */
-async function renderListing(listSessions: any, setup?: (virtualDesktop: any) => void) {
+async function renderListing(listSessions: any, setup?: (virtualDesktop: any) => void, route = '/') {
     const context = initTestAppContext();
     const clusterSettings = context.getClusterSettingsService();
     vi.spyOn(clusterSettings, 'getDirectoryServiceSettings').mockResolvedValue({ provider: 'openldap' });
@@ -361,12 +350,9 @@ async function renderListing(listSessions: any, setup?: (virtualDesktop: any) =>
     setup?.(virtualDesktop);
     const flashbarItems: any[] = [];
     render(
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[route]}>
             <MyVirtualDesktopSessions
                 ideaPageId="my-virtual-desktop-sessions"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{ text: 'IDEA', href: '#/' }}
                 sideNavItems={[]}
@@ -408,6 +394,18 @@ describe('a listing that failed', () => {
         expect(await screen.findByText('Could not refresh. Showing the last known state.')).toBeInTheDocument();
         expect(screen.getByText('desktop-19')).toBeInTheDocument();
     });
+
+    it('shows that a refresh is running while the cards stay on screen', async () => {
+        let finish: (value: unknown) => void = () => {};
+        const list = vi.fn().mockResolvedValueOnce({ listing: twentyLinuxDesktops }).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+        await renderListing(list);
+        await screen.findByText('desktop-19', {}, { timeout: 10000 });
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh desktops' }));
+        expect(await screen.findByLabelText('Refreshing your desktops')).toBeInTheDocument();
+        expect(screen.getByText('desktop-19')).toBeInTheDocument();
+        finish({ listing: twentyLinuxDesktops });
+        await waitFor(() => expect(screen.queryByLabelText('Refreshing your desktops')).not.toBeInTheDocument());
+    });
 });
 
 describe('the operating system filter', () => {
@@ -415,7 +413,7 @@ describe('the operating system filter', () => {
 
     const filter = async (name: string) => {
         const user = userEvent.setup();
-        await user.click(createWrapper().findSegmentedControl()!.findSegments().find(segment => segment.getElement().textContent === name)!.getElement());
+        await user.click(within(screen.getByRole('group', { name: 'Operating system' })).getByRole('button', { name }));
     };
 
     it('keeps the cards on screen while a filter loads', async () => {
@@ -426,7 +424,7 @@ describe('the operating system filter', () => {
         await renderListing(list);
         await screen.findByText('desktop-19', {}, { timeout: 10000 });
         await filter('Windows');
-        expect(createWrapper().findCards()!.findLoadingText()).toBeNull();
+        expect(screen.queryByLabelText('Loading your desktops')).toBeNull();
         answer({ listing: [] });
     });
 
@@ -502,6 +500,31 @@ describe('launching with projects that failed to load', () => {
     });
 });
 
+describe('arriving from Launch desktop on Home', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const quietForm = () => {
+        const clients = AppContext.get().client();
+        vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({ listing: [] } as any);
+        vi.spyOn(clients.virtualDesktop(), 'listSoftwareStacks').mockResolvedValue({ listing: [] } as any);
+    };
+
+    it('opens the New desktop panel, with the name left to fill itself in', async () => {
+        await renderListing(vi.fn().mockResolvedValue({ listing: [STOPPED_SESSION] }), quietForm, '/home/virtual-desktops?launch=1');
+        expect(await screen.findByRole('complementary', { name: 'New desktop' }, { timeout: 10000 })).toBeInTheDocument();
+        expect(screen.getByRole('textbox', { name: 'Desktop name' })).toHaveValue('');
+        // closed is closed: the parameter is gone, so nothing opens it again
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Close new desktop' }));
+        expect(screen.queryByRole('complementary', { name: 'New desktop' })).not.toBeInTheDocument();
+    });
+
+    it('leaves the panel closed on a plain visit', async () => {
+        await renderListing(vi.fn().mockResolvedValue({ listing: [STOPPED_SESSION] }), quietForm, '/home/virtual-desktops');
+        await screen.findByText('my-desktop', {}, { timeout: 10000 });
+        expect(screen.queryByRole('complementary', { name: 'New desktop' })).not.toBeInTheDocument();
+    });
+});
+
 describe('connecting with pop-ups blocked', () => {
     afterEach(() => vi.restoreAllMocks());
 
@@ -514,7 +537,7 @@ describe('connecting with pop-ups blocked', () => {
         await user.click(connect);
         await waitFor(() => expect(flashbarItems.map(flashbarText)).toContain(POPUP_BLOCKED_MESSAGE));
         const raised = flashbarItems.length;
-        await waitFor(() => expect(createWrapper(connect.parentElement!).findButton()!.findLoadingIndicator()).toBeNull());
+        await waitFor(() => expect(connect).not.toHaveAttribute('aria-busy'));
         await user.click(connect);
         await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
         expect(flashbarItems).toHaveLength(raised);
@@ -590,10 +613,10 @@ describe('a refused stop or terminate', () => {
         const user = userEvent.setup();
         await user.click(screen.getByRole('button', { name: 'Actions' }));
         await user.click(screen.getByText('Desktop state'));
-        await user.click(screen.getByText('Stop'));
+        await user.click(screen.getByRole('menuitem', { name: 'Stop' }));
         // the confirm modal
         const dialog = await screen.findByText(/Are you sure you want to stop/);
-        await user.click(within(dialog.closest('[role="dialog"]') as HTMLElement).getByRole('button', { name: 'Yes' }));
+        await user.click(within(dialog.closest('[role="dialog"]') as HTMLElement).getAllByRole('button').at(-1)!);
         await waitFor(() => expect(stopSessions).toHaveBeenCalled());
         return { stopSessions, flashbarItems, user };
     };
@@ -601,8 +624,7 @@ describe('a refused stop or terminate', () => {
     it('shows the real reason, not a connections warning, when nobody is connected', async () => {
         const { flashbarItems, stopSessions } = await stop({ ...STOPPED_SESSION, failure_reason: "This desktop isn't running, so it can't be stopped right now." });
         await waitFor(() => expect(flashbarItems.some(item => flashbarText(item).includes("This desktop isn't running"))).toBe(true));
-        const modal = new ModalWrapper(screen.getByText('This desktop is in use').closest<HTMLElement>(`.${ModalWrapper.rootSelector}`)!);
-        expect(modal.isVisible()).toBe(false);
+        expect(screen.queryByText('This desktop is in use')).toBeNull();
         expect(stopSessions).toHaveBeenCalledTimes(1);
     });
 
@@ -610,7 +632,7 @@ describe('a refused stop or terminate', () => {
         const { stopSessions, user } = await stop({ ...STOPPED_SESSION, connection_count: 2, failure_reason: '2 connection(s) are open on this desktop.' });
         const warning = await screen.findByText(/There are 2 open connections/);
         await waitFor(() => expect(warning).toBeVisible());
-        await user.click(within(warning.closest('[role="dialog"]') as HTMLElement).getByRole('button', { name: 'Yes' }));
+        await user.click(within(warning.closest('[role="dialog"]') as HTMLElement).getByRole('button', { name: 'Continue' }));
         await waitFor(() => expect(stopSessions).toHaveBeenCalledTimes(2));
         expect(stopSessions.mock.calls[1][0].sessions![0].force).toBe(true);
     });
@@ -636,11 +658,31 @@ describe('needsQuickRefresh', () => {
     });
 });
 
+describe('listing every desktop', () => {
+    it('pages past the first hundred', async () => {
+        const {listAllSessions} = await import('./my-virtual-desktop-sessions');
+        const desktops = Array.from({length: 230}, (_, i) => ({idea_session_id: `s${i}`}));
+        const listSessions = vi.fn(({paginator}: any) => Promise.resolve({
+            listing: desktops.slice(paginator.start, paginator.start + paginator.page_size),
+            paginator: {total: desktops.length}
+        }));
+        const listing = await listAllSessions({listSessions} as any, '$all');
+        expect(listing).toHaveLength(230);
+        expect(listSessions.mock.calls.map(([request]: any) => request.paginator.start)).toEqual([0, 100, 200]);
+    });
+
+    it('stops on a short page when the total is missing', async () => {
+        const {listAllSessions} = await import('./my-virtual-desktop-sessions');
+        const listSessions = vi.fn().mockResolvedValue({listing: [{idea_session_id: 'a'}]});
+        expect(await listAllSessions({listSessions} as any, '$all')).toHaveLength(1);
+        expect(listSessions).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('screenshot order', () => {
     it('puts a desktop never captured after the captured ones, whichever side it is on', async () => {
         const {screenshotOrder} = await import('./my-virtual-desktop-sessions');
-        const moment = (await import('moment')).default;
-        const order = screenshotOrder({seen: {time: moment('2026-01-01')}} as any);
+        const order = screenshotOrder({seen: {time: Date.parse('2026-01-01')}} as any);
         const seen = {dcv_session_id: 'seen', create_time: '2026-01-01'} as any;
         const fresh = {dcv_session_id: 'fresh', create_time: '2026-01-02'} as any;
         expect([fresh, seen].sort(order).map(item => item.dcv_session_id)).toEqual(['seen', 'fresh']);
@@ -689,7 +731,7 @@ describe('a desktop whose owner left its project', () => {
 });
 
 describe('the hold messages the preview card shows', () => {
-    // the controller's list, read from its source: on the merged tree it must match string for string
+    // the controller's list, read from its source, must match string for string
     const path = '../../idea-virtual-desktop-controller/src/ideavirtualdesktopcontroller/app/sessions/virtual_desktop_session_utils.py';
     const source = readFileSync(path, 'utf8');
     const block = (name: string) => source.match(new RegExp(`^${name} = \\(\\n([\\s\\S]*?)^\\)`, 'm'))?.[1];
@@ -697,13 +739,9 @@ describe('the hold messages the preview card shows', () => {
     const list = block('PROJECT_HOLD_MESSAGES');
     const server = list?.split(',').map(entry => entry.trim()).filter(Boolean).map(name => literal(block(name) ?? ''));
 
-    if (list == null) {
-        // shortcut: this branch carries an older controller without the list, merge with fix20-vdc to run this
-        console.warn(`SKIPPED: PROJECT_HOLD_MESSAGES not in ${path}; the drift check runs on the merged tree`);
-    }
-
-    it.skipIf(list == null)('are the controller\'s PROJECT_HOLD_MESSAGES, string for string', async () => {
+    it('are the controller\'s PROJECT_HOLD_MESSAGES, string for string', async () => {
         const { PROJECT_HOLD_MESSAGES } = await import('./my-virtual-desktop-sessions');
+        expect(list).toBeDefined();
         expect(server!.every(message => message.length > 40)).toBe(true);
         expect(PROJECT_HOLD_MESSAGES).toEqual(server);
     });

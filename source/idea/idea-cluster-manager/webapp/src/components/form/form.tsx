@@ -14,9 +14,9 @@
 
 import {Component} from "react";
 import {IdeaFormField, IdeaFormFieldRegistry, IdeaFormFieldLifecycleEvent, IdeaFormFieldStateChangeEvent} from "../form-field";
-import {Box, Button, ColumnLayout, Form, Header, Modal, SpaceBetween} from "@cloudscape-design/components";
+import {Box, Button, ColumnLayout, Form, Header, Modal, SpaceBetween} from "../../ui"
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import {
     GetParamChoicesRequest,
     GetParamChoicesResult,
@@ -24,7 +24,7 @@ import {
     SocaUserInputParamMetadata
 } from "../../client/data-model";
 import {IdeaFormFieldStateChangeEventHandler} from "../form-field";
-import {ModalProps} from "@cloudscape-design/components/modal";
+import {ModalProps} from "../../ui"
 
 export interface IdeaFormProps {
     name: string
@@ -36,6 +36,8 @@ export interface IdeaFormProps {
     params: ReadonlyArray<SocaUserInputParamMetadata>
     groups?: ReadonlyArray<SocaUserInputGroupMetadata>
     primaryCtaTitle?: string
+    // 'normal' when the form's button is not the page's one primary action (a check beside the real save)
+    primaryCtaVariant?: 'primary' | 'normal'
     secondaryCtaTitle?: string
     // shown beside the primary button while a slow submit is out
     submittingText?: string
@@ -310,7 +312,7 @@ class IdeaForm extends Component<IdeaFormProps, IdeaFormState> {
                     {getSecondaryCtaTitle()}
                 </Button>}
                 {this.state.submitInProgress && this.props.submittingText && <Box variant="p" padding={{top: 'xxs'}}>{this.props.submittingText}</Box>}
-                <Button loading={this.state.submitInProgress} variant="primary" onClick={() => {
+                <Button loading={this.state.submitInProgress} variant={this.props.primaryCtaVariant ?? 'primary'} onClick={() => {
                     this.handleOnSubmit()
                 }}>{getPrimaryCtaTitle()}</Button>
             </SpaceBetween>
@@ -327,7 +329,7 @@ class IdeaForm extends Component<IdeaFormProps, IdeaFormState> {
 
         const numColumns = () => (this.props.columns != null) ? this.props.columns : 1
 
-        return <form onSubmit={(e) => e.preventDefault()}>
+        return <form className="idea-form" onSubmit={(e) => e.preventDefault()}>
             <Form variant={"embedded"} actions={this.showActions() && this.buildFormActions()}
                   header={this.showHeader() && <Header variant="h2">{this.props.title}</Header>}
                   errorText={this.state.message}

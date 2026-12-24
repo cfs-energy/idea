@@ -430,7 +430,7 @@ def create_context():
 
 
 def test_a_create_waiting_on_another_controller_gets_a_plain_answer():
-    from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockError
+    from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockError
 
     def held_elsewhere(key):
         raise DynamoDBLockError(DynamoDBLockError.ACQUIRE_TIMEOUT, 'timed out')

@@ -11,8 +11,6 @@
  * and limitations under the License.
  */
 
-import {openDB, DBSchema} from "idb";
-import {IDBPDatabase} from "idb";
 import Utils from "../common/utils";
 import IdeaException from "../common/exceptions";
 
@@ -29,138 +27,153 @@ export interface JobTemplate {
     updated_on?: number
 }
 
-interface JobTemplatesDB extends DBSchema {
-    'job_templates': {
-        value: JobTemplate
-        key: string
-        indexes: {
-            'by_title': string,
-            'by_description': string,
-            'by_updated_on': number
-        }
+// Templates live in this browser's localStorage under STORAGE_KEY, as an object keyed by id.
+// shortcut: localStorage holds about 5 MB per origin, move to IndexedDB if templates outgrow it.
+export const STORAGE_KEY = 'idea.job-templates'
+// set while an earlier release's templates are still to be copied, so saving a new one does not end the copy
+const PENDING_KEY = `${STORAGE_KEY}.migration-pending`
+
+type Templates = Record<string, JobTemplate>
+
+/**
+ * Earlier releases kept templates in IndexedDB (database local-db v1, store job_templates).
+ * Resolves with what that store holds, or nothing when this browser never created it.
+ */
+function readIndexedDbTemplates(): Promise<JobTemplate[]> {
+    if (typeof indexedDB === 'undefined') {
+        return Promise.resolve([])
     }
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open('local-db', 1)
+        let absent = false
+        // no database yet: abort, so that opening it creates nothing
+        open.onupgradeneeded = () => {
+            absent = true
+            open.transaction?.abort()
+        }
+        // any other failure is not an empty store: the next load tries again
+        open.onerror = () => absent ? resolve([]) : reject(open.error)
+        open.onsuccess = () => {
+            const db = open.result
+            if (!db.objectStoreNames.contains('job_templates')) {
+                db.close()
+                resolve([])
+                return
+            }
+            const all = db.transaction('job_templates', 'readonly').objectStore('job_templates').getAll()
+            all.onsuccess = () => {
+                db.close()
+                resolve(all.result)
+            }
+            all.onerror = () => {
+                db.close()
+                reject(all.error)
+            }
+        }
+    })
 }
 
 class JobTemplatesService {
 
     private readonly props: JobTemplatesServiceProps
-    private db: IDBPDatabase<JobTemplatesDB> | null
+    private readonly ready: Promise<void>
 
     constructor(props: JobTemplatesServiceProps) {
         this.props = props
-        this.db = null
-        this.initialize().finally()
+        this.ready = this.initialize()
     }
 
+    /** Copies the templates of an earlier release into localStorage, once. */
     async initialize() {
-        this.db = await openDB<JobTemplatesDB>('local-db', 1, {
-            upgrade(db) {
-                const jobTemplatesStore = db.createObjectStore('job_templates', {
-                    keyPath: 'id'
-                })
-                jobTemplatesStore.createIndex('by_title', 'title')
-                jobTemplatesStore.createIndex('by_description', 'description')
-                jobTemplatesStore.createIndex('by_updated_on', 'updated_on')
-            }
+        if (localStorage.getItem(STORAGE_KEY) != null && localStorage.getItem(PENDING_KEY) == null) {
+            return
+        }
+        let migrated: JobTemplate[] = []
+        try {
+            migrated = await readIndexedDbTemplates()
+        } catch (error) {
+            console.error('job templates of an earlier release could not be read', error)
+            localStorage.setItem(PENDING_KEY, '1')
+            return
+        }
+        this.save({...Object.fromEntries(migrated.map(template => [template.id!, template])), ...this.load()})
+        localStorage.removeItem(PENDING_KEY)
+    }
+
+    private load(): Templates {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
+    }
+
+    private save(templates: Templates) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(templates))
+    }
+
+    private notFound(id: string): IdeaException {
+        return new IdeaException({
+            errorCode: 'JOB_TEMPLATE_NOT_FOUND',
+            message: `Job Template not found for id: ${id}`
         })
     }
 
-    createJobTemplate(jobTemplate: JobTemplate): Promise<JobTemplate> {
-        if (this.db) {
-            const created = {
-                id: Utils.getUUID(),
-                title: jobTemplate.title,
-                description: jobTemplate.description,
-                template_data: jobTemplate.template_data,
-                created_on: new Date().getTime(),
-                updated_on: new Date().getTime()
-            }
-            return this.db.put('job_templates', created).then(() => {
-                return created
+    async createJobTemplate(jobTemplate: JobTemplate): Promise<JobTemplate> {
+        await this.ready
+        const created = {
+            id: Utils.getUUID(),
+            title: jobTemplate.title,
+            description: jobTemplate.description,
+            template_data: jobTemplate.template_data,
+            created_on: new Date().getTime(),
+            updated_on: new Date().getTime()
+        }
+        this.save({...this.load(), [created.id]: created})
+        return created
+    }
+
+    async updateJobTemplate(jobTemplate: JobTemplate): Promise<JobTemplate> {
+        await this.ready
+        if (jobTemplate.id == null || Utils.isEmpty(jobTemplate.id)) {
+            throw new IdeaException({
+                errorCode: 'INVALID_PARAMS',
+                message: 'id is required'
             })
-        } else {
-            return Promise.reject(new IdeaException({
-                errorCode: 'LOCAL_DB_NOT_INITIALIZED',
-                message: 'Local Storage DB not yet initialized'
-            }))
         }
+        const templates = this.load()
+        const existing = templates[jobTemplate.id]
+        if (!existing) {
+            throw this.notFound(jobTemplate.id)
+        }
+        const updated = {
+            id: existing.id,
+            title: (jobTemplate.title) ? jobTemplate.title : existing.title,
+            description: (jobTemplate.description) ? jobTemplate.description : existing.description,
+            template_data: (jobTemplate.template_data) ? jobTemplate.template_data : existing.template_data,
+            created_on: existing.created_on,
+            updated_on: new Date().getTime()
+        }
+        this.save({...templates, [jobTemplate.id]: updated})
+        return updated
     }
 
-    updateJobTemplate(jobTemplate: JobTemplate) {
-        if (this.db) {
-            const db = this.db
-            if (jobTemplate.id == null || Utils.isEmpty(jobTemplate.id)) {
-                return Promise.reject(new IdeaException({
-                    errorCode: 'INVALID_PARAMS',
-                    message: 'id is required'
-                }))
-            }
-            return db.get('job_templates', jobTemplate.id).then(existing => {
-                if (!existing) {
-                    throw new IdeaException({
-                        errorCode: 'JOB_TEMPLATE_NOT_FOUND',
-                        message: `Job Template not found for id: ${jobTemplate.id}`
-                    })
-                }
-                return {
-                    id: existing.id,
-                    title: (jobTemplate.title) ? jobTemplate.title : existing.title,
-                    description: (jobTemplate.description) ? jobTemplate.description : existing.description,
-                    template_data: (jobTemplate.template_data) ? jobTemplate.template_data : existing.template_data,
-                    created_on: existing.created_on,
-                    updated_on: new Date().getTime()
-                }
-            }).then(toUpdate => {
-                return db.put('job_templates', toUpdate).then(() => {
-                    return toUpdate
-                })
-            })
-        } else {
-            return Promise.reject(new IdeaException({
-                errorCode: 'LOCAL_DB_NOT_INITIALIZED',
-                message: 'Local Storage DB not yet initialized'
-            }))
+    async getJobTemplate(id: string): Promise<JobTemplate> {
+        await this.ready
+        const template = this.load()[id]
+        if (!template) {
+            throw this.notFound(id)
         }
+        return template
     }
 
-    getJobTemplate(id: string): Promise<JobTemplate> {
-        if (this.db == null) {
-            return Promise.reject(new IdeaException({
-                errorCode: 'LOCAL_DB_NOT_INITIALIZED',
-                message: 'Local Storage DB not yet initialized'
-            }))
-        }
-        return this.db.get('job_templates', id).then(result => {
-            if (!result) {
-                throw new IdeaException({
-                    errorCode: 'JOB_TEMPLATE_NOT_FOUND',
-                    message: `Job Template not found for id: ${id}`
-                })
-            }
-            return result
-        })
+    async deleteJobTemplate(id: string): Promise<boolean> {
+        await this.ready
+        const templates = this.load()
+        delete templates[id]
+        this.save(templates)
+        return true
     }
 
-    deleteJobTemplate(id: string): Promise<boolean> {
-        if (this.db == null) {
-            return Promise.reject(new IdeaException({
-                errorCode: 'LOCAL_DB_NOT_INITIALIZED',
-                message: 'Local Storage DB not yet initialized'
-            }))
-        }
-        return this.db.delete('job_templates', id).then(() => {
-            return true
-        })
-    }
-
-    listJobTemplates(): Promise<JobTemplate[]> {
-        if (this.db == null) {
-            return Promise.reject(new IdeaException({
-                errorCode: 'LOCAL_DB_NOT_INITIALIZED',
-                message: 'Local Storage DB not yet initialized'
-            }))
-        }
-        return this.db.getAll('job_templates')
+    async listJobTemplates(): Promise<JobTemplate[]> {
+        await this.ready
+        return Object.values(this.load())
     }
 }
 

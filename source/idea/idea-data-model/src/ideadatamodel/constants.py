@@ -208,7 +208,6 @@ JOB_PARAM_ENABLE_EFA_SUPPORT = 'enable_efa_support'
 JOB_PARAM_ENABLE_HT_SUPPORT = 'enable_ht_support'
 JOB_PARAM_ENABLE_PLACEMENT_GROUP = 'enable_placement_group'
 JOB_PARAM_ENABLE_SYSTEM_METRICS = 'enable_system_metrics'
-JOB_PARAM_ENABLE_ANONYMOUS_METRICS = 'enable_anonymous_metrics'
 JOB_PARAM_LICENSES = 'licenses'
 JOB_PARAM_WALLTIME = 'walltime'
 JOB_PARAM_COMPUTE_STACK = 'compute_stack'
@@ -347,7 +346,6 @@ PLATFORM_WINDOWS = 'windows'
 
 CLICK_SETTINGS = dict(help_option_names=['-h', '--help'], max_content_width=1200)
 
-AWS_SOLUTION_ID = 'SO0072'
 DEFAULT_ENCODING = 'utf-8'
 DEFAULT_LOCALE = 'en_US'
 DEFAULT_TIMEZONE = 'America/New_York'
@@ -402,7 +400,13 @@ ALL_GROUP_TYPES = [
 DEFAULT_PROJECT = 'default'
 
 DEFAULT_COPYRIGHT_TEXT = (
-    'Copyright {year} Amazon.com, Inc. or its affiliates. All Rights Reserved.'
+    'Copyright {year} Commonwealth Fusion Systems. '
+    'Portions copyright Amazon.com, Inc. or its affiliates.'
+)
+# defaults that earlier releases wrote into cluster settings, read as unset
+FORMER_DEFAULT_COPYRIGHT_TEXTS = (
+    'Copyright {year} Amazon Inc. or its affiliates. All Rights Reserved.',
+    'Copyright {year} Amazon.com, Inc. or its affiliates. All Rights Reserved.',
 )
 
 # metrics

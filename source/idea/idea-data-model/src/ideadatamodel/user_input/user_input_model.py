@@ -31,7 +31,6 @@ __all__ = (
 )
 
 from ideadatamodel import SocaBaseModel
-from ideadatamodel.model_utils import ModelUtils
 
 from pydantic import Field
 from typing import Optional, List, Union, Any, Dict
@@ -187,153 +186,12 @@ class SocaUserInputParamMetadata(SocaBaseModel):
     developer_notes: Optional[str] = Field(default=None)
     custom: Optional[Dict] = Field(default=None)
 
-    @property
-    def is_required(self) -> bool:
-        validate = self.validate_
-        if ModelUtils.is_empty(validate):
-            return False
-        return ModelUtils.get_as_bool(validate.required, False)
-
-    @property
-    def is_prompt(self) -> bool:
-        return ModelUtils.get_as_bool(self.prompt, True)
-
-    @property
-    def is_multiple(self) -> bool:
-        return ModelUtils.get_as_bool(self.multiple, False)
-
-    @property
-    def is_export(self) -> bool:
-        return ModelUtils.get_as_bool(self.export, True)
-
-    @property
-    def is_cli_exposed(self) -> bool:
-        if self.expose is None:
-            return False
-        if self.expose.cli is None:
-            return False
-        return not ModelUtils.is_empty(self.expose.cli.long_name)
-
-    @property
-    def cli_arg_name(self) -> Optional[str]:
-        if not self.is_cli_exposed:
-            return None
-        return self.expose.cli.long_name.replace('--', '', 1).replace('-', '_')
-
-    @property
-    def is_cli_arg_required(self) -> bool:
-        if not self.is_cli_exposed:
-            return False
-        return ModelUtils.get_as_bool(self.expose.cli.required, False)
-
-    @property
-    def cli_arg_format(self) -> Optional[str]:
-        if not self.is_cli_exposed:
-            return None
-        cli_options = self.expose.cli
-        long_name = cli_options.long_name
-        short_name = cli_options.short_name
-        s = ''
-        if long_name:
-            s += long_name
-        if short_name:
-            s += f'/{short_name}'
-        return s
-
-    @property
-    def cli_help(self) -> str:
-        help_text = None
-        if self.is_cli_exposed:
-            help_text = self.expose.cli.help_text
-        if ModelUtils.is_empty(help_text):
-            help_text = self.description
-        if ModelUtils.is_empty(help_text):
-            help_text = self.title
-
-        if help_text.endswith(':'):
-            help_text = help_text[:-1]
-
-        help_text = self.try_convert_select_to_enter(help_text)
-
-        return help_text
-
-    @staticmethod
-    def try_convert_select_to_enter(message: str) -> str:
-        """
-        on a best effort basis - lazy implementation
-        devs can set install_params.yml -> (param) -> expose.cli.help_text to set the exact text.
-        also called for description2 use case from SocaQuestion
-        """
-        token = message.strip()
-        if token.startswith(('Select the', 'Select an', 'Select a', 'Choose ')):
-            token = token.replace('Select the', 'Enter the', 1)
-            token = token.replace('Select an', 'Enter a', 1)
-            token = token.replace('Select a', 'Enter a', 1)
-            token = token.replace('Choose ', 'Enter ', 1)
-            token = token.replace('Choose the', 'Enter the', 1)
-        return token
-
     @staticmethod
     def get_choice_value(choice: Union[str, SocaUserInputChoice]) -> Any:
         if isinstance(choice, str):
             return choice
         else:
             return choice.value
-
-    def get_first_choice(self) -> Optional[Any]:
-        choices = ModelUtils.get_as_list(self.choices, [])
-        if len(choices) == 0:
-            return None
-        return self.get_choice_value(choices[0])
-
-    def get_default(self) -> Optional[Any]:
-        multiple = ModelUtils.get_as_bool(self.multiple, False)
-        if self.data_type == 'bool':
-            if multiple:
-                default = ModelUtils.get_as_bool_list(self.default)
-            else:
-                default = self.default
-                if default == '$first':
-                    default = self.get_first_choice()
-                default = ModelUtils.get_as_bool(default)
-        elif self.data_type == 'int':
-            if multiple:
-                default = ModelUtils.get_as_int_list(self.default)
-            else:
-                default = self.default
-                if default == '$first':
-                    default = self.get_first_choice()
-                default = ModelUtils.get_as_int(default)
-        elif self.data_type == 'float':
-            if multiple:
-                default = ModelUtils.get_as_float_list(self.default)
-            else:
-                default = self.default
-                if default == '$first':
-                    default = self.get_first_choice()
-                default = ModelUtils.get_as_float(default)
-        else:
-            if multiple:
-                default = ModelUtils.get_as_string_list(self.default)
-            else:
-                default = self.default
-                if default == '$first':
-                    default = self.get_first_choice()
-
-        if multiple:
-            first = ModelUtils.get_first(self.default)
-            if first is not None:
-                if first == '$all':
-                    default = []
-                    choices = ModelUtils.get_as_list(self.choices, [])
-                    for choice in choices:
-                        default.append(self.get_choice_value(choice))
-                if first == '$first':
-                    default = self.get_first_choice()
-                    if default is not None:
-                        default = [default]
-
-        return default
 
 
 class SocaInputParamValidationEntry(SocaBaseModel):
@@ -377,10 +235,6 @@ class SocaUserInputSectionMetadata(SocaBaseModel):
     params: Optional[List[SocaUserInputParamMetadata]] = Field(default=None)
     groups: Optional[List[SocaUserInputGroupMetadata]] = Field(default=None)
     markdown: Optional[str] = Field(default=None)
-
-    @property
-    def is_required(self) -> bool:
-        return ModelUtils.get_as_bool(self.required, False)
 
 
 class SocaUserInputModuleMetadata(SocaBaseModel):

@@ -20,7 +20,7 @@ vi.mock('./forms/virtual-desktop-software-stack-edit-form', () => {
 });
 
 const PAGE_PROPS = {
-    toolsOpen: false, tools: null, onToolsChange: () => {}, onPageChange: () => {},
+    onPageChange: () => {},
     sideNavHeader: { text: 'IDEA', href: '#/' }, sideNavItems: [], onSideNavChange: () => {},
     onFlashbarChange: () => {}, flashbarItems: []
 } as any;
@@ -42,7 +42,7 @@ async function renderStack() {
             </Routes>
         </MemoryRouter>
     );
-    await screen.findByText('Stack: n', {}, { timeout: 10000 });
+    await screen.findByRole('heading', { name: 'n' }, { timeout: 10000 });
     return update;
 }
 

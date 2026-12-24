@@ -24,13 +24,25 @@ Use **Overview**, **Jobs**, **Desktops**, **Storage**, and **Breakdown**.
 
 Desktop costs come from stored daily costs; desktop hours are estimated from sessions overlapping the period.
 
-**Desktops** shows recorded desktop spend, estimated desktop hours, daily costs, and costs by project. **Storage** shows recorded shared-storage spend and the most recent measured storage use in the period. With **All users** selected, these tabs also show comparisons by user. Storage also shows measured SSD and capacity-pool use by date when available. Dates missing a measurement for a displayed storage tier are omitted from that chart.
+**Desktops** shows recorded desktop spend, estimated desktop hours, daily costs, and costs by project, and idle desktop time with its cost. Idle hours count the time a desktop ran with nobody connected and CPU under the idle stop threshold, using the same rules as the idle stop. They come from the checks the idle stop makes every 30 minutes, so desktops without an idle stop in their schedule, and hours outside a schedule's stop window, are left out rather than counted as in use. Idle cost is idle hours multiplied by each desktop's on-demand hourly price. The **Idle desktops** table hints at a shorter idle time before stopping when a desktop was idle for at least half of 2 or more checked hours. **Storage** shows recorded shared-storage spend and the most recent measured storage use in the period. With **All users** selected, these tabs also show comparisons by user. Storage also shows measured SSD and capacity-pool use by date when available. Dates missing a measurement for a displayed storage tier are omitted from that chart.
 
 **Breakdown** switches between **User** and **Project** when **All users** is selected. Choosing one user shows only that user's row and hides the grouping switch. Sort any column and use **Reporting preferences** to choose the page size, visible columns, and column order.
 
 Breakdown includes recorded service costs, job counts, estimated node-hours, requested and elapsed walltime, walltime efficiency, and estimated desktop hours. Its project totals assign job-compute spend to projects. Desktop, disk, shared-storage, and AI spend remain under **No project** in this table. **Unassigned** means a stored job record has no project.
 
-Reporting uses stored cost, completed-job, desktop, and storage records. It does not reconstruct missing history. These estimates are not a billing statement.
+Reporting uses stored cost, completed-job, desktop, and storage records. It does not reconstruct missing history.
+
+## Where the amounts come from
+
+With Cost Explorer collection on (**Costs > Cost collection**, commercial AWS, dogstatsd metrics provider), the cost metrics run keeps the cluster's Cost Explorer amortized cost per day: `storage-bill:<day>` by FSx usage type and `compute-bill:<day>` by module, project and owner tag. The first run keeps 12 months of storage and 1 month of compute history.
+
+* **Jobs and desktops**: totals are the EC2 spend tagged with the scheduler or desktop module. Spend tagged with an owner counts toward that user; spend with no owner (module hosts) counts toward neither users nor projects. Job and desktop rows are on-demand estimates, multiplied by the cluster's billed spend over estimate for the same billed days, so a job has one cost on every page. For the cluster the rows add up to the total; for one person, an **Adjustment to billed** line takes their rows to what they were billed. Project job totals use the project tag.
+* **Storage**: each day's FSx bill is split into SSD, capacity pool, throughput, backups, scratch (Lustre), transfer and other. A user's share is their quota bytes over the used bytes of every complete ONTAP report for that day. Data no user owns stays unassigned. The **Storage** tab shows spend by category and by day.
+* **Billed through**: Cost Explorer runs about a day behind. Totals run to the last billed day; a day it has not billed yet is pending and never settles.
+* **Desktop disks** stay an on-demand estimate: desktop volumes carry no owner or module tag.
+* **Datadog**: the same storage allocation is published as `idea.storage.cost` tagged with `user` and `category`. The first run sends 12 months of history, so historical metrics ingestion must be on for `idea.storage.cost` in Datadog first, or those points are dropped.
+
+Cost Explorer days are UTC, and storage shares and job days are keyed by UTC date to pair with them. Without Cost Explorer collection (GovCloud), or for a period with no billed day, figures are list-price estimates, labelled "Estimate: Cost Explorer data unavailable": compute at the on-demand rate times **Costs > Compute rate**, and storage at the price-list rate where the price list can be read (not in GovCloud).
 
 ## Understand job efficiency
 

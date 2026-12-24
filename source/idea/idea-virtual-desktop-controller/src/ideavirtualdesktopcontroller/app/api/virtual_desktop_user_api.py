@@ -24,7 +24,7 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
     PROJECT_HOLD_MESSAGES,
     owner_project_refusal,
 )
-from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockError
+from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockError
 from ideadatamodel import GetUserRequest, VirtualDesktopSessionPermissionActorType
 from ideadatamodel import (
     CreateSessionRequest,
@@ -329,10 +329,20 @@ class VirtualDesktopUserAPI(VirtualDesktopAPI):
                 )
                 or software_stack
             )
+        # a desktop keeps the kind of GPU it has, whatever its stack says now
+        gpu = None
+        if Utils.is_not_empty(current_session.server):
+            try:
+                gpu = self.controller_utils.get_gpu_manufacturer(
+                    current_session.server.instance_type
+                )
+            except KeyError:
+                pass  # its type is no longer offered here: the stack decides
         failure_reason = self.controller_utils.get_instance_type_rejection_reason(
             instance_type_name=session.server.instance_type,
             hibernation_support=current_session.hibernation_enabled,
             software_stack=software_stack,
+            gpu=gpu,
             username=session.owner,
         )
         if Utils.is_not_empty(failure_reason):

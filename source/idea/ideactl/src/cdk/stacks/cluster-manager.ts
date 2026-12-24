@@ -215,7 +215,7 @@ export class ClusterManagerStack extends IdeaBaseStack {
       },
     );
     // cdk-nag raises AwsSolutions-SMG4 here (no rotation schedule). No deployed template carries a
-    // suppression for it and parity keeps it that way, so the scan alone is told why.
+    // suppression for it and the template stays that way, so the scan alone is told why.
     acknowledgeForScan(this.jwtSigningSecret, [
       { rule_id: 'AwsSolutions-SMG4', reason: 'The signing key is rotated by redeploying the module; Secrets Manager rotation would invalidate live tokens.' },
     ]);

@@ -115,6 +115,29 @@ class SingleSignOnStateDAO:
         result = self.table.get_item(Key={'state': state})
         return Utils.get_value_as_dict('Item', result)
 
+    def claim_sso_state(self, state: str, browser_key_hash: str) -> Optional[Dict]:
+        """
+        Takes the one-time values out of a started sign-in and returns the row as it was,
+        once: only when it holds them, has not expired and was started by the browser whose
+        key hashes to browser_key_hash.
+        :return: None when any of those is not so, or another request claimed it first
+        """
+        try:
+            result = self.table.update_item(
+                Key={'state': state},
+                ConditionExpression=Attr('browser_key_hash').eq(browser_key_hash)
+                & Attr('nonce').exists()
+                & Attr('code_verifier').exists()
+                & Attr('ttl').gt(Utils.current_time()),
+                UpdateExpression='REMOVE nonce, code_verifier',
+                ReturnValues='ALL_OLD',
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                return None
+            raise
+        return Utils.get_value_as_dict('Attributes', result)
+
     def redeem_sso_state(self, state: str, browser_key_hash: str) -> Optional[Dict]:
         """
         Deletes the state and returns what it held, once: only when it has tokens, has

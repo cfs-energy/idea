@@ -1,13 +1,12 @@
 import React from 'react';
-import {act, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {vi} from 'vitest';
 import IdeaListView, {MIN_AUTO_REFRESH_INTERVAL_SECONDS} from './list-view';
-import {initTestAppContext} from '../../test-support';
+import {initTestAppContext, mockViewport} from '../../test-support';
 import {IdeaApiInvoker} from '../../client/idea-api-invoker';
 import {installClientErrorReporting, resetClientErrorReporting} from '../../common/client-error-reporter';
 import {USER_TABLE_COLUMN_DEFINITIONS} from '../../pages/user-management/users';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
 
 const COLUMNS = [
     {
@@ -16,6 +15,17 @@ const COLUMNS = [
         cell: (item: any) => item.job_id
     }
 ];
+
+// The controls, found the way a person or a screen reader finds them.
+const pageButton = (page: number) => screen.getByRole('button', {name: new RegExp(`^Page ${page}\\b`)});
+const currentPage = () => within(screen.getByRole('navigation', {name: /pag/i})).getAllByRole('button').find(button => button.getAttribute('aria-current') === 'page')!;
+const search = (text: string) => act(async () => { fireEvent.change(screen.getByRole('searchbox'), {target: {value: text}}); });
+const rangeSelect = () => screen.getByRole('button', {name: 'Date range'});
+const chooseRange = async (name: string) => {
+    await userEvent.click(rangeSelect());
+    await userEvent.click(screen.getByRole('option', {name}));
+};
+const sortedColumn = (container: HTMLElement, direction: 'ascending' | 'descending') => container.querySelector(`th[aria-sort="${direction}"]`);
 
 const renderListView = (props: any = {}) => {
     const listView = React.createRef<IdeaListView>();
@@ -41,7 +51,7 @@ describe('list view refresh affordances', () => {
             showLastRefreshed: true,
             onFetchRecords: () => Promise.resolve({listing: [{job_id: '1'}]})
         });
-        expect(await screen.findByText(/^Last updated /)).toBeInTheDocument();
+        expect(await screen.findByText(/^Updated$/)).toBeInTheDocument();
     });
 
     it('does not stamp a last updated time when the fetch fails', async () => {
@@ -51,8 +61,10 @@ describe('list view refresh affordances', () => {
             onFetchRecords: () => Promise.reject(new Error('list_active_jobs failed'))
         });
         await waitFor(() => expect(consoleError).toHaveBeenCalled());
-        expect(await screen.findByText('Not loaded')).toBeInTheDocument();
-        expect(screen.queryByText(/^Last updated /)).toBeNull();
+        expect(await screen.findByText('This list could not be loaded')).toBeInTheDocument();
+        expect(screen.queryByText(/^Updated$/)).toBeNull();
+        // no empty table under the error: no column heads, no rows
+        expect(screen.queryByRole('table')).toBeNull();
         consoleError.mockRestore();
     });
 
@@ -67,7 +79,7 @@ describe('list view refresh affordances', () => {
         });
         try {
             renderListView({showLastRefreshed: true, onFetchRecords: () => invoker.invoke_alt('Scheduler.ListActiveJobs', {})});
-            expect(await screen.findByText('Not loaded')).toBeInTheDocument();
+            expect(await screen.findByText('This list could not be loaded')).toBeInTheDocument();
             expect(send).toHaveBeenCalledTimes(1);
             expect(send).toHaveBeenCalledWith(expect.objectContaining({error_type: 'api_failure', api_namespace: 'Scheduler.ListActiveJobs'}));
         } finally {
@@ -114,10 +126,10 @@ describe('list view refresh affordances', () => {
     });
 
     it('offers the default rows per page as a choice when nothing is saved', async () => {
-        const {container} = render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} showPreferences preferencesKey="fresh-key"
-                                                 onFetchRecords={() => Promise.resolve({listing: []})}/>);
+        render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} showPreferences preferencesKey="fresh-key"
+                             onFetchRecords={() => Promise.resolve({listing: []})}/>);
         await screen.findByText('No records');
-        await act(async () => createWrapper(container).findCollectionPreferences()!.findTriggerButton().click());
+        await userEvent.click(screen.getByRole('button', {name: 'Preferences'}));
         const checked = document.querySelector('input[type="radio"]:checked') as HTMLInputElement;
         expect(checked.value).toBe('30');
     });
@@ -149,15 +161,40 @@ describe('list view refresh affordances', () => {
     });
 
     it('does not advertise a date range limit it does not enforce', async () => {
-        const {container} = render(
+        render(
             <IdeaListView title="Jobs" columnDefinitions={COLUMNS} showDateRange
                           onFetchRecords={() => Promise.resolve({listing: []})}/>
         );
-        const picker = createWrapper(container).findDateRangePicker()!;
-        await act(async () => picker.openDropdown());
-        await userEvent.click(screen.getByText('Absolute range'));
-        expect(document.body.textContent).toContain('Use 24 hour format.');
+        await chooseRange('Custom');
+        // the browser's own date fields: no format hint to give, and no limit claimed
+        expect(screen.getByLabelText('Start date')).toBeInTheDocument();
+        expect(screen.getByLabelText('End date')).toBeInTheDocument();
         expect(document.body.textContent).not.toContain('Range must be between');
+    });
+
+    it('starts an unfiltered list on Any time, never on an empty Custom', async () => {
+        const listView = React.createRef<IdeaListView>();
+        render(<IdeaListView ref={listView} title="Jobs" columnDefinitions={COLUMNS} showDateRange onDateRange={range => range}
+                             onFetchRecords={() => Promise.resolve({listing: []})}/>);
+        expect(rangeSelect()).toHaveTextContent('Any time');
+        expect(screen.queryByLabelText('Start date')).toBeNull();
+        await chooseRange('Last week');
+        expect(listView.current!.getDateRange()).toBeDefined();
+        await chooseRange('Any time');
+        expect(listView.current!.getDateRange()).toBeUndefined();
+    });
+
+    it('leaves a column marked hiddenByDefault off until the person turns it on', async () => {
+        render(<IdeaListView title="Jobs" columnDefinitions={[...COLUMNS, {id: 'tenancy', header: 'Tenancy', cell: () => 'Default', hiddenByDefault: true}]}
+                             onFetchRecords={() => Promise.resolve({listing: [{job_id: '1'}]})}/>);
+        await screen.findByText('1');
+        expect(screen.queryByRole('columnheader', {name: 'Tenancy'})).toBeNull();
+    });
+
+    it('titles the list as a section under the page h1', async () => {
+        render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} onFetchRecords={() => Promise.resolve({listing: []})}/>);
+        expect(screen.getByRole('heading', {name: /Jobs/})).toHaveProperty('tagName', 'H2');
+        expect(screen.queryByRole('heading', {level: 1})).toBeNull();
     });
 
     it('tells the person when a CSV export fails', async () => {
@@ -168,7 +205,7 @@ describe('list view refresh affordances', () => {
             onExportAllRecords: () => Promise.reject({message: 'Network error'})
         });
         await screen.findByText('1');
-        await userEvent.click(screen.getByRole('button', {name: 'CSV Export'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Export CSV'}));
         expect(await screen.findByText(/CSV export failed: Network error/)).toBeInTheDocument();
         consoleError.mockRestore();
     });
@@ -178,7 +215,7 @@ describe('list view refresh affordances', () => {
             showLastRefreshed: true,
             onFetchRecords: () => Promise.resolve({listing: []})
         });
-        await screen.findByText(/^Last updated /);
+        await screen.findByText(/^Updated$/);
         expect(screen.queryByText(/Auto refresh/)).toBeNull();
     });
 
@@ -234,10 +271,12 @@ const pagedFetch = (listView: () => IdeaListView | null, total = 95) => vi.fn(()
     });
 });
 
-const pageToThree = async (container: HTMLElement) => {
-    const pagination = createWrapper(container).findPagination()!;
+// the pager shows the pages either side of the current one, so page 3 is two steps away
+const pageToThree = async () => {
     await screen.findByText('row-0');
-    await act(async () => pagination.findPageNumberByIndex(3)!.click());
+    await userEvent.click(pageButton(2));
+    await screen.findByText('row-30');
+    await userEvent.click(pageButton(3));
     await screen.findByText('row-60');
 };
 
@@ -251,12 +290,12 @@ describe('a new search, range or page size starts at page 1', () => {
         const onFetchRecords = pagedFetch(() => listView.current);
         const {container} = render(<IdeaListView ref={listView} title="Jobs" columnDefinitions={COLUMNS} showPaginator showFilters
                                                  filters={[{key: '$all'}]} onFetchRecords={onFetchRecords}/>);
-        await pageToThree(container);
-        await act(async () => createWrapper(container).findTextFilter()!.findInput().setInputValue('abc'));
+        await pageToThree();
+        await search('abc');
         await screen.findByText('row-0');
         expect(listView.current!.getFilters()).toEqual([{key: '$all', value: 'abc'}]);
         expect(listView.current!.getPaginator().start).toBe(0);
-        expect(createWrapper(container).findPagination()!.findCurrentPage().getElement()).toHaveTextContent('1');
+        expect(currentPage()).toHaveTextContent('1');
     });
 
     it('drops the cursor of the old list when filtering', async () => {
@@ -270,7 +309,7 @@ describe('a new search, range or page size starts at page 1', () => {
                                                  openEndedPaging cursorBasedPaging
                                                  filters={[{key: '$all'}]} onFetchRecords={onFetchRecords}/>);
         await screen.findByText('a');
-        await act(async () => createWrapper(container).findTextFilter()!.findInput().setInputValue('abc'));
+        await search('abc');
         await waitFor(() => expect(onFetchRecords).toHaveBeenCalledTimes(2));
         expect(seen[1].cursor).toBeUndefined();
     });
@@ -280,12 +319,11 @@ describe('a new search, range or page size starts at page 1', () => {
         const onFetchRecords = pagedFetch(() => listView.current);
         const {container} = render(<IdeaListView ref={listView} title="Jobs" columnDefinitions={COLUMNS} showPaginator showPreferences preferencesKey="size-reset"
                                                  onFetchRecords={onFetchRecords}/>);
-        await pageToThree(container);
-        const preferences = createWrapper(container).findCollectionPreferences()!;
-        await act(async () => preferences.findTriggerButton().click());
-        const modal = preferences.findModal()!;
-        await act(async () => modal.findPageSizePreference()!.findOptions()[3].findNativeInput().click());
-        await act(async () => modal.findConfirmButton()!.click());
+        await pageToThree();
+        await userEvent.click(screen.getByRole('button', {name: 'Preferences'}));
+        const modal = within(screen.getByRole('dialog'));
+        await userEvent.click(modal.getAllByRole('radio')[3]);
+        await userEvent.click(modal.getByRole('button', {name: 'Confirm'}));
         await screen.findByText('row-0');
         expect(listView.current!.getPaginator()).toMatchObject({start: 0, page_size: 50});
     });
@@ -297,11 +335,8 @@ describe('a new search, range or page size starts at page 1', () => {
                                                  dateRange={{type: 'relative', amount: 1, unit: 'month'}}
                                                  onDateRange={range => ({...range, key: 'queue_time'})}
                                                  onFetchRecords={onFetchRecords}/>);
-        await pageToThree(container);
-        const picker = createWrapper(container).findDateRangePicker()!;
-        await act(async () => picker.findTrigger().click());
-        await act(async () => picker.findDropdown()!.findRelativeRangeRadioGroup()!.findButtons()[1].findNativeInput().click());
-        await act(async () => picker.findDropdown()!.findApplyButton().click());
+        await pageToThree();
+        await chooseRange('Last week');
         await screen.findByText('row-0');
         expect(listView.current!.getPaginator().start).toBe(0);
     });
@@ -312,7 +347,7 @@ describe('list counter and loading text', () => {
         initTestAppContext();
     });
 
-    const counter = (container: HTMLElement) => createWrapper(container).findHeader()!.findCounter()?.getElement().textContent?.trim();
+    const counter = (container: HTMLElement) => container.querySelector('.ui-header__counter')?.textContent?.trim();
 
     it('counts the rows of a cursor-paged list that fits on one page', async () => {
         const {container} = render(<IdeaListView title="Users" columnDefinitions={COLUMNS} showPaginator openEndedPaging cursorBasedPaging
@@ -353,8 +388,8 @@ describe('sorting', () => {
     const SERVER_SORT = {columns: {name: 'name'}, defaultColumn: 'name', defaultDescending: true};
     const rows = () => [{name: 'b', cost: 2}, {name: 'a', cost: 1}, {name: 'c', cost: 3}];
     const sortArea = (container: HTMLElement, header: string) => Array.from(container.querySelectorAll('th'))
-        .find(th => th.textContent?.includes(header))?.querySelector<HTMLElement>('[role="button"]') ?? null;
-    const renderNames = (container: HTMLElement) => createWrapper(container).findTable()!.findRows().map(row => row.getElement().textContent);
+        .find(th => th.textContent?.includes(header))?.querySelector<HTMLElement>('button') ?? null;
+    const renderNames = (container: HTMLElement) => Array.from(container.querySelectorAll('tbody tr')).map(row => row.textContent);
 
     it('asks the server for the sort, from the first row, when a header is clicked on page 3', async () => {
         const listView = React.createRef<IdeaListView>();
@@ -366,22 +401,19 @@ describe('sorting', () => {
         });
         const {container} = render(<IdeaListView ref={listView} title="Jobs" columnDefinitions={SORT_COLUMNS} showPaginator
                                                  serverSort={SERVER_SORT} onFetchRecords={onFetchRecords}/>);
-        await screen.findByText('row-0');
+        await pageToThree();
         expect(seen[0].sort_by).toEqual({key: 'name', order: 'desc'});
-        await act(async () => createWrapper(container).findPagination()!.findPageNumberByIndex(3)!.click());
-        await screen.findByText('row-60');
         await act(async () => sortArea(container, 'Name')!.click());
         await screen.findByText('row-0');
         expect(seen[seen.length - 1]).toEqual({start: 0, sort_by: {key: 'name', order: 'asc'}});
-        expect(createWrapper(container).findPagination()!.findCurrentPage().getElement()).toHaveTextContent('1');
+        expect(currentPage()).toHaveTextContent('1');
     });
 
     it('shows the arrow on the column the server is sorting by, and keeps the order the server sent', async () => {
         const {container} = render(<IdeaListView title="Jobs" columnDefinitions={SORT_COLUMNS} serverSort={SERVER_SORT}
                                                  onFetchRecords={() => Promise.resolve({listing: rows(), paginator: {total: 3, page_size: 30}})}/>);
         await screen.findByText('b');
-        const table = createWrapper(container).findTable()!;
-        expect(table.findDescSortedColumn()!.getElement()).toHaveTextContent('Name');
+        expect(sortedColumn(container, 'descending')).toHaveTextContent('Name');
         expect(sortArea(container, 'Cost')).toBeNull();
         expect(renderNames(container)[0]).toContain('b');
     });
@@ -390,8 +422,7 @@ describe('sorting', () => {
         const {container} = render(<IdeaListView title="Projects" columnDefinitions={SORT_COLUMNS} defaultSortingColumn="name"
                                                  onFetchRecords={() => Promise.resolve({listing: rows(), paginator: {total: 3, page_size: 30}})}/>);
         await screen.findByText('b');
-        const table = createWrapper(container).findTable()!;
-        expect(table.findAscSortedColumn()!.getElement()).toHaveTextContent('Name');
+        expect(sortedColumn(container, 'ascending')).toHaveTextContent('Name');
         expect(renderNames(container)[0]).toContain('a');
         expect(sortArea(container, 'Cost')).not.toBeNull();
     });
@@ -400,10 +431,9 @@ describe('sorting', () => {
         const {container} = render(<IdeaListView title="Projects" columnDefinitions={SORT_COLUMNS} defaultSortingColumn="name" showPaginator
                                                  onFetchRecords={() => Promise.resolve({listing: rows(), paginator: {total: 95, page_size: 30}})}/>);
         await screen.findByText('b');
-        const table = createWrapper(container).findTable()!;
         expect(sortArea(container, 'Name')).toBeNull();
         expect(sortArea(container, 'Cost')).toBeNull();
-        expect(table.findAscSortedColumn()).toBeNull();
+        expect(sortedColumn(container, 'ascending')).toBeNull();
         expect(renderNames(container)[0]).toContain('b');
     });
 });
@@ -421,7 +451,7 @@ describe('csv export', () => {
                              onExportAllRecords={() => Promise.resolve(rows)}
                              onFetchRecords={() => Promise.resolve({listing: []})}/>);
         await screen.findByText('No records');
-        await userEvent.click(screen.getByRole('button', {name: 'CSV Export'}));
+        await userEvent.click(screen.getByRole('button', {name: 'Export CSV'}));
         await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
         return await new Promise<string>(resolve => {
             const reader = new FileReader();
@@ -462,13 +492,14 @@ describe('csv export', () => {
                              onExportAllRecords={onExportAllRecords}
                              onFetchRecords={() => Promise.resolve({listing: []})}/>);
         await screen.findByText('No records');
-        const button = screen.getByRole('button', {name: 'CSV Export'});
+        const button = screen.getByRole('button', {name: 'Export CSV'});
         await userEvent.click(button);
         await userEvent.click(button);
         expect(onExportAllRecords).toHaveBeenCalledTimes(1);
-        expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).toBeDisabled();
+        expect(button).toHaveAttribute('aria-busy', 'true');
         await act(async () => finish([]));
-        await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled', 'true'));
+        await waitFor(() => expect(button).not.toBeDisabled());
     });
 });
 
@@ -478,15 +509,20 @@ describe('date range field', () => {
     });
 
     it('offers ranges past one month', async () => {
-        const {container} = render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} showDateRange
-                                                 dateRange={{type: 'relative', amount: 1, unit: 'month'}}
-                                                 onDateRange={range => range}
-                                                 onFetchRecords={() => Promise.resolve({listing: []})}/>);
+        render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} showDateRange
+                             dateRange={{type: 'relative', amount: 1, unit: 'month'}}
+                             onDateRange={range => range}
+                             onFetchRecords={() => Promise.resolve({listing: []})}/>);
         await screen.findByText('No records');
-        const picker = createWrapper(container).findDateRangePicker()!;
-        await act(async () => picker.findTrigger().click());
-        const options = picker.findDropdown()!.findRelativeRangeRadioGroup()!.findButtons().map(button => button.getElement().textContent);
-        expect(options).toEqual(expect.arrayContaining(['Last 3 months', 'Last 1 year']));
+        expect(rangeSelect()).toHaveTextContent('Last month');
+        await userEvent.click(rangeSelect());
+        const options = screen.getAllByRole('option').map(option => option.textContent);
+        expect(options).toEqual(['Last day', 'Last week', 'Last month', 'Last 3 months', 'Last year', 'Custom']);
+        await userEvent.keyboard('{Escape}');
+        // dates are asked for only once Custom is chosen, and open on the range in force, not blank
+        expect(screen.queryByLabelText('Start date')).toBeNull();
+        await chooseRange('Custom');
+        expect((screen.getByLabelText('Start date') as HTMLInputElement).value).not.toBe('');
     });
 
     it('names the range in words', async () => {
@@ -504,9 +540,20 @@ describe('date range field', () => {
                                                  empty="You have no active jobs." emptySearch="No active jobs match your search."
                                                  onFetchRecords={onFetchRecords}/>);
         await screen.findByText('You have no active jobs.');
-        await act(async () => createWrapper(container).findTextFilter()!.findInput().setInputValue('abc'));
+        await search('abc');
         expect(await screen.findByText('No active jobs match your search.')).toBeInTheDocument();
-        await act(async () => createWrapper(container).findTextFilter()!.findInput().setInputValue(''));
+        await search('');
+        expect(await screen.findByText('You have no active jobs.')).toBeInTheDocument();
+    });
+
+    it('offers Clear search on an empty search, which empties the box and lists again', async () => {
+        const onFetchRecords = vi.fn().mockResolvedValue({listing: []});
+        render(<IdeaListView title="Jobs" columnDefinitions={COLUMNS} showFilters filters={[{key: '$all'}]}
+                             empty="You have no active jobs." emptySearch="No active jobs match your search." onFetchRecords={onFetchRecords}/>);
+        await screen.findByText('You have no active jobs.');
+        await search('abc');
+        await userEvent.click(await screen.findByRole('button', {name: 'Clear search'}));
+        expect(screen.getByRole('searchbox')).toHaveValue('');
         expect(await screen.findByText('You have no active jobs.')).toBeInTheDocument();
     });
 
@@ -544,10 +591,10 @@ describe('users table task status', () => {
                 last_task_failure: {task: 'accounts.sync-user', message: 'Directory unavailable', at}
             }]})
         });
-        const message = await screen.findByText(`accounts.sync-user: Directory unavailable (${new Date(at).toLocaleString()})`);
-        const indicator = createWrapper(message.closest('td')!).findStatusIndicator();
-        expect(indicator).not.toBeNull();
-        expect(screen.getByRole('img', {name: 'Error'})).toBeInTheDocument();
+        // the cell says it failed; the message and time sit behind it
+        const message = await screen.findByText('Sync failed');
+        expect(message.closest('td')).toBeInTheDocument();
+        expect(screen.queryByText(/accounts\.sync-user/)).not.toBeInTheDocument();
         expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
     });
 
@@ -559,5 +606,32 @@ describe('users table task status', () => {
             onFetchRecords: () => Promise.resolve({listing: [{username: 'user', enabled: true}]})
         });
         expect(await screen.findByText('Enabled')).toBeInTheDocument();
+    });
+});
+
+describe('list view on a phone', () => {
+    let restore: () => void;
+    beforeEach(() => { initTestAppContext(); });
+    afterEach(() => restore?.());
+
+    it('renders rows as cards below 640px when the page names card columns', async () => {
+        restore = mockViewport(375);
+        renderListView({cardColumns: ['job_id'], onFetchRecords: () => Promise.resolve({listing: [{job_id: '7'}]})});
+        const card = await screen.findByRole('listitem');
+        expect(card).toHaveTextContent('7');
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    });
+
+    it('keeps the table on a wide screen', async () => {
+        restore = mockViewport(1280);
+        renderListView({cardColumns: ['job_id'], onFetchRecords: () => Promise.resolve({listing: [{job_id: '7'}]})});
+        expect(await screen.findByRole('table')).toBeInTheDocument();
+    });
+
+    it('derives cards from the columns on a phone when the page names none', async () => {
+        restore = mockViewport(375);
+        renderListView({onFetchRecords: () => Promise.resolve({listing: [{job_id: '8'}]})});
+        expect(await screen.findByRole('listitem')).toHaveTextContent('8');
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
     });
 });

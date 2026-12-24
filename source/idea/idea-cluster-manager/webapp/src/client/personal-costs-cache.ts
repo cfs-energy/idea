@@ -11,6 +11,8 @@ export class PersonalCostsCache {
     private timer?: ReturnType<typeof setTimeout>;
     private updated = 0;
     private pendingSince = 0;
+    /** the last read's failure, until a read succeeds: a subscriber that arrives after it is told too */
+    private failure?: unknown;
     constructor(private client: MyCostsClient) {}
     read = (): Promise<GetMyCostsResult> => {
         if (this.flight) return this.flight;
@@ -19,6 +21,7 @@ export class PersonalCostsCache {
     };
     private accept = (value: GetMyCostsResult) => {
         this.value = value;
+        this.failure = undefined;
         this.updated = Date.now();
         this.listeners.forEach(listener => listener(value));
         const pending = value.refresh_pending || value.state === 'collecting' || value.state === 'computing';
@@ -31,7 +34,10 @@ export class PersonalCostsCache {
         return value;
     };
     private retry = (error?: unknown) => {
-        if (error) this.errors.forEach(listener => listener(error));
+        if (error) {
+            this.failure = error;
+            this.errors.forEach(listener => listener(error));
+        }
         if (this.listeners.size) this.timer = setTimeout(this.visible, 60000);
     };
     private visible = () => { if (document.visibilityState === 'visible') this.read().catch(this.retry); };
@@ -39,6 +45,7 @@ export class PersonalCostsCache {
         if (onError) this.errors.set(listener, onError);
         this.listeners.add(listener);
         if (this.value) listener(this.value);
+        if (onError && this.failure) onError(this.failure);
         if (this.listeners.size === 1) {
             document.addEventListener('visibilitychange', this.visible);
             if (!this.value || Date.now() - this.updated > 300000) this.read().catch(this.retry);

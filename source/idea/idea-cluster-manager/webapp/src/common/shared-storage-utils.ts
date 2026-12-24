@@ -11,7 +11,7 @@
  * and limitations under the License.
  */
 
-import dot from "dot-object";
+import dot from "./dot";
 import Utils from "./utils";
 import {Constants} from "./constants";
 import {AppContext} from "./index";

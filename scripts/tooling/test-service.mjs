@@ -3,12 +3,11 @@ import { parseArgs } from 'node:util';
 import { pythonEnv, source, run } from './common.mjs';
 
 const component = process.argv[2];
-const packages = { 'data-model': 'ideadatamodel', sdk: 'ideasdk', scheduler: 'ideascheduler', 'cluster-manager': 'ideaclustermanager',
-  'virtual-desktop-controller': 'ideavirtualdesktopcontroller' };
-if (!packages[component]) throw new Error(`Unknown suite: ${component}`);
+const suites = ['data-model', 'sdk', 'scheduler', 'cluster-manager', 'virtual-desktop-controller'];
+if (!suites.includes(component)) throw new Error(`Unknown suite: ${component}`);
 const { values, positionals } = parseArgs({ args: process.argv.slice(3), allowPositionals: true, options: {
   keywords: { type: 'string', short: 'k' }, params: { type: 'string', multiple: true, short: 'p' },
-  'capture-output': { type: 'boolean', short: 'c' }, 'cov-report': { type: 'string' },
+  'capture-output': { type: 'boolean', short: 'c' },
 } });
 const args = ['-m', 'pytest', '-v', '--disable-warnings'];
 for (const param of values.params ?? []) {
@@ -18,7 +17,6 @@ for (const param of values.params ?? []) {
 }
 if (values.keywords) args.push('-k', values.keywords);
 if (values['capture-output']) args.push('--capture=tee-sys');
-if (values['cov-report']) args.push('--cov', packages[component], '--cov-report', values['cov-report']);
 args.push(...positionals);
 const cwd = join(source, `idea-${component}`, 'tests');
 run(process.env.VIRTUAL_ENV ? join(process.env.VIRTUAL_ENV, 'bin/python') : 'python', args,

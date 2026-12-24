@@ -1,0 +1,2923 @@
+{
+  "amazon-prometheus-remote-write-access.yml": {
+    "Statement": [
+      {
+        "Action": "aps:RemoteWrite",
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "amazon-ssm-managed-instance-core.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "ssm:DescribeAssociation",
+          "ssm:GetDeployablePatchSnapshotForInstance",
+          "ssm:GetDocument",
+          "ssm:DescribeDocument",
+          "ssm:GetManifest",
+          "ssm:ListAssociations",
+          "ssm:ListInstanceAssociations",
+          "ssm:PutInventory",
+          "ssm:PutComplianceItems",
+          "ssm:PutConfigurePackageResult",
+          "ssm:UpdateAssociationStatus",
+          "ssm:UpdateInstanceAssociationStatus",
+          "ssm:UpdateInstanceInformation"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ssm:GetParameter",
+          "ssm:GetParameters"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:ssm:*::parameter/aws/*"
+      },
+      {
+        "Action": [
+          "ssmmessages:CreateControlChannel",
+          "ssmmessages:CreateDataChannel",
+          "ssmmessages:OpenControlChannel",
+          "ssmmessages:OpenDataChannel"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2messages:AcknowledgeMessage",
+          "ec2messages:DeleteMessage",
+          "ec2messages:FailMessage",
+          "ec2messages:GetEndpoint",
+          "ec2messages:GetMessages",
+          "ec2messages:SendReply"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "analytics-sink-lambda.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "kinesis:DescribeStream",
+          "kinesis:DescribeStreamSummary",
+          "kinesis:GetRecords",
+          "kinesis:GetShardIterator",
+          "kinesis:ListShards",
+          "kinesis:ListStreams",
+          "kinesis:SubscribeToShard"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:kinesis:us-east-2:123456789012:stream/sample-one-*"
+      },
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "es:ESHttpPost",
+          "es:ESHttpPut"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:CreateNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DeleteNetworkInterface",
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:UnassignPrivateIpAddresses"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "backup-create.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "dynamodb:DescribeTable",
+          "dynamodb:CreateBackup"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*"
+      },
+      {
+        "Action": [
+          "dynamodb:DescribeBackup",
+          "dynamodb:DeleteBackup"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*/backup/*"
+      },
+      {
+        "Action": [
+          "rds:AddTagsToResource",
+          "rds:ListTagsForResource",
+          "rds:DescribeDBSnapshots",
+          "rds:CreateDBSnapshot",
+          "rds:CopyDBSnapshot",
+          "rds:DescribeDBInstances",
+          "rds:CreateDBClusterSnapshot",
+          "rds:DescribeDBClusters",
+          "rds:DescribeDBClusterSnapshots",
+          "rds:CopyDBClusterSnapshot"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "rds:ModifyDBInstance",
+        "Effect": "Allow",
+        "Resource": "arn:aws:rds:*:*:db:*"
+      },
+      {
+        "Action": [
+          "rds:DeleteDBSnapshot",
+          "rds:ModifyDBSnapshotAttribute"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:rds:*:*:snapshot:awsbackup:*"
+      },
+      {
+        "Action": [
+          "rds:DeleteDBClusterSnapshot",
+          "rds:ModifyDBClusterSnapshotAttribute"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:rds:*:*:cluster-snapshot:awsbackup:*"
+      },
+      {
+        "Action": [
+          "storagegateway:CreateSnapshot",
+          "storagegateway:ListTagsForResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:storagegateway:*:*:gateway/*/volume/*"
+      },
+      {
+        "Action": "ec2:CopySnapshot",
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*::snapshot/*"
+      },
+      {
+        "Action": "ec2:CopyImage",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:CreateTags",
+          "ec2:DeleteSnapshot"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*::snapshot/*"
+      },
+      {
+        "Action": [
+          "ec2:CreateImage",
+          "ec2:DeregisterImage"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*:*:image/*"
+      },
+      {
+        "Action": [
+          "ec2:DescribeSnapshots",
+          "ec2:DescribeTags",
+          "ec2:DescribeImages",
+          "ec2:DescribeInstances",
+          "ec2:DescribeInstanceAttribute",
+          "ec2:DescribeInstanceCreditSpecifications",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeElasticGpus",
+          "ec2:DescribeSpotInstanceRequests"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:ModifySnapshotAttribute",
+          "ec2:ModifyImageAttribute"
+        ],
+        "Condition": {
+          "Null": {
+            "aws:ResourceTag/aws:backup:source-resource": "false"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "backup:DescribeBackupVault",
+          "backup:CopyIntoBackupVault",
+          "backup:TagResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:backup:*:*:backup-vault:*"
+      },
+      {
+        "Action": "backup:CopyFromBackupVault",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "elasticfilesystem:Backup",
+          "elasticfilesystem:DescribeTags"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:elasticfilesystem:*:*:file-system/*"
+      },
+      {
+        "Action": [
+          "ec2:CreateSnapshot",
+          "ec2:DeleteSnapshot",
+          "ec2:DescribeVolumes",
+          "ec2:DescribeSnapshots"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*::snapshot/*",
+          "arn:aws:ec2:*:*:volume/*"
+        ]
+      },
+      {
+        "Action": [
+          "kms:Decrypt",
+          "kms:GenerateDataKey"
+        ],
+        "Condition": {
+          "StringLike": {
+            "kms:ViaService": [
+              "dynamodb.*.amazonaws.com"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "kms:DescribeKey",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "kms:CreateGrant",
+        "Condition": {
+          "Bool": {
+            "kms:GrantIsForAWSResource": "true"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "kms:GenerateDataKeyWithoutPlaintext",
+        "Condition": {
+          "StringLike": {
+            "kms:ViaService": [
+              "ec2.*.amazonaws.com"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:kms:*:*:key/*"
+      },
+      {
+        "Action": "tag:GetResources",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ssm:CancelCommand",
+          "ssm:GetCommandInvocation"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ssm:SendCommand",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ssm:*:*:document/AWSEC2-CreateVssSnapshot",
+          "arn:aws:ec2:*:*:instance/*"
+        ]
+      },
+      {
+        "Action": "fsx:DescribeBackups",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:backup/*"
+      },
+      {
+        "Action": "fsx:CreateBackup",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:fsx:*:*:file-system/*",
+          "arn:aws:fsx:*:*:backup/*",
+          "arn:aws:fsx:*:*:volume/*"
+        ]
+      },
+      {
+        "Action": "fsx:DescribeFileSystems",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:file-system/*"
+      },
+      {
+        "Action": "fsx:DescribeVolumes",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:volume/*"
+      },
+      {
+        "Action": "fsx:ListTagsForResource",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:fsx:*:*:file-system/*",
+          "arn:aws:fsx:*:*:volume/*"
+        ]
+      },
+      {
+        "Action": "fsx:DeleteBackup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:backup/*"
+      },
+      {
+        "Action": [
+          "fsx:ListTagsForResource",
+          "fsx:ManageBackupPrincipalAssociations",
+          "fsx:CopyBackup",
+          "fsx:TagResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:backup/*"
+      },
+      {
+        "Action": [
+          "dynamodb:StartAwsBackupJob",
+          "dynamodb:ListTagsOfResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*",
+        "Sid": "DynamodbBackupPermissions"
+      },
+      {
+        "Action": [
+          "backup-gateway:Backup",
+          "backup-gateway:ListTagsForResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:backup-gateway:*:*:vm/*",
+        "Sid": "BackupGatewayBackupPermissions"
+      },
+      {
+        "Action": [
+          "cloudformation:GetTemplate",
+          "cloudformation:DescribeStacks",
+          "cloudformation:ListStackResources"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:cloudformation:*:*:stack/*/*"
+      },
+      {
+        "Action": [
+          "redshift:CreateClusterSnapshot",
+          "redshift:DescribeClusterSnapshots",
+          "redshift:DescribeTags"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:redshift:*:*:snapshot:*/*",
+          "arn:aws:redshift:*:*:cluster:*"
+        ]
+      },
+      {
+        "Action": "redshift:DeleteClusterSnapshot",
+        "Effect": "Allow",
+        "Resource": "arn:aws:redshift:*:*:snapshot:*/*"
+      },
+      {
+        "Action": "redshift:DescribeClusters",
+        "Effect": "Allow",
+        "Resource": "arn:aws:redshift:*:*:cluster:*"
+      },
+      {
+        "Action": "redshift:CreateTags",
+        "Effect": "Allow",
+        "Resource": "arn:aws:redshift:*:*:snapshot:*/*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "backup-restore.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "dynamodb:Scan",
+          "dynamodb:Query",
+          "dynamodb:UpdateItem",
+          "dynamodb:PutItem",
+          "dynamodb:GetItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:BatchWriteItem",
+          "dynamodb:DescribeTable"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*"
+      },
+      {
+        "Action": "dynamodb:RestoreTableFromBackup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*/backup/*"
+      },
+      {
+        "Action": [
+          "ec2:CreateVolume",
+          "ec2:DeleteVolume"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*::snapshot/*",
+          "arn:aws:ec2:*:*:volume/*"
+        ]
+      },
+      {
+        "Action": [
+          "ec2:DescribeImages",
+          "ec2:DescribeInstances",
+          "ec2:DescribeSnapshots",
+          "ec2:DescribeVolumes"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "storagegateway:DeleteVolume",
+          "storagegateway:DescribeCachediSCSIVolumes",
+          "storagegateway:DescribeStorediSCSIVolumes"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:storagegateway:*:*:gateway/*/volume/*"
+      },
+      {
+        "Action": [
+          "storagegateway:DescribeGatewayInformation",
+          "storagegateway:CreateStorediSCSIVolume",
+          "storagegateway:CreateCachediSCSIVolume"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:storagegateway:*:*:gateway/*"
+      },
+      {
+        "Action": "storagegateway:ListVolumes",
+        "Effect": "Allow",
+        "Resource": "arn:aws:storagegateway:*:*:*"
+      },
+      {
+        "Action": [
+          "rds:DescribeDBInstances",
+          "rds:DescribeDBSnapshots",
+          "rds:ListTagsForResource",
+          "rds:RestoreDBInstanceFromDBSnapshot",
+          "rds:DeleteDBInstance",
+          "rds:AddTagsToResource",
+          "rds:DescribeDBClusters",
+          "rds:RestoreDBClusterFromSnapshot",
+          "rds:DeleteDBCluster",
+          "rds:RestoreDBInstanceToPointInTime"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "elasticfilesystem:Restore",
+          "elasticfilesystem:CreateFilesystem",
+          "elasticfilesystem:DescribeFilesystems",
+          "elasticfilesystem:DeleteFilesystem"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:elasticfilesystem:*:*:file-system/*"
+      },
+      {
+        "Action": "kms:DescribeKey",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "kms:Decrypt",
+          "kms:Encrypt",
+          "kms:GenerateDataKey",
+          "kms:ReEncryptTo",
+          "kms:ReEncryptFrom"
+        ],
+        "Condition": {
+          "StringLike": {
+            "kms:ViaService": [
+              "dynamodb.*.amazonaws.com",
+              "ec2.*.amazonaws.com",
+              "elasticfilesystem.*.amazonaws.com",
+              "rds.*.amazonaws.com",
+              "redshift.*.amazonaws.com"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "kms:CreateGrant",
+        "Condition": {
+          "Bool": {
+            "kms:GrantIsForAWSResource": "true"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ebs:CompleteSnapshot",
+          "ebs:StartSnapshot",
+          "ebs:PutSnapshotBlock"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*::snapshot/*"
+      },
+      {
+        "Action": "rds:CreateDBInstance",
+        "Effect": "Allow",
+        "Resource": "arn:aws:rds:*:*:db:*"
+      },
+      {
+        "Action": [
+          "ec2:DeleteSnapshot",
+          "ec2:DeleteTags"
+        ],
+        "Condition": {
+          "Null": {
+            "aws:ResourceTag/aws:backup:source-resource": "false"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*::snapshot/*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "aws:TagKeys": [
+              "aws:backup:source-resource"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*::snapshot/*",
+          "arn:aws:ec2:*:*:instance/*"
+        ]
+      },
+      {
+        "Action": "ec2:RunInstances",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ec2:TerminateInstances",
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*:*:instance/*"
+      },
+      {
+        "Action": "fsx:CreateFileSystemFromBackup",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:fsx:*:*:file-system/*",
+          "arn:aws:fsx:*:*:backup/*"
+        ]
+      },
+      {
+        "Action": [
+          "fsx:DescribeFileSystems",
+          "fsx:TagResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:file-system/*"
+      },
+      {
+        "Action": "fsx:DescribeBackups",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:backup/*"
+      },
+      {
+        "Action": [
+          "fsx:DeleteFileSystem",
+          "fsx:UntagResource"
+        ],
+        "Condition": {
+          "Null": {
+            "aws:ResourceTag/aws:backup:source-resource": "false"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:file-system/*"
+      },
+      {
+        "Action": "fsx:DescribeVolumes",
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:volume/*"
+      },
+      {
+        "Action": [
+          "fsx:CreateVolumeFromBackup",
+          "fsx:TagResource"
+        ],
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "aws:TagKeys": [
+              "aws:backup:source-resource"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:volume/*"
+      },
+      {
+        "Action": "fsx:CreateVolumeFromBackup",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:fsx:*:*:storage-virtual-machine/*",
+          "arn:aws:fsx:*:*:backup/*"
+        ]
+      },
+      {
+        "Action": [
+          "fsx:DeleteVolume",
+          "fsx:UntagResource"
+        ],
+        "Condition": {
+          "Null": {
+            "aws:ResourceTag/aws:backup:source-resource": "false"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:*:*:volume/*"
+      },
+      {
+        "Action": "ds:DescribeDirectories",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "dynamodb:RestoreTableFromAwsBackup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:*:*:table/*",
+        "Sid": "DynamoDBRestorePermissions"
+      },
+      {
+        "Action": "backup-gateway:Restore",
+        "Effect": "Allow",
+        "Resource": "arn:aws:backup-gateway:*:*:hypervisor/*",
+        "Sid": "GatewayRestorePermissions"
+      },
+      {
+        "Action": [
+          "cloudformation:CreateChangeSet",
+          "cloudformation:DescribeChangeSet"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:cloudformation:*:*:stack/*/*"
+      },
+      {
+        "Action": [
+          "redshift:RestoreFromClusterSnapshot",
+          "redshift:RestoreTableFromClusterSnapshot"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:redshift:*:*:snapshot:*/*",
+          "arn:aws:redshift:*:*:cluster:*"
+        ]
+      },
+      {
+        "Action": "redshift:DescribeClusters",
+        "Effect": "Allow",
+        "Resource": "arn:aws:redshift:*:*:cluster:*"
+      },
+      {
+        "Action": "redshift:DescribeTableRestoreStatus",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:DescribeAccountAttributes",
+          "ec2:DescribeAddresses",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeVpcs",
+          "ec2:DescribeInternetGateways"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "iam:PassRole",
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "backup-s3-create.yml": {
+    "Statement": [
+      {
+        "Action": "cloudwatch:GetMetricData",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "events:DeleteRule",
+          "events:PutTargets",
+          "events:DescribeRule",
+          "events:EnableRule",
+          "events:PutRule",
+          "events:RemoveTargets",
+          "events:ListTargetsByRule",
+          "events:DisableRule"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:events:*:*:rule/AwsBackupManagedRule*"
+      },
+      {
+        "Action": "events:ListRules",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "kms:Decrypt",
+          "kms:DescribeKey"
+        ],
+        "Condition": {
+          "StringLike": {
+            "kms:ViaService": "s3.*.amazonaws.com"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "s3:GetBucketTagging",
+          "s3:GetInventoryConfiguration",
+          "s3:ListBucketVersions",
+          "s3:ListBucket",
+          "s3:GetBucketVersioning",
+          "s3:GetBucketLocation",
+          "s3:GetBucketAcl",
+          "s3:PutInventoryConfiguration",
+          "s3:GetBucketNotification",
+          "s3:PutBucketNotification"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::*"
+      },
+      {
+        "Action": [
+          "s3:GetObjectAcl",
+          "s3:GetObject",
+          "s3:GetObjectVersionTagging",
+          "s3:GetObjectVersionAcl",
+          "s3:GetObjectTagging",
+          "s3:GetObjectVersion"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::*/*"
+      },
+      {
+        "Action": "s3:ListAllMyBuckets",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "backup:TagResource",
+        "Effect": "Allow",
+        "Resource": "arn:aws:backup:*:*:*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "backup-s3-restore.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "s3:CreateBucket",
+          "s3:ListBucketVersions",
+          "s3:ListBucket",
+          "s3:GetBucketVersioning",
+          "s3:GetBucketLocation",
+          "s3:PutBucketVersioning"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::*"
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:DeleteObject",
+          "s3:PutObjectVersionAcl",
+          "s3:GetObjectVersionAcl",
+          "s3:GetObjectTagging",
+          "s3:PutObjectTagging",
+          "s3:GetObjectAcl",
+          "s3:PutObjectAcl",
+          "s3:ListMultipartUploadParts",
+          "s3:PutObject"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::*/*"
+      },
+      {
+        "Action": [
+          "kms:DescribeKey",
+          "kms:GenerateDataKey"
+        ],
+        "Condition": {
+          "StringLike": {
+            "kms:ViaService": "s3.*.amazonaws.com"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "bedrock-invocation-logging.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/cluster-manager/bedrock-invocations:log-stream:*",
+        "Sid": "BedrockInvocationLogDelivery"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "cloud-watch-agent-server-policy.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "cloudwatch:PutMetricData",
+          "ec2:DescribeVolumes",
+          "ec2:DescribeTags",
+          "logs:DescribeLogStreams",
+          "logs:DescribeLogGroups"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "logs:PutLogEvents",
+          "logs:CreateLogStream",
+          "logs:CreateLogGroup"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "cluster-manager.yml": {
+    "Statement": [
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-vdc-controller"
+      },
+      {
+        "Action": [
+          "ec2:DescribeVolumes",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeInstances",
+          "ec2:DescribeInstanceTypes",
+          "fsx:DescribeFileSystems",
+          "elasticfilesystem:DescribeFileSystems",
+          "pricing:GetProducts",
+          "budgets:ViewBudget",
+          "ce:GetCostAndUsage",
+          "ce:GetTags",
+          "ce:GetDimensionValues"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*:123456789012:volume/*",
+          "arn:aws:ec2:*:123456789012:network-interface/*"
+        ]
+      },
+      {
+        "Action": "ses:SendEmail",
+        "Effect": "Allow",
+        "Resource": "arn:aws:ses:*:123456789012:identity/*"
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "s3:PutObject",
+          "s3:GetBucketAcl"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012"
+        ]
+      },
+      {
+        "Action": "s3:DeleteObject",
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/metrics/outbox/*"
+      },
+      {
+        "Action": "dynamodb:DescribeTimeToLive",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal"
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:BatchGetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:DescribeTable",
+          "dynamodb:DescribeStream",
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator",
+          "dynamodb:ListStreams",
+          "dynamodb:UpdateItem",
+          "dynamodb:PutItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:TagResource",
+          "dynamodb:CreateTable",
+          "dynamodb:UpdateTable",
+          "dynamodb:UpdateTimeToLive"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.personal-costs",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.reporting-snapshots",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens/index/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings/stream/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.modules",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.email-templates",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.sequence-config",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.groups",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.group-members",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.sso-state",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.group-members/stream/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects/index/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects.user-projects",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects.project-groups",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.distributed-lock"
+        ]
+      },
+      {
+        "Action": "cloudwatch:PutMetricData",
+        "Condition": {
+          "StringLike": {
+            "cloudwatch:namespace": "IDEA/*"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ds:ResetUserPassword",
+        "Effect": "Allow",
+        "Resource": "arn:aws:ds:us-east-2:123456789012:directory/d-0123456789"
+      },
+      {
+        "Action": [
+          "secretsmanager:GetSecretValue",
+          "secretsmanager:PutSecretValue"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "secretsmanager:ResourceTag/idea:ClusterName": "sample-one",
+            "secretsmanager:ResourceTag/idea:ModuleName": [
+              "cluster-manager",
+              "directoryservice"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Condition": {
+          "StringEquals": {
+            "secretsmanager:ResourceTag/idea:ClusterName": "sample-one",
+            "secretsmanager:ResourceTag/idea:SecretType": "jwt-signing"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "cognito-idp:*",
+        "Effect": "Allow",
+        "Resource": "arn:aws:cognito-idp:us-east-2:123456789012:userpool/us-east-2_SampleOne"
+      },
+      {
+        "Action": "sqs:*",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:sqs:us-east-2:123456789012:sample-one-cluster-manager-tasks.fifo",
+          "arn:aws:sqs:us-east-2:123456789012:sample-one-cluster-manager-notifications.fifo",
+          "arn:aws:sqs:us-east-2:123456789012:sample-one-directoryservice-ad-automation.fifo"
+        ],
+        "Sid": "ClusterManagerSQSQueues"
+      },
+      {
+        "Action": [
+          "kinesis:PutRecord",
+          "kinesis:PutRecords"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:kinesis:us-east-2:123456789012:stream/sample-one-*"
+      },
+      {
+        "Action": [
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:DescribeTable"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.controller.session-history"
+      },
+      {
+        "Action": "cloudwatch:GetMetricData",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "logs:FilterLogEvents",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/dcv-session/*"
+      },
+      {
+        "Action": [
+          "ecs:ListServices",
+          "ecs:ListTasks",
+          "ecs:DescribeServices",
+          "ecs:DescribeTasks"
+        ],
+        "Condition": {
+          "ArnEquals": {
+            "ecs:cluster": "arn:aws:ecs:us-east-2:123456789012:cluster/sample-one-ecs"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ecs:DescribeTaskDefinition",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.controller.user-sessions"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "compute-node.yml": {
+    "Statement": [
+      {
+        "Action": "s3:GetObject",
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/scheduler/bootstrap/*",
+        "Sid": "AllowReadAccessForClusterS3Bucket"
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::dcv-license.us-east-2/*",
+          "arn:aws:s3:::ec2-linux-nvidia-drivers/*",
+          "arn:aws:s3:::ec2-linux-nvidia-drivers",
+          "arn:aws:s3:::ec2-windows-nvidia-drivers/*",
+          "arn:aws:s3:::ec2-windows-nvidia-drivers",
+          "arn:aws:s3:::nvidia-gaming/*",
+          "arn:aws:s3:::nvidia-gaming-drivers",
+          "arn:aws:s3:::nvidia-gaming-drivers/*",
+          "arn:aws:s3:::ec2-amd-linux-drivers/*",
+          "arn:aws:s3:::ec2-amd-linux-drivers",
+          "arn:aws:s3:::ec2-amd-windows-drivers/*",
+          "arn:aws:s3:::ec2-amd-windows-drivers"
+        ]
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEqualsIfExists": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:us-east-2:123456789012:volume/*",
+          "arn:aws:ec2:us-east-2:123456789012:network-interface/*"
+        ]
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "ArnEquals": {
+            "ec2:SourceInstanceARN": "arn:aws:ec2:us-east-2:123456789012:instance/${ec2:InstanceID}"
+          },
+          "ForAllValues:StringEquals": {
+            "aws:TagKeys": [
+              "idea:BootstrapStatus",
+              "idea:BootstrapDetail",
+              "idea:AmiBuilderStatus"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "ec2:DescribeVolumes",
+          "ec2:DescribeNetworkInterfaces",
+          "fsx:DescribeFileSystems",
+          "tag:GetResources"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-scheduler-job-status-events",
+        "Sid": "JobStatusEvents"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-directoryservice-ad-automation.fifo",
+        "Sid": "ADAutomationSQS"
+      },
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
+        "Sid": "ADAutomationDDB"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "controller-scheduled-event-transformer-lambda.yml": {
+    "Statement": [
+      {
+        "Action": "logs:CreateLogGroup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "logs:DeleteLogStream"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*:log-stream:*",
+        "Sid": "CloudWatchLogStreamPermissions"
+      },
+      {
+        "Action": "ec2:DescribeInstances",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-vdc-events.fifo"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "controller-ssm-command-pass-role.yml": {
+    "Statement": [
+      {
+        "Action": "sns:Publish",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sns:us-east-2:123456789012:sample-one-vdc-ssm-commands-sns-topic"
+      },
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/dcv-session/*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-cluster-endpoints.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "elasticloadbalancing:ModifyListener",
+          "elasticloadbalancing:CreateRule",
+          "elasticloadbalancing:DeleteRule",
+          "elasticloadbalancing:ModifyRule",
+          "elasticloadbalancing:DescribeRules",
+          "elasticloadbalancing:DescribeTags",
+          "elasticloadbalancing:AddTags"
+        ],
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ClusterEndpointManagementRules"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-detach-project-boundaries.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": "iam:ListRoles",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ListProjectRoles"
+      },
+      {
+        "Action": [
+          "iam:GetRole",
+          "iam:DeleteRolePermissionsBoundary"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:iam::123456789012:role/idea/sample-one/projects/*",
+        "Sid": "ClearProjectRoleBoundaries"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-ensure-log-group.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:PutRetentionPolicy"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/cluster-manager/bedrock-invocations",
+        "Sid": "EnsureBedrockInvocationLogGroup"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-get-ad-security-group.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": "ds:DescribeDirectories",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "DescribeDirectories"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-opensearch-private-ips.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": "ec2:DescribeNetworkInterfaces",
+        "Condition": {
+          "ForAllValues:ArnEqualsIfExists": {
+            "ec2:Vpc": "arn:aws:ec2:us-east-2:123456789012:vpc/vpc-0123456789abcdef0"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "DescribeNetworkInterfaces"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-self-signed-certificate.yml": {
+    "Statement": [
+      {
+        "Action": "logs:CreateLogGroup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*:log-stream:*",
+        "Sid": "CloudWatchLogStreamPermissions"
+      },
+      {
+        "Action": "acm:ListCertificates",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ACMPermissions"
+      },
+      {
+        "Action": "secretsmanager:ListSecrets",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "SecretsManagerPermissions"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom-resource-update-cluster-settings.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings/stream/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.modules"
+        ]
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "custom_resource_sso_claim_modifier.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "ec2state-event-transformer.yml": {
+    "Statement": [
+      {
+        "Action": "logs:CreateLogGroup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*:log-stream:*",
+        "Sid": "CloudWatchLogStreamPermissions"
+      },
+      {
+        "Action": "ec2:DescribeInstances",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "sns:Publish",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sns:us-east-2:123456789012:sample-one-*ec2-state-change*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "log-retention.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:PutRetentionPolicy",
+          "logs:DeleteRetentionPolicy"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "openldap-server.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "ec2:DescribeVolumes",
+          "ec2:DescribeNetworkInterfaces"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEqualsIfExists": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:us-east-2:123456789012:volume/*",
+          "arn:aws:ec2:us-east-2:123456789012:network-interface/*"
+        ]
+      },
+      {
+        "Action": "s3:GetObject",
+        "Effect": "Allow",
+        "Resource": "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/bootstrap/*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "ArnEquals": {
+            "ec2:SourceInstanceARN": "arn:aws:ec2:us-east-2:123456789012:instance/${ec2:InstanceID}"
+          },
+          "ForAllValues:StringEquals": {
+            "aws:TagKeys": [
+              "idea:BootstrapStatus"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Condition": {
+          "StringEquals": {
+            "secretsmanager:ResourceTag/idea:ClusterName": "sample-one",
+            "secretsmanager:ResourceTag/idea:ModuleName": "directoryservice"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "project-role-boundary.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "bedrock:GetInferenceProfile",
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream",
+          "bedrock:ListInferenceProfiles",
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "ec2:CreateTags",
+          "ec2:DescribeInstanceTypes",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeTags",
+          "ec2:DescribeVolumes",
+          "fsx:DescribeFileSystems",
+          "kms:CreateGrant",
+          "kms:Decrypt",
+          "kms:DescribeKey",
+          "kms:Encrypt",
+          "kms:GenerateDataKey",
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams",
+          "logs:PutLogEvents",
+          "s3:GetObject",
+          "s3:ListBucket",
+          "secretsmanager:GetSecretValue",
+          "sqs:ChangeMessageVisibility",
+          "sqs:DeleteMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:GetQueueUrl",
+          "sqs:ReceiveMessage",
+          "sqs:SendMessage",
+          "sts:GetCallerIdentity",
+          "tag:GetResources"
+        ],
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ProjectRoleServiceCeiling"
+      },
+      {
+        "Action": [
+          "aps:RemoteWrite",
+          "cloudwatch:PutMetricData",
+          "ec2messages:*",
+          "ssm:*",
+          "ssmmessages:*"
+        ],
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ProjectRoleManagedPolicyCeiling"
+      },
+      {
+        "Action": [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+        ],
+        "Condition": {
+          "Null": {
+            "bedrock:InferenceProfileArn": "true"
+          }
+        },
+        "Effect": "Deny",
+        "Resource": "arn:aws:bedrock:*::foundation-model/*",
+        "Sid": "DenyFoundationModelInvokeOutsideInferenceProfile"
+      },
+      {
+        "Action": [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+        ],
+        "Effect": "Deny",
+        "Resource": "arn:aws:bedrock:*:*:inference-profile/*",
+        "Sid": "DenySystemInferenceProfileInvoke"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "scheduler-image-pipeline.yml": {
+    "Statement": [
+      {
+        "Action": "ssm:SendCommand",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ssm:us-east-2::document/AWS-RunPowerShellScript",
+          "arn:aws:ssm:us-east-2::document/AWS-RunShellScript"
+        ]
+      },
+      {
+        "Action": "ssm:SendCommand",
+        "Condition": {
+          "StringEquals": {
+            "ssm:resourceTag/idea:ClusterName": "sample-one",
+            "ssm:resourceTag/idea:ModuleId": "scheduler",
+            "ssm:resourceTag/idea:NodeType": [
+              "ami-builder",
+              "compute-node"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "ec2:CreateTags",
+          "ec2:DeleteTags"
+        ],
+        "Condition": {
+          "ForAnyValue:StringEquals": {
+            "aws:TagKeys": [
+              "idea:ClusterName",
+              "idea:NodeType",
+              "idea:ModuleId"
+            ]
+          },
+          "Null": {
+            "ec2:CreateAction": "true"
+          }
+        },
+        "Effect": "Deny",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*",
+        "Sid": "IdentityTagsSetOnlyAtLaunch"
+      },
+      {
+        "Action": [
+          "ec2:CreateSnapshot",
+          "ec2:CreateImage"
+        ],
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ComputeNodeAmiBuilderPermissions1"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEquals": {
+            "ec2:CreateAction": [
+              "CreateImage"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ComputeNodeAmiBuilderPermissions2"
+      },
+      {
+        "Action": "ec2:GetConsoleOutput",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*",
+        "Sid": "ComputeImageFailureConsole"
+      },
+      {
+        "Action": "logs:GetLogEvents",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/scheduler/ami-builder*",
+        "Sid": "ComputeImageFailureLog"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2::image/*",
+        "Sid": "ComputeImagePromotionTag"
+      },
+      {
+        "Action": [
+          "ec2:DeregisterImage",
+          "ec2:DeleteSnapshot"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one",
+            "aws:ResourceTag/idea:AmiBuilder": "true",
+            "aws:ResourceTag/idea:ModuleName": "scheduler"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:us-east-2::image/*",
+          "arn:aws:ec2:us-east-2::snapshot/*"
+        ],
+        "Sid": "ComputeImageCleanup"
+      },
+      {
+        "Action": "dynamodb:Scan",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.controller.software-stacks",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.controller.image-builds"
+        ],
+        "Sid": "ImageReferenceReads"
+      },
+      {
+        "Action": [
+          "dynamodb:UpdateItem",
+          "dynamodb:ConditionCheckItem"
+        ],
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "scheduler.compute_node_ami",
+              "scheduler.images.default_image_pinned",
+              "scheduler.images.image_refresh_last_run_on",
+              "scheduler.images.refreshed_release",
+              "scheduler.metrics.backfill.jobs"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
+        "Sid": "ComputeImageSettings"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "scheduler-read-only.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "pricing:GetProducts",
+          "budgets:ViewBudget",
+          "ec2:DescribeInstances",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeImages",
+          "ec2:DescribeInstanceAttribute",
+          "ec2:DescribeInstanceTypes",
+          "ec2:DescribeInstanceTypeOfferings",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:GetSpotPlacementScores",
+          "ec2:DescribeInstanceStatus",
+          "ec2:DescribeReservedInstances",
+          "ec2:DescribeSpotInstanceRequests",
+          "ec2:DescribeVpcClassicLink",
+          "ec2:DescribeVolumes",
+          "ec2:DescribePlacementGroups",
+          "ec2:DescribeKeyPairs",
+          "ec2:DescribeLaunchTemplates",
+          "ec2:DescribeLaunchTemplateVersions",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSpotFleetRequests",
+          "ec2:DescribeSpotFleetInstances",
+          "ec2:DescribeSpotFleetRequestHistory",
+          "ec2:DescribeTags",
+          "fsx:DescribeFileSystems",
+          "fsx:DescribeDataRepositoryAssociations",
+          "iam:GetInstanceProfile",
+          "autoscaling:DescribeAutoScalingGroups",
+          "autoscaling:DescribeScalingActivities",
+          "autoscaling:DescribeLaunchConfigurations",
+          "autoscaling:DescribeLifecycleHooks",
+          "autoscaling:DescribeNotificationConfigurations",
+          "ec2:DescribeNetworkAcls",
+          "elasticloadbalancing:DescribeRules",
+          "elasticloadbalancing:DescribeListeners",
+          "elasticloadbalancing:DescribeTargetGroups",
+          "savingsplans:DescribeSavingsPlans",
+          "servicequotas:ListServiceQuotas",
+          "ssm:ListDocuments",
+          "ssm:ListDocumentVersions",
+          "ssm:DescribeDocument",
+          "ssm:GetDocument",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeDocumentParameters",
+          "ssm:DescribeInstanceProperties",
+          "ssm:ListCommands",
+          "ssm:GetCommandInvocation",
+          "ssm:DescribeAutomationExecutions"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:DescribeTable",
+          "dynamodb:DescribeStream",
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator",
+          "dynamodb:ListStreams"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings/stream/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.modules"
+        ]
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "scheduler.yml": {
+    "Statement": [
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users"
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens/index/*"
+        ]
+      },
+      {
+        "Action": "dynamodb:UpdateItem",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:Attributes": [
+              "token_id",
+              "last_used_on"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens"
+      },
+      {
+        "Action": "cognito-idp:AdminListGroupsForUser",
+        "Effect": "Allow",
+        "Resource": "arn:aws:cognito-idp:us-east-2:123456789012:userpool/us-east-2_SampleOne"
+      },
+      {
+        "Action": [
+          "autoscaling:UpdateAutoScalingGroup",
+          "autoscaling:DeleteAutoScalingGroup",
+          "autoscaling:CreateAutoScalingGroup",
+          "autoscaling:DetachInstances",
+          "ec2:DeleteLaunchTemplate",
+          "ec2:CreateLaunchTemplate"
+        ],
+        "Condition": {
+          "StringLikeIfExists": {
+            "autoscaling:LaunchConfigurationName": "sample-one*"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*:123456789012:volume/*",
+          "arn:aws:ec2:*:123456789012:network-interface/*",
+          "arn:aws:ec2:*:123456789012:spot-instances-request/*"
+        ]
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "Null": {
+            "ec2:CreateAction": "false"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "cloudformation:DescribeStackResources",
+          "cloudformation:DescribeStacks",
+          "cloudformation:GetTemplate"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "cloudformation:CreateStack",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestTag/idea:ClusterName": "sample-one",
+            "aws:RequestTag/idea:StackType": "job"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "cloudformation:DeleteStack",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one",
+            "aws:ResourceTag/idea:StackType": "job"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:RunInstances",
+          "ec2:StopInstances",
+          "ec2:StartInstances",
+          "ec2:TerminateInstances",
+          "ec2:CreatePlacementGroup",
+          "ec2:DeletePlacementGroup",
+          "ec2:ModifyInstanceAttribute"
+        ],
+        "Condition": {
+          "ForAllValues:ArnEqualsIfExists": {
+            "ec2:Vpc": "arn:aws:ec2:us-east-2:123456789012:vpc/vpc-0123456789abcdef0"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:*:*:subnet/*",
+          "arn:aws:ec2:*:123456789012:key-pair/*",
+          "arn:aws:ec2:*:123456789012:instance/*",
+          "arn:aws:ec2:*:*:snapshot/*",
+          "arn:aws:ec2:*:123456789012:launch-template/*",
+          "arn:aws:ec2:*:123456789012:volume/*",
+          "arn:aws:ec2:*:123456789012:security-group/*",
+          "arn:aws:ec2:*:123456789012:placement-group/*",
+          "arn:aws:ec2:*:123456789012:network-interface/*",
+          "arn:aws:ec2:*:*:spot-instances-request/*",
+          "arn:aws:ec2:*:*:image/*"
+        ]
+      },
+      {
+        "Action": [
+          "fsx:CreateFileSystem",
+          "fsx:TagResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:us-east-2:123456789012:file-system/*"
+      },
+      {
+        "Action": "fsx:DeleteFileSystem",
+        "Condition": {
+          "StringLike": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:fsx:us-east-2:123456789012:file-system/*"
+      },
+      {
+        "Action": "iam:CreateServiceLinkedRole",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:iam::123456789012:role/aws-service-role/s3.data-source.lustre.fsx.amazonaws.com/*",
+          "arn:aws:iam::123456789012:role/aws-service-role/autoscaling.amazonaws.com/*",
+          "arn:aws:iam::123456789012:role/aws-service-role/spotfleet.amazonaws.com/*",
+          "arn:aws:iam::123456789012:role/aws-service-role/fsx.amazonaws.com/*"
+        ]
+      },
+      {
+        "Action": [
+          "ec2:CreatePlacementGroup",
+          "ec2:DeletePlacementGroup",
+          "ec2:RequestSpotFleet",
+          "ec2:ModifySpotFleetRequest",
+          "ec2:CancelSpotFleetRequests"
+        ],
+        "Condition": {
+          "ForAllValues:ArnEqualsIfExists": {
+            "ec2:Vpc": "arn:aws:ec2:us-east-2:123456789012:vpc/vpc-0123456789abcdef0"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "s3:GetBucketAcl"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012"
+        ]
+      },
+      {
+        "Action": "s3:PutObject",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/scheduler/bootstrap/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/logs/scheduler/*"
+        ]
+      },
+      {
+        "Action": [
+          "dynamodb:TagResource",
+          "dynamodb:BatchGet*",
+          "dynamodb:DescribeStream",
+          "dynamodb:DescribeTable",
+          "dynamodb:Get*",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchWrite*",
+          "dynamodb:CreateTable",
+          "dynamodb:Delete*",
+          "dynamodb:Update*",
+          "dynamodb:PutItem"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.queue-profiles",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.applications",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.license-resources",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.image-builds",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.scratch-cleanup",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.instance-availability"
+        ]
+      },
+      {
+        "Action": [
+          "iam:PassRole",
+          "iam:CreateServiceLinkedRole"
+        ],
+        "Condition": {
+          "ForAllValues:ArnEqualsIfExists": {
+            "ec2:Vpc": "arn:aws:ec2:us-east-2:123456789012:vpc/vpc-0123456789abcdef0"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          {
+            "Fn::GetAtt": [
+              "computenoderole",
+              "Arn"
+            ]
+          },
+          {
+            "Fn::GetAtt": [
+              "spotfleetrequestrole",
+              "Arn"
+            ]
+          }
+        ]
+      },
+      {
+        "Action": "dynamodb:Scan",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.groups",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.group-members"
+        ],
+        "Sid": "ClusterUserSync"
+      },
+      {
+        "Action": "cloudwatch:PutMetricData",
+        "Condition": {
+          "StringLike": {
+            "cloudwatch:namespace": "IDEA/*"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "iam:SimulatePrincipalPolicy",
+        "Effect": "Allow",
+        "Resource": {
+          "Fn::GetAtt": [
+            "schedulerrole",
+            "Arn"
+          ]
+        }
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Condition": {
+          "StringEquals": {
+            "secretsmanager:ResourceTag/idea:ClusterName": "sample-one",
+            "secretsmanager:ResourceTag/idea:ModuleName": "scheduler"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "sqs:DeleteMessage",
+          "sqs:ReceiveMessage",
+          "sqs:SendMessage",
+          "sqs:GetQueueAttributes",
+          "sqs:ChangeMessageVisibility",
+          "sqs:GetQueueUrl"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-scheduler-job-status-events",
+        "Sid": "JobStatusEventsQueue"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-cluster-manager-notifications.fifo",
+        "Sid": "SendUserNotifications"
+      },
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:PutRetentionPolicy"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/scheduler/job-*"
+      },
+      {
+        "Action": "lambda:InvokeFunction",
+        "Effect": "Allow",
+        "Resource": "arn:aws:lambda:us-east-2:123456789012:function:sample-one-solution-metrics"
+      },
+      {
+        "Action": [
+          "kinesis:PutRecord",
+          "kinesis:PutRecords"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:kinesis:us-east-2:123456789012:stream/sample-one-*"
+      },
+      {
+        "Action": "route53:ChangeResourceRecordSets",
+        "Effect": "Allow",
+        "Resource": "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ",
+        "Sid": "SchedulerDnsRecord"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-directoryservice-ad-automation.fifo",
+        "Sid": "ADAutomationSQS"
+      },
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
+        "Sid": "ADAutomationDDB"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "solution-metrics-lambda-function.yml": {
+    "Statement": [
+      {
+        "Action": "logs:CreateLogGroup",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "logs:DeleteLogStream"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*:log-stream:*",
+        "Sid": "CloudWatchLogStreamPermissions"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "spot-fleet-request.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "ec2:DescribeImages",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeInstanceStatus"
+        ],
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "ReadOnlyPermissions"
+      },
+      {
+        "Action": "ec2:RequestSpotInstances",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "RequestSpotInstances"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Effect": "Allow",
+        "Resource": "*",
+        "Sid": "CreateTagsForAllSpotFleetResources"
+      },
+      {
+        "Action": [
+          "ec2:TerminateInstances",
+          "ec2:RunInstances",
+          "iam:CreateServiceLinkedRole"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "ec2:Vpc": "arn:aws:ec2:us-east-2:123456789012:vpc/vpc-0123456789abcdef0"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:*:123456789012:instance/*",
+        "Sid": "SpotFleetPermissions"
+      },
+      {
+        "Action": "iam:PassRole",
+        "Condition": {
+          "StringEquals": {
+            "iam:PassedToService": [
+              "ec2.amazonaws.com"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": {
+          "Fn::GetAtt": [
+            "spotfleetrequestrole",
+            "Arn"
+          ]
+        },
+        "Sid": "PassRole"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "sso-challenge-lambda.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DeleteLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/aws/lambda/sample-one*",
+        "Sid": "CloudWatchLogsPermissions"
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Effect": "Allow",
+        "Resource": {
+          "Ref": "ssochallengekey"
+        },
+        "Sid": "SignInChallengeKey"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "virtual-desktop-controller.yml": {
+    "Statement": [
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users"
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens/index/*"
+        ]
+      },
+      {
+        "Action": "dynamodb:UpdateItem",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:Attributes": [
+              "token_id",
+              "last_used_on"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens"
+      },
+      {
+        "Action": "cognito-idp:AdminListGroupsForUser",
+        "Effect": "Allow",
+        "Resource": "arn:aws:cognito-idp:us-east-2:123456789012:userpool/us-east-2_SampleOne"
+      },
+      {
+        "Action": [
+          "ec2:DescribeVolumes",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeImageAttribute",
+          "ec2:DescribeImages",
+          "ec2:DescribeLaunchTemplates",
+          "ec2:DescribeLaunchTemplateVersions",
+          "ec2:DescribeInstances",
+          "ec2:DescribeInstanceStatus",
+          "ec2:DescribeInstanceTypes",
+          "ec2:DescribeInstanceTypeOfferings",
+          "ec2:DeregisterImage",
+          "fsx:DescribeFileSystems",
+          "ssm:ListDocuments",
+          "ssm:ListDocumentVersions",
+          "ssm:DescribeDocument",
+          "ssm:GetDocument",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeDocumentParameters",
+          "ssm:DescribeInstanceProperties",
+          "ssm:ListCommands",
+          "ssm:GetCommandInvocation",
+          "ssm:DescribeAutomationExecutions",
+          "dynamodb:ListTables",
+          "application-autoscaling:RegisterScalableTarget",
+          "application-autoscaling:PutScalingPolicy",
+          "application-autoscaling:DescribeScalingPolicies",
+          "budgets:ViewBudget"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "autoscaling:DescribeAutoScalingGroups",
+          "autoscaling:DescribeAutoScalingInstances",
+          "autoscaling:DescribeLaunchConfigurations",
+          "autoscaling:DescribeScalingActivities",
+          "autoscaling:DescribeTags",
+          "autoscaling:DescribeWarmPool"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": [
+          "ec2:StartInstances",
+          "ec2:StopInstances",
+          "ec2:RebootInstances",
+          "ec2:TerminateInstances",
+          "ec2:ModifyInstanceAttribute",
+          "ec2:CreateTags",
+          "ec2:DeleteTags",
+          "ec2:CreateImage"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one",
+            "aws:ResourceTag/idea:ModuleId": "vdc"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "ec2:CreateTags",
+          "ec2:DeleteTags"
+        ],
+        "Condition": {
+          "ForAnyValue:StringEquals": {
+            "aws:TagKeys": [
+              "idea:ClusterName",
+              "idea:NodeType",
+              "idea:ModuleId"
+            ]
+          },
+          "Null": {
+            "ec2:CreateAction": "true"
+          }
+        },
+        "Effect": "Deny",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*",
+        "Sid": "IdentityTagsSetOnlyAtLaunch"
+      },
+      {
+        "Action": "ec2:RunInstances",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "ec2:RunInstances",
+          "ec2:CreateImage"
+        ],
+        "Effect": "Allow",
+        "NotResource": "arn:aws:ec2:*:*:instance/*"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEquals": {
+            "ec2:CreateAction": [
+              "RunInstances",
+              "CreateImage"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:us-east-2:123456789012:instance/*",
+          "arn:aws:ec2:us-east-2:*:image/*",
+          "arn:aws:ec2:us-east-2:*:snapshot/*"
+        ]
+      },
+      {
+        "Action": "ssm:SendCommand",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ssm:us-east-2::document/AWS-RunShellScript",
+          "arn:aws:ssm:us-east-2::document/AWS-RunPowerShellScript"
+        ]
+      },
+      {
+        "Action": "ssm:SendCommand",
+        "Condition": {
+          "StringEquals": {
+            "ssm:resourceTag/idea:ClusterName": "sample-one",
+            "ssm:resourceTag/idea:ModuleId": "vdc"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket",
+          "s3:GetBucketAcl"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012"
+        ]
+      },
+      {
+        "Action": "s3:PutObject",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/vdc/bootstrap/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/vdc/dcv-host-bootstrap/*"
+        ]
+      },
+      {
+        "Action": [
+          "sqs:DeleteMessage",
+          "sqs:ReceiveMessage",
+          "sqs:SendMessage",
+          "sqs:GetQueueAttributes"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:sqs:us-east-2:123456789012:sample-one-vdc-events.fifo",
+          "arn:aws:sqs:us-east-2:123456789012:sample-one-vdc-controller"
+        ]
+      },
+      {
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:DescribeTable",
+          "dynamodb:DescribeStream",
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator",
+          "dynamodb:ListStreams"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings/stream/*",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.modules"
+        ]
+      },
+      {
+        "Action": "dynamodb:UpdateItem",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "vdc.software_stacks.base_stacks_seeded_release",
+              "vdc.software_stacks.images_baked_release",
+              "vdc.software_stacks.image_refresh_last_run_on",
+              "vdc.software_stacks.expiry_last_digest_on",
+              "vdc.software_stacks.image_refresh_schedule.enabled",
+              "vdc.software_stacks.image_refresh_schedule.day",
+              "vdc.software_stacks.image_refresh_schedule.hour"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings"
+      },
+      {
+        "Action": "ec2:GetConsoleOutput",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "logs:FilterLogEvents",
+          "logs:GetLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/dcv-host*",
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/ami-builder*"
+        ]
+      },
+      {
+        "Action": "ec2:DeleteSnapshot",
+        "Condition": {
+          "StringEquals": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one",
+            "aws:ResourceTag/idea:AmiBuilder": "true",
+            "aws:ResourceTag/idea:ModuleName": "virtual-desktop-controller"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2::snapshot/*"
+      },
+      {
+        "Action": "dynamodb:Scan",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.queue-profiles",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.image-builds"
+        ]
+      },
+      {
+        "Action": [
+          "dynamodb:Scan",
+          "dynamodb:GetItem",
+          "dynamodb:PutItem"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.scheduler.instance-availability"
+      },
+      {
+        "Action": [
+          "dynamodb:BatchGet*",
+          "dynamodb:DescribeStream",
+          "dynamodb:DescribeTable",
+          "dynamodb:Get*",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchWrite*",
+          "dynamodb:CreateTable",
+          "dynamodb:Delete*",
+          "dynamodb:Update*",
+          "dynamodb:PutItem",
+          "dynamodb:TagResource"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.*"
+      },
+      {
+        "Action": "cloudwatch:PutMetricData",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "cloudtrail:LookupEvents",
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "secretsmanager:GetSecretValue",
+        "Condition": {
+          "StringEquals": {
+            "secretsmanager:ResourceTag/idea:ClusterName": "sample-one",
+            "secretsmanager:ResourceTag/idea:ModuleName": "virtual-desktop-controller"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-cluster-manager-notifications.fifo",
+        "Sid": "SendUserNotifications"
+      },
+      {
+        "Action": "logs:PutRetentionPolicy",
+        "Effect": "Allow",
+        "Resource": "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/*"
+      },
+      {
+        "Action": [
+          "kinesis:PutRecord",
+          "kinesis:PutRecords"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:kinesis:us-east-2:123456789012:stream/sample-one-*"
+      },
+      {
+        "Action": "iam:CreateServiceLinkedRole",
+        "Condition": {
+          "StringLike": {
+            "iam:AWSServiceName": "dynamodb.application-autoscaling.amazonaws.com"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:iam::123456789012:role/aws-service-role/dynamodb.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_DynamoDBTable"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-directoryservice-ad-automation.fifo",
+        "Sid": "ADAutomationSQS"
+      },
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
+        "Sid": "ADAutomationDDB"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "virtual-desktop-dcv-broker.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "dynamodb:BatchGet*",
+          "dynamodb:DescribeStream",
+          "dynamodb:DescribeTable",
+          "dynamodb:Get*",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchWrite*",
+          "dynamodb:CreateTable",
+          "dynamodb:Delete*",
+          "dynamodb:Update*",
+          "dynamodb:PutItem"
+        ],
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.vdc.dcv-broker.*"
+      },
+      {
+        "Action": "cloudwatch:PutMetricData",
+        "Effect": "Allow",
+        "Resource": "*"
+      }
+    ],
+    "Version": "2012-10-17"
+  },
+  "virtual-desktop-dcv-host.yml": {
+    "Statement": [
+      {
+        "Action": [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/dcv-host*",
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/ami-builder*",
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/vdc/dcv-session/*",
+          "arn:aws:logs:us-east-2:123456789012:log-group:/sample-one/scheduler/job-*"
+        ]
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::dcv-license.us-east-2/*",
+          "arn:aws:s3:::ec2-linux-nvidia-drivers/*",
+          "arn:aws:s3:::ec2-linux-nvidia-drivers",
+          "arn:aws:s3:::ec2-windows-nvidia-drivers/*",
+          "arn:aws:s3:::ec2-windows-nvidia-drivers",
+          "arn:aws:s3:::nvidia-gaming/*",
+          "arn:aws:s3:::nvidia-gaming-drivers",
+          "arn:aws:s3:::nvidia-gaming-drivers/*",
+          "arn:aws:s3:::ec2-amd-linux-drivers/*",
+          "arn:aws:s3:::ec2-amd-linux-drivers",
+          "arn:aws:s3:::ec2-amd-windows-drivers/*",
+          "arn:aws:s3:::ec2-amd-windows-drivers"
+        ]
+      },
+      {
+        "Action": "s3:GetObject",
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/vdc/dcv-host-bootstrap/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/vdc/bootstrap/*",
+          "arn:aws:s3:::sample-one-cluster-us-east-2-123456789012/idea/scheduler/bootstrap/*"
+        ]
+      },
+      {
+        "Action": [
+          "s3:GetObject",
+          "s3:ListBucket"
+        ],
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:s3:::dcv-license.us-east-2/*",
+          "arn:aws:s3:::dcv-license.us-east-2"
+        ]
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-vdc-events.fifo"
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "StringEqualsIfExists": {
+            "aws:ResourceTag/idea:ClusterName": "sample-one"
+          }
+        },
+        "Effect": "Allow",
+        "Resource": [
+          "arn:aws:ec2:us-east-2:123456789012:volume/*",
+          "arn:aws:ec2:us-east-2:123456789012:network-interface/*"
+        ]
+      },
+      {
+        "Action": "ec2:CreateTags",
+        "Condition": {
+          "ArnEquals": {
+            "ec2:SourceInstanceARN": "arn:aws:ec2:us-east-2:123456789012:instance/${ec2:InstanceID}"
+          },
+          "ForAllValues:StringEquals": {
+            "aws:TagKeys": [
+              "idea:BootstrapStatus",
+              "idea:BootstrapDetail",
+              "idea:AmiBuilderStatus"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:ec2:us-east-2:123456789012:instance/*"
+      },
+      {
+        "Action": [
+          "ec2:DescribeVolumes",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeInstanceTypes",
+          "fsx:DescribeFileSystems",
+          "tag:GetResources"
+        ],
+        "Effect": "Allow",
+        "Resource": "*"
+      },
+      {
+        "Action": "sqs:SendMessage",
+        "Effect": "Allow",
+        "Resource": "arn:aws:sqs:us-east-2:123456789012:sample-one-directoryservice-ad-automation.fifo",
+        "Sid": "ADAutomationSQS"
+      },
+      {
+        "Action": "dynamodb:GetItem",
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.ad-automation",
+        "Sid": "ADAutomationDDB"
+      },
+      {
+        "Action": "dynamodb:GetItem",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "cluster-manager.web_terminal.enabled",
+              "cluster-manager.web_terminal.ca_public_key"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings"
+      },
+      {
+        "Action": "dynamodb:PutItem",
+        "Condition": {
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "host:${ec2:SourceInstanceARN}"
+            ]
+          }
+        },
+        "Effect": "Allow",
+        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal"
+      }
+    ],
+    "Version": "2012-10-17"
+  }
+}

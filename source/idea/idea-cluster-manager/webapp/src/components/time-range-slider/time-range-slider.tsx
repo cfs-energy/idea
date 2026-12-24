@@ -11,9 +11,8 @@
  * and limitations under the License.
  */
 
-
 import React from "react";
-import {getTrackBackground, Range} from "react-range";
+import "./time-range-slider.css";
 
 export interface IdeaTimeRangeSliderProps {
     startTime: string
@@ -27,7 +26,9 @@ export interface IdeaTimeRangeSliderState {
 
 const MIN = 0
 const MAX = 1410
+const STEP = 30
 
+/** A start and an end time on one track, in half hours: two native range inputs laid over each other. */
 class IdeaTimeRangeSlider extends React.Component<IdeaTimeRangeSliderProps, IdeaTimeRangeSliderState> {
 
 
@@ -63,19 +64,14 @@ class IdeaTimeRangeSlider extends React.Component<IdeaTimeRangeSliderProps, Idea
 
     /**
      * converts minutes to 12 hour display time with am/pm
-     * convert 0 to 00:00am
+     * convert 0 to 12:00am
      * convert 1439 to 11:59pm
      * @param minutes
      */
     convertMinutesToDisplayTime(minutes: number): string {
-        let h = Math.trunc(minutes / 60)
-        let ampm = 'am'
-        if (h > 11) {
-            h = h % 12
-            ampm = 'pm'
-        }
-        let m = (minutes % 60)
-        return `${h.toFixed().padStart(2, '0')}:${m.toFixed().padStart(2, '0')}${ampm}`
+        const h = Math.trunc(minutes / 60)
+        const m = (minutes % 60)
+        return `${(h % 12 || 12).toFixed().padStart(2, '0')}:${m.toFixed().padStart(2, '0')}${h > 11 ? 'pm' : 'am'}`
     }
 
     getStartTime(): string {
@@ -94,86 +90,25 @@ class IdeaTimeRangeSlider extends React.Component<IdeaTimeRangeSliderProps, Idea
         return this.convertMinutesToDisplayTime(this.state.values[1])
     }
 
+    // the start cannot pass the end, nor the end the start
+    private setValue(index: 0 | 1, value: number) {
+        const values = [...this.state.values]
+        values[index] = index === 0 ? Math.min(value, values[1]) : Math.max(value, values[0])
+        this.setState({values}, () => this.props.onChange?.(this.getStartTime(), this.getEndTime()))
+    }
+
     render() {
-        return <div
-                style={{
-                    display: 'flex',
-                    justifyContent: 'center',
-                    flexWrap: 'wrap'
-                }}
-            >
-                <Range
-                    step={30}
-                    min={MIN}
-                    max={MAX}
-                    values={this.state.values}
-                    onChange={(values) => {
-                        this.setState({
-                            values: values
-                        }, () => {
-                            if(this.props.onChange) {
-                                this.props.onChange(this.getStartTime(), this.getEndTime())
-                            }
-                        })
-                    }}
-                    renderTrack={({props, children}) => {
-                        return <div
-                            onMouseDown={props.onMouseDown}
-                            onTouchStart={props.onTouchStart}
-                            style={{
-                                ...props.style,
-                                height: '36px',
-                                display: 'flex',
-                                width: '100%'
-                            }}
-                        >
-                            <div
-                                ref={props.ref}
-                                style={{
-                                    height: '5px',
-                                    width: '100%',
-                                    borderRadius: '4px',
-                                    background: getTrackBackground({
-                                        values: this.state.values,
-                                        colors: ['#ccc', '#0073bb', '#ccc'],
-                                        min: MIN,
-                                        max: MAX,
-                                        rtl: false
-                                    }),
-                                    alignSelf: 'center'
-                                }}
-                            >
-                                {children}
-                            </div>
-                        </div>
-                    }}
-                    renderThumb={({props, isDragged}) => {
-                        return <div
-                            {...props}
-                            style={{
-                                ...props.style,
-                                height: '16px',
-                                width: '16px',
-                                borderRadius: '4px',
-                                backgroundColor: '#FFF',
-                                display: 'flex',
-                                justifyContent: 'center',
-                                alignItems: 'center',
-                                boxShadow: '0px 2px 6px #AAA'
-                            }}
-                        >
-                            <div
-                                style={{
-                                    height: '5px',
-                                    width: '5px',
-                                    backgroundColor: isDragged ? '#548BF4' : '#CCC'
-                                }}
-                            />
-                        </div>
-                    }}
-                />
-                <strong>{this.getDisplayStartTime()} - {this.getDisplayEndTime()}</strong>
+        const [start, end] = this.state.values
+        const percent = (value: number) => `${((value - MIN) / (MAX - MIN)) * 100}%`
+        return <div className="idea-time-range">
+            <div className="idea-time-range__track" style={{'--from': percent(start), '--to': percent(end)} as React.CSSProperties}>
+                <input type="range" aria-label="Start time" aria-valuetext={this.getDisplayStartTime()} min={MIN} max={MAX} step={STEP} value={start}
+                       onChange={event => this.setValue(0, Number(event.target.value))}/>
+                <input type="range" aria-label="End time" aria-valuetext={this.getDisplayEndTime()} min={MIN} max={MAX} step={STEP} value={end}
+                       onChange={event => this.setValue(1, Number(event.target.value))}/>
             </div>
+            <strong className="mono">{this.getDisplayStartTime()} - {this.getDisplayEndTime()}</strong>
+        </div>
     }
 
 }

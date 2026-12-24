@@ -1,0 +1,100 @@
+/* A settings card (CatalogSettingsSection): list editors, the phone edit footer, values that must not break. */
+
+/* a list setting: one row per item, the value and a 44px remove beside it, then one Add button */
+.settings-list-editor { display: flex; flex-direction: column; gap: var(--space-2); max-width: 520px; }
+/* "us-west-2.es.amazonaws.com" never breaks at a hyphen; one token wider than its column still wraps */
+.settings-token { white-space: nowrap; }
+@supports (overflow-wrap: anywhere) { .settings-list { overflow-wrap: anywhere; } }
+/* the edit field's own switch says its state in words */
+.settings-card .ui-toggle__state { font-size: 13px; }
+@media (max-width: 640px) {
+    /* the field in focus scrolls clear of the sticky Cancel and Save bar, not behind it */
+    html:has(.settings-card--editing) { scroll-padding-bottom: 88px; }
+    /* editing on a phone: Cancel and Save stick to the bottom of the screen while the card is in view */
+    .settings-card--editing > .ui-panel__footer { position: sticky; bottom: 0; z-index: 2; background: var(--surface); border-radius: 0 0 var(--radius-panel) var(--radius-panel); padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
+    .settings-card__sticky-actions > * { display: flex; justify-content: flex-end; }
+    .settings-card__sticky-actions .ui-btn { min-height: 44px; flex: 1 1 0; }
+}
+/* a tag edits as Key and Value side by side, then its remove */
+.settings-tag-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+/* phone: Key over Value, each the card's full width, the remove beside both */
+@media (max-width: 640px) {
+    .settings-tag-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .settings-tag-row > :nth-child(2) { grid-column: 1; grid-row: 2; }
+    .settings-tag-row > :last-child { grid-column: 2; grid-row: 1 / span 2; }
+}
+/* the approved-models editor takes the card's width, not a form field's */
+.setting-editor--wide .ui-field__control { max-width: none; }
+/* ids in a list: chips that wrap between each other, never inside one */
+.settings-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.settings-chip { padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2); font-size: 12px; white-space: nowrap; }
+.settings-id { white-space: nowrap; }
+/* an effect tag ("Applies after restart") is one piece: it sits under the title whole, at every width */
+.settings-effect, .settings-state { white-space: nowrap; display: inline-block; }
+.settings-long textarea { font-family: var(--font-mono); font-size: 13px; field-sizing: content; min-height: 3lh; }
+.settings-help { display: block; }
+
+/* ---------- the settings landing and group pages (PortalSettings) ---------- */
+/* the breadcrumb (Settings / Network, "‹ Settings" on a phone) is the way back from a group */
+.portal-settings .portal-settings__all { display: none; }
+/* a group's title sits a step above its first card */
+.portal-settings section > .ui-header { margin: 0 0 var(--space-3); }
+/* anchors (?operation=email-templates, backfill, ?key=) land clear of the sticky app header */
+#email-templates, #backfill-history, [id^="setting-"] { scroll-margin-top: calc(var(--idea-header-h, 57px) + var(--space-4)); }
+/* the landing: search, the common settings, then every group as a line. No group list beside it: the index is the list */
+.portal-settings.portal-settings--landing { grid-template-columns: minmax(0, 1fr); }
+/* the search box is a field's width; its results use the page's */
+.portal-settings.portal-settings--landing .portal-settings__nav { position: static; }
+.portal-settings.portal-settings--landing .portal-settings__nav > .ui-input { max-width: 420px; }
+.portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__groups,
+.portal-settings.portal-settings--landing .portal-settings__nav > .portal-settings__caps { display: none; }
+.portal-settings__overview { display: grid; gap: var(--space-7); }
+/* wide: the common settings and the index of every group stand side by side */
+@media (min-width: 1500px) { .portal-settings__overview { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+.settings-index__heading { font-size: 18px; font-weight: 500; margin: 0 0 var(--space-1); }
+.settings-index__lead { margin: 0 0 var(--space-3); color: var(--text-2); }
+.settings-index > .settings-index__heading { margin-bottom: var(--space-3); }
+
+/* a common setting: what it is and what it does on the left, its control on the right; under it on a narrow panel */
+.settings-tasks__list, .settings-index__list { list-style: none; margin: 0; padding: 0; }
+.settings-tasks .ui-panel { container-type: inline-size; }
+.settings-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-6); row-gap: var(--space-2); align-items: center; padding: var(--space-4) var(--space-5); }
+.settings-task + .settings-task { border-top: 1px solid var(--line); }
+.settings-task__title { margin: 0 0 2px; font-size: 15px; font-weight: 500; }
+.settings-task__line { color: var(--text-2); max-width: 60ch; }
+.settings-task__compose { margin-top: var(--space-3); }
+.settings-task__line q { color: var(--text); }
+.settings-task__control { justify-self: end; }
+.settings-task__control .ui-toggle { min-height: 44px; align-items: center; }
+.settings-task__number { display: flex; gap: var(--space-2); align-items: center; }
+.settings-task__number .ui-input { width: 10.5rem; }
+.settings-task__status { grid-column: 1 / -1; font-size: 13px; }
+.settings-task__status:empty { display: none; }
+.settings-task__saved { color: var(--ok); }
+@container (max-width: 560px) {
+    .settings-task { column-gap: var(--space-3); padding: var(--space-4); }
+    .settings-task--stack { grid-template-columns: minmax(0, 1fr); }
+    .settings-task--stack .settings-task__control { justify-self: start; }
+}
+
+/* every group as one line: its name, what it holds, a chevron. The whole row is the link, 44px tall at least */
+.settings-index__list { border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); overflow: hidden; }
+.settings-index__item { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; gap: var(--space-4); align-items: center; min-height: 44px; padding: var(--space-3) var(--space-5); color: var(--text); text-decoration: none; }
+.settings-index__list > li + li > .settings-index__item { border-top: 1px solid var(--line); }
+.settings-index__item:hover { background: var(--hover); text-decoration: none; }
+.settings-index__item:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.settings-index__name { font-weight: 500; }
+.settings-index__text { color: var(--text-2); font-size: 13px; }
+.settings-index__chevron { color: var(--text-3); }
+.settings-index .ui-expandable { margin-top: var(--space-4); }
+.settings-index .ui-expandable__content > .settings-index__list { margin-top: var(--space-3); }
+@media (max-width: 640px) {
+    .settings-index__item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; padding: var(--space-3) var(--space-4); }
+    .settings-index__text { grid-column: 1; grid-row: 2; }
+    .settings-index__chevron { grid-column: 2; grid-row: 1 / span 2; }
+}
+/* Account synchronization: below 1200px its two run buttons drop under the title instead of squeezing it onto two lines */
+@media (max-width: 1199px) {
+    .account-sync-card > .ui-panel__header .ui-header { flex-wrap: wrap; }
+    .account-sync-card > .ui-panel__header .ui-header__actions { flex-basis: 100%; }
+}

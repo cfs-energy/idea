@@ -15,7 +15,7 @@ from ideasdk.shell import ShellInvoker
 from ideasdk.clustering import leader_election_constants
 
 from threading import Thread, Event
-from python_dynamodb_lock.python_dynamodb_lock import DynamoDBLockError
+from ideasdk.distributed_lock.dynamodb_lock import DynamoDBLockError
 
 
 class LeaderElection(SocaService):

@@ -1,0 +1,126 @@
+/* HPC pages: the few layouts the kit has no primitive for. Colours come from tokens only. */
+.hpc-modal-scroll { min-height: 40vh; }
+.hpc-script { max-height: 600px; margin: 0; }
+/* the generated script: one panel, never wrapped, scrolls sideways instead of cutting a line off */
+.hpc-script--bare { padding: var(--space-3); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; white-space: pre; overflow: auto; color: var(--text); }
+
+/* jobs table: a name with its id line, and a state bar under the state words */
+/* break-word, not anywhere: the name keeps its whole-word width in a table instead of breaking mid-word to a sliver */
+.hpc-job-name { font-weight: 500; overflow-wrap: break-word; }
+.hpc-job-meta { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+/* under 1280px the id line breaks between its parts ("31230 · array of 23 · 8 × c8i.8xlarge"), so a long one does not
+   widen the name column and push Owner or Queue under the sticky cost column; wider screens keep it on one line */
+@media (max-width: 1279px) {
+    .hpc-job-meta { white-space: normal; }
+    .hpc-job-meta > span { white-space: nowrap; }
+}
+.hpc-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; gap: 1px; background: var(--line); min-width: 96px; }
+.hpc-bar > span { display: block; height: 100%; }
+.hpc-bar__done { background: var(--text-3); }
+.hpc-bar__running { background: var(--ok); }
+.hpc-bar__failed { background: var(--danger); }
+.hpc-bar__queued { background: var(--line-strong); }
+.hpc-bar__elapsed { background: var(--ok); }
+.hpc-bar__elapsed--warn { background: var(--warn); }
+.hpc-bar__elapsed--over { background: var(--danger); }
+.hpc-state-line { font-size: 11px; color: var(--text-2); margin-top: 5px; }
+
+/* status cell: wraps inside its column instead of widening it, and the bar keeps a readable length */
+.hpc-status { white-space: normal; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hpc-status .hpc-bar { max-width: 240px; }
+.ui-table__card .hpc-status .hpc-bar { max-width: none; }
+.hpc-status__reason { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.hpc-status__reason--held { color: var(--warn); }
+/* a job held after its last attempt: Delete and the next step on the row itself */
+.hpc-status__action { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.hpc-status__next { font-size: 12px; color: var(--text-2); }
+.hpc-status .hpc-state-line { margin-top: 0; }
+.hpc-status__line { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: var(--space-2); min-width: 0; }
+.hpc-status__wait { font-size: 11px; color: var(--text-3); }
+/* a row keeps one height: the wait and the reason each stay on one line, clamped (the title and the detail hold the rest) */
+.hpc-status--row .hpc-status__wait, .hpc-status--row .hpc-status__reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+
+/* money is copper (DESIGN.md); an unknown cost is a quiet dash, never $0 */
+.hpc-money { color: var(--accent-text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.hpc-cost-none { color: var(--text-3); }
+.hpc-cost-total { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); font-size: 15px; font-weight: 500; padding-top: var(--space-2); border-top: 1px solid var(--line); }
+
+/* phone: the picked card's action, pinned under the thumb */
+.hpc-selection-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 800; display: flex; align-items: center; gap: var(--space-2);
+    padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line-strong);
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.18); }
+.hpc-selection-bar__label { flex: 1; min-width: 0; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpc-selection-bar .ui-btn { min-height: 44px; }
+.hpc-selection-bar__spacer { height: 72px; }
+
+/* an application's thumbnail sits beside its title */
+.hpc-app-title { display: inline-flex; align-items: center; gap: var(--space-2); }
+.hpc-app-title img { border-radius: 4px; object-fit: cover; flex: none; }
+.hpc-nowrap { white-space: nowrap; }
+/* a small text action keeps its look but gets a full 44px tap area on phones */
+@media (max-width: 640px) { .hpc-tap { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; } }
+/* script editor: the editor takes the width, the reference is a side column on a wide screen */
+.hpc-wb { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 1280px) { .hpc-wb { grid-template-columns: minmax(0, 1fr) 340px; } }
+/* a long reason in a table cell wraps in place rather than widening the table */
+.hpc-wrap { display: block; white-space: normal; min-width: 12ch; }
+.hpc-wb-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.hpc-wb-empty p { margin: 0; max-width: 72ch; }
+/* submit job: the submission forms as a list of choices */
+.hpc-app-choices__title { margin: 0; font-size: 16px; font-weight: 500; }
+.hpc-app-choices__text { margin: var(--space-1) 0 var(--space-4); color: var(--text-2); font-size: 13px; max-width: 72ch; }
+.hpc-app-choices { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+/* two columns once there is room, so four applications make 2 + 2, never 3 + 1 */
+@media (min-width: 820px) { .hpc-app-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* an application with no thumbnail: its initials, in a quiet square the size of a thumbnail */
+.hpc-app-initials { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-control, 6px); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+
+/* Submit job: the actions on their own row above the panel; the form with its result beside it once there is room */
+.hpc-submit-actions { display: flex; justify-content: flex-end; margin-bottom: var(--space-4); }
+.hpc-submit-layout { display: grid; gap: var(--space-6); }
+@media (min-width: 1280px) { .hpc-submit-layout { grid-template-columns: minmax(0, 560px) minmax(320px, 1fr); align-items: start; } }
+.hpc-submit-side { min-width: 0; }
+.hpc-result-title { margin: 0; font-size: 16px; font-weight: 500; }
+.hpc-result-rows { margin: 0; display: grid; border-top: 1px solid var(--line); }
+.hpc-result-rows > div { display: grid; grid-template-columns: minmax(8rem, 10rem) 1fr; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.hpc-result-rows dt { color: var(--text-2); font-size: 13px; }
+.hpc-result-rows dd { margin: 0; min-width: 0; }
+.hpc-result-rows dd .hpc-money { font-size: 15px; }
+.hpc-result-rows__note { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.hpc-result-rows dd .hpc-money + .hpc-result-rows__note { display: inline; margin-left: var(--space-1); }
+.hpc-app-choice { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px; min-height: 64px; text-align: start; font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.hpc-app-choice:hover { background: var(--hover); border-color: var(--text-3); }
+.hpc-app-choice:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.hpc-app-choice__title { font-weight: 500; }
+.hpc-app-choice__text { color: var(--text-2); font-size: 13px; }
+.hpc-app-choice__meta { color: var(--text-3); font-size: 12px; }
+
+/* Write script: Open, then the two run actions; on a phone the run actions split one row */
+.hpc-wb-actions, .hpc-wb-run { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+@media (max-width: 640px) {
+    .hpc-wb-actions { width: 100%; }
+    .hpc-wb-run { flex: 1 1 100%; display: grid; grid-template-columns: 1fr 1fr; }
+    .hpc-wb-run .ui-btn { width: 100%; justify-content: center; }
+}
+
+/* license setup: numbered steps, each line to paste in a code block with its copy button */
+.hpc-steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--space-3); max-width: 72ch; }
+.hpc-steps__text { margin: 0; max-width: 72ch; }
+.hpc-snippet { display: flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control, 6px); }
+.hpc-snippet pre { flex: 1; min-width: 0; margin: 0; padding: 6px 0; font-size: 13px; font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.hpc-license-check { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+/* on a phone each dry-run row stacks: label over value, and the note under the figure */
+@media (max-width: 640px) {
+    .hpc-result-rows > div { grid-template-columns: 1fr; gap: 2px; }
+    .hpc-result-rows dd .hpc-money + .hpc-result-rows__note { display: block; margin-left: 0; }
+}
+
+/* a cell that wraps at the comma instead of fading mid-word; a header that keeps its words on one line */
+.hpc-wrap { white-space: normal; overflow-wrap: anywhere; }
+.hpc-nowrap { white-space: nowrap; }
+/* submit Details: "Estimated total" and its price share a row; the walltime it covers sits under them */
+.hpc-estimate-total { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: baseline; }
+.hpc-estimate-total h3 { margin: 0; }
+.hpc-estimate-total__price { white-space: nowrap; font-family: var(--font-mono); }
+.hpc-estimate-total__basis { grid-column: 1 / -1; margin: 2px 0 0; color: var(--text-2); font-size: 13px; }
+.hpc-budget--embedded > .ui-panel__header { margin-bottom: var(--space-3); }

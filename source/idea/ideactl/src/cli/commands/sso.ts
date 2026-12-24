@@ -10,6 +10,14 @@ import { readFileSync } from "node:fs";
 import { Command } from "commander";
 
 import { ClusterConfig, ClusterConfigError, isEmpty } from "../../config/cluster-config.ts";
+import {
+  BLOCK_PUBLIC_ACCESS_KEY,
+  SSO_CALLBACK_CONFIRMED_KEY,
+  SSO_CHALLENGE_SECRET_KEY,
+  blocksPublicAccess,
+} from "../../config/user-pool-access.ts";
+import { ideaVersion } from "../../version.ts";
+import { clusterArguments, portalCallbackUrl } from "../user-pool-domain.ts";
 
 export const SSO_PROVIDER_OIDC = "OIDC";
 export const SSO_PROVIDER_SAML = "SAML";
@@ -19,6 +27,7 @@ export class InvalidSsoParams extends ClusterConfigError {}
 
 export interface CognitoUser {
   Username?: string;
+  Enabled?: boolean;
   UserStatus?: string;
   Attributes?: Array<{ Name?: string; Value?: string }>;
 }
@@ -46,6 +55,8 @@ export interface SsoDeps {
   setConfigEntry(key: string, value: unknown): Promise<void>;
   sleep(ms: number): Promise<void>;
   out(line: string): void;
+  /** Verifies the cluster and removes the user pool domain, or prints what still needs it. */
+  removeDomain?(): Promise<void>;
 }
 
 /** Builds command-scoped dependencies after Commander has parsed the selected AWS profile. */
@@ -281,6 +292,8 @@ function isLinked(identities: string | undefined, providerName: string): boolean
 
 /** Execute the identity-provider, client, linking and final enablement sequence. */
 export async function configureSso(deps: SsoDeps, options: SsoConfigureOptions): Promise<void> {
+  const noDomain = isEmpty(deps.config.getString("identity-provider.cognito.domain_url"));
+  if (noDomain && options.providerType === SSO_PROVIDER_SAML) throw new ClusterConfigError(samlNeedsDomain(deps.config));
   await configureIdentityProvider(deps, options);
   await configureUserPoolClient(deps, options);
   const failed = await linkExistingUsers(deps, {
@@ -295,19 +308,116 @@ export async function configureSso(deps: SsoDeps, options: SsoConfigureOptions):
     );
   }
   await save(deps, "cognito.sso_enabled", true);
+  if (options.providerType === SSO_PROVIDER_OIDC && (noDomain || portalSignsIn(deps.config))) {
+    deps.out(`The identity provider must accept this redirect URL: ${portalCallbackUrl(deps.config)}`);
+  }
+}
+
+/** Whether the portal runs OIDC sign-in itself on a cluster that still has the domain. */
+function portalSignsIn(config: ClusterConfig): boolean {
+  return blocksPublicAccess(config) && config.getBool(SSO_CALLBACK_CONFIRMED_KEY, false);
+}
+
+function samlNeedsDomain(config: ClusterConfig): string {
+  const args = clusterArguments({
+    clusterName: config.getString("cluster.cluster_name", "<cluster-name>") as string,
+    awsRegion: config.getString("cluster.aws.region", "<aws-region>") as string,
+  });
+  return `SAML single sign-on needs the user pool's public sign-in domain, and this cluster has none because ${BLOCK_PUBLIC_ACCESS_KEY} is on. Use OIDC, or turn the setting off and deploy the domain first: ` +
+    `ideactl config set "Key=${BLOCK_PUBLIC_ACCESS_KEY},Type=bool,Value=false" ${args}, then ideactl deploy identity-provider --upgrade ${args}`;
+}
+
+/** Accounts of the pool, other than the administrator, that share an email address with another. */
+async function sharedEmails(deps: SsoDeps): Promise<string[]> {
+  const administrator = (deps.config.getString("cluster.administrator_username", undefined, { required: true }) as string).toLowerCase();
+  const byEmail = new Map<string, string[]>();
+  let token: string | undefined;
+  do {
+    const page = await deps.cognito.listUsers({
+      UserPoolId: deps.config.getString("identity-provider.cognito.user_pool_id", undefined, { required: true }) as string,
+      PaginationToken: token,
+    });
+    for (const user of page.Users ?? []) {
+      const username = user.Username ?? "";
+      const email = user.Attributes?.find((entry) => entry.Name === "email")?.Value?.trim().toLowerCase();
+      if (user.Enabled === false || user.UserStatus === "EXTERNAL_PROVIDER" || username.toLowerCase() === administrator || isEmpty(email)) continue;
+      byEmail.set(email as string, [...(byEmail.get(email as string) ?? []), username]);
+    }
+    token = page.PaginationToken;
+  } while (!isEmpty(token));
+  return [...byEmail.values()].filter((names) => names.length > 1).map((names) => names.join(" and "));
+}
+
+/**
+ * The operator's word that the identity provider accepts the portal's own redirect URL. From here
+ * on the portal runs single sign-on itself. The domain stays until `sso remove-domain`, so `undo`
+ * puts the earlier sign-in back at once.
+ */
+export async function confirmCallback(
+  deps: SsoDeps,
+  options: { clusterName: string; awsRegion: string; awsProfile?: string; undo?: boolean },
+): Promise<void> {
+  const { config } = deps;
+  const args = clusterArguments(options);
+  const noDomain = isEmpty(config.getString("identity-provider.cognito.domain_url"));
+  if (options.undo === true) {
+    if (noDomain) {
+      throw new ClusterConfigError(
+        `The user pool has no public sign-in domain to go back to. Set ${BLOCK_PUBLIC_ACCESS_KEY} to false and deploy identity-provider to create it again.`,
+      );
+    }
+    await save(deps, "cognito.sso_callback_confirmed", false);
+    deps.out("Single sign-on goes through the user pool's public sign-in domain again.");
+    return;
+  }
+  if (!blocksPublicAccess(config)) {
+    throw new ClusterConfigError(`${BLOCK_PUBLIC_ACCESS_KEY} is false: single sign-on uses the user pool's public sign-in domain, and there is nothing to confirm.`);
+  }
+  if (!config.getBool("identity-provider.cognito.sso_enabled", false) || config.getString("identity-provider.cognito.sso_idp_provider_type") !== SSO_PROVIDER_OIDC) {
+    throw new ClusterConfigError("There is nothing to confirm: this cluster does not use OIDC single sign-on.");
+  }
+  if (noDomain) {
+    deps.out(`There is nothing to confirm: the portal already runs single sign-on itself, with the redirect URL ${portalCallbackUrl(config)}`);
+    return;
+  }
+  const behind = config.modules().filter((module) =>
+    module.status === "deployed" && ["identity-provider", "cluster-manager"].includes(module.name) && module.version !== ideaVersion());
+  if (behind.length > 0 || isEmpty(config.getString(SSO_CHALLENGE_SECRET_KEY))) {
+    throw new ClusterConfigError(
+      `The portal cannot run single sign-on itself yet. Upgrade ${behind.length > 0 ? behind.map((module) => module.module_id).join(", ") : "identity-provider"} to release ${ideaVersion()} first; sign-in works as before until then.`,
+    );
+  }
+  const shared = await sharedEmails(deps);
+  if (shared.length > 0) {
+    throw new ClusterConfigError(
+      `Nothing was changed: the portal finds a person's account by email address, and these enabled accounts share one: ${shared.join("; ")}. Give each its own address, or disable the ones not in use, and run the command again.`,
+    );
+  }
+  await save(deps, "cognito.sso_callback_confirmed", true);
+  deps.out(`The portal now runs single sign-on itself. The identity provider must accept this redirect URL: ${portalCallbackUrl(config)}`);
+  deps.out("Sign in to the portal in a new private window to check it.");
+  deps.out(`If that works, remove the public sign-in domain: ideactl sso remove-domain ${args}`);
+  deps.out(`If it does not, go back at once: ideactl sso confirm-callback --undo ${args}`);
 }
 
 /** Return the redirect information printed by `sso show-idp-info`. */
-export function showIdpInfo(config: ClusterConfig, providerType: string): { redirectUrl: string; entityId?: string } {
+export function showIdpInfo(config: ClusterConfig, providerType: string): { redirectUrl: string; portalRedirectUrl?: string; entityId?: string } {
   if (![SSO_PROVIDER_SAML, SSO_PROVIDER_OIDC].includes(providerType.trim().toUpperCase())) {
     throw new ClusterConfigError("Invalid provider type. Must be one of: [SAML, OIDC]");
+  }
+  if (blocksPublicAccess(config) && isEmpty(config.getString("identity-provider.cognito.domain_url")) && !isEmpty(config.getString("identity-provider.cognito.user_pool_id"))) {
+    if (providerType.trim().toUpperCase() === SSO_PROVIDER_SAML) throw new ClusterConfigError(samlNeedsDomain(config));
+    return { redirectUrl: portalCallbackUrl(config) };
   }
   const domain = config.getString("identity-provider.cognito.domain_url", undefined, { required: true }) as string;
   if (providerType === SSO_PROVIDER_SAML) {
     const pool = config.getString("identity-provider.cognito.user_pool_id", undefined, { required: true }) as string;
     return { redirectUrl: `${domain}/saml2/idpresponse`, entityId: `urn:amazon:cognito:sp:${pool}` };
   }
-  return { redirectUrl: `${domain}/oauth2/idpresponse` };
+  return {
+    redirectUrl: `${domain}/oauth2/idpresponse`,
+    ...(blocksPublicAccess(config) ? { portalRedirectUrl: portalCallbackUrl(config) } : {}),
+  };
 }
 
 /** Register the `sso` command group. Its injected dependencies are supplied by the command core. */
@@ -328,10 +438,33 @@ export function registerSsoCommands(program: Command, deps: SsoDepsSource): Comm
       const result = showIdpInfo(actionDeps.config, options.providerType);
       actionDeps.out("Redirect URL");
       actionDeps.out(result.redirectUrl);
+      if (result.portalRedirectUrl !== undefined) {
+        actionDeps.out("Portal Redirect URL (register this one too)");
+        actionDeps.out(result.portalRedirectUrl);
+      }
       if (result.entityId !== undefined) {
         actionDeps.out("Entity ID");
         actionDeps.out(result.entityId);
       }
+    });
+  group.command("confirm-callback")
+    .description("confirm that the identity provider accepts the portal's own redirect URL")
+    .requiredOption("--cluster-name <cluster-name>")
+    .requiredOption("--aws-region <aws-region>")
+    .option("--aws-profile <aws-profile>")
+    .option("--undo", "Go back to signing in through the user pool's public domain, while it still exists.")
+    .action(async (options: { clusterName: string; awsRegion: string; awsProfile?: string; undo?: boolean }) => {
+      await confirmCallback(await resolveDeps(options), options);
+    });
+  group.command("remove-domain")
+    .description("remove the user pool's public sign-in domain once nothing uses it")
+    .requiredOption("--cluster-name <cluster-name>")
+    .requiredOption("--aws-region <aws-region>")
+    .option("--aws-profile <aws-profile>")
+    .action(async (options: { clusterName: string; awsRegion: string; awsProfile?: string }) => {
+      const actionDeps = await resolveDeps(options);
+      if (actionDeps.removeDomain === undefined) throw new ClusterConfigError("This build cannot deploy the identity-provider module.");
+      await actionDeps.removeDomain();
     });
   group.command("configure")
     .requiredOption("--cluster-name <cluster-name>")

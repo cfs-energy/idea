@@ -50,14 +50,14 @@ describe("customTagsToKeyValuePairs", () => {
 });
 
 describe("bootstrapTags", () => {
-  it("is idea:ClusterName plus the custom tags, demo1 has none", () => {
-    assert.deepEqual(bootstrapTags("idea-demo1", []), new Map([[IDEA_TAG_CLUSTER_NAME, "idea-demo1"]]));
+  it("is idea:ClusterName plus the custom tags, here none", () => {
+    assert.deepEqual(bootstrapTags("sample-one", []), new Map([[IDEA_TAG_CLUSTER_NAME, "sample-one"]]));
   });
 
   it("idea:ClusterName wins if a custom tag reuses the key (merge order in cdk_invoker.py:546)", () => {
     assert.deepEqual(
-      bootstrapTags("idea-demo1", ["Key=idea:ClusterName,Value=bogus"]),
-      new Map([[IDEA_TAG_CLUSTER_NAME, "idea-demo1"]]),
+      bootstrapTags("sample-one", ["Key=idea:ClusterName,Value=bogus"]),
+      new Map([[IDEA_TAG_CLUSTER_NAME, "sample-one"]]),
     );
   });
 
@@ -86,41 +86,41 @@ describe("bootstrapTags", () => {
 });
 
 describe("buildBootstrapArgv", () => {
-  // demo1 inputs use default termination protection and public-access blocking.
-  const qualifier = shake256Hex("idea-demo1", 5);
+  // These inputs use default termination protection and public-access blocking.
+  const qualifier = shake256Hex("sample-one", 5);
 
-  it("matches CdkInvoker.bootstrap_cluster for demo1-shaped inputs", () => {
+  it("matches CdkInvoker.bootstrap_cluster for sample-cluster inputs", () => {
     const argv = buildBootstrapArgv({
       cdkBin: "cdk",
-      cdkAppCmd: "idea-admin cdk cdk-app --cluster-name idea-demo1 --aws-region us-east-2 --module-id bootstrap --module-name bootstrap --deployment-id 700f4b2c-110b-4395-a208-b13874d20ec5 --termination-protection true",
-      clusterName: "idea-demo1",
-      clusterBucket: "idea-demo1-cluster-us-east-2-123456789012",
+      cdkAppCmd: "idea-admin cdk cdk-app --cluster-name sample-one --aws-region us-east-2 --module-id bootstrap --module-name bootstrap --deployment-id 700f4b2c-110b-4395-a208-b13874d20ec5 --termination-protection true",
+      clusterName: "sample-one",
+      clusterBucket: "sample-one-cluster-us-east-2-123456789012",
       terminationProtection: true,
       qualifier,
-      templatePath: "/home/example/.idea/clusters/idea-demo1/us-east-2/_cdk/cdk_toolkit_stack.yml",
-      tags: bootstrapTags("idea-demo1", []),
+      templatePath: "/home/example/.idea/clusters/sample-one/us-east-2/_cdk/cdk_toolkit_stack.yml",
+      tags: bootstrapTags("sample-one", []),
     });
 
-    assert.equal(qualifier, "d98389644e");
+    assert.equal(qualifier, "dab4a722a1");
     assert.deepEqual(argv, [
       "cdk",
       "bootstrap",
       "--app",
-      "idea-admin cdk cdk-app --cluster-name idea-demo1 --aws-region us-east-2 --module-id bootstrap --module-name bootstrap --deployment-id 700f4b2c-110b-4395-a208-b13874d20ec5 --termination-protection true",
+      "idea-admin cdk cdk-app --cluster-name sample-one --aws-region us-east-2 --module-id bootstrap --module-name bootstrap --deployment-id 700f4b2c-110b-4395-a208-b13874d20ec5 --termination-protection true",
       "--bootstrap-bucket-name",
-      "idea-demo1-cluster-us-east-2-123456789012",
+      "sample-one-cluster-us-east-2-123456789012",
       "--toolkit-stack-name",
-      "idea-demo1-bootstrap",
+      "sample-one-bootstrap",
       "--termination-protection",
       "true",
       "--qualifier",
-      "d98389644e",
+      "dab4a722a1",
       "--template",
-      "/home/example/.idea/clusters/idea-demo1/us-east-2/_cdk/cdk_toolkit_stack.yml",
+      "/home/example/.idea/clusters/sample-one/us-east-2/_cdk/cdk_toolkit_stack.yml",
       "--public-access-block-configuration",
       "true",
       "--tags",
-      "idea:ClusterName=idea-demo1",
+      "idea:ClusterName=sample-one",
     ]);
   });
 
@@ -128,7 +128,7 @@ describe("buildBootstrapArgv", () => {
     const argv = buildBootstrapArgv({
       cdkBin: "cdk",
       cdkAppCmd: "idea-admin cdk cdk-app ...",
-      clusterName: "idea-demo1",
+      clusterName: "sample-one",
       clusterBucket: "bucket",
       terminationProtection: true,
       qualifier: "abc",
@@ -190,6 +190,6 @@ describe("buildBootstrapArgv", () => {
   });
 
   it("bootstrapStackName is \"<cluster>-bootstrap\"", () => {
-    assert.equal(bootstrapStackName("idea-demo1"), "idea-demo1-bootstrap");
+    assert.equal(bootstrapStackName("sample-one"), "sample-one-bootstrap");
   });
 });
