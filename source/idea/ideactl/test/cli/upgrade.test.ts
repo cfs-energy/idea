@@ -2043,6 +2043,87 @@ test("a failed deployment still saves values.yml and names the failed stacks", a
   });
 });
 
+/** An earlier release's cluster with a user pool: the deploy publishes what the new stacks do. */
+function withUserPool({ deps, rows }: Replay, settings: Record<string, unknown> = {}): Array<string | undefined> {
+  const table = () => rows[`${clusterName}.cluster-settings`]!;
+  const put = (key: string, value: unknown): void => { table().push({ ...setting(key, value), source: "stack" }); };
+  rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"), moduleRow("cluster-manager", "cluster-manager"));
+  for (const [name, id] of [["identity-provider", "identity-provider"], ["scheduler", "scheduler"], ["virtual-desktop-controller", "vdc"]] as const) {
+    if (!table().some((row) => row["key"] === `global-settings.module_sets.default.${name}.module_id`)) table().push(setting(`global-settings.module_sets.default.${name}.module_id`, id));
+  }
+  put("identity-provider.cognito.user_pool_id", "pool");
+  put("identity-provider.cognito.domain_url", "https://sample-0a1b.auth.us-east-2.amazoncognito.com");
+  put("cluster.load_balancers.external_alb.load_balancer_dns_name", "alb.example.invalid");
+  for (const [key, value] of Object.entries(settings)) table().push(setting(key, value));
+  const removals: Array<string | undefined> = [];
+  const deploy = deps.deploy;
+  deps.deploy = async (input) => {
+    await deploy(input);
+    removals.push(input.removeUserPoolDomain);
+    if (input.moduleIds === undefined) {
+      put("identity-provider.cognito.web_acl_arn", "web-acl");
+      put("identity-provider.cognito.sso_challenge_secret_arn", "secret");
+      put("scheduler.service_token_api", true);
+      put("vdc.service_token_api", true);
+    }
+    if (input.removeUserPoolDomain !== undefined) {
+      rows[`${clusterName}.cluster-settings`] = table().filter((row) => row["key"] !== "identity-provider.cognito.domain_url");
+    }
+  };
+  return removals;
+}
+
+const DOMAIN_UPGRADE = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true };
+
+test("an upgrade removes the user pool domain last, after the cluster verified without it", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state);
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    const { events } = state;
+    assert.deepEqual(events.filter((event) => event.startsWith("deploy:")), ["deploy:all", "deploy:identity-provider"]);
+    // the full deploy, which runs before the modules move, is never asked to remove it
+    assert.deepEqual(removals, [undefined, "sample-0a1b"]);
+    assert.ok(events.lastIndexOf("deploy:identity-provider") > events.findIndex((line) => line.startsWith("Cluster verification for")));
+    assert.ok(events.includes("All upgrade phases completed successfully"));
+  });
+});
+
+test("an upgrade with OIDC sign-in keeps the domain, finishes, and prints what is left", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state, {
+      "identity-provider.cognito.sso_enabled": true,
+      "identity-provider.cognito.sso_idp_provider_type": "OIDC",
+    });
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    assert.deepEqual(removals, [undefined]);
+    const said = state.events.join("\n");
+    assert.match(said, /ACTION NEEDED.*https:\/\/alb\.example\.invalid\/sso\/oauth2\/callback.*sso confirm-callback.*sso remove-domain/s);
+    assert.ok(state.events.includes("All upgrade phases completed successfully"));
+  });
+});
+
+test("an upgrade that does not verify keeps the domain and says how to finish", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state);
+    state.deps.cfn.describeStack = async () => ({ StackStatus: "UPDATE_ROLLBACK_COMPLETE", Tags: [{ Key: "idea:ModuleVersion", Value: ideaVersion() }] });
+    await assert.rejects(upgradeCluster(state.deps, DOMAIN_UPGRADE), /verification above found problems/);
+    assert.deepEqual(removals, [undefined]);
+    assert.ok(state.events.some((line) => line.includes("sso remove-domain")));
+  });
+});
+
+test("an upgrade with public access left on keeps the domain and says nothing", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state, { "identity-provider.cognito.block_public_access": false });
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    assert.deepEqual(removals, [undefined]);
+    assert.ok(!state.events.some((line) => line.includes("public sign-in domain")));
+    // the configuration sync adds missing rows only: the operator's false stays
+    const row = state.rows[`${clusterName}.cluster-settings`]!.filter((entry) => entry["key"] === "identity-provider.cognito.block_public_access");
+    assert.deepEqual(row.map((entry) => entry["value"]), [false]);
+  });
+});
+
 test("the upgrade ends with one verification, and a failed line fails the run after every other step", async () => {
   await withFixture(async ({ deps, events }) => {
     let stackStatus = "UPDATE_COMPLETE";

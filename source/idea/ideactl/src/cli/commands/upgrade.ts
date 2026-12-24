@@ -8,6 +8,7 @@ import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
 import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
 import { liveContainerHosts } from "../live-operator-adapters.ts";
+import { removeUserPoolDomain } from "../user-pool-domain.ts";
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -235,6 +236,8 @@ export interface UpgradeDeploymentOptions {
   allModules: boolean;
   moduleIds?: readonly string[];
   allowReplacement?: readonly string[];
+  /** The prefix of the user pool domain the identity-provider deploy is to remove. */
+  removeUserPoolDomain?: string;
   onStack?: (event: StackTiming) => void;
   serial?: boolean;
   maxParallel?: number;
@@ -1601,6 +1604,7 @@ async function defaultDeployment(deps: Deps, options: UpgradeDeploymentOptions):
     moduleIds: options.moduleIds,
     rollback: options.rollback,
     allowReplacement: options.allowReplacement,
+    removeUserPoolDomain: options.removeUserPoolDomain,
     onStack: options.onStack,
     serial: options.serial,
     maxParallel: options.maxParallel,
@@ -2081,10 +2085,18 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
     // the rollout wait has its own row, so the Verification row stays comparable with earlier runs
     timing.phase("Rollout settle");
     const verified = await verifyCluster(deps, { ...options, since: startedAt, settleMs: SETTLE_LIMIT_MS, onSettled: () => timing.phase("Verification") });
+    if (convergence !== undefined || !verified) {
+      await removeUserPoolDomain(deps, { ...options, unverified: true }, async () => {})
+        .catch((error: unknown) => deps.out(`warning: could not check the user pool domain: ${(error as Error).message}`));
+    }
     if (convergence !== undefined) throw convergence;
     if (!verified) {
       throw new ClusterConfigError(`Every stack deployed, but the verification above found problems. Re-run ideactl verify-cluster --cluster-name ${options.clusterName} --aws-region ${options.awsRegion}${options.awsProfile ? ` --aws-profile ${options.awsProfile}` : ""} once they settle; it changes nothing. Do not re-run the upgrade for this: it has finished and would roll every stack again.`);
     }
+    // last, with every module proven healthy without it: the domain is what they would fall back to
+    timing.phase("User pool domain");
+    await removeUserPoolDomain(deps, { ...options, moduleIds: deployment.moduleIds }, (moduleId, domainPrefix) =>
+      deps.deploy({ ...deployment, allModules: false, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix }));
     deps.out("All upgrade phases completed successfully");
   } catch (error) {
     await warnClearedProtection(deps, options.awsRegion, cleared);
