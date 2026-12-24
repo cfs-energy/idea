@@ -420,3 +420,60 @@ describe('scheduler stack branches', () => {
     assert.equal(ofType("AWS::EFS::AccessPoint").length, 1, "the PBS access point");
   });
 });
+
+describe('scheduler service token client', () => {
+  const added = [
+    'schedulerserviceclient',
+    'schedulerserviceclientid',
+    'schedulerserviceclientsecret',
+  ];
+
+  test('off, the template is the one a cluster without the setting gets', async () => {
+    const { template } = await synthScheduler(deployedConfig());
+    const off = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': false }));
+    assert.deepEqual(off.template, template);
+    for (const id of added) assert.equal(template.Resources[id], undefined, id);
+    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client/);
+  });
+
+  test('on, it adds a client and its secrets and leaves everything else alone', async () => {
+    const { template: before } = await synthScheduler(deployedConfig());
+    const { template: after } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': true }));
+    const ids = (template: Json): string[] => Object.keys(deployedResources(template)).sort();
+    assert.deepEqual(ids(after).filter((id) => !ids(before).includes(id)), added);
+
+    // the old client and its secrets are what a rollback uses
+    for (const id of ids(before)) {
+      if (id === 'sampleoneschedulersettings') continue;
+      assert.deepEqual(after.Resources[id], before.Resources[id], id);
+    }
+    const { service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
+      after.Resources.sampleoneschedulersettings.Properties.settings;
+    assert.deepEqual(rest, before.Resources.sampleoneschedulersettings.Properties.settings);
+    assert.deepEqual([clientId, clientSecret], [{ Ref: added[1] }, { Ref: added[2] }]);
+
+    const client = after.Resources[added[0]!];
+    // Cognito refuses the token flow next to any other
+    assert.deepEqual(client.Properties.ExplicitAuthFlows, ['ALLOW_CLIENT_TOKEN_AUTH']);
+    assert.equal(client.Properties.GenerateSecret, true);
+    assert.deepEqual(client.Properties.AllowedOAuthFlows, ['client_credentials']);
+    assert.deepEqual(
+      client.Properties.AllowedOAuthScopes,
+      before.Resources.sampleoneuserpoolschedulerclient32ECCB58.Properties.AllowedOAuthScopes,
+    );
+    assert.deepEqual(client.DependsOn, before.Resources.sampleoneuserpoolschedulerclient32ECCB58.DependsOn);
+    assert.equal(client.UpdateReplacePolicy, 'Retain');
+
+    // the task role reads secrets by these tags
+    for (const id of added.slice(1)) {
+      const old = before.Resources[id.replace('service', '')];
+      assert.deepEqual(after.Resources[id].Properties.Tags, old.Properties.Tags, id);
+    }
+  });
+
+  test('off again after a deploy wrote its row, the client stays', async () => {
+    const { template: on } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': true }));
+    const { template: off } = await synthScheduler(configWith({ 'identity-provider.cognito.service_token_api': false, 'scheduler.service_client_id': 'arn:client-id' }));
+    assert.deepEqual(off, on);
+  });
+});

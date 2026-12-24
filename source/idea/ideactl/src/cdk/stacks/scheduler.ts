@@ -48,7 +48,11 @@ import {
   taskStartAllowance,
   type ContainerScope,
 } from '../constructs/container.ts';
-import { OAuthClientIdAndSecret } from '../constructs/directory-service.ts';
+import {
+  buildServiceTokenClient,
+  OAuthClientIdAndSecret,
+  serviceTokenSettings,
+} from '../constructs/directory-service.ts';
 import {
   ExistingSocaCluster
 } from '../constructs/existing-resources.ts';
@@ -82,6 +86,7 @@ export class SchedulerStack extends IdeaBaseStack {
   private readonly schedulerHostname: string;
 
   oauth2ClientSecret!: OAuthClientIdAndSecret;
+  serviceTokenClient: OAuthClientIdAndSecret | undefined;
   /** Managed policies attached to the scheduler task role; see `buildIamRoles`. */
   schedulerManagedPolicies!: ManagedPolicy[];
   computeNodeRole!: Role;
@@ -156,21 +161,22 @@ export class SchedulerStack extends IdeaBaseStack {
       ],
     });
 
+    const scopes = [
+      `${this.moduleId}/read`,
+      `${this.moduleId}/write`,
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`,
+      // compute image validation creates its service user and hidden project
+      // (Accounts.CreateUser, Projects.CreateProject) on a cluster without the desktop
+      // controller; the cluster manager has no narrower scope for that
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`,
+    ];
     const client = this.userPool.addClient(`${this.moduleId}-client`, {
       accessTokenValidity: Duration.hours(1),
       generateSecret: true,
       idTokenValidity: Duration.hours(1),
       oAuth: {
         flows: { clientCredentials: true },
-        scopes: [
-          cognito.OAuthScope.custom(`${this.moduleId}/read`),
-          cognito.OAuthScope.custom(`${this.moduleId}/write`),
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`),
-          // compute image validation creates its service user and hidden project
-          // (Accounts.CreateUser, Projects.CreateProject) on a cluster without the desktop
-          // controller; the cluster manager has no narrower scope for that
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`),
-        ],
+        scopes: scopes.map((scope) => cognito.OAuthScope.custom(scope)),
       },
       refreshTokenValidity: Duration.days(30),
       userPoolClientName: this.moduleId,
@@ -188,6 +194,13 @@ export class SchedulerStack extends IdeaBaseStack {
       client.userPoolClientId,
       clientSecret,
     );
+    this.serviceTokenClient = buildServiceTokenClient(this.context, this.stack, {
+      userPoolId: this.userPool.userPoolId,
+      moduleId: this.moduleId,
+      moduleName: MODULE_SCHEDULER,
+      scopes,
+      resourceServers: [resourceServer],
+    });
   }
 
   buildIamRoles(): void {
@@ -705,6 +718,7 @@ export class SchedulerStack extends IdeaBaseStack {
 
     clusterSettings['client_id'] = this.oauth2ClientSecret.clientId.ref;
     clusterSettings['client_secret'] = this.oauth2ClientSecret.clientSecret.ref;
+    Object.assign(clusterSettings, serviceTokenSettings(this.serviceTokenClient));
     clusterSettings['security_group_id'] = this.schedulerSecurityGroup.securityGroupId;
     clusterSettings['compute_node_security_group_ids'] = [this.computeNodeSecurityGroup.securityGroupId];
     clusterSettings['compute_node_iam_role_arn'] = this.computeNodeRole.roleArn;

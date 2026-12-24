@@ -149,6 +149,46 @@ export class OAuthClientIdAndSecret {
   }
 }
 
+/**
+ * A module's second OAuth client, for service tokens from the Cognito API instead of the user pool
+ * domain. The API issues them only to a client with no user sign-in flows, and Cognito refuses to
+ * mix the two, so the first client cannot take the flow and stays as it is for rollback.
+ *
+ * Off by default. Once a deploy has written the client's settings row it stays in the template with
+ * the setting off, because a later deploy may not remove a stateful resource.
+ */
+export function buildServiceTokenClient(
+  ctx: IdeaContext,
+  scope: Construct,
+  props: { userPoolId: string; moduleId: string; moduleName: string; scopes: string[]; resourceServers: Construct[] },
+): OAuthClientIdAndSecret | undefined {
+  const enabled = ctx.config.getBool('identity-provider.cognito.service_token_api', false);
+  if (!enabled && !ctx.config.getString(`${props.moduleId}.service_client_id`)) return undefined;
+
+  const name = `${props.moduleId}-service`;
+  // L1: the L2 AuthFlow type has no member for this flow.
+  const client = new cognito.CfnUserPoolClient(scope, `${name}-client`, {
+    userPoolId: props.userPoolId,
+    clientName: name,
+    generateSecret: true,
+    explicitAuthFlows: ['ALLOW_CLIENT_TOKEN_AUTH'],
+    allowedOAuthFlowsUserPoolClient: true,
+    allowedOAuthFlows: ['client_credentials'],
+    allowedOAuthScopes: props.scopes,
+    accessTokenValidity: 60,
+    tokenValidityUnits: { accessToken: 'minutes' },
+  });
+  client.node.addDependency(...props.resourceServers);
+  return new OAuthClientIdAndSecret(ctx, name, props.moduleName, scope, client.ref, client.attrClientSecret);
+}
+
+/** The settings rows for `buildServiceTokenClient`, none when there is no client. */
+export function serviceTokenSettings(client: OAuthClientIdAndSecret | undefined): Record<string, string> {
+  return client === undefined
+    ? {}
+    : { service_client_id: client.clientId.ref, service_client_secret: client.clientSecret.ref };
+}
+
 // --- AWS Managed Microsoft AD -----------------------------------------------------------------
 
 export interface ActiveDirectoryProps {

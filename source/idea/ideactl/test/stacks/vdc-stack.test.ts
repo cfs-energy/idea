@@ -693,3 +693,60 @@ describe('vdc stack, config branches', () => {
     );
   });
 });
+
+describe('vdc service token client', () => {
+  const added = [
+    'vdcserviceclient',
+    'vdcserviceclientid',
+    'vdcserviceclientsecret',
+  ];
+
+  test('off, the template is the one a cluster without the setting gets', async () => {
+    const { template } = await synthVdc();
+    const off = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: false } }) });
+    assert.deepEqual(off.template, template);
+    for (const id of added) assert.equal(template.Resources[id], undefined, id);
+    assert.doesNotMatch(JSON.stringify(template), /ALLOW_CLIENT_TOKEN_AUTH|service_client/);
+  });
+
+  test('on, it adds a client and its secrets and leaves everything else alone', async () => {
+    const { template: before } = await synthVdc();
+    const { template: after } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: true } }) });
+    const ids = (template: Json): string[] => Object.keys(deployedResources(template)).sort();
+    assert.deepEqual(ids(after).filter((id) => !ids(before).includes(id)), added);
+
+    // the old client and its secrets are what a rollback uses
+    for (const id of ids(before)) {
+      if (id === 'sampleonevdcsettings') continue;
+      assert.deepEqual(after.Resources[id], before.Resources[id], id);
+    }
+    const { service_client_id: clientId, service_client_secret: clientSecret, ...rest } =
+      after.Resources.sampleonevdcsettings.Properties.settings;
+    assert.deepEqual(rest, before.Resources.sampleonevdcsettings.Properties.settings);
+    assert.deepEqual([clientId, clientSecret], [{ Ref: added[1] }, { Ref: added[2] }]);
+
+    const client = after.Resources[added[0]!];
+    // Cognito refuses the token flow next to any other
+    assert.deepEqual(client.Properties.ExplicitAuthFlows, ['ALLOW_CLIENT_TOKEN_AUTH']);
+    assert.equal(client.Properties.GenerateSecret, true);
+    assert.deepEqual(client.Properties.AllowedOAuthFlows, ['client_credentials']);
+    assert.deepEqual(
+      client.Properties.AllowedOAuthScopes,
+      before.Resources.sampleoneuserpoolvdcclient856332C3.Properties.AllowedOAuthScopes,
+    );
+    assert.deepEqual(client.DependsOn, before.Resources.sampleoneuserpoolvdcclient856332C3.DependsOn);
+    assert.equal(client.UpdateReplacePolicy, 'Retain');
+
+    // the task role reads secrets by these tags
+    for (const id of added.slice(1)) {
+      const old = before.Resources[id.replace('service', '')];
+      assert.deepEqual(after.Resources[id].Properties.Tags, old.Properties.Tags, id);
+    }
+  });
+
+  test('off again after a deploy wrote its row, the client stays', async () => {
+    const { template: on } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: true } }) });
+    const { template: off } = await synthVdc({ configFile: configWith({ 'identity-provider.cognito.service_token_api': { BOOL: false }, 'vdc.service_client_id': { S: 'arn:client-id' } }) });
+    assert.deepEqual(off, on);
+  });
+});
