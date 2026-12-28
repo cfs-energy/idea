@@ -9,6 +9,10 @@ IDEA keeps its accounts in an Amazon Cognito user pool. From 26.12.2 nothing out
 
 People sign in to the portal as before. The local administrator's password sign-in never uses the domain and is not affected by the web ACL. A script outside the cluster that calls the user pool directly, for a token or for its signing keys, stops working; use the portal's API tokens instead.
 
+{% hint style="warning" %}
+The next release stops using Cognito. SAML sign-in and passwords for ordinary accounts depend on it, so plan to move to OIDC single sign-on. Upgrade to 26.12.2 first, and do not skip it: its services are the first that can take sign-ins from somewhere other than Cognito.
+{% endhint %}
+
 ## What an upgrade does
 
 | Cluster | During `upgrade-cluster` | Left for you |

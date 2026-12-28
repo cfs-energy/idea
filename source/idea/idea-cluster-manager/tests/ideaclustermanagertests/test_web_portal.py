@@ -4,6 +4,7 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+from cryptography.fernet import InvalidToken
 
 from ideaclustermanager.app.web_portal import WebPortal
 from ideadatamodel import InitiateAuthRequest, constants, errorcodes, exceptions
@@ -202,6 +203,31 @@ def test_sso_code_redeems_only_with_the_starting_browsers_key(sso):
     assert sso.redeem(f'{state}.{cookie.value}').auth.access_token == 'access'
 
 
+def test_a_finished_sign_in_leaves_no_readable_token_in_the_table(sso):
+    state, cookie = sso.start()
+    sso.callback(state, cookie.value)
+    row = sso.table.get_item(Key={'state': state})['Item']
+    assert not {'access_token', 'refresh_token', 'id_token'} & set(row)
+    assert cookie.value not in str(row)
+    dao = sso.portal.context.accounts.sso_state_dao
+    # what the row holds does not open it
+    for key in (row['browser_key_hash'], state, 'another-browser'):
+        with pytest.raises(InvalidToken):
+            dao.convert_from_db(row, key)
+    assert dao.convert_from_db(row, cookie.value).refresh_token == 'refresh'
+
+
+def test_a_sign_in_finished_by_the_release_before_still_redeems(sso):
+    state, cookie = sso.start()
+    sso.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET access_token = :t, expires_in = :e',
+        ExpressionAttributeValues={':t': 'access', ':e': 3600},
+    )
+    auth = sso.redeem(f'{state}.{cookie.value}').auth
+    assert (auth.access_token, auth.expires_in) == ('access', 3600)
+
+
 def test_sso_code_past_its_time_redeems_nothing(sso):
     state, cookie = sso.start()
     sso.callback(state, cookie.value)
@@ -347,7 +373,7 @@ def test_sign_in_work_runs_off_the_event_loop(sso, monkeypatch):
 
     threads = []
     dao = sso.portal.context.accounts.sso_state_dao
-    for name in ('create_sso_state', 'get_sso_state', 'update_sso_state'):
+    for name in ('create_sso_state', 'get_sso_state', 'save_tokens'):
         method = getattr(dao, name)
 
         def recorded(*args, _method=method, **kwargs):

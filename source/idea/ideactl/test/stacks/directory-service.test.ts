@@ -226,7 +226,7 @@ describe('UserPool', () => {
       MfaConfiguration: 'OPTIONAL',
       Policies: {
         PasswordPolicy: {
-          MinimumLength: 8,
+          MinimumLength: 14,
           RequireLowercase: true,
           RequireNumbers: true,
           RequireSymbols: true,

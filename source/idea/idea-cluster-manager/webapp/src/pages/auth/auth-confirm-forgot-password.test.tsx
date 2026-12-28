@@ -16,16 +16,16 @@ it('shows the same password rules as the challenge, ticked as the password is ty
     const user = userEvent.setup();
     const password = await screen.findByLabelText('New password');
     expect(screen.getByRole('button', {name: 'Reset password'})).toBeDisabled();
-    await user.type(password, 'Abcdefg1');
+    await user.type(password, 'Abcdefghijklm1');
     expect(screen.getByText('A number').closest('li')).toHaveClass('idea-pw-rules__met');
     expect(screen.getByText('A symbol, such as ! or #').closest('li')).not.toHaveClass('idea-pw-rules__met');
     expect(screen.getByRole('button', {name: 'Reset password'})).toBeDisabled();
     await user.type(password, '!');
     expect(screen.getByRole('button', {name: 'Reset password'})).toBeEnabled();
     await user.type(screen.getByLabelText('Verification code'), '123456');
-    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefg1!');
+    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefghijklm1!');
     await user.click(screen.getByRole('button', {name: 'Reset password'}));
-    expect(confirm).toHaveBeenCalledWith('123456', 'Abcdefg1!', 'sam');
+    expect(confirm).toHaveBeenCalledWith('123456', 'Abcdefghijklm1!', 'sam');
 });
 
 it('lets the username be typed when this step is opened without the one the first step stores', async () => {
@@ -39,10 +39,10 @@ it('lets the username be typed when this step is opened without the one the firs
     expect(username).not.toHaveAttribute('readonly');
     await user.type(username, 'sam');
     await user.type(screen.getByLabelText('Verification code'), '123456');
-    await user.type(screen.getByLabelText('New password'), 'Abcdefg1!');
-    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefg1!');
+    await user.type(screen.getByLabelText('New password'), 'Abcdefghijklm1!');
+    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefghijklm1!');
     await user.click(screen.getByRole('button', {name: 'Reset password'}));
-    expect(confirm).toHaveBeenCalledWith('123456', 'Abcdefg1!', 'sam');
+    expect(confirm).toHaveBeenCalledWith('123456', 'Abcdefghijklm1!', 'sam');
 });
 
 it('keeps the stored username read-only', async () => {

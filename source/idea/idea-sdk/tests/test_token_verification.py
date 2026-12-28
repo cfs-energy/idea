@@ -1,3 +1,4 @@
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -38,7 +39,9 @@ def service(signing_key, users_table):
     service._jwk.get_signing_key_from_jwt.return_value = SimpleNamespace(
         key=signing_key.public_key()
     )
+    service.settings = {}
     service._context = SimpleNamespace(
+        config=lambda: SimpleNamespace(get_string=service.settings.get),
         cluster_name=lambda: 'cluster-marker',
         aws=lambda: SimpleNamespace(
             dynamodb_table=lambda: SimpleNamespace(Table=lambda name: users_table)
@@ -216,3 +219,158 @@ def test_user_pool_endpoints_are_called_with_timeouts(monkeypatch):
     for call in post.call_args_list:
         connect, read = call.kwargs['timeout']
         assert 0 < connect <= 10 and 0 < read <= 30
+
+
+ISSUER = 'https://portal.example.invalid'
+
+
+def published(key, kid='key-marker'):
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    return json.dumps({'keys': [{**jwk, 'kid': kid, 'use': 'sig', 'alg': 'RS256'}]})
+
+
+@pytest.fixture(scope='module')
+def idea_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def idea_token(key, kid='key-marker', drop=(), **claims):
+    now = int(time.time())
+    claims = {
+        'iss': ISSUER,
+        'iat': now,
+        'exp': now + 3600,
+        'auth_time': now,
+        'username': 'user-marker',
+        'token_use': 'access',
+        **claims,
+    }
+    claims = {name: value for name, value in claims.items() if name not in drop}
+    return jwt.encode(claims, key, algorithm='RS256', headers={'kid': kid})
+
+
+def second_issuer(service, key, **rows):
+    service.settings.update(
+        {
+            token_service_module.IDEA_ISSUER_KEY: ISSUER,
+            token_service_module.IDEA_PUBLIC_KEYS_KEY: published(key),
+            **rows,
+        }
+    )
+
+
+def refused_code(service, token):
+    with pytest.raises(exceptions.SocaException) as refused:
+        service.decode_token(token)
+    return refused.value.error_code
+
+
+def test_both_issuers_are_accepted_once_the_second_is_set(
+    service, signing_key, idea_key, users_table
+):
+    second_issuer(service, idea_key)
+    assert service.decode_token(idea_token(idea_key))['username'] == 'user-marker'
+    service._jwk.get_signing_key_from_jwt.assert_not_called()
+    pool = signed(signing_key, username='user-marker', token_use='access')
+    assert service.decode_token(pool)['username'] == 'user-marker'
+
+    # an ended account ends its sessions from either issuer
+    service._user_session_cache.clear()
+    users_table.get_item.return_value = {
+        'Item': {'username': 'user-marker', 'enabled': False, 'created_on': 1_000_000}
+    }
+    assert refused_code(service, idea_token(idea_key)) == errorcodes.AUTH_TOKEN_EXPIRED
+
+
+@pytest.mark.parametrize(
+    'missing',
+    [
+        (token_service_module.IDEA_ISSUER_KEY,),
+        (token_service_module.IDEA_PUBLIC_KEYS_KEY,),
+        (
+            token_service_module.IDEA_ISSUER_KEY,
+            token_service_module.IDEA_PUBLIC_KEYS_KEY,
+        ),
+    ],
+)
+def test_without_both_settings_only_the_user_pool_is_trusted(
+    service, idea_key, missing
+):
+    second_issuer(service, idea_key)
+    for name in missing:
+        del service.settings[name]
+    # the user pool's keys do not verify it
+    assert refused_code(service, idea_token(idea_key)) == errorcodes.UNAUTHORIZED_ACCESS
+
+
+def test_neither_issuer_can_sign_for_the_other(service, signing_key, idea_key):
+    second_issuer(service, idea_key)
+    unauthorized = errorcodes.UNAUTHORIZED_ACCESS
+    assert refused_code(service, idea_token(signing_key)) == unauthorized
+    pool_name = idea_token(idea_key, iss='https://pool.example.invalid')
+    assert refused_code(service, pool_name) == unauthorized
+
+
+def test_the_user_pool_cannot_be_named_as_the_second_issuer(
+    service, signing_key, idea_key
+):
+    second_issuer(service, idea_key)
+    service.options.cognito_user_pool_provider_url = ISSUER
+    assert refused_code(service, idea_token(idea_key)) == errorcodes.UNAUTHORIZED_ACCESS
+    assert service.decode_token(idea_token(signing_key))['username'] == 'user-marker'
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'token_use': 'id'},
+        {'drop': ('token_use',)},
+        {'drop': ('exp',)},
+        {'drop': ('iat',)},
+        {'kid': 'another-key'},
+        {'kid': ''},
+    ],
+)
+def test_a_token_of_the_second_issuer_needs_every_claim(service, idea_key, change):
+    second_issuer(service, idea_key)
+    assert (
+        refused_code(service, idea_token(idea_key, **change))
+        == errorcodes.UNAUTHORIZED_ACCESS
+    )
+
+
+def test_an_expired_token_of_the_second_issuer_says_so(service, idea_key):
+    second_issuer(service, idea_key)
+    expired = idea_token(idea_key, exp=int(time.time()) - 60)
+    assert refused_code(service, expired) == errorcodes.AUTH_TOKEN_EXPIRED
+
+
+def test_the_second_issuers_public_key_is_not_a_shared_secret(service, idea_key):
+    second_issuer(service, idea_key)
+    now = int(time.time())
+    claims = {
+        'iss': ISSUER,
+        'iat': now,
+        'exp': now + 3600,
+        'username': 'user-marker',
+        'token_use': 'access',
+    }
+    for secret, algorithm in (('s' * 32, 'HS256'), (None, 'none')):
+        forged = jwt.encode(
+            claims, secret, algorithm=algorithm, headers={'kid': 'key-marker'}
+        )
+        assert refused_code(service, forged) == errorcodes.UNAUTHORIZED_ACCESS
+
+
+@pytest.mark.parametrize(
+    'keys', ['not json', '[]', '{}', '{"keys": []}', '{"keys": [{"kty": "oct"}]}', '7']
+)
+def test_a_damaged_key_set_refuses_only_the_second_issuer(
+    service, signing_key, idea_key, keys
+):
+    second_issuer(
+        service, idea_key, **{token_service_module.IDEA_PUBLIC_KEYS_KEY: keys}
+    )
+    assert refused_code(service, idea_token(idea_key)) == errorcodes.UNAUTHORIZED_ACCESS
+    pool = signed(signing_key, username='user-marker', token_use='access')
+    assert service.decode_token(pool)['username'] == 'user-marker'

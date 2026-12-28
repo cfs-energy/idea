@@ -29,19 +29,19 @@ it('checks the rules as the password is typed, and wants the two to match', asyn
     const respond = vi.spyOn(context.auth(), 'respondToAuthChallenge').mockResolvedValue(true as any);
     render(<MemoryRouter><IdeaAuthChallenge/></MemoryRouter>);
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText('New password'), 'Abcdefg1');
+    await user.type(await screen.findByLabelText('New password'), 'Abcdefghijklm1');
     // every rule but the symbol is met, so the button stays off
-    expect(screen.getByText('At least 8 characters').closest('li')).toHaveClass('idea-pw-rules__met');
+    expect(screen.getByText('At least 14 characters').closest('li')).toHaveClass('idea-pw-rules__met');
     expect(screen.getByText('A symbol, such as ! or #').closest('li')).not.toHaveClass('idea-pw-rules__met');
     expect(screen.getByRole('button', {name: 'Change password'})).toBeDisabled();
     await user.type(screen.getByLabelText('New password'), '!');
     expect(screen.getByRole('button', {name: 'Change password'})).toBeEnabled();
-    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefg1?');
+    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefghijklm1?');
     await user.click(screen.getByRole('button', {name: 'Change password'}));
     expect(await screen.findByText('The two passwords do not match.')).toBeInTheDocument();
     expect(respond).not.toHaveBeenCalled();
     await user.clear(screen.getByLabelText('Confirm new password'));
-    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefg1!');
+    await user.type(screen.getByLabelText('Confirm new password'), 'Abcdefghijklm1!');
     await user.click(screen.getByRole('button', {name: 'Change password'}));
-    expect(respond).toHaveBeenCalledWith('Abcdefg1!');
+    expect(respond).toHaveBeenCalledWith('Abcdefghijklm1!');
 });

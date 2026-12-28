@@ -43,7 +43,7 @@ export class PasswordStrengthCheck extends Component<PasswordStrengthCheckProps,
         const hasNumber = /(?=.*\d)/.test(password)
         const hasUpper = /(?=.*[A-Z])/.test(password)
         const hasLower = /(?=.*[a-z])/.test(password)
-        const lengthOk = password.trim().length >= 8
+        const lengthOk = password.trim().length >= 14
         // the symbols accounts_service.py PASSWORD_SYMBOLS accepts, the backslash among them (the user pool's set)
         const hasSpecialChar = /[\^$*.[\]{}()?"!@#%&/\\,><':;|_~`=+-]/.test(password)
         this.setState({
@@ -58,7 +58,7 @@ export class PasswordStrengthCheck extends Component<PasswordStrengthCheckProps,
 
     render() {
         const rules: [keyof PasswordStrengthCheckState, string][] = [
-            ['length', 'At least 8 characters'],
+            ['length', 'At least 14 characters'],
             ['uppercase', 'An uppercase letter'],
             ['lowercase', 'A lowercase letter'],
             ['numeric', 'A number'],

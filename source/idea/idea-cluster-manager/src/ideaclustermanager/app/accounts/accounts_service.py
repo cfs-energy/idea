@@ -820,7 +820,7 @@ class AccountsService:
             # Cognito: https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-policies.html
             if len(password) < user_pool_password_policy.minimum_length:
                 raise exceptions.invalid_params(
-                    f'Password should be greater than {user_pool_password_policy.minimum_length} characters'
+                    f'Password should have at least {user_pool_password_policy.minimum_length} characters'
                 )
             elif len(password) > 256:
                 raise exceptions.invalid_params('Password can be up to 256 characters')
@@ -852,7 +852,7 @@ class AccountsService:
                 raise exceptions.invalid_params(self.PASSWORD_SYMBOLS_MESSAGE)
         else:
             self.logger.debug('create_user() - setting password to random value')
-            password = Utils.generate_password(8, 2, 2, 2, 2)
+            password = Utils.generate_password(24, 2, 2, 2, 2)
             # password = None
 
         # login_shell
@@ -2227,7 +2227,7 @@ class AccountsService:
                 raise exceptions.unauthorized_access()
 
             return InitiateAuthResult(
-                auth=self.sso_state_dao.convert_from_db(db_sso_state)
+                auth=self.sso_state_dao.convert_from_db(db_sso_state, browser_key)
             )
 
         elif auth_flow == 'SSO_REFRESH_TOKEN_AUTH':

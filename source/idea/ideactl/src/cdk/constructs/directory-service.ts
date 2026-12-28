@@ -354,7 +354,7 @@ export class UserPool {
       mfaMessage: props.mfaMessage,
       mfaSecondFactor: props.mfaSecondFactor ?? { otp: true, sms: false },
       passwordPolicy: props.passwordPolicy ?? {
-        minLength: 8,
+        minLength: 14,
         requireDigits: true,
         requireLowercase: true,
         requireSymbols: true,

@@ -15,7 +15,7 @@ it('counts as a symbol exactly what the server counts as one', () => {
     const check = createRef<PasswordStrengthCheck>();
     render(<PasswordStrengthCheck ref={check}/>);
     const passes = (password: string) => {let result = false; act(() => {result = check.current!.checkPassword(password);}); return result;};
-    for (const symbol of PRINTABLE_SYMBOLS) expect(passes(`Marker1${symbol}x`), symbol).toBe(SERVER.test(symbol));
-    expect(passes('Marker1 x')).toBe(false);
-    expect(passes('Marker1xy')).toBe(false);
+    for (const symbol of PRINTABLE_SYMBOLS) expect(passes(`MarkerMarker1${symbol}x`), symbol).toBe(SERVER.test(symbol));
+    expect(passes('MarkerMarker1 x')).toBe(false);
+    expect(passes('MarkerMarker1xy')).toBe(false);
 });

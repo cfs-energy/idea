@@ -17,6 +17,14 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Write script** shows a job's project, queue, size, nodes and time next to the script, and checks the cost, quotas and budget before you submit. A failed job says what went wrong and shows its error log, and **Run again** opens its script.
 * Cost pages now show what AWS billed. Job, desktop and shared-storage totals come from Cost Explorer amortized cost, so savings plans and reserved instances are counted, and storage now includes FSx backups, Lustre scratch and data transfer. AWS bills about a day behind, so the newest day shows as pending until it is billed. Each job and desktop row is still an estimate, scaled so the rows add up to the billed total. On a cluster without Cost Explorer collection, such as GovCloud, cost pages show list-price estimates as before, labelled "Estimate: Cost Explorer data unavailable".
 * A job that could not get its compute nodes after every attempt has a **Delete** button on its row in Active jobs. If it is left held, it is deleted after 14 days (your administrator can change this). Resubmit it with changes, or ask an administrator.
+* Signing in is better protected. The sign-in system behind the portal can no longer be reached from the internet, repeated wrong passwords are refused for a while, and an account signed out or disabled anywhere is signed out everywhere within seconds. You sign in the way you did before.
+
+### Breaking change in the next release
+
+* **IDEA stops using Amazon Cognito in the next release.** Nothing breaks in 26.12.2; read this now if you run a cluster.
+  * **OIDC single sign-on**: finish [moving sign-in to the portal](first-time-users/cluster-operations/user-pool-access.md#move-oidc-sign-in-to-the-portal) on this release.
+  * **SAML single sign-on, or passwords for ordinary accounts**: both depend on Cognito. Plan to move to OIDC single sign-on before you upgrade past this release.
+  * **Do not skip 26.12.2.** Its services can also accept access tokens from a second issuer, so sign-in can move off Cognito while an upgrade replaces them one at a time. An older release accepts Cognito's only. The second issuer is off, and nothing in this release turns it on: it needs both `identity-provider.idea.issuer` and `identity-provider.idea.public_keys`. Leave them unset.
 
 ### Changed
 
@@ -63,6 +71,8 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Active jobs** refreshes every 30 seconds while the page is visible. The **Queued** and **Provisioning** states are separate filters.
 * **Ended sessions**: disabling or deleting an account, resetting its password or signing it out everywhere now takes effect in every service within 10 seconds, and the portal goes to sign-in.
 * **Password sign-in** is refused for 15 minutes after 5 wrong passwords from one address. Wrong passwords sent from other addresses do not count against a person.
+* **Longer passwords**: a new password needs at least 14 characters, up from 8. Passwords people already have keep working until they change them.
+* **Sign-in tokens** that wait in the `<cluster>.accounts.sso-state` table for the browser to collect them are encrypted with a key only that browser has. During the upgrade a single sign-on that starts on one release and ends on the other can fail once; signing in again works.
 * **Single sign-on links an account to one person**: where the portal signs people in with an OIDC provider itself, the first sign-in finds the account by email and saves the provider's permanent ID for the person. Later sign-ins need that ID, so an email address given to someone else does not open the account. If a person's account at the provider was deleted and made again, disable their IDEA account and enable it, or change its email address, and the next sign-in links it again.
 * **One email per account**: with single sign-on on, creating, changing or enabling an account is refused when another enabled account has the same email address. The cluster administrator may share one.
 * **Payload tracing** (`cluster.logging.audit_logs.enable_payload_tracing`) no longer writes the bodies of `Auth` requests and responses, and masks key material in every other one.

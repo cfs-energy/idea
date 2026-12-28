@@ -21,7 +21,7 @@ from ideasdk.protocols import SocaContextProtocol, TokenServiceProtocol
 from ideadatamodel import SocaBaseModel, AuthResult, exceptions, errorcodes
 from ideasdk.utils import Utils
 
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 from pydantic import Field
 import jwt
 from jwt import PyJWKClient
@@ -47,6 +47,12 @@ USER_SESSION_STATUS_TTL = 10
 USER_SESSION_CACHE_MAX_SIZE = 1024
 # nothing outside the cluster can reach the user pool. a cluster without the row is on
 BLOCK_PUBLIC_ACCESS_KEY = 'identity-provider.cognito.block_public_access'
+# a second issuer whose access tokens every service accepts beside the user pool's, so that a
+# later release can sign in without Cognito while services of this one still run. nothing sets
+# these rows yet, and without both of them only the user pool's tokens are accepted.
+# public_keys is a JSON Web Key Set, as text
+IDEA_ISSUER_KEY = 'identity-provider.idea.issuer'
+IDEA_PUBLIC_KEYS_KEY = 'identity-provider.idea.public_keys'
 
 
 class TokenServiceOptions(SocaBaseModel):
@@ -683,14 +689,63 @@ class TokenService(TokenServiceProtocol):
             )
             return self._refresh_token_grant
 
+    def _idea_key_set(self, token: str) -> Optional[Tuple[str, str]]:
+        """
+        the issuer and public keys to check this token with when it names IDEA's own issuer,
+        None when it is the user pool's to check. the settings are read on every call: they
+        take effect, and are withdrawn, without a restart
+        """
+        config = self._context.config()
+        issuer = config.get_string(IDEA_ISSUER_KEY)
+        public_keys = config.get_string(IDEA_PUBLIC_KEYS_KEY)
+        if Utils.is_empty(issuer) or Utils.is_empty(public_keys):
+            return None
+        # the user pool's tokens are never checked with any other keys
+        if issuer == self.options.cognito_user_pool_provider_url:
+            return None
+        # unverified: it only picks the keys, and the signature check then requires the same issuer
+        claimed = jwt.decode(token, options={'verify_signature': False}).get('iss')
+        return (issuer, public_keys) if claimed == issuer else None
+
+    @staticmethod
+    def _idea_signing_key(token: str, public_keys: str):
+        key_id = jwt.get_unverified_header(token).get('kid')
+        try:
+            keys = jwt.PyJWKSet.from_json(public_keys).keys
+        except (
+            jwt.PyJWTError,
+            ValueError,
+            AttributeError,
+            TypeError,
+            KeyError,
+        ) as e:
+            raise jwt.InvalidTokenError(
+                f'{IDEA_PUBLIC_KEYS_KEY} is not a key set: {type(e).__name__}'
+            )
+        for key in keys:
+            if key_id and key.key_id == key_id and key.key_type == 'RSA':
+                return key.key
+        raise jwt.InvalidTokenError('not signed with a published key')
+
     def _decode_jwt(self, token: str, verify_exp: Optional[bool] = True) -> Dict:
-        signing_key = self._jwk.get_signing_key_from_jwt(token)
-        decoded_token = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=[self.key_algorithm],
-            options={'verify_exp': verify_exp},
-        )
+        key_set = self._idea_key_set(token)
+        if key_set is None:
+            signing_key = self._jwk.get_signing_key_from_jwt(token)
+            decoded_token = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=[self.key_algorithm],
+                options={'verify_exp': verify_exp},
+            )
+        else:
+            issuer, public_keys = key_set
+            decoded_token = jwt.decode(
+                token,
+                self._idea_signing_key(token, public_keys),
+                algorithms=['RS256'],
+                issuer=issuer,
+                options={'verify_exp': verify_exp, 'require': ['exp', 'iat', 'iss']},
+            )
         # an id token carries 'aud' and is refused above; whatever else the pool
         # signs, only its access tokens carry authority here
         if decoded_token.get('token_use') != 'access':

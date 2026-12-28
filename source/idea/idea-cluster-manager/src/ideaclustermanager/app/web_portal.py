@@ -575,16 +575,7 @@ class WebPortal:
             return failed
 
         self.logger.debug(f'Updating SSO state for user {username}')
-        self.context.accounts.sso_state_dao.update_sso_state(
-            {
-                'state': state,
-                'access_token': auth_result.access_token,
-                'refresh_token': auth_result.refresh_token,
-                'expires_in': auth_result.expires_in,
-                'id_token': auth_result.id_token,
-                'token_type': auth_result.token_type,
-            }
-        )
+        self.context.accounts.sso_state_dao.save_tokens(state, browser_key, auth_result)
         return f'{self.web_resources_context_path}?sso_auth_status=SUCCESS&sso_auth_code={state}'
 
     def make_route_path(self, path: str) -> str:

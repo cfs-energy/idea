@@ -422,6 +422,8 @@ When the desktop controller stack holds its own broker listener rules, `upgrade-
 
 Upgrading to 26.12.2 closes the Cognito user pool to everything outside the cluster, unless `identity-provider.cognito.block_public_access` is `false`. The last step of the run deploys `identity-provider` once more, after the cluster verifies, to remove the user pool's public sign-in domain. A cluster with OIDC single sign-on keeps the domain until you confirm the portal's own redirect URL, and one with SAML keeps it for good; the run finishes either way and prints what is left. See [User pool access and single sign-on](../user-pool-access.md).
 
+The next release stops using Cognito altogether. Upgrade every cluster to 26.12.2 before it, and move SAML or password sign-in to OIDC first.
+
 ### Deploy Order, Timing and Verification
 
 Stacks of one priority group deploy together, at most `--max-parallel` (default 4) at a time, and groups run in priority order: the cluster stack; the metrics, directory, identity provider and (once every deployed cluster manager, scheduler and desktop controller holds its own search rule) analytics stacks; shared storage; the container stack; the cluster manager; then the desktop controller, scheduler and bastion together. The bastion follows the cluster manager because its hosts need the terminal CA and the directory joins that the cluster manager serves. When a deployed service still has no search rule of its own, analytics deploys after the services. `--serial` keeps the earlier groups, with analytics and the bastion each on their own; `--no-optimize-deployment` deploys one stack at a time. Lines printed by stacks deploying together start with the stack name.

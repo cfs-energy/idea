@@ -57,6 +57,7 @@ def reporting_invocation(reporting_context, signing_key):
         'Item': {'username': 'reporting-user', 'enabled': True, 'created_on': 1_000_000}
     }
     service._context = SimpleNamespace(
+        config=reporting_context.config,
         cluster_name=lambda: 'cluster-marker',
         aws=lambda: SimpleNamespace(
             dynamodb_table=lambda: SimpleNamespace(Table=lambda name: users_table)
