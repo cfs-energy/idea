@@ -8,7 +8,8 @@ import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
 import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
 import { liveContainerHosts } from "../live-operator-adapters.ts";
-import { removeUserPoolDomain } from "../user-pool-domain.ts";
+import { clusterArguments, removeUserPoolDomain } from "../user-pool-domain.ts";
+import { IDEA_MIGRATION_KEY, TOKEN_ISSUER_KEY } from "../../config/user-pool-access.ts";
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -317,6 +318,8 @@ export interface UpgradeCommandOptions {
   skipGlobalSettingsUpdate?: boolean;
   skipReleaseImageCheck?: boolean;
   disableEolStacksInUse?: boolean;
+  /** Run 1 of the Cognito-to-IDEA migration: deploy dual-token verification while Cognito still issues tokens. */
+  migrationMode?: boolean;
   modules?: readonly string[];
   allowReplacement?: string[];
   serial?: boolean;
@@ -783,7 +786,7 @@ async function syncFullConfiguration(
   await writer.syncModulesInDb(
     readModulesFromFiles(configDir).map((module) => ({ id: module.id, name: module.name, type: module.type })),
   );
-  const entries = convertConfigToKeyValuePairs(configDir);
+  const entries = convertConfigToKeyValuePairs(configDir).filter((entry) => entry.key !== TOKEN_ISSUER_KEY);
   // values-owned keys (ssh_client_ip) overwrite, so values.yml stays the source of truth
   await writer.syncClusterSettingsInDb(entries.filter((entry) => !VALUES_OWNED_KEYS.has(entry.key)), false, 'template');
   await writer.syncClusterSettingsInDb(entries.filter((entry) => VALUES_OWNED_KEYS.has(entry.key)), true, 'template');
@@ -1395,7 +1398,7 @@ async function generatedPreviewEntries(
     const values = { ...loadValuesFile(sourceValuesPath), base_os: baseOs };
     const configDir = join(root, "config");
     generateConfigFromTemplates(values, configDir, { vpcEndpoints: await vpcEndpointsFor(deps, values, options.awsProfile) });
-    return convertConfigToKeyValuePairs(configDir);
+    return convertConfigToKeyValuePairs(configDir).filter((entry) => entry.key !== TOKEN_ISSUER_KEY);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1857,6 +1860,73 @@ export async function upgradeCluster(deps: UpgradeDeps, options: UpgradeCommandO
   }
 }
 
+export type TokenMigrationPhase = "run1" | "run2" | "none";
+
+/**
+ * Enforce the two-run Cognito-to-IDEA migration guards before any state is mutated.
+ *
+ * - An older cluster (Cognito user pool present, `token_issuer` absent or `cognito`) without
+ *   `--migration-mode` and without `identity-provider.idea.migration = ready` stops and prints the
+ *   run 1 command.
+ * - Run 1 (`--migration-mode`) allows SAML with a warning and keeps `token_issuer` on Cognito.
+ * - Run 2 (without `--migration-mode`, after `migration = ready`) refuses SAML and verifies every
+ *   deployed module finished run 1 on this release before switching `token_issuer` to `idea`.
+ */
+export function checkTokenMigration(
+  deps: Pick<UpgradeDeps, "out">,
+  options: Pick<UpgradeCommandOptions, "clusterName" | "awsRegion" | "awsProfile" | "migrationMode" | "moduleSet">,
+  settings: readonly Record<string, unknown>[],
+  modules: readonly ModuleInfo[],
+): TokenMigrationPhase {
+  const args = clusterArguments(options);
+  const issuer = settingString(settings, TOKEN_ISSUER_KEY) ?? "cognito";
+  const userPoolId = settingString(settings, "identity-provider.cognito.user_pool_id");
+  const hasPool = userPoolId !== undefined && userPoolId.trim() !== "";
+  const migration = settingString(settings, IDEA_MIGRATION_KEY);
+  const ssoEnabled = settings.find((row) => row.key === "identity-provider.cognito.sso_enabled")?.value === true;
+  const ssoType = settingString(settings, "identity-provider.cognito.sso_idp_provider_type");
+
+  if (issuer === "idea") {
+    if (options.migrationMode === true) {
+      throw new ClusterConfigError(
+        `This cluster already issues IDEA tokens (${TOKEN_ISSUER_KEY} = idea). Run upgrade-cluster without --migration-mode:\n  ./idea-admin.sh upgrade-cluster ${args}`,
+      );
+    }
+    if (hasPool && migration === "ready" && unfinishedUpgradeDeploymentId(settings, options.moduleSet) !== undefined) {
+      return "run2";
+    }
+    return "none";
+  }
+  if (!hasPool) {
+    return "none";
+  }
+  if (options.migrationMode === true) {
+    if (ssoEnabled && ssoType === "SAML") {
+      deps.out(
+        "warning: this cluster uses SAML single sign-on. Run 1 allows it, but run 2 refuses SAML. Move single sign-on to OIDC before running upgrade-cluster without --migration-mode.",
+      );
+    }
+    return "run1";
+  }
+  if (migration !== "ready") {
+    throw new ClusterConfigError(
+      `This cluster still issues Cognito tokens and has not completed migration run 1. Nothing was changed. Run:\n  ./idea-admin.sh upgrade-cluster --migration-mode ${args}`,
+    );
+  }
+  if (ssoEnabled && ssoType === "SAML") {
+    throw new ClusterConfigError(
+      "Run 2 refuses a cluster on SAML single sign-on. Move single sign-on to OIDC before running upgrade-cluster.",
+    );
+  }
+  const behind = modules.filter((module) => module.status === "deployed" && module.version !== ideaVersion());
+  if (behind.length > 0) {
+    throw new ClusterConfigError(
+      `Run 2 requires every deployed module to have finished run 1 on release ${ideaVersion()}, but ${behind.map((module) => module.module_id).join(", ")} are still behind. Run:\n  ./idea-admin.sh upgrade-cluster --migration-mode ${args}`,
+    );
+  }
+  return "run2";
+}
+
 async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, timing: UpgradeTiming): Promise<void> {
   // Validate the source release and deployment mode before any mutation.
   // An incomplete inventory cannot establish a safe starting release.
@@ -1875,6 +1945,7 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
   if (incompleteMigration.length > 0) {
     throw new ClusterConfigError(`Incomplete migration (${incompleteMigration.map((row) => row.key).join(", ")}): recover and complete the previous upgrade with the 26.10.9 administrator first.\nRun from the checkout with your cluster name and region: ${RECOVERY_COMMAND}`);
   }
+  const migrationPhase = checkTokenMigration(deps, options, initialSettings, modulesBefore);
   // Refused before anything is written: an analytics upgrade that would drop the VPC-wide OpenSearch
   // rule while a deployed service holds no rule of its own (the deploy re-checks the same rule).
   const published = new Set(initialSettings.filter((row) => typeof row.key === "string" && row.key.endsWith(".opensearch_ingress_rule")
@@ -2002,6 +2073,11 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
       const confirm = await deps.prompt({ message: "Proceed with deploying all modules?", default: true });
       if (confirm !== true && confirm !== "Yes") throw new ExitWithCode(0);
     }
+    if (migrationPhase === "run2") {
+      const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
+      await writer.setConfigEntry(TOKEN_ISSUER_KEY, "idea");
+      deps.out(`Set ${TOKEN_ISSUER_KEY} = idea for migration run 2`);
+    }
     try {
       cleared = await clearTerminationProtection(deps, options.awsRegion, await moduleInstances(deps, options));
     } catch (error) {
@@ -2099,6 +2175,25 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
     timing.phase("User pool domain");
     await removeUserPoolDomain(deps, { ...options, moduleIds: deployment.moduleIds }, (moduleId, domainPrefix) =>
       deps.deploy({ ...deployment, allModules: false, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix }));
+    if (migrationPhase === "run1") {
+      const modulesAfter = await clusterModules(deps, options.clusterName);
+      const remaining = modulesAfter.filter((module) => module.status === "deployed" && module.version !== ideaVersion());
+      if (remaining.length === 0) {
+        const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
+        await writer.setConfigEntry(IDEA_MIGRATION_KEY, "ready");
+        deps.out(
+          `Migration run 1 finished (${IDEA_MIGRATION_KEY} = ready). Start run 2 with: ./idea-admin.sh upgrade-cluster ${clusterArguments(options)}`,
+        );
+      } else {
+        deps.out(
+          `Migration run 1 is not ready for run 2 yet: ${remaining.map((module) => module.module_id).join(", ")} are not on release ${ideaVersion()}.`,
+        );
+      }
+    } else if (migrationPhase === "run2") {
+      deps.out(
+        `Migration run 2 finished (${TOKEN_ISSUER_KEY} = idea). The Cognito user pool stays in place until removed. To remove it later, run: ./idea-admin.sh sso remove-user-pool ${clusterArguments(options)}`,
+      );
+    }
     deps.out("All upgrade phases completed successfully");
   } catch (error) {
     await warnClearedProtection(deps, options.awsRegion, cleared);
@@ -2142,6 +2237,10 @@ export function registerUpgradeCommands(program: Command, deps: UpgradeDeps): vo
     .option("--skip-release-image-check", "Skip the registry lookup and move to the release image without verifying it exists.")
     .option("--skip-global-settings-update", "Skip updating global settings.")
     .option("--disable-eol-stacks-in-use", "Disable end-of-life eVDI software stacks that are in use.")
+    .option(
+      "--migration-mode",
+      "Run 1 of the Cognito-to-IDEA sign-in migration: deploy dual-token verification while Cognito still issues tokens.",
+    )
     .argument("[modules...]", "module ids")
     .action(async (modules: string[], commandOptions: UpgradeCommandOptions) => {
       await upgradeCluster(deps, { ...commandOptions, modules });

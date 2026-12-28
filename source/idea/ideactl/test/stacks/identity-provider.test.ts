@@ -233,6 +233,9 @@ describe('identity-provider stack, cognito-idp provider', () => {
     const { template } = await synthIdentityProvider();
     const suppressions = nagSuppressions(template);
     assert.deepEqual(suppressions, {
+      ideatokensigningkey: [
+        ['AwsSolutions-KMS5', 'Asymmetric KMS signing keys do not support automatic key rotation.'],
+      ],
       idtokenclaimpolicy3D23F897: [
         ['AwsSolutions-IAM5', 'Wild-card policies are scoped with conditions and/or applicable prefixes.'],
       ],
@@ -241,6 +244,10 @@ describe('identity-provider stack, cognito-idp provider', () => {
       sampleoneuserpoolDA1677D2: [
         ['AwsSolutions-COG2', 'Suppress MFA warning. MFA provided by customer IdP/SSO methods.'],
         ['AwsSolutions-COG3', 'suppress advanced security rule 1/to save cost, 2/Not supported in GovCloud'],
+      ],
+      signingkeyjwks057E176D: [NODE_NAG_SUPPRESSION],
+      signingkeyjwkspolicy8996964D: [
+        ['AwsSolutions-IAM5', 'Lambda log stream writing requires wildcard log resource.'],
       ],
     });
     const handler = deployedResources(template).idtokenclaim18B64AB5.Properties;
@@ -261,6 +268,8 @@ describe('identity-provider stack, cognito-idp provider', () => {
     // replacement: it holds every account and every enrolment. Its domain and groups are
     // retained on replacement too; the lambda, its role and the settings are not stateful.
     assert.deepEqual(deletionPolicies(template), {
+      ideatokensigningkey: ['Retain', 'Retain'],
+      ideatokensigningkeyjwks: ['Delete', 'Delete'],
       idtokenclaimroleF1630968: [null, null],
       idtokenclaimpolicy3D23F897: [null, null],
       idtokenclaim18B64AB5: [null, null],
@@ -270,6 +279,9 @@ describe('identity-provider stack, cognito-idp provider', () => {
       sampleoneuserpooladministratorsgroup: [null, 'Retain'],
       sampleoneuserpoolmanagersgroup: [null, 'Retain'],
       sampleoneidentityprovidersettings: ['Delete', 'Delete'],
+      signingkeyjwksrole5E12FC3A: [null, null],
+      signingkeyjwkspolicy8996964D: [null, null],
+      signingkeyjwks057E176D: [null, null],
     });
   });
 
@@ -346,16 +358,25 @@ describe('identity-provider stack, cognito-idp provider', () => {
     );
   });
 
-  test('the cluster settings carry the four keys downstream modules read', async () => {
+  test('the cluster settings carry the signing-key and Cognito keys downstream modules read', async () => {
     const { template } = await synthIdentityProvider();
     const settings = deployedResources(template).sampleoneidentityprovidersettings;
     assert.equal(settings.Type, 'Custom::ClusterSettings');
     assert.deepEqual(Object.keys(settings.Properties.settings), [
       'deployment_id',
+      'idea.signing_key_arn',
+      'idea.issuer',
+      'idea.public_keys',
       'cognito.user_pool_id',
       'cognito.provider_url',
       'cognito.domain_url',
     ]);
+    assert.deepEqual(settings.Properties.settings['idea.signing_key_arn'], {
+      'Fn::GetAtt': ['ideatokensigningkey', 'Arn'],
+    });
+    assert.deepEqual(settings.Properties.settings['idea.public_keys'], {
+      'Fn::GetAtt': ['ideatokensigningkeyjwks', 'PublicKeys'],
+    });
     assert.deepEqual(settings.Properties.settings['cognito.user_pool_id'], {
       Ref: 'sampleoneuserpoolDA1677D2',
     });
@@ -368,6 +389,83 @@ describe('identity-provider stack, cognito-idp provider', () => {
     assert.deepEqual(settings.Properties.settings['cognito.provider_url'], {
       'Fn::GetAtt': ['sampleoneuserpoolDA1677D2', 'ProviderURL'],
     });
+  });
+
+  test('a new cluster in idea state omits Cognito and locks kms:Sign to cluster-manager-task-role', async () => {
+    const configFile = configWith({
+      'identity-provider.token_issuer': 'idea',
+      'identity-provider.cognito.user_pool_id': '',
+      'identity-provider.cognito.provider_url': '',
+      'identity-provider.cognito.domain_url': '',
+    });
+    const { template } = await synthIdentityProvider({ configFile });
+    const resources = deployedResources(template);
+    const types = Object.values(resources).map((resource) => resource.Type);
+    assert.equal(types.some((type) => type.startsWith('AWS::Cognito::')), false);
+    assert.equal(types.includes('AWS::WAFv2::WebACL'), false);
+    assert.equal('idtokenclaim18B64AB5' in resources, false);
+
+    // KMS key policy grants kms:Sign strictly to cluster-manager-task-role with RS256.
+    const kmsKey = resources.ideatokensigningkey;
+    assert.equal(kmsKey.Properties.KeySpec, 'RSA_2048');
+    assert.equal(kmsKey.Properties.KeyUsage, 'SIGN_VERIFY');
+    const statements = kmsKey.Properties.KeyPolicy.Statement as Array<Record<string, unknown>>;
+    const signStatements = statements.filter((statement) => {
+      const action = statement.Action;
+      return action === 'kms:Sign' || (Array.isArray(action) && action.includes('kms:Sign'));
+    });
+    assert.equal(signStatements.length, 1);
+    assert.deepEqual(signStatements[0]?.Condition, {
+      ArnEquals: {
+        'aws:PrincipalArn': {
+          'Fn::Join': [
+            '',
+            ['arn:', { Ref: 'AWS::Partition' }, `:iam::${ACCOUNT}:role/${CLUSTER}-cluster-manager-task-role-${REGION}`],
+          ],
+        },
+      },
+      StringEquals: {
+        'kms:SigningAlgorithm': 'RSASSA_PKCS1_V1_5_SHA_256',
+      },
+    });
+    // No other statement in the key policy may grant kms:Sign or kms:*.
+    for (const statement of statements) {
+      if (statement === signStatements[0]) continue;
+      const actions = Array.isArray(statement.Action) ? statement.Action : [statement.Action];
+      assert.equal(actions.includes('kms:Sign'), false);
+      assert.equal(actions.includes('kms:*'), false);
+    }
+
+    const settings = resources.sampleoneidentityprovidersettings.Properties.settings as Record<string, unknown>;
+    assert.deepEqual(Object.keys(settings), [
+      'deployment_id',
+      'idea.signing_key_arn',
+      'idea.issuer',
+      'idea.public_keys',
+      'token_issuer',
+    ]);
+    assert.equal(settings.token_issuer, 'idea');
+  });
+
+  test('an upgraded cluster keeps the user pool until idea:remove-user-pool=true is passed', async () => {
+    const configFile = configWith({
+      'identity-provider.token_issuer': 'idea',
+    });
+    // Run 2: token_issuer is idea, but user_pool_id is still set and removal was not requested.
+    const run2 = await synthIdentityProvider({ configFile });
+    assert.ok('sampleoneuserpoolDA1677D2' in deployedResources(run2.template));
+
+    // Separate removal step: explicit context omits Cognito while keeping the KMS signing key.
+    const removed = await synthIdentityProvider({
+      configFile,
+      context: { 'idea:remove-user-pool': 'true' },
+    });
+    const removedResources = deployedResources(removed.template);
+    assert.equal(
+      Object.values(removedResources).some((resource) => resource.Type.startsWith('AWS::Cognito::')),
+      false,
+    );
+    assert.ok('ideatokensigningkey' in removedResources);
   });
 });
 

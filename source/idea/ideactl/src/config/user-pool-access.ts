@@ -19,6 +19,36 @@ export const WEB_ACL_ARN_KEY = 'identity-provider.cognito.web_acl_arn';
 export const RETIRED_DOMAIN_URL_KEY = 'identity-provider.cognito.retired_domain_url';
 /** The CDK context entry that lets one deploy leave the user pool domain out of the template. */
 export const REMOVE_DOMAIN_CONTEXT = 'idea:remove-user-pool-domain';
+/** The CDK context entry that lets the user-pool removal command omit Cognito resources. */
+export const REMOVE_USER_POOL_CONTEXT = 'idea:remove-user-pool';
+/** Who issues new tokens: `cognito` (default when absent) or `idea`. */
+export const TOKEN_ISSUER_KEY = 'identity-provider.token_issuer';
+export const USER_POOL_ID_KEY = 'identity-provider.cognito.user_pool_id';
+/** Issuer URL for IDEA-signed tokens; matches the `iss` claim and base of `/.well-known/jwks.json`. */
+export const IDEA_ISSUER_KEY = 'identity-provider.idea.issuer';
+/** JSON Web Key Set text published for IDEA-signed tokens. */
+export const IDEA_PUBLIC_KEYS_KEY = 'identity-provider.idea.public_keys';
+/** KMS asymmetric signing key ARN used by cluster-manager to sign IDEA tokens. */
+export const IDEA_SIGNING_KEY_ARN_KEY = 'identity-provider.idea.signing_key_arn';
+/** Set to `ready` after run 1 (`--migration-mode`) verifies on every deployed module. */
+export const IDEA_MIGRATION_KEY = 'identity-provider.idea.migration';
+/** Epoch seconds until which the cluster administrator may sign in with a directory password while SSO is on. */
+export const LOCAL_SIGN_IN_OPEN_UNTIL_KEY = 'identity-provider.local_sign_in.open_until';
+
+export type TokenIssuer = 'cognito' | 'idea';
+
+export function tokenIssuer(config: Pick<ClusterConfig, 'getString'>): TokenIssuer {
+  return config.getString(TOKEN_ISSUER_KEY) === 'idea' ? 'idea' : 'cognito';
+}
+
+export function usesIdeaTokens(config: Pick<ClusterConfig, 'getString'>): boolean {
+  return tokenIssuer(config) === 'idea';
+}
+
+export function hasUserPool(config: Pick<ClusterConfig, 'getString'>): boolean {
+  const id = config.getString(USER_POOL_ID_KEY);
+  return id !== undefined && id.trim() !== '';
+}
 
 export function blocksPublicAccess(config: Pick<ClusterConfig, 'getBool'>): boolean {
   return config.getBool(BLOCK_PUBLIC_ACCESS_KEY, true);

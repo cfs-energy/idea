@@ -15,6 +15,8 @@ import {
   SSO_CALLBACK_CONFIRMED_KEY,
   SSO_CHALLENGE_SECRET_KEY,
   blocksPublicAccess,
+  hasUserPool,
+  usesIdeaTokens,
 } from "../../config/user-pool-access.ts";
 import { ideaVersion } from "../../version.ts";
 import { clusterArguments, portalCallbackUrl } from "../user-pool-domain.ts";
@@ -48,6 +50,14 @@ export interface SecretsApi {
   updateSecret(input: Record<string, unknown>): Promise<{ ARN?: string }>;
 }
 
+/** Account row read from `<cluster>.accounts.users` when checking for another enabled admin. */
+export interface ClusterAccountSummary {
+  username?: string;
+  email?: string;
+  enabled?: boolean;
+  sudo?: boolean;
+}
+
 export interface SsoDeps {
   cognito: CognitoApi;
   secrets: SecretsApi;
@@ -55,8 +65,12 @@ export interface SsoDeps {
   setConfigEntry(key: string, value: unknown): Promise<void>;
   sleep(ms: number): Promise<void>;
   out(line: string): void;
+  /** Read rows from `<cluster>.accounts.users` to verify another enabled admin has an email. */
+  listAccounts?(): Promise<ClusterAccountSummary[]>;
   /** Verifies the cluster and removes the user pool domain, or prints what still needs it. */
   removeDomain?(): Promise<void>;
+  /** Verifies the cluster and removes the Cognito user pool after migration run 2. */
+  removeUserPool?(options: { force?: boolean }): Promise<void>;
 }
 
 /** Builds command-scoped dependencies after Commander has parsed the selected AWS profile. */
@@ -290,8 +304,89 @@ function isLinked(identities: string | undefined, providerName: string): boolean
   }
 }
 
+/** Store or update the OIDC client secret in Secrets Manager with cluster-manager read tags. */
+async function upsertSsoClientSecret(
+  deps: SsoDeps,
+  clusterName: string,
+  secretValue: string | undefined,
+): Promise<string | undefined> {
+  const secretName = `${clusterName}-sso-client-secret`;
+  const kmsKeyId = deps.config.getString("cluster.secretsmanager.kms_key_id");
+  let existing: { ARN?: string } | undefined;
+  try {
+    existing = await deps.secrets.describeSecret({ SecretId: secretName });
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+  const secretRequest: Record<string, unknown> = existing === undefined ? {
+    Name: secretName,
+    Description: `Single Sign-On OAuth2 Client Secret for Cluster: ${clusterName}`,
+    Tags: [{ Key: "idea:ClusterName", Value: clusterName }, { Key: "idea:ModuleName", Value: "cluster-manager" }],
+    SecretString: secretValue,
+  } : { SecretId: existing.ARN, SecretString: secretValue };
+  if (!isEmpty(kmsKeyId)) secretRequest.KmsKeyId = kmsKeyId;
+  const secret = existing === undefined ? await deps.secrets.createSecret(secretRequest) : await deps.secrets.updateSecret(secretRequest);
+  return secret.ARN;
+}
+
+/** Verify at least one enabled administrator other than the local cluster admin has an email. */
+async function ensureAnotherAdminWithEmail(deps: SsoDeps): Promise<void> {
+  if (deps.listAccounts === undefined) return;
+  const adminUsername = (deps.config.getString("cluster.administrator_username", "clusteradmin") as string).trim().toLowerCase();
+  const accounts = await deps.listAccounts();
+  const eligible = accounts.some((account) => {
+    const username = (account.username ?? "").trim().toLowerCase();
+    const email = (account.email ?? "").trim();
+    return account.enabled === true && account.sudo === true && username !== "" && username !== adminUsername && email !== "";
+  });
+  if (!eligible) {
+    throw new ClusterConfigError(
+      `Single sign-on was not enabled: no enabled administrator other than ${adminUsername} has an email address. ` +
+        "Create one inside the cluster-manager container first, for example:\n" +
+        "  accounts create-user --username <username> --email <email> --sudo",
+    );
+  }
+}
+
+function isIdeaSsoState(config: ClusterConfig): boolean {
+  if (usesIdeaTokens(config)) return true;
+  return !hasUserPool(config) && isEmpty(config.getString("identity-provider.cognito.domain_url"));
+}
+
 /** Execute the identity-provider, client, linking and final enablement sequence. */
 export async function configureSso(deps: SsoDeps, options: SsoConfigureOptions): Promise<void> {
+  const ideaState = isIdeaSsoState(deps.config);
+  if (ideaState) {
+    if (options.providerType !== SSO_PROVIDER_OIDC) {
+      throw new ClusterConfigError(
+        "This cluster issues IDEA tokens and supports OIDC single sign-on only. SAML is not supported.",
+      );
+    }
+    required(options.providerName, "provider_name");
+    required(options.providerEmailAttribute, "provider_email_attribute");
+    const details = getOidcProviderDetails(options);
+    deps.out(`Register this redirect URL at your identity provider: ${portalCallbackUrl(deps.config)}`);
+    await ensureAnotherAdminWithEmail(deps);
+
+    const identifier = deps.config.getString("identity-provider.cognito.sso_idp_identifier", "single-sign-on-identity-provider") as string;
+    const secretArn = await upsertSsoClientSecret(deps, options.clusterName, details.client_secret);
+
+    await save(deps, "cognito.sso_idp_provider_name", options.providerName);
+    await save(deps, "cognito.sso_idp_provider_type", SSO_PROVIDER_OIDC);
+    await save(deps, "cognito.sso_idp_identifier", identifier);
+    await save(deps, "cognito.sso_idp_provider_email_attribute", options.providerEmailAttribute);
+    await save(deps, "cognito.sso_client_id", details.client_id);
+    if (secretArn !== undefined) await save(deps, "cognito.sso_client_secret", secretArn);
+    await save(deps, "cognito.sso_oidc_issuer", details.oidc_issuer);
+    await save(deps, "cognito.sso_oidc_authorize_scopes", details.authorize_scopes);
+    if (details.authorize_url !== undefined) await save(deps, "cognito.sso_oidc_authorize_url", details.authorize_url);
+    if (details.token_url !== undefined) await save(deps, "cognito.sso_oidc_token_url", details.token_url);
+    if (details.attributes_url !== undefined) await save(deps, "cognito.sso_oidc_attributes_url", details.attributes_url);
+    if (details.jwks_uri !== undefined) await save(deps, "cognito.sso_oidc_jwks_uri", details.jwks_uri);
+    await save(deps, "cognito.sso_enabled", true);
+    return;
+  }
+
   const noDomain = isEmpty(deps.config.getString("identity-provider.cognito.domain_url"));
   if (noDomain && options.providerType === SSO_PROVIDER_SAML) throw new ClusterConfigError(samlNeedsDomain(deps.config));
   await configureIdentityProvider(deps, options);
@@ -402,11 +497,20 @@ export async function confirmCallback(
 
 /** Return the redirect information printed by `sso show-idp-info`. */
 export function showIdpInfo(config: ClusterConfig, providerType: string): { redirectUrl: string; portalRedirectUrl?: string; entityId?: string } {
-  if (![SSO_PROVIDER_SAML, SSO_PROVIDER_OIDC].includes(providerType.trim().toUpperCase())) {
+  const normalized = providerType.trim().toUpperCase();
+  if (![SSO_PROVIDER_SAML, SSO_PROVIDER_OIDC].includes(normalized)) {
     throw new ClusterConfigError("Invalid provider type. Must be one of: [SAML, OIDC]");
   }
+  if (isIdeaSsoState(config)) {
+    if (normalized === SSO_PROVIDER_SAML) {
+      throw new ClusterConfigError(
+        "This cluster issues IDEA tokens and supports OIDC single sign-on only. SAML is not supported.",
+      );
+    }
+    return { redirectUrl: portalCallbackUrl(config) };
+  }
   if (blocksPublicAccess(config) && isEmpty(config.getString("identity-provider.cognito.domain_url")) && !isEmpty(config.getString("identity-provider.cognito.user_pool_id"))) {
-    if (providerType.trim().toUpperCase() === SSO_PROVIDER_SAML) throw new ClusterConfigError(samlNeedsDomain(config));
+    if (normalized === SSO_PROVIDER_SAML) throw new ClusterConfigError(samlNeedsDomain(config));
     return { redirectUrl: portalCallbackUrl(config) };
   }
   const domain = config.getString("identity-provider.cognito.domain_url", undefined, { required: true }) as string;
@@ -465,6 +569,17 @@ export function registerSsoCommands(program: Command, deps: SsoDepsSource): Comm
       const actionDeps = await resolveDeps(options);
       if (actionDeps.removeDomain === undefined) throw new ClusterConfigError("This build cannot deploy the identity-provider module.");
       await actionDeps.removeDomain();
+    });
+  group.command("remove-user-pool")
+    .description("remove the Cognito user pool and its module clients after migration run 2 is verified")
+    .requiredOption("--cluster-name <cluster-name>")
+    .requiredOption("--aws-region <aws-region>")
+    .option("--aws-profile <aws-profile>")
+    .option("--force", "Skip the removal confirmation prompt.")
+    .action(async (options: { clusterName: string; awsRegion: string; awsProfile?: string; force?: boolean }) => {
+      const actionDeps = await resolveDeps(options);
+      if (actionDeps.removeUserPool === undefined) throw new ClusterConfigError("This build cannot remove the Cognito user pool.");
+      await actionDeps.removeUserPool({ force: options.force === true });
     });
   group.command("configure")
     .requiredOption("--cluster-name <cluster-name>")

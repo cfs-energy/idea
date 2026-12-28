@@ -12,8 +12,11 @@ import {
   ALLOWED_EGRESS_CIDRS_KEY,
   BLOCK_PUBLIC_ACCESS_KEY,
   SSO_CALLBACK_CONFIRMED_KEY,
+  TOKEN_ISSUER_KEY,
   WEB_ACL_ARN_KEY,
   blocksPublicAccess,
+  hasUserPool,
+  usesIdeaTokens,
 } from "../config/user-pool-access.ts";
 import { ideaVersion } from "../version.ts";
 import type { Deps } from "./cdk-invoker.ts";
@@ -140,4 +143,107 @@ export async function removeUserPoolDomain(
     );
   }
   deps.out("The user pool has no public sign-in domain any more");
+}
+
+/** Module names whose stacks hold Cognito resources referencing the user pool, removed before the pool itself. */
+const USER_POOL_CLIENT_MODULES = ["cluster-manager", "scheduler", "virtual-desktop-controller"];
+
+/** Stale Cognito-only settings rows cleared after the user pool is removed (never `sso_*`). */
+const RETIRED_USER_POOL_KEYS = [
+  "identity-provider.cognito.user_pool_id",
+  "identity-provider.cognito.provider_url",
+  "identity-provider.cognito.domain_url",
+  "identity-provider.cognito.retired_domain_url",
+  "identity-provider.cognito.web_acl_arn",
+  "identity-provider.cognito.sso_challenge_secret_arn",
+];
+
+/** Why the user pool cannot be removed yet, or undefined when removal is allowed. */
+export function whyUserPoolStays(config: ClusterConfig, options: Pick<UserPoolDomainOptions, "clusterName" | "awsRegion" | "awsProfile">): string[] | undefined {
+  const args = clusterArguments(options);
+  if (!usesIdeaTokens(config)) {
+    return [
+      `The Cognito user pool cannot be removed yet: ${TOKEN_ISSUER_KEY} is not set to idea.`,
+      `Complete run 2 first: ./idea-admin.sh upgrade-cluster ${args}`,
+    ];
+  }
+  const deployed = config.modules().filter((module) => module.status === "deployed" && DOMAIN_MODULES.includes(module.name));
+  const behind = deployed.filter((module) => module.version !== ideaVersion());
+  if (behind.length > 0) {
+    return [
+      `The Cognito user pool cannot be removed yet: ${behind.map((module) => module.module_id).join(", ")} are not on release ${ideaVersion()}.`,
+      `Finish upgrading them first, then run ./idea-admin.sh sso remove-user-pool ${args}`,
+    ];
+  }
+  if (config.getBool("identity-provider.cognito.sso_enabled", false) && config.getString("identity-provider.cognito.sso_idp_provider_type") === "SAML") {
+    return [
+      "The Cognito user pool cannot be removed while SAML single sign-on is configured. Move single sign-on to OIDC first.",
+    ];
+  }
+  return undefined;
+}
+
+export interface RemoveUserPoolOptions extends Pick<UserPoolDomainOptions, "clusterName" | "awsRegion" | "awsProfile" | "moduleSet"> {
+  force?: boolean;
+}
+
+/**
+ * Remove the Cognito user pool and its per-module clients/groups after run 2 is verified.
+ * Requires its own explicit confirmation unless `--force` is passed.
+ */
+export async function removeUserPool(
+  deps: Pick<Deps, "scan" | "out" | "prompt" | "configWriter">,
+  options: RemoveUserPoolOptions,
+  deploy: (moduleIds: readonly string[], userPoolId: string) => Promise<void>,
+): Promise<void> {
+  const read = (): Promise<ClusterConfig> =>
+    ClusterConfig.fromDynamoDb(options.clusterName, options.awsRegion, { moduleSet: options.moduleSet, scan: deps.scan });
+  const config = await read();
+  if (!hasUserPool(config)) {
+    deps.out("This cluster has no Cognito user pool to remove.");
+    return;
+  }
+  const blocked = whyUserPoolStays(config, options);
+  if (blocked !== undefined) {
+    throw new ClusterConfigError(blocked.join("\n"));
+  }
+  const userPoolId = config.getString("identity-provider.cognito.user_pool_id", undefined, { required: true }) as string;
+  if (options.force !== true) {
+    const answer = await deps.prompt({
+      message: `Remove Cognito user pool ${userPoolId} from cluster ${options.clusterName}? Going back to Cognito sign-in will no longer be possible.`,
+      default: false,
+    });
+    if (answer !== true && answer !== "Yes") {
+      deps.out("User pool removal cancelled. Nothing was changed.");
+      return;
+    }
+  }
+
+  const clientModules = config
+    .modules()
+    .filter((module) => module.status === "deployed" && USER_POOL_CLIENT_MODULES.includes(module.name))
+    .map((module) => module.module_id);
+  const idpModuleId = config.moduleId("identity-provider");
+
+  for (const moduleId of clientModules) {
+    deps.out(`Removing Cognito client resources from ${moduleId}`);
+    await deploy([moduleId], userPoolId);
+  }
+  deps.out(`Removing Cognito user pool ${userPoolId} from ${idpModuleId}`);
+  await deploy([idpModuleId], userPoolId);
+
+  const writer = await deps.configWriter({
+    clusterName: options.clusterName,
+    awsRegion: options.awsRegion,
+    awsProfile: options.awsProfile,
+  });
+  for (const key of RETIRED_USER_POOL_KEYS) {
+    await writer.deleteConfigEntries(key);
+  }
+  for (const moduleId of clientModules) {
+    await writer.deleteConfigEntries(`${moduleId}.client_id`);
+    await writer.deleteConfigEntries(`${moduleId}.client_secret`);
+    await writer.deleteConfigEntries(`${moduleId}.service_token_api`);
+  }
+  deps.out(`Removed Cognito user pool ${userPoolId}.`);
 }

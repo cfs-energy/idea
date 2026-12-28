@@ -184,14 +184,68 @@ export function buildServiceTokenClient(
 }
 
 /**
- * The settings rows for `buildServiceTokenClient`, none when there is no client. The module reads
- * `service_token_api`, not the operator's setting, so it changes over with its own deploy and never
- * before its client exists.
+ * Generates standalone service client credentials in Secrets Manager for a cluster without a
+ * Cognito user pool (or one without a Cognito service client). Uses the same logical ids and
+ * secret names as `buildServiceTokenClient` so `cluster-manager` can verify `Auth.IssueServiceToken`.
  */
-export function serviceTokenSettings(client: OAuthClientIdAndSecret | undefined, tokenApi: boolean): Record<string, unknown> {
-  return client === undefined
-    ? {}
-    : { service_token_api: tokenApi, service_client_id: client.clientId.ref, service_client_secret: client.clientSecret.ref };
+export function buildLocalServiceClient(
+  ctx: IdeaContext,
+  scope: Construct,
+  props: { moduleId: string; moduleName: string },
+): { readonly clientId: secretsmanager.CfnSecret; readonly clientSecret: secretsmanager.CfnSecret } {
+  const kmsKeyId = ctx.config.getString('cluster.secretsmanager.kms_key_id');
+  const prefix = `${props.moduleId}-service`;
+
+  const clientIdKey = `${prefix}-client-id`;
+  const clientId = new secretsmanager.CfnSecret(scope, clientIdKey, {
+    description: `${prefix} ClientId, Cluster: ${ctx.clusterName}`,
+    kmsKeyId,
+    name: resourceName(ctx, clientIdKey),
+    generateSecretString: { passwordLength: 32, excludePunctuation: true },
+  });
+  clientId.applyRemovalPolicy(RemovalPolicy.DESTROY);
+  Tags.of(clientId).add(IDEA_TAG_MODULE_NAME, props.moduleName);
+
+  const clientSecretKey = `${prefix}-client-secret`;
+  const clientSecret = new secretsmanager.CfnSecret(scope, clientSecretKey, {
+    description: `${prefix} ClientSecret, Cluster: ${ctx.clusterName}`,
+    kmsKeyId,
+    name: resourceName(ctx, clientSecretKey),
+    generateSecretString: { passwordLength: 48, excludePunctuation: true },
+  });
+  clientSecret.applyRemovalPolicy(RemovalPolicy.DESTROY);
+  Tags.of(clientSecret).add(IDEA_TAG_MODULE_NAME, props.moduleName);
+
+  const suppressions = SECRET_ROTATION_SUPPRESSION(
+    'Secret rotation not applicable for OAuth 2.0 ClientId/Secret',
+  );
+  addNagSuppression(clientId, suppressions);
+  addNagSuppression(clientSecret, suppressions);
+  return { clientId, clientSecret };
+}
+
+/**
+ * The settings rows for `buildServiceTokenClient` or `buildLocalServiceClient`, none when there is
+ * no client. The module reads `service_token_api`, not the operator's setting, so it changes over
+ * with its own deploy and never before its client exists.
+ */
+export function serviceTokenSettings(
+  client: { readonly clientId: secretsmanager.CfnSecret; readonly clientSecret: secretsmanager.CfnSecret } | undefined,
+  tokenApi?: boolean,
+  scopes?: readonly string[],
+): Record<string, unknown> {
+  if (client === undefined) return {};
+  const settings: Record<string, unknown> = {
+    service_client_id: client.clientId.ref,
+    service_client_secret: client.clientSecret.ref,
+  };
+  if (tokenApi !== undefined) {
+    settings.service_token_api = tokenApi;
+  }
+  if (scopes !== undefined) {
+    settings.service_client_scopes = [...scopes];
+  }
+  return settings;
 }
 
 /**

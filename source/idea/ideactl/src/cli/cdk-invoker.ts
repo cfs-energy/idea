@@ -28,7 +28,7 @@ import { retryDelayMs } from './aws-client-options.ts';
 import { STATEFUL_TYPE_PREFIXES, isStatefulType } from '../cdk/stateful.ts';
 import type { ConfigEntry, ModuleSpec } from '../config/cluster-config-db.ts';
 import { ClusterConfig, GeneralException, type ModuleInfo, type TableScanner } from '../config/cluster-config.ts';
-import { REMOVE_DOMAIN_CONTEXT } from '../config/user-pool-access.ts';
+import { REMOVE_DOMAIN_CONTEXT, REMOVE_USER_POOL_CONTEXT } from '../config/user-pool-access.ts';
 import type { VpcEndpointServices } from '../config/vpc-endpoints.ts';
 import {
   bootstrapPackagePlans,
@@ -441,6 +441,46 @@ export function removableUserPoolDomain(description: ChangeSetDescription, prefi
 }
 
 /**
+ * Cognito-only stateful removals allowed when the explicit user-pool removal command runs after
+ * run 2 is verified: the cluster's Cognito resources, the Cognito SSO challenge key secret, and
+ * each module's Cognito OAuth client id/secret (never service-client secrets, JWT signing, CA or
+ * certificates). Replacements and every other stateful removal remain refused.
+ */
+const REMOVABLE_COGNITO_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Cognito::UserPool',
+  'AWS::Cognito::UserPoolDomain',
+  'AWS::Cognito::UserPoolGroup',
+  'AWS::Cognito::UserPoolClient',
+  'AWS::Cognito::UserPoolResourceServer',
+]);
+
+function isRemovableCognitoSecret(logicalId: string): boolean {
+  const normalized = logicalId.toLowerCase();
+  if (normalized.includes('serviceclient')) return false;
+  if (normalized.includes('ssochallengekey')) return true;
+  return normalized.endsWith('clientid') || normalized.endsWith('clientsecret');
+}
+
+export function removableUserPoolResources(description: ChangeSetDescription, userPoolId: string | undefined): Map<string, string> {
+  if (userPoolId === undefined || userPoolId === '') return new Map();
+  return new Map((description.Changes ?? []).flatMap(({ ResourceChange: change }): Array<[string, string]> => {
+    if (change?.Action !== 'Remove' || change.LogicalResourceId === undefined || change.ResourceType === undefined) {
+      return [];
+    }
+    if (change.ResourceType === 'AWS::Cognito::UserPool') {
+      return change.PhysicalResourceId === userPoolId ? [[change.LogicalResourceId, change.ResourceType]] : [];
+    }
+    if (REMOVABLE_COGNITO_TYPES.has(change.ResourceType)) {
+      return [[change.LogicalResourceId, change.ResourceType]];
+    }
+    if (change.ResourceType === 'AWS::SecretsManager::Secret' && isRemovableCognitoSecret(change.LogicalResourceId)) {
+      return [[change.LogicalResourceId, change.ResourceType]];
+    }
+    return [];
+  }));
+}
+
+/**
  * CloudFormation reports Replacement=Conditional when a recreation-capable property takes its value
  * from another resource's attribute (`Endpoint: !GetAtt queue.Arn`), because at plan time it cannot
  * know whether that attribute changes. The change set does know whether that resource is replaced.
@@ -619,6 +659,8 @@ export interface CdkInvokerOptions {
   allowReplacementOfType?: ReadonlyMap<string, string>;
   /** The prefix of the one user pool domain an identity-provider deploy is asked to remove. */
   removeUserPoolDomain?: string;
+  /** The Cognito user pool ID that the explicit user-pool removal command is removing. */
+  removeUserPool?: string;
   /** Poll interval while waiting for the executed change set. */
   pollIntervalMs?: number;
   deps: Deps;
@@ -640,6 +682,7 @@ export class CdkInvoker {
   readonly allowReplacement: readonly string[];
   readonly allowReplacementOfType: ReadonlyMap<string, string>;
   readonly removeUserPoolDomain: string | undefined;
+  readonly removeUserPool: string | undefined;
   readonly deploymentDir: string;
   readonly cdkHome: string;
   private readonly pollIntervalMs: number;
@@ -659,6 +702,7 @@ export class CdkInvoker {
     this.allowReplacement = options.allowReplacement ?? [];
     this.allowReplacementOfType = options.allowReplacementOfType ?? new Map();
     this.removeUserPoolDomain = this.moduleName === 'identity-provider' ? options.removeUserPoolDomain : undefined;
+    this.removeUserPool = options.removeUserPool;
     this.pollIntervalMs = options.pollIntervalMs ?? STACK_POLL_INTERVAL_MS;
     this.deps = options.deps;
     this.config = options.config;
@@ -828,7 +872,11 @@ export class CdkInvoker {
     const verdict = evaluateChangeSet(
       description,
       this.allowReplacement,
-      new Map([...builtInAllowedReplacements(this.clusterName), ...removableUserPoolDomain(description, this.removeUserPoolDomain)]),
+      new Map([
+        ...builtInAllowedReplacements(this.clusterName),
+        ...removableUserPoolDomain(description, this.removeUserPoolDomain),
+        ...removableUserPoolResources(description, this.removeUserPool),
+      ]),
       this.allowReplacementOfType,
     );
 
@@ -1093,6 +1141,7 @@ export class CdkInvoker {
 
     const contextParams = await this.publishPackages(config, options.forceBuildBootstrap === true);
     if (this.removeUserPoolDomain !== undefined) contextParams[REMOVE_DOMAIN_CONTEXT] = 'true';
+    if (this.removeUserPool !== undefined) contextParams[REMOVE_USER_POOL_CONTEXT] = 'true';
     await this.deployThroughChangeSet(contextParams);
   }
 }

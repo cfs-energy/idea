@@ -989,7 +989,10 @@
       {
         "Action": "dynamodb:DescribeTimeToLive",
         "Effect": "Allow",
-        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal"
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.sessions"
+        ]
       },
       {
         "Action": [
@@ -1027,6 +1030,7 @@
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.groups",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.group-members",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.sso-state",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.sessions",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.group-members/stream/*",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.projects/index/*",

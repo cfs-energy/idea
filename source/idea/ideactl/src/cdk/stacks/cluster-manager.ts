@@ -22,6 +22,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 import { ArnBuilder } from '../../config/arn-builder.ts';
+import { REMOVE_USER_POOL_CONTEXT, hasUserPool } from '../../config/user-pool-access.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
@@ -79,9 +80,9 @@ const SQS_VISIBILITY_SECONDS = 30;
 export class ClusterManagerStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   readonly arnBuilder: ArnBuilder;
-  readonly userPool: cognito.IUserPool;
+  readonly userPool: cognito.IUserPool | undefined;
 
-  oauth2ClientSecret!: OAuthClientIdAndSecret;
+  oauth2ClientSecret: OAuthClientIdAndSecret | undefined;
   jwtSigningSecret!: secretsmanager.CfnSecret;
   terminalCA!: secretsmanager.CfnSecret;
   clusterTasksSqsQueue!: SQSQueue;
@@ -111,11 +112,14 @@ export class ClusterManagerStack extends IdeaBaseStack {
     this.cluster = new ExistingSocaCluster(this.context, this.stack);
     this.arnBuilder = new ArnBuilder(this.context.config);
 
-    this.userPool = this.lookupUserPool();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    if (!removingPool && hasUserPool(this.context.config)) {
+      this.userPool = this.lookupUserPool();
+      this.buildOauth2Client(this.userPool);
+      this.buildAccessControlGroups(this.userPool);
+    }
 
-    this.buildOauth2Client();
     this.buildJwtSigningSecret();
-    this.buildAccessControlGroups(this.userPool);
     this.buildSqsQueues();
     this.buildTerminalCA();
     this.buildProjectRoleBoundary();
@@ -144,8 +148,8 @@ export class ClusterManagerStack extends IdeaBaseStack {
     return `${this.clusterName}-${this.moduleId}`;
   }
 
-  buildOauth2Client(): void {
-    const resourceServer = this.userPool.addResourceServer('resource-server', {
+  buildOauth2Client(userPool: cognito.IUserPool): void {
+    const resourceServer = userPool.addResourceServer('resource-server', {
       identifier: this.moduleId,
       scopes: [
         new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Allow Read Access' }),
@@ -157,7 +161,7 @@ export class ClusterManagerStack extends IdeaBaseStack {
       'cluster-manager.oauth2_client.refresh_token_validity_hours',
       24,
     );
-    const client = this.userPool.addClient(`${this.moduleId}-client`, {
+    const client = userPool.addClient(`${this.moduleId}-client`, {
       accessTokenValidity: Duration.hours(1),
       authFlows: { adminUserPassword: true },
       generateSecret: true,
@@ -739,8 +743,12 @@ export class ClusterManagerStack extends IdeaBaseStack {
       // drops the VPC-wide rule checks for it (deployment-helper refuseAnalyticsAheadOfServices).
       ...(this.openSearchIngress === undefined ? {} : { opensearch_ingress_rule: this.openSearchIngress.ref }),
       deployment_id: this.deploymentId,
-      client_id: this.oauth2ClientSecret.clientId.ref,
-      client_secret: this.oauth2ClientSecret.clientSecret.ref,
+      ...(this.oauth2ClientSecret === undefined
+        ? {}
+        : {
+            client_id: this.oauth2ClientSecret.clientId.ref,
+            client_secret: this.oauth2ClientSecret.clientSecret.ref,
+          }),
       security_group_id: this.clusterManagerSecurityGroup.securityGroupId,
       task_queue_url: this.clusterTasksSqsQueue.queueUrl,
       task_queue_arn: this.clusterTasksSqsQueue.queueArn,

@@ -5,7 +5,7 @@
   "cluster-manager": "fc1d915a8303fdbe1a19e35c67d920294e199c885db86677a9d44a2b8cc8a9bf",
   "directoryservice": "55972d23b731b57f28fdf74bd8bdb4a19553138a942a270470d272b08120cb1a",
   "ecs": "d804b70fe8a5b554eddd5e8224460cd88cdc0b0903317d932761888ff58168d2",
-  "identity-provider": "e208ef32d1f84541d9613af116b62add21118c08317478e63f15aecb7f6c1904",
+  "identity-provider": "e16250d425566641332fe9f4dfa65558953774aae65c2d5128ff4cbbcb542d59",
   "metrics": "6d32dbb56cd5bd1125dc5ad52b3494a7cdb86d495e13b695eb555969ddba2f5c",
   "scheduler": "b3959e489ead9ca9bdebc10f968ddf3fa174a9c3c03aef6467153378c379b68f",
   "shared-storage": "7cadba7e98b36b7076fd2b8acaefaf6c414f7fd18a9a1cfa465d89ed8c6d3c90",

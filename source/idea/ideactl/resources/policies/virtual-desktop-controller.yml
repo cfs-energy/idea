@@ -22,10 +22,12 @@ Statement:
       ForAllValues:StringEquals:
         dynamodb:Attributes: [token_id, last_used_on]
 
+  {% if context.config.get_string('identity-provider.cognito.user_pool_id') %}
   - Effect: Allow
     Action:
       - cognito-idp:AdminListGroupsForUser
     Resource: '{{ context.arns.user_pool_arn }}'
+  {% endif %}
 
   - Action:
       - ec2:DescribeVolumes

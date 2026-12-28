@@ -22,6 +22,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 import { ArnBuilder } from '../../config/arn-builder.ts';
 import type { ClusterConfig } from '../../config/cluster-config.ts';
+import { isEmpty } from '../../config/cluster-config.ts';
+import { IDEA_SIGNING_KEY_ARN_KEY, REMOVE_USER_POOL_CONTEXT, hasUserPool } from '../../config/user-pool-access.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { openSearchTaskStatement } from '../constructs/analytics.ts';
@@ -50,6 +52,7 @@ import {
   type ContainerScope,
 } from '../constructs/container.ts';
 import {
+  buildLocalServiceClient,
   buildServiceTokenClient,
   OAuthClientIdAndSecret,
   serviceTokenApi,
@@ -84,11 +87,12 @@ function requiredList(config: ClusterConfig, key: string): string[] {
 export class SchedulerStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   readonly arnBuilder: ArnBuilder;
-  readonly userPool: cognito.IUserPool;
+  readonly userPool: cognito.IUserPool | undefined;
   private readonly schedulerHostname: string;
 
-  oauth2ClientSecret!: OAuthClientIdAndSecret;
-  serviceTokenClient: OAuthClientIdAndSecret | undefined;
+  oauth2ClientSecret: OAuthClientIdAndSecret | undefined;
+  serviceTokenClient: { readonly clientId: { readonly ref: string }; readonly clientSecret: { readonly ref: string } } | undefined;
+  private serviceTokenScopes: string[] | undefined;
   /** Service tokens come from the Cognito API, not the user pool domain. */
   private readonly tokenApi: boolean;
   /** Managed policies attached to the scheduler task role; see `buildIamRoles`. */
@@ -127,12 +131,17 @@ export class SchedulerStack extends IdeaBaseStack {
     this.cluster = new ExistingSocaCluster(this.context, this.stack);
     this.arnBuilder = new ArnBuilder(this.context.config);
 
-    this.userPool = this.lookupUserPool();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    if (!removingPool && hasUserPool(this.context.config)) {
+      this.userPool = this.lookupUserPool();
+    }
 
     // the host hooks' checksums are read by the compute node and bake bootstraps; refuse a bad one here
     checkSiteHookSettings(this.context.config, this.stack, HOST_SITE_HOOK_KEYS.scheduler);
     this.buildOauth2Client();
-    this.buildAccessControlGroups(this.userPool);
+    if (this.userPool !== undefined) {
+      this.buildAccessControlGroups(this.userPool);
+    }
     this.buildSqsQueue();
     this.buildIamRoles();
     this.buildSecurityGroups();
@@ -158,14 +167,6 @@ export class SchedulerStack extends IdeaBaseStack {
   }
 
   buildOauth2Client(): void {
-    const resourceServer = this.userPool.addResourceServer('resource-server', {
-      identifier: this.moduleId,
-      scopes: [
-        new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Allow Read Access' }),
-        new cognito.ResourceServerScope({ scopeName: 'write', scopeDescription: 'Allow Write Access' }),
-      ],
-    });
-
     const scopes = [
       `${this.moduleId}/read`,
       `${this.moduleId}/write`,
@@ -175,6 +176,25 @@ export class SchedulerStack extends IdeaBaseStack {
       // controller; the cluster manager has no narrower scope for that
       `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`,
     ];
+    const hasIdeaSigningKey = !isEmpty(this.context.config.getString(IDEA_SIGNING_KEY_ARN_KEY));
+
+    if (this.userPool === undefined) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_SCHEDULER,
+      });
+      this.serviceTokenScopes = scopes;
+      return;
+    }
+
+    const resourceServer = this.userPool.addResourceServer('resource-server', {
+      identifier: this.moduleId,
+      scopes: [
+        new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Allow Read Access' }),
+        new cognito.ResourceServerScope({ scopeName: 'write', scopeDescription: 'Allow Write Access' }),
+      ],
+    });
+
     const client = this.userPool.addClient(`${this.moduleId}-client`, {
       accessTokenValidity: Duration.hours(1),
       generateSecret: true,
@@ -207,6 +227,15 @@ export class SchedulerStack extends IdeaBaseStack {
       resourceServers: [resourceServer],
       tokenApi: this.tokenApi,
     });
+    if (this.serviceTokenClient === undefined && hasIdeaSigningKey) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_SCHEDULER,
+      });
+    }
+    if (hasIdeaSigningKey) {
+      this.serviceTokenScopes = scopes;
+    }
   }
 
   buildIamRoles(): void {
@@ -724,9 +753,18 @@ export class SchedulerStack extends IdeaBaseStack {
       clusterSettings['service_name'] = this.containerServiceName;
     }
 
-    clusterSettings['client_id'] = this.oauth2ClientSecret.clientId.ref;
-    clusterSettings['client_secret'] = this.oauth2ClientSecret.clientSecret.ref;
-    Object.assign(clusterSettings, serviceTokenSettings(this.serviceTokenClient, this.tokenApi));
+    if (this.oauth2ClientSecret !== undefined) {
+      clusterSettings['client_id'] = this.oauth2ClientSecret.clientId.ref;
+      clusterSettings['client_secret'] = this.oauth2ClientSecret.clientSecret.ref;
+    }
+    Object.assign(
+      clusterSettings,
+      serviceTokenSettings(
+        this.serviceTokenClient as OAuthClientIdAndSecret | undefined,
+        this.userPool === undefined ? undefined : this.tokenApi,
+        this.serviceTokenScopes,
+      ),
+    );
     clusterSettings['security_group_id'] = this.schedulerSecurityGroup.securityGroupId;
     clusterSettings['compute_node_security_group_ids'] = [this.computeNodeSecurityGroup.securityGroupId];
     clusterSettings['compute_node_iam_role_arn'] = this.computeNodeRole.roleArn;
@@ -749,5 +787,9 @@ export class SchedulerStack extends IdeaBaseStack {
 }
 
 export async function buildStack(props: StackBuildProps): Promise<void> {
-  new SchedulerStack(props, await serviceTokenApi(props.ctx, props.app));
+  const removingPool = String(props.app.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+  const tokenApi = !removingPool && hasUserPool(props.ctx.config)
+    ? await serviceTokenApi(props.ctx, props.app)
+    : false;
+  new SchedulerStack(props, tokenApi);
 }

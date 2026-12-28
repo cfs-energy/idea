@@ -38,6 +38,7 @@ import {
 import type { ModuleInfo } from './cluster-config.ts';
 import { isEmpty } from './cluster-config.ts';
 import { isOperatorSource, VALUES_OWNED_KEYS } from './upgrade-drift.ts';
+import { TOKEN_ISSUER_KEY, USER_POOL_ID_KEY } from './user-pool-access.ts';
 
 const IDEA_TAG_PREFIX = 'idea:';
 const IDEA_TAG_CLUSTER_NAME = `${IDEA_TAG_PREFIX}ClusterName`;
@@ -289,6 +290,11 @@ export class ClusterConfigDb {
   async syncClusterSettingsInDb(entries: ConfigEntry[], overwrite = false, source: 'cli' | 'template' = 'template'): Promise<void> {
     this.logger(`sync config entries to db. overwrite: ${overwrite}`);
     for (const entry of entries) {
+      // the template's issuer is a new cluster's; one with a user pool changes over in upgrade-cluster
+      if (entry.key === TOKEN_ISSUER_KEY && (await this.getConfigEntry(USER_POOL_ID_KEY)) !== undefined) {
+        this.logger(`token issuer kept: this cluster has a user pool, upgrade-cluster changes it.`);
+        continue;
+      }
       if (!overwrite) {
         const existing = await this.getConfigEntry(entry.key);
         if (existing !== undefined) {

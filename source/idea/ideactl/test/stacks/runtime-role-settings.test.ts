@@ -283,3 +283,86 @@ test("broker: registration keeps trying after the first five minutes", () => {
     assert.match(result.stdout, /registered https:\/\/example\.invalid as the authorization server/);
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
+
+test("broker: registers both IDEA and Cognito auth servers and trusts the internal load balancer", () => {
+  const work = mkdtempSync(join(tmpdir(), "broker-dual-auth-"));
+  try {
+    const stub = (name: string, body: string) => writeFileSync(join(work, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const registered = join(work, "registered.log");
+    const imported = join(work, "keytool.log");
+    const java = join(work, "java-options.log");
+    const store = join(work, "truststore");
+    writeFileSync(join(work, "cacerts"), "public roots");
+    stub("aws", "echo None");
+    stub("chown", "exit 0");
+    stub("setpriv", `echo "$JAVA_TOOL_OPTIONS" > "${java}"`);
+    stub("keytool", `{ echo "$*"; cat; } > "${imported}"`);
+    stub("dcv-session-manager-broker", `printf '%s\\n' "$*" >> "${registered}"; echo "Jwk url registered."`);
+    const fakePem = "-----BEGIN CERTIFICATE-----\nMIIBFAKE\n-----END CERTIFICATE-----\n";
+    const result = spawnSync("bash", [join(images, "idea-control-plane/roles/broker.sh")], {
+      encoding: "utf8", timeout: 20_000,
+      env: {
+        ...process.env,
+        PATH: `${work}:${process.env.PATH}`,
+        IDEA_CLUSTER_NAME: "sample-cluster",
+        IDEA_MODULE_ID: "vdc",
+        AWS_DEFAULT_REGION: "us-east-2",
+        IDEA_BROKER_DISCOVERY_ADDRESSES: "broker.example.invalid:47500",
+        IDEA_ISSUER: "https://internal.example.invalid/cluster-manager",
+        IDEA_COGNITO_PROVIDER_URL: "https://cognito.example.invalid/pool",
+        IDEA_INTERNAL_ALB_CERTIFICATE_PEM: fakePem,
+        IDEA_JAVA_CACERTS: join(work, "cacerts"),
+        IDEA_BROKER_TRUST_STORE: store,
+        JAVA_TOOL_OPTIONS: "-Dkept=true",
+        IDEA_BROKER_CONF_FILE: join(work, "broker.properties"),
+        IDEA_BROKER_LOGBACK_FILE: join(work, "absent.xml"),
+        IDEA_BROKER_REGISTER_INTERVAL: "0.01",
+        IDEA_BROKER_REGISTER_RETRY_INTERVAL: "0.01",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    // the public roots plus the load balancer's certificate, and the broker is told to use them
+    assert.equal(readFileSync(store, "utf8"), "public roots");
+    assert.match(readFileSync(imported, "utf8"), new RegExp(`^-importcert .*-keystore ${store} `));
+    assert.ok(readFileSync(imported, "utf8").includes(fakePem.trim()));
+    assert.equal(readFileSync(java, "utf8").trim(), `-Dkept=true -Djavax.net.ssl.trustStore=${store}`);
+    // Both authorization server JWKS URLs are registered independently.
+    const calls = readFileSync(registered, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      "register-auth-server --url https://internal.example.invalid/cluster-manager/.well-known/jwks.json",
+      "register-auth-server --url https://cognito.example.invalid/pool/.well-known/jwks.json",
+    ]);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});
+
+test("broker: registers IDEA alone on a new cluster without Cognito", () => {
+  const work = mkdtempSync(join(tmpdir(), "broker-idea-only-"));
+  try {
+    const stub = (name: string, body: string) => writeFileSync(join(work, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const registered = join(work, "registered.log");
+    stub("aws", "echo None");
+    for (const name of ["chown", "setpriv"]) stub(name, "exit 0");
+    stub("dcv-session-manager-broker", `printf '%s\\n' "$*" >> "${registered}"; echo "Jwk url registered."`);
+    const result = spawnSync("bash", [join(images, "idea-control-plane/roles/broker.sh")], {
+      encoding: "utf8", timeout: 20_000,
+      env: {
+        ...process.env,
+        PATH: `${work}:${process.env.PATH}`,
+        IDEA_CLUSTER_NAME: "sample-cluster",
+        IDEA_MODULE_ID: "vdc",
+        AWS_DEFAULT_REGION: "us-east-2",
+        IDEA_BROKER_DISCOVERY_ADDRESSES: "broker.example.invalid:47500",
+        IDEA_ISSUER: "https://internal.example.invalid/cluster-manager",
+        IDEA_BROKER_CONF_FILE: join(work, "broker.properties"),
+        IDEA_BROKER_LOGBACK_FILE: join(work, "absent.xml"),
+        IDEA_BROKER_REGISTER_INTERVAL: "0.01",
+        IDEA_BROKER_REGISTER_RETRY_INTERVAL: "0.01",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const calls = readFileSync(registered, "utf8").trim().split("\n");
+    assert.deepEqual(calls, [
+      "register-auth-server --url https://internal.example.invalid/cluster-manager/.well-known/jwks.json",
+    ]);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});

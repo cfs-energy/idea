@@ -356,9 +356,8 @@ function getters(values: UserValues, options: BuildContextOptions) {
     clusterLocale: () => getString('cluster_locale', values, 'en_US') as string,
 
     administratorEmail(): string {
-      const value = getString('administrator_email', values, null);
-      if (isEmpty(value)) throw new InvalidParams('administrator_email is required');
-      return value as string;
+      const value = getString('administrator_email', values, '');
+      return typeof value === 'string' ? value : '';
     },
 
     administratorUsername: () =>

@@ -16,7 +16,8 @@ import * as yaml from "js-yaml";
 import { ClusterConfig, ClusterConfigError, GeneralException } from "../config/cluster-config.ts";
 import { awsClientOptions } from "./aws-client-options.ts";
 import type { Deps } from "./cdk-invoker.ts";
-import { removeUserPoolDomain } from "./user-pool-domain.ts";
+import { removeUserPool, removeUserPoolDomain } from "./user-pool-domain.ts";
+import type { LocalSignInDepsFactory } from "./commands/local-sign-in.ts";
 import {
   CLUSTER_NAME_TAG,
   MODULE_ID_TAG,
@@ -702,6 +703,73 @@ export function createLiveDeleteClusterDeps(deps: Deps): DeleteClusterDepsFactor
   return async (options) => deleteClusterDeps(deps, options);
 }
 
+/** Build live ECS Exec and cluster-settings dependencies for `local-sign-in`. */
+export function createLiveLocalSignInDeps(deps: Deps): LocalSignInDepsFactory {
+  return async (options) => ({
+    scan: deps.scan,
+    now: deps.now,
+    out: deps.out,
+    err: deps.err,
+    ecs: {
+      async listTasks({ cluster, serviceName }) {
+        const { ECSClient, ListTasksCommand } = await import("@aws-sdk/client-ecs");
+        const result = await new ECSClient(await clientOptions(options)).send(
+          new ListTasksCommand({ cluster, serviceName, desiredStatus: "RUNNING" }),
+        );
+        return result.taskArns ?? [];
+      },
+      async describeTasks({ cluster, tasks }) {
+        const { DescribeTasksCommand, ECSClient } = await import("@aws-sdk/client-ecs");
+        const result = await new ECSClient(await clientOptions(options)).send(
+          new DescribeTasksCommand({ cluster, tasks }),
+        );
+        return (result.tasks ?? [])
+          .filter((task): task is typeof task & { taskArn: string } => typeof task.taskArn === "string")
+          .map((task) => ({
+            taskArn: task.taskArn,
+            lastStatus: task.lastStatus,
+            containers: task.containers?.map((container) => ({
+              name: container.name,
+              managedAgents: container.managedAgents?.map((agent) => ({
+                name: agent.name,
+                lastStatus: agent.lastStatus,
+              })),
+            })),
+          }));
+      },
+    },
+    async execCommand(input) {
+      const args = [
+        "ecs",
+        "execute-command",
+        "--cluster",
+        input.cluster,
+        "--task",
+        input.task,
+        "--container",
+        input.container,
+        "--command",
+        input.command,
+        "--interactive",
+        "--region",
+        input.awsRegion,
+        ...(input.awsProfile ? ["--profile", input.awsProfile] : []),
+      ];
+      return new Promise((resolve, reject) => {
+        const child = spawn("aws", args, { stdio: ["inherit", "inherit", "pipe"] });
+        let stderr = "";
+        child.stderr?.on("data", (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          stderr += text;
+          process.stderr.write(text);
+        });
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ exitCode: code ?? 1, stderr }));
+      });
+    },
+  });
+}
+
 /** Create all runnable operator adapters with a profile-local AWS credential provider. */
 export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCommandDeps {
   return {
@@ -813,6 +881,24 @@ export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCo
           });
           await writer.setConfigEntry(key, value);
         },
+        async listAccounts() {
+          const items: Array<Record<string, unknown>> = [];
+          let startKey: Record<string, unknown> | undefined;
+          do {
+            const page = await deps.scan({
+              TableName: `${options.clusterName}.accounts.users`,
+              ExclusiveStartKey: startKey,
+            });
+            items.push(...(page.Items ?? []));
+            startKey = page.LastEvaluatedKey;
+          } while (startKey !== undefined);
+          return items.map((item) => ({
+            username: typeof item.username === "string" ? item.username : undefined,
+            email: typeof item.email === "string" ? item.email : undefined,
+            enabled: item.enabled === true,
+            sudo: item.sudo === true,
+          }));
+        },
         async removeDomain() {
           const { DeploymentHelper } = await import("./deployment-helper.ts");
           const { SETTLE_LIMIT_MS, liveClusterHealth, verifyCluster } = await import("./commands/verify-cluster.ts");
@@ -824,6 +910,30 @@ export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCo
             );
             if (!healthy) throw new GeneralException("The domain was not removed: the verification above found problems. Nothing was changed.");
             const helper = await DeploymentHelper.open({ ...target, upgrade: true, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix, deps });
+            await helper.invoke();
+          });
+        },
+        async removeUserPool(removeOptions) {
+          const { DeploymentHelper } = await import("./deployment-helper.ts");
+          const { SETTLE_LIMIT_MS, liveClusterHealth, verifyCluster } = await import("./commands/verify-cluster.ts");
+          const target = {
+            clusterName: options.clusterName,
+            awsRegion: requiredRegion(options),
+            awsProfile: options.awsProfile,
+            moduleSet: "default",
+            force: removeOptions.force,
+          };
+          let verified = false;
+          await removeUserPool(deps, target, async (moduleIds, userPoolId) => {
+            if (!verified) {
+              const healthy = await verifyCluster(
+                { scan: deps.scan, cfn: deps.cfn, out: deps.out, now: deps.now, sleep: deps.sleep, clusterHealth: liveClusterHealth() },
+                { ...target, since: deps.now() - 5 * 60_000, settleMs: SETTLE_LIMIT_MS },
+              );
+              if (!healthy) throw new GeneralException("The user pool was not removed: the verification above found problems. Nothing was changed.");
+              verified = true;
+            }
+            const helper = await DeploymentHelper.open({ ...target, upgrade: true, moduleIds, removeUserPool: userPoolId, deps });
             await helper.invoke();
           });
         },

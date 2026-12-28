@@ -1,26 +1,19 @@
 /**
- * `identity-provider.provider` is the only branch: `cognito-idp` builds everything below,
- * `keycloak` raises "not supported (yet)", anything else raises. The stack is twelve
- * resources with `cognito.block_public_access` false: two lambda role/policy/function trios, the user pool with its two cluster groups,
- * its hosted domain, the pre-token-generation permission CDK adds for the trigger, and the
- * `Custom::ClusterSettings` row every module stack ends with.
+ * Identity provider stack.
  *
- * With `cognito.block_public_access` on, which an absent row means, nothing outside the cluster
- * reaches the user pool: a new pool gets no domain, a web ACL admits only the cluster's own egress
- * addresses, and the custom authentication triggers let the portal finish a single sign-on it ran
- * itself. An existing domain stays, with its sign-in paths open, until a deploy is told to remove it
- * (`REMOVE_DOMAIN_CONTEXT`): the modules that still use it deploy after this stack.
+ * Every cluster gets an asymmetric KMS signing key (`RSA_2048`, `SIGN_VERIFY`) and a custom
+ * resource that publishes its public key as a JSON Web Key Set (`identity-provider.idea.*`).
+ * Only the cluster manager's task role may call `kms:Sign` on that key, with
+ * `RSASSA_PKCS1_V1_5_SHA_256`.
  *
- * The invitation email subject and body are read back rather than generated: `buildStack` calls
- * `cognito-idp:DescribeUserPool` whenever `identity-provider.cognito.user_pool_id` is set, so an
- * admin's edits in the console survive the next deploy.
- *
- * The Cognito domain prefix comes from `identity-provider.cognito.domain_url`, and with that key
- * empty the shared `UserPool` construct mints `<cluster>-<uuid>`, replacing the deployed
- * `AWS::Cognito::UserPoolDomain`. The `Custom::ClusterSettings` row writes both keys together.
+ * A new cluster starts with `identity-provider.token_issuer = idea` and no user pool, clients,
+ * domain, web ACL or Cognito triggers. An upgraded cluster keeps its user pool in the template
+ * through both upgrade runs until the separate removal command sets `REMOVE_USER_POOL_CONTEXT`.
  */
 
-import { Tags } from 'aws-cdk-lib';
+import { Aws, CustomResource, RemovalPolicy, Tags } from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 import type { StackBuildProps } from '../app.ts';
@@ -29,13 +22,18 @@ import { IdeaCodeAsset } from '../code-asset.ts';
 import { isEmpty } from '../../config/cluster-config.ts';
 import {
   ALLOWED_EGRESS_CIDRS_KEY,
+  IDEA_ISSUER_KEY,
+  IDEA_PUBLIC_KEYS_KEY,
   REMOVE_DOMAIN_CONTEXT,
+  REMOVE_USER_POOL_CONTEXT,
   RETIRED_DOMAIN_URL_KEY,
   SSO_CHALLENGE_SECRET_KEY,
   WEB_ACL_ARN_KEY,
   allowedEgressCidrs,
   blocksPublicAccess,
   clusterEgress,
+  hasUserPool,
+  usesIdeaTokens,
   type Egress,
 } from '../../config/user-pool-access.ts';
 import { IDEA_TAG_MODULE_NAME, addNagSuppression, removalPolicyByName, resourceName } from '../constructs/base.ts';
@@ -44,6 +42,7 @@ import { UserPool, serviceTokenApi, synthWarning } from '../constructs/directory
 import { UserPoolWebAcl } from '../constructs/user-pool-web-acl.ts';
 import { ExistingSocaCluster } from '../constructs/existing-resources.ts';
 import type { UserPool as UserPoolDescription } from '../synth-reads.ts';
+import { buildResourceName, buildTrimmedResourceName } from '../../util/names.ts';
 
 /** `constants.IDENTITY_PROVIDER_COGNITO_IDP` / `..._KEYCLOAK`. */
 export const IDENTITY_PROVIDER_COGNITO_IDP = 'cognito-idp';
@@ -69,6 +68,16 @@ export function generatedInvitationEmailBody(clusterName: string, externalEndpoi
   ].join('\n');
 }
 
+/** Whether the identity-provider stack should include the Cognito user pool and its resources. */
+export function shouldBuildUserPool(
+  config: Pick<StackBuildProps['ctx']['config'], 'getString'>,
+  removingPool: boolean,
+): boolean {
+  if (removingPool) return false;
+  if (hasUserPool(config)) return true;
+  return !usesIdeaTokens(config);
+}
+
 /** What `buildStack` read before the tree is built. */
 export interface IdentityProviderReads {
   /** `cognito-idp:DescribeUserPool` of the deployed pool. */
@@ -86,8 +95,12 @@ export class IdentityProviderStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   idTokenClaimLambda: LambdaFunction | undefined;
   userPool: UserPool | undefined;
+  readonly signingKey: kms.CfnKey;
+  readonly signingKeyJwks: CustomResource;
+  readonly ideaIssuer: string;
   private readonly reads: IdentityProviderReads;
   private readonly blocksPublicAccess: boolean;
+  private readonly includesUserPool: boolean;
   private challengeSecret: secretsmanager.CfnSecret | undefined;
   private webAcl: UserPoolWebAcl | undefined;
 
@@ -115,9 +128,185 @@ export class IdentityProviderStack extends IdeaBaseStack {
       throw new Error(`identity provider: ${provider} not supported`);
     }
 
-    this.buildCognitoIdp();
-    this.buildWebAcl();
-    this.buildCognitoClusterSettings();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    this.includesUserPool = shouldBuildUserPool(this.context.config, removingPool);
+
+    const signing = this.buildSigningKey();
+    this.signingKey = signing.signingKey;
+    this.signingKeyJwks = signing.signingKeyJwks;
+    this.ideaIssuer = signing.ideaIssuer;
+    if (this.includesUserPool) {
+      this.buildCognitoIdp();
+      this.buildWebAcl();
+    }
+    this.buildIdentityProviderClusterSettings();
+  }
+
+  /** Module id of cluster-manager, falling back to `cluster-manager` for minimal fixtures. */
+  private clusterManagerModuleId(): string {
+    try {
+      return this.context.config.moduleId('cluster-manager');
+    } catch {
+      return 'cluster-manager';
+    }
+  }
+
+  /** Deterministic ARN of the cluster-manager task role, which may exist only after this stack deploys. */
+  private clusterManagerTaskRoleArn(): string {
+    const cmModuleId = this.clusterManagerModuleId();
+    const name = `${cmModuleId}-task-role`;
+    const fullName = buildResourceName(this.clusterName, name, this.awsRegion);
+    const roleName = fullName.length <= 64
+      ? fullName
+      : buildTrimmedResourceName(this.clusterName, name, this.awsRegion, 64);
+    return this.stack.formatArn({
+      service: 'iam',
+      region: '',
+      resource: 'role',
+      resourceName: roleName,
+    });
+  }
+
+  /**
+   * KMS asymmetric 2048-bit RSA signing key and the custom resource that exports its public key as a
+   * JWKS JSON string. The key policy restricts `kms:Sign` to the cluster-manager task role with
+   * `RSASSA_PKCS1_V1_5_SHA_256` while keeping root able to administer and verify the key.
+   */
+  private buildSigningKey(): {
+    signingKey: kms.CfnKey;
+    signingKeyJwks: CustomResource;
+    ideaIssuer: string;
+  } {
+    const config = this.context.config;
+    const accountRoot = this.stack.formatArn({
+      service: 'iam',
+      region: '',
+      resource: 'root',
+    });
+    const signerArn = this.clusterManagerTaskRoleArn();
+
+    const signingKey = new kms.CfnKey(this.stack, 'idea-token-signing-key', {
+      description: `IDEA token signing key for Cluster: ${this.clusterName}`,
+      keySpec: 'RSA_2048',
+      keyUsage: 'SIGN_VERIFY',
+      enabled: true,
+      pendingWindowInDays: 30,
+      keyPolicy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Sid: 'AllowKeyAdministration',
+            Effect: 'Allow',
+            Principal: { AWS: accountRoot },
+            Action: [
+              'kms:Create*',
+              'kms:Describe*',
+              'kms:Enable*',
+              'kms:List*',
+              'kms:Put*',
+              'kms:Update*',
+              'kms:Revoke*',
+              'kms:Disable*',
+              'kms:Get*',
+              'kms:Delete*',
+              'kms:TagResource',
+              'kms:UntagResource',
+              'kms:ScheduleKeyDeletion',
+              'kms:CancelKeyDeletion',
+              'kms:Verify',
+            ],
+            Resource: '*',
+          },
+          {
+            Sid: 'AllowClusterManagerSign',
+            Effect: 'Allow',
+            Principal: { AWS: accountRoot },
+            Action: 'kms:Sign',
+            Resource: '*',
+            Condition: {
+              ArnEquals: { 'aws:PrincipalArn': signerArn },
+              StringEquals: { 'kms:SigningAlgorithm': 'RSASSA_PKCS1_V1_5_SHA_256' },
+            },
+          },
+        ],
+      },
+    });
+    signingKey.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    addNagSuppression(signingKey, [
+      { rule_id: 'AwsSolutions-KMS5', reason: 'Asymmetric KMS signing keys do not support automatic key rotation.' },
+    ]);
+
+    const jwksName = 'signing-key-jwks';
+    const jwksRole = new Role(this.context, `${jwksName}-role`, this.stack, {
+      description: `Role for signing key JWKS custom resource Lambda for Cluster: ${this.clusterName}`,
+      assumedBy: ['lambda'],
+    });
+    const jwksPolicy = new iam.Policy(this.stack, `${jwksName}-policy`, {
+      policyName: resourceName(this.context, `${jwksName}-policy`),
+      statements: [
+        new iam.PolicyStatement({
+          actions: ['kms:GetPublicKey'],
+          resources: [signingKey.attrArn],
+        }),
+        new iam.PolicyStatement({
+          actions: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+          resources: ['*'],
+        }),
+      ],
+    });
+    jwksRole.attachInlinePolicy(jwksPolicy);
+    addNagSuppression(jwksPolicy, [
+      { rule_id: 'AwsSolutions-IAM5', reason: 'Lambda log stream writing requires wildcard log resource.' },
+    ]);
+
+    const jwksLambda = new LambdaFunction(this.context, jwksName, this.stack, {
+      ideaCodeAsset: new IdeaCodeAsset('idea_custom_resource_signing_key_jwks'),
+      description: 'Export the IDEA KMS token signing public key as a JSON Web Key Set',
+      timeoutSeconds: 60,
+      role: jwksRole,
+      logRetentionRole: this.cluster.getRole(LOG_RETENTION_ROLE_NAME),
+    });
+    jwksLambda.node.addDependency(jwksRole, jwksPolicy);
+
+    const existingPublicKeys = config.getString(IDEA_PUBLIC_KEYS_KEY);
+    const properties: Record<string, unknown> = {
+      KeyId: signingKey.attrArn,
+      Region: Aws.REGION,
+      UrlSuffix: Aws.URL_SUFFIX,
+    };
+    if (!isEmpty(existingPublicKeys)) {
+      properties.ExistingPublicKeys = existingPublicKeys;
+    }
+
+    const signingKeyJwks = new CustomResource(this.stack, 'idea-token-signing-key-jwks', {
+      resourceType: 'Custom::SigningKeyJwks',
+      serviceToken: jwksLambda.functionArn,
+      properties,
+    });
+    signingKeyJwks.node.addDependency(signingKey, jwksLambda);
+
+    const existingIssuer = config.getString(IDEA_ISSUER_KEY);
+    let ideaIssuer: string;
+    if (!isEmpty(existingIssuer)) {
+      ideaIssuer = existingIssuer as string;
+    } else {
+      const cmModuleId = this.clusterManagerModuleId();
+      let endpoint: string;
+      try {
+        endpoint = config.getClusterInternalEndpoint();
+      } catch {
+        try {
+          endpoint = config.getClusterExternalEndpoint();
+        } catch {
+          const albDns =
+            config.getString('cluster.load_balancers.internal_alb.load_balancer_dns_name') ??
+            config.getString('cluster.load_balancers.external_alb.load_balancer_dns_name', undefined, { required: true });
+          endpoint = `https://${albDns as string}`;
+        }
+      }
+      ideaIssuer = `${endpoint}/${cmModuleId}`;
+    }
+    return { signingKey, signingKeyJwks, ideaIssuer };
   }
 
   /** The invitation email is generated for a new pool and read from an existing pool. */
@@ -288,24 +477,31 @@ export class IdentityProviderStack extends IdeaBaseStack {
     });
   }
 
-  buildCognitoClusterSettings(): void {
+  private buildIdentityProviderClusterSettings(): void {
     const config = this.context.config;
-    const userPool = this.userPool as UserPool;
     const settings: Record<string, unknown> = {
       deployment_id: this.deploymentId,
-      'cognito.user_pool_id': userPool.userPool.userPoolId,
-      'cognito.provider_url': userPool.userPool.userPoolProviderUrl,
+      'idea.signing_key_arn': this.signingKey.attrArn,
+      'idea.issuer': this.ideaIssuer,
+      'idea.public_keys': this.signingKeyJwks.getAttString('PublicKeys'),
     };
-    if (userPool.domain !== undefined) {
-      settings['cognito.domain_url'] = userPool.domain.baseUrl({
-        fips: COGNITO_REQUIRE_FIPS_ENDPOINT_REGION_LIST.includes(this.awsRegion),
-      });
+    if (this.userPool !== undefined) {
+      const userPool = this.userPool;
+      settings['cognito.user_pool_id'] = userPool.userPool.userPoolId;
+      settings['cognito.provider_url'] = userPool.userPool.userPoolProviderUrl;
+      if (userPool.domain !== undefined) {
+        settings['cognito.domain_url'] = userPool.domain.baseUrl({
+          fips: COGNITO_REQUIRE_FIPS_ENDPOINT_REGION_LIST.includes(this.awsRegion),
+        });
+      } else {
+        const retired = config.getString('identity-provider.cognito.domain_url') ?? config.getString(RETIRED_DOMAIN_URL_KEY);
+        if (retired !== undefined) settings['cognito.retired_domain_url'] = retired;
+      }
+      if (this.challengeSecret !== undefined) settings['cognito.sso_challenge_secret_arn'] = this.challengeSecret.ref;
+      if (this.webAcl !== undefined) settings['cognito.web_acl_arn'] = this.webAcl.webAcl.attrArn;
     } else {
-      const retired = config.getString('identity-provider.cognito.domain_url') ?? config.getString(RETIRED_DOMAIN_URL_KEY);
-      if (retired !== undefined) settings['cognito.retired_domain_url'] = retired;
+      settings.token_issuer = 'idea';
     }
-    if (this.challengeSecret !== undefined) settings['cognito.sso_challenge_secret_arn'] = this.challengeSecret.ref;
-    if (this.webAcl !== undefined) settings['cognito.web_acl_arn'] = this.webAcl.webAcl.attrArn;
     this.updateClusterSettings(settings);
   }
 }
@@ -317,11 +513,15 @@ function isAccessDenied(error: unknown): boolean {
 
 /**
  * Makes the stack's synth-time reads before the tree is built: `SynthReads` is asynchronous and a
- * stack constructor is not. A cluster with no pool yet has no pool to read, and one that does not
- * block public access reads only the pool, unless an earlier deploy attached a web ACL.
+ * stack constructor is not. A cluster with no user pool skips Cognito, egress and web ACL reads.
  */
 export async function buildStack(props: StackBuildProps): Promise<void> {
   const { config, synthReads } = props.ctx;
+  const removingPool = String(props.app.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+  if (!shouldBuildUserPool(config, removingPool)) {
+    new IdentityProviderStack(props, NOTHING_READ);
+    return;
+  }
   const userPoolId = config.getString('identity-provider.cognito.user_pool_id');
   const reads: IdentityProviderReads = {
     ...NOTHING_READ,

@@ -128,6 +128,10 @@ function settingValue(key: string, accountId: string): string {
   if (key.endsWith("_arns") || key.endsWith(".arns")) {
     return `arn:aws:elasticloadbalancing:us-east-2:${accountId}:targetgroup/${name}/0123456789abcdef`;
   }
+  if (key.endsWith(".signing_key_arn")) return `arn:aws:kms:us-east-2:${accountId}:key/00000000-0000-0000-0000-000000000000`;
+  if (key.endsWith(".public_keys")) {
+    return JSON.stringify({ keys: [{ kty: "RSA", kid: "day-zero-key", use: "sig", alg: "RS256", n: "AQAB", e: "AQAB" }] });
+  }
   if (key.endsWith("_arn") || key.endsWith(".arn")) {
     return `arn:aws:service:us-east-2:${accountId}:resource/${name}`;
   }

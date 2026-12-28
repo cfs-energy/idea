@@ -62,8 +62,8 @@ it('stays within the role inline policy limit with every conditional block enabl
   const bytes = JSON.stringify({Statement: statements}).length;
   t.diagnostic(`Rendered task policy: ${bytes} bytes; generated policy reserve: 950 bytes`);
   assert.ok(bytes + 950 <= 10240);
-  // The terminal TTL read and file-operations table add to the template; retain the actual role limit above.
-  assert.ok(JSON.stringify({Statement: statements}).length <= 8850, `task policy renders ${JSON.stringify({Statement: statements}).length} bytes`);
+  // The terminal TTL read, file-operations, sessions table, and signing-key grants add to the template; retain the actual role limit above.
+  assert.ok(JSON.stringify({Statement: statements}).length <= 9000, `task policy renders ${JSON.stringify({Statement: statements}).length} bytes`);
 });
 
 it('includes the dedicated personal cost and file operations tables in the existing DynamoDB statement', () => {

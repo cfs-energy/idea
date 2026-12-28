@@ -29,7 +29,6 @@ SocaInputParamSpec:
           required: yes
           params:
             - name: cluster_name
-            - name: administrator_email
             - name: vpc_cidr_block
             - name: ssh_key_pair_name
             - name: cluster_access
@@ -70,7 +69,6 @@ SocaInputParamSpec:
           required: yes
           params:
             - name: cluster_name
-            - name: administrator_email
             - name: ssh_key_pair_name
             - name: cluster_access
             - name: client_ip
@@ -187,17 +185,17 @@ SocaInputParamSpec:
         auto_prefix: 'idea-'
     - name: administrator_email
       title: "Administrator Email Address"
-      description: "Enter the email address of the IDEA Cluster Administrator"
+      description: "Optional email address for cluster notifications"
       param_type: text
       data_type: str
       help_text: ~
-      default: ~
+      default: ""
       validate:
-        required: yes
+        required: no
         regex: ^(\S+@\S+)$
       markdown: |
-        An administrator account will be created using this email address.
-        You'll receive an invitation email with the administrator username and a temporary password.
+        Used as the sender of the cluster's notification emails. No invitation is sent: the installer
+        prints the command that opens the first sign-in.
     #--------------------------------------------------------------------------------------------------
     # network params
     #--------------------------------------------------------------------------------------------------

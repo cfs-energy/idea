@@ -9,6 +9,7 @@
 # Note: Support for Keycloak is work in progress.
 
 provider: "{{identity_provider}}"
+token_issuer: "idea"
 
 {% if identity_provider == 'cognito-idp' %}
 cognito:

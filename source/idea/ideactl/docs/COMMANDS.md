@@ -544,6 +544,7 @@ After the ECS stack deploys, a configured directory provider checks the host poo
 | `--skip-release-image-check` | no | none | no |
 | `--skip-global-settings-update` | no | none | no |
 | `--disable-eol-stacks-in-use` | no | none | no |
+| `--migration-mode` | no | none | no |
 
 Module stacks of one deployment priority deploy together (the scheduler beside the desktop stack, the four settings-only stacks after `cluster` together); groups still run in priority order. On an upgrade, a deployed bastion deploys with the scheduler and desktop stacks, after the cluster manager, and a deployed analytics module deploys with the settings-only stacks once every deployed cluster manager, scheduler and desktop controller publishes its own OpenSearch rule (otherwise it follows them). `--max-parallel` bounds the stacks of one group in flight. When a stack fails, the others of its group finish, nothing else starts, values.yml is saved to the cluster bucket, and the error names every failed stack. Lines from stacks deploying together are prefixed with the stack name. `--serial` keeps the earlier groups (analytics and the bastion each on their own). `--no-optimize-deployment` deploys one stack at a time. Each phase and stack prints a timestamp and its elapsed time, and the run ends with a timing table.
 
@@ -668,6 +669,77 @@ Remove the user pool's public sign-in domain once nothing uses it. `upgrade-clus
 **Reads:** cluster config, and the checks of `verify-cluster`. **Changes:** deploys the identity-provider stack without the domain. If anything still needs the domain it changes nothing, prints what is left to do, and exits 0.
 
 **Example:** `ideactl sso remove-domain --cluster-name sample-cluster --aws-region us-east-2`
+
+## `sso remove-user-pool`
+
+Remove the Cognito user pool and its per-module Cognito clients after migration run 2 is verified.
+
+**Usage:** `ideactl sso remove-user-pool [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--force` | no | none | no |
+
+**Reads:** cluster config, and the checks of `verify-cluster`. **Changes:** deploys module stacks without Cognito clients, deploys `identity-provider` without the user pool, and clears retired Cognito setting rows.
+
+**Example:** `ideactl sso remove-user-pool --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in`
+
+Open, close, or check the cluster administrator local sign-in window. Subcommands: `open`, `close`, `status`.
+
+**Usage:** `ideactl local-sign-in [options] [command]`
+
+No command-specific options.
+
+## `local-sign-in open`
+
+Open the cluster administrator local sign-in window by running `accounts open-local-sign-in --hours <n>` inside the running cluster-manager container through ECS Exec.
+
+**Usage:** `ideactl local-sign-in open [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--hours <hours>` | yes | none | yes |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in open --hours 2 --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in close`
+
+Close the cluster administrator local sign-in window immediately by running `accounts close-local-sign-in` inside the running cluster-manager container through ECS Exec.
+
+**Usage:** `ideactl local-sign-in close [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in close --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in status`
+
+Read `identity-provider.local_sign_in.open_until` and print whether the local sign-in window is open.
+
+**Usage:** `ideactl local-sign-in status [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in status --cluster-name sample-cluster --aws-region us-east-2`
 
 ## `sso configure`
 

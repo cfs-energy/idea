@@ -2073,7 +2073,7 @@ function withUserPool({ deps, rows }: Replay, settings: Record<string, unknown> 
   return removals;
 }
 
-const DOMAIN_UPGRADE = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true };
+const DOMAIN_UPGRADE = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true, migrationMode: true };
 
 test("an upgrade removes the user pool domain last, after the cluster verified without it", async () => {
   await withFixture(async (state) => {
@@ -2597,5 +2597,181 @@ test("a values file naming FSx for Lustre for apps storage stops the upgrade bef
       /FSx for Lustre is not supported for the apps storage/);
     assert.deepEqual(writes, []);
     assert.ok(!events.some((event) => event.startsWith("deploy") || event === "delete-eol"));
+  });
+});
+
+test("two-run upgrade: older Cognito cluster is refused without --migration-mode before any write", async () => {
+  await withFixture(async ({ deps, rows, events }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+    );
+    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"));
+    const writes: string[] = [];
+    const configWriter = deps.configWriter;
+    deps.configWriter = async (input) => { writes.push("configWriter"); return configWriter(input); };
+
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /--migration-mode/,
+    );
+    assert.deepEqual(writes, []);
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+});
+
+test("two-run upgrade: Run 1 warns on SAML, keeps Cognito as issuer, and writes migration=ready after verification", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "SAML"),
+    );
+    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"));
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      migrationMode: true,
+    });
+
+    const settings = rows[`${clusterName}.cluster-settings`]!;
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.idea.migration")?.["value"], "ready");
+    assert.notEqual(settings.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"], "idea");
+    assert.ok(out.some((line) => line.includes("SAML")));
+    assert.ok(out.some((line) => line.includes("Run 1")));
+  });
+});
+
+test("two-run upgrade: Run 2 refuses SAML and refuses behind modules before mutating anything", async () => {
+  // Refuses SAML on Run 2.
+  await withFixture(async ({ deps, rows, events }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "SAML"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+    ];
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /Run 2 refuses a cluster on SAML/i,
+    );
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+
+  // Refuses when a deployed module is still behind this release.
+  await withFixture(async ({ deps, rows, events }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: "26.11.0" },
+    ];
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /scheduler[\s\S]*--migration-mode/,
+    );
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+});
+
+test("two-run upgrade: Run 2 switches token_issuer to idea, keeps the user pool, and prints sso remove-user-pool", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+      { ...moduleRow("vdc", "virtual-desktop-controller"), version: current },
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true });
+
+    const settings = rows[`${clusterName}.cluster-settings`]!;
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"], "idea");
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.cognito.user_pool_id")?.["value"], "us-east-2_TESTPOOL1");
+    assert.ok(out.some((line) => line.includes("sso remove-user-pool")));
+  });
+});
+
+test("two-run upgrade: interrupted Run 1 and Run 2 both resume cleanly", async () => {
+  const current = ideaVersion();
+  // Interrupted Run 1 resumes and finishes migration=ready.
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("cluster.upgrade_module_set_owners", { default: ["cluster", "identity-provider", "scheduler"] }),
+      setting("cluster.deployment_id", "dep-run1-resume"),
+      setting("identity-provider.deployment_id", "dep-run1-resume"),
+      setting("scheduler.deployment_id", "dep-old"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("cluster", "cluster"), version: current },
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: "26.10.0" },
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      migrationMode: true,
+    });
+    assert.ok(out.some((line) => line.includes("dep-run1-resume")));
+    assert.equal(rows[`${clusterName}.cluster-settings`]!.find((row) => row["key"] === "identity-provider.idea.migration")?.["value"], "ready");
+  });
+
+  // Interrupted Run 2 (token_issuer already idea) resumes and finishes.
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+      setting("identity-provider.token_issuer", "idea"),
+      setting("cluster.upgrade_module_set_owners", { default: ["cluster", "identity-provider", "scheduler"] }),
+      setting("cluster.deployment_id", "dep-run2-resume"),
+      setting("identity-provider.deployment_id", "dep-run2-resume"),
+      setting("scheduler.deployment_id", "dep-run1"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("cluster", "cluster"), version: current },
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+    });
+    assert.ok(out.some((line) => line.includes("dep-run2-resume")));
+    assert.ok(out.some((line) => line.includes("sso remove-user-pool")));
   });
 });

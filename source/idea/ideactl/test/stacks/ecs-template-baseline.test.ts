@@ -70,6 +70,8 @@ export function templateDigest(template: any): string {
 // broker and gateway run with read-only root filesystems and sized scratch mounts; the backup vault
 // denies manual recovery-point deletion and vault modification unless allow_manual_delete is true;
 // Active Directory security groups keep only outbound UDP 0-1024.
+// New clusters start in the IDEA token state with an asymmetric KMS signing key, no Cognito user pool,
+// standalone module service client secrets, and the internal ALB certificate injected into the DCV broker.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));

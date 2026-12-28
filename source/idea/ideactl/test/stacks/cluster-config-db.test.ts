@@ -269,6 +269,19 @@ describe('ClusterConfigDb write side', () => {
     );
   });
 
+  test("a cluster with a user pool never takes the template's token issuer", async () => {
+    const issuer: ConfigEntry = { key: 'identity-provider.token_issuer', value: 'idea' };
+    const pool = 'identity-provider.cognito.user_pool_id';
+    const db = await open(nextCluster());
+    await db.setConfigEntry(pool, 'pool-one');
+    for (const overwrite of [false, true]) await db.syncClusterSettingsInDb([issuer], overwrite, 'cli');
+    assert.equal((await settings(db)).values[issuer.key], undefined);
+
+    await db.deleteConfigEntries(pool);
+    await db.syncClusterSettingsInDb([issuer]);
+    assert.deepEqual((await settings(db)).values[issuer.key], { S: 'idea' });
+  });
+
   test('sync is add-only without overwrite, and version increments only on a real write', async () => {
     const db = await open(nextCluster());
     const original: ConfigEntry[] = [

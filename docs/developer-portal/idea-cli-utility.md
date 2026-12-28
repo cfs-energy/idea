@@ -57,6 +57,7 @@ Commands:
   return-hosts [options]                        drain and remove a container host the host group holds beyond its minimum
   delete-cluster [options]                      delete cluster
   delete-backups [options]                      delete all recovery points in the cluster's backup vault
+  local-sign-in                                 open, close, or check the cluster administrator local sign-in window
   sso                                           single sign-on configuration
   directoryservice                              directory service commands
   shared-storage                                shared storage commands
