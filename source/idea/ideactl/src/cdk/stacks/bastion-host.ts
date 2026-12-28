@@ -31,6 +31,9 @@ import {
 
 export const MODULE_BASTION_HOST = 'bastion-host';
 
+const SCRATCH_PATHS = ['/tmp', '/var/tmp'];
+const SCRATCH_MIB = 1024;
+
 export class BastionHostStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   clusterDnsRecordSet!: route53.RecordSet;
@@ -203,12 +206,20 @@ export class BastionHostStack extends IdeaBaseStack {
       }));
     }
     const task = buildTaskDefinition(scope, 'bastion-task-definition', { executionRole, taskRole });
+    // Without a limit, /tmp is the host's own root disk: one person could fill it for every task there.
+    const linuxParameters = new ecs.LinuxParameters(this.stack, 'bastion-linux-parameters', { initProcessEnabled: true });
+    for (const containerPath of SCRATCH_PATHS) {
+      linuxParameters.addTmpfs({ containerPath, size: SCRATCH_MIB, mountOptions: [ecs.TmpfsMountOption.NOSUID, ecs.TmpfsMountOption.NODEV] });
+    }
     const container = task.addContainer('bastion', {
       ...applicationContainerSettings('bastion-host'),
-      image: containerImage(scope), cpu: sizing.cpu, memoryLimitMiB: sizing.memory,
+      image: containerImage(scope), cpu: sizing.cpu,
+      // Scratch files count as the task's memory. The host still sets aside only the configured
+      // size, and full scratch folders leave that much for sessions.
+      memoryReservationMiB: sizing.memory, memoryLimitMiB: sizing.memory + SCRATCH_PATHS.length * SCRATCH_MIB,
       environment, secrets, dockerLabels: dockerLabels(scope, 'bastion-host'),
       logging: adoptedLogDriver(scope, 'bastion-log-group', `/${this.clusterName}/${this.moduleId}`, 'sshd'),
-      linuxParameters: new ecs.LinuxParameters(this.stack, 'bastion-linux-parameters', { initProcessEnabled: true }),
+      linuxParameters,
       systemControls: [
         { namespace: 'net.ipv4.tcp_rmem', value: '4096 87380 16777216' },
         { namespace: 'net.ipv4.tcp_wmem', value: '4096 65536 16777216' },

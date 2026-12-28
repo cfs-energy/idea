@@ -259,3 +259,9 @@ for (const digest of ['not-a-digest', 'a'.repeat(63)]) {
     assert.throws(() => synthBastion({ 'bastion-host.site_hook_sha256': digest }), /must be empty or a 64-character hex SHA-256/);
   });
 }
+
+test('bastion scratch folders have a size limit on top of the memory kept for sessions', () => {
+  const container = one(resourcesOf(synthBastion()), 'AWS::ECS::TaskDefinition')[1].Properties.ContainerDefinitions[0];
+  assert.deepEqual(container.LinuxParameters.Tmpfs.map((entry: any) => [entry.ContainerPath, entry.Size]), [['/tmp', 1024], ['/var/tmp', 1024]]);
+  assert.equal(container.Memory, container.MemoryReservation + 2048);
+});
