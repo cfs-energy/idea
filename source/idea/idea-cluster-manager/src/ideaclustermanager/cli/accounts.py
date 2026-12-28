@@ -28,6 +28,10 @@ from ideadatamodel import (
     ModifyUserResult,
     DeleteUserRequest,
     DeleteUserResult,
+    OpenLocalSignInRequest,
+    OpenLocalSignInResult,
+    CloseLocalSignInRequest,
+    CloseLocalSignInResult,
 )
 from ideaclustermanager.cli import build_cli_context
 from ideasdk.utils import Utils
@@ -37,6 +41,7 @@ from ideaclustermanager.cli.cli_utils import ClusterManagerUtils
 from rich.table import Table
 import click
 import csv
+from datetime import datetime, timezone
 
 
 @click.group()
@@ -408,3 +413,56 @@ def batch_create_users(
 
     create_users_response = ClusterManagerUtils.create_users(new_users, context)
     ClusterManagerUtils.print_create_user_status(create_users_response, context)
+
+
+@accounts.command(name='open-local-sign-in', context_settings=constants.CLICK_SETTINGS)
+@click.option(
+    '--hours',
+    required=True,
+    type=float,
+    help='Hours to keep cluster administrator local sign-in open',
+)
+def open_local_sign_in(hours: float):
+    """
+    Open a temporary local sign-in window for the cluster administrator.
+    """
+    context = build_cli_context()
+    try:
+        result = context.unix_socket_client.invoke_alt(
+            namespace='Accounts.OpenLocalSignIn',
+            payload=OpenLocalSignInRequest(hours=hours),
+            result_as=OpenLocalSignInResult,
+        )
+    except exceptions.SocaException as e:
+        context.error(e.message)
+        raise SystemExit(1)
+
+    until = datetime.fromtimestamp(int(result.open_until), tz=timezone.utc).strftime(
+        '%Y-%m-%d %H:%M:%S UTC'
+    )
+    context.print(f'Local sign-in is open for {result.username} until {until}.')
+    if result.readonly_directory:
+        context.print(
+            'The directory is read-only. Use the directory password for this account.'
+        )
+    elif result.password:
+        context.print(f'Temporary password (shown once): {result.password}')
+
+
+@accounts.command(name='close-local-sign-in', context_settings=constants.CLICK_SETTINGS)
+def close_local_sign_in():
+    """
+    Close the cluster administrator local sign-in window at once.
+    """
+    context = build_cli_context()
+    try:
+        context.unix_socket_client.invoke_alt(
+            namespace='Accounts.CloseLocalSignIn',
+            payload=CloseLocalSignInRequest(),
+            result_as=CloseLocalSignInResult,
+        )
+    except exceptions.SocaException as e:
+        context.error(e.message)
+        raise SystemExit(1)
+
+    context.print('Local sign-in is closed.')

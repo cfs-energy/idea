@@ -18,6 +18,7 @@ from ideaclustermanager.app.accounts.reconcile_settings import (
     read_reconcile_settings,
 )
 from ideaclustermanager.app.accounts.user_home_directory import UserHomeDirectory
+from ideasdk.auth import is_idea_token_issuer
 from ideasdk.metrics import BaseMetrics
 from ideasdk.service import SocaService
 from ideasdk.utils import Utils
@@ -184,8 +185,11 @@ class AccountReconciler(SocaService):
                     raise ValueError('unknown Okta status')
 
         # Only a recorded external revocation explains a disabled Cognito mirror.
-        if settings['check_cognito'] and (
-            user.enabled or not sources or 'cognito' in sources or not states
+        if (
+            settings['check_cognito']
+            and not is_idea_token_issuer(config)
+            and self.context.accounts.user_pool is not None
+            and (user.enabled or not sources or 'cognito' in sources or not states)
         ):
             record = self.context.accounts.user_pool.admin_get_user(
                 user.username, use_cache=False

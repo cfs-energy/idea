@@ -56,6 +56,7 @@ AWS_CLIENT_ECS = 'ecs'
 AWS_CLIENT_BEDROCK = 'bedrock'
 AWS_CLIENT_COST_EXPLORER = 'ce'
 AWS_CLIENT_CLOUDTRAIL = 'cloudtrail'
+AWS_CLIENT_KMS = 'kms'
 
 SUPPORTED_CLIENTS = {
     AWS_CLIENT_S3,
@@ -94,6 +95,7 @@ SUPPORTED_CLIENTS = {
     AWS_CLIENT_BEDROCK,
     AWS_CLIENT_COST_EXPLORER,
     AWS_CLIENT_CLOUDTRAIL,
+    AWS_CLIENT_KMS,
 }
 
 DEFAULT_PRICING_API_REGION = 'us-east-1'
@@ -393,3 +395,6 @@ class AwsClientProvider(AwsClientProviderProtocol):
 
     def backup(self):
         return self.get_client(service_name=AWS_CLIENT_BACKUP)
+
+    def kms(self):
+        return self.get_client(service_name=AWS_CLIENT_KMS)

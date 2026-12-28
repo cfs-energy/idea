@@ -13,8 +13,13 @@ from ideasdk.context import SocaContext
 from ideadatamodel.auth import (
     User,
     Group,
+    AuthResult,
     InitiateAuthRequest,
     InitiateAuthResult,
+    IssueServiceTokenRequest,
+    IssueServiceTokenResult,
+    OpenLocalSignInResult,
+    CloseLocalSignInResult,
     RespondToAuthChallengeRequest,
     RespondToAuthChallengeResult,
     ListUsersRequest,
@@ -26,7 +31,7 @@ from ideadatamodel.auth import (
 )
 from ideadatamodel import exceptions, errorcodes, constants
 from ideasdk.utils import Utils, GroupNameHelper
-from ideasdk.auth import TokenService
+from ideasdk.auth import TokenService, is_idea_token_issuer
 
 from ideaclustermanager.app.accounts.ldapclient.abstract_ldap_client import (
     AbstractLDAPClient,
@@ -41,6 +46,9 @@ from ideaclustermanager.app.accounts.db.group_members_dao import GroupMembersDAO
 from ideaclustermanager.app.accounts.db.single_sign_on_state_dao import (
     SingleSignOnStateDAO,
 )
+from ideaclustermanager.app.accounts.db.session_dao import SessionDAO
+from ideaclustermanager.app.accounts.idea_token_issuer import IdeaTokenIssuer
+from ideaclustermanager.app.accounts.idea_auth import IdeaAuthService
 
 from ideaclustermanager.app.tasks.task_manager import TaskManager
 
@@ -95,12 +103,25 @@ class AccountsService:
         self.sequence_config_dao = SequenceConfigDAO(context)
         self.group_members_dao = GroupMembersDAO(context, self.user_dao)
         self.sso_state_dao = SingleSignOnStateDAO(context)
+        self.session_dao = SessionDAO(context)
 
         self.user_dao.initialize()
         self.group_dao.initialize()
         self.sequence_config_dao.initialize()
         self.group_members_dao.initialize()
         self.sso_state_dao.initialize()
+        self.session_dao.initialize()
+
+        self.idea_token_issuer = IdeaTokenIssuer(
+            context=context,
+            user_dao=self.user_dao,
+            session_dao=self.session_dao,
+        )
+        self.idea_auth = IdeaAuthService(
+            context=context,
+            accounts=self,
+            token_issuer=self.idea_token_issuer,
+        )
 
         # only clusters made before 26.12.2 have it, and only they can hold a password file
         self.ds_automation_dir = self.context.config().get_string(
@@ -131,6 +152,12 @@ class AccountsService:
         return self.context.config().get_bool(
             'identity-provider.cognito.sso_enabled', False
         )
+
+    def is_idea_token_issuer(self) -> bool:
+        context = getattr(self, 'context', None)
+        if context is None:
+            return False
+        return is_idea_token_issuer(context.config())
 
     # user group management methods
 
@@ -396,7 +423,9 @@ class AccountsService:
             )
 
             # the user pool first: when it refuses, nothing has been written here
-            in_user_pool = group['group_type'] not in (
+            in_user_pool = not AccountsService.is_idea_token_issuer(self) and group[
+                'group_type'
+            ] not in (
                 constants.GROUP_TYPE_USER,
                 constants.GROUP_TYPE_PROJECT,
             )
@@ -504,7 +533,9 @@ class AccountsService:
 
             self.group_members_dao.delete_membership(group_name, username)
 
-            if group['group_type'] not in (
+            if not AccountsService.is_idea_token_issuer(self) and group[
+                'group_type'
+            ] not in (
                 constants.GROUP_TYPE_USER,
                 constants.GROUP_TYPE_PROJECT,
             ):
@@ -575,7 +606,9 @@ class AccountsService:
             )
             self.group_members_dao.delete_membership(group_name, username)
 
-            if group['group_type'] not in (
+            if not AccountsService.is_idea_token_issuer(self) and group[
+                'group_type'
+            ] not in (
                 constants.GROUP_TYPE_USER,
                 constants.GROUP_TYPE_PROJECT,
             ):
@@ -601,7 +634,8 @@ class AccountsService:
         if not Utils.get_value_as_bool('sudo', user, False):
             self.user_dao.update_user({'username': username, 'sudo': True})
 
-        self.user_pool.admin_add_sudo_user(username)
+        if not AccountsService.is_idea_token_issuer(self):
+            self.user_pool.admin_add_sudo_user(username)
 
         self.task_manager.send(
             task_name='accounts.sync-user',
@@ -629,7 +663,8 @@ class AccountsService:
         if Utils.get_value_as_bool('sudo', user, False):
             self.user_dao.update_user({'username': username, 'sudo': False})
 
-        self.user_pool.admin_remove_sudo_user(username)
+        if not AccountsService.is_idea_token_issuer(self):
+            self.user_pool.admin_remove_sudo_user(username)
 
         self.task_manager.send(
             task_name='accounts.sync-user',
@@ -804,14 +839,28 @@ class AccountsService:
                 message=f'username: {username} already exists.',
             )
 
+        use_idea = AccountsService.is_idea_token_issuer(self)
+
         # email
         email = user.email
-        email = AuthUtils.sanitize_email(email)
-        self._check_email_not_shared(username, email)
+        if (
+            use_idea
+            and self.is_cluster_administrator(username)
+            and Utils.is_empty(email)
+        ):
+            email = ''
+        else:
+            email = AuthUtils.sanitize_email(email)
+            self._check_email_not_shared(username, email)
 
         # password
         password = user.password
-        if email_verified:
+        if use_idea:
+            if email_verified or Utils.is_not_empty(password):
+                self.idea_auth.check_password_policy(password)
+            else:
+                password = None
+        elif email_verified:
             if Utils.is_empty(password):
                 raise exceptions.invalid_params('Password is required')
 
@@ -929,41 +978,42 @@ class AccountsService:
         joined_groups: List[str] = []
 
         try:
-            # the pool entry exists before the password is set, so a failure inside
-            # this call can leave it behind. admin_delete_user tolerates a missing user.
-            # A name the pool already holds is another create's, never this one's.
-            try:
-                self.user_pool.admin_create_user(
-                    username=username,
-                    email=email,
-                    password=password,
-                    email_verified=email_verified,
-                )
-            except botocore.exceptions.ClientError as error:
-                if self._error_code(error) == 'UsernameExistsException':
-                    # no account record holds the name (checked above): the entry is
-                    # another create's in progress, or one an earlier create left
-                    raise exceptions.soca_exception(
-                        error_code=errorcodes.AUTH_USER_ALREADY_EXISTS,
-                        message=f'username: {username} is held in the user pool with no '
-                        'account in IDEA. If no other create of it is running, an '
-                        'administrator removes that user pool entry and creates the '
-                        'account again.',
-                    ) from None
+            if not use_idea:
+                # the pool entry exists before the password is set, so a failure inside
+                # this call can leave it behind. admin_delete_user tolerates a missing user.
+                # A name the pool already holds is another create's, never this one's.
+                try:
+                    self.user_pool.admin_create_user(
+                        username=username,
+                        email=email,
+                        password=password,
+                        email_verified=email_verified,
+                    )
+                except botocore.exceptions.ClientError as error:
+                    if self._error_code(error) == 'UsernameExistsException':
+                        # no account record holds the name (checked above): the entry is
+                        # another create's in progress, or one an earlier create left
+                        raise exceptions.soca_exception(
+                            error_code=errorcodes.AUTH_USER_ALREADY_EXISTS,
+                            message=f'username: {username} is held in the user pool with no '
+                            'account in IDEA. If no other create of it is running, an '
+                            'administrator removes that user pool entry and creates the '
+                            'account again.',
+                        ) from None
+                    created_pool_user = True
+                    raise
+                except Exception:
+                    created_pool_user = True
+                    raise
                 created_pool_user = True
-                raise
-            except Exception:
-                created_pool_user = True
-                raise
-            created_pool_user = True
 
-            if self.is_sso_enabled():
-                self.logger.debug(f'Performing IDP Link for {username} / {email}')
-                self.user_pool.admin_link_idp_for_user(username, email)
+                if self.is_sso_enabled():
+                    self.logger.debug(f'Performing IDP Link for {username} / {email}')
+                    self.user_pool.admin_link_idp_for_user(username, email)
 
-            if sudo:
-                self.logger.debug(f'Performing SUDO for {username}')
-                self.user_pool.admin_add_sudo_user(username)
+                if sudo:
+                    self.logger.debug(f'Performing SUDO for {username}')
+                    self.user_pool.admin_add_sudo_user(username)
 
             # additional groups
             additional_groups = Utils.get_as_list(user.additional_groups, default=[])
@@ -1116,7 +1166,7 @@ class AccountsService:
                     f'rollback: could not delete group {group_name}: {e}'
                 )
 
-        if created_pool_user:
+        if created_pool_user and self.user_pool is not None:
             try:
                 self.user_pool.admin_delete_user(username=username)
             except Exception as e:
@@ -1160,11 +1210,12 @@ class AccountsService:
                 user_updates['email'] = new_email
                 # the new address may be another person's: whoever has it links next
                 user_updates['sso_identity'] = None
-                self.user_pool.admin_update_email(
-                    username, new_email, email_verified=email_verified
-                )
-                if self.is_sso_enabled():
-                    self.user_pool.admin_link_idp_for_user(username, new_email)
+                if not AccountsService.is_idea_token_issuer(self):
+                    self.user_pool.admin_update_email(
+                        username, new_email, email_verified=email_verified
+                    )
+                    if self.is_sso_enabled():
+                        self.user_pool.admin_link_idp_for_user(username, new_email)
 
         if Utils.is_not_empty(user.login_shell):
             user_updates['login_shell'] = user.login_shell
@@ -1255,7 +1306,8 @@ class AccountsService:
             self.disable_user(
                 username, reconcile_sources=existing_user.get('reconcile_sources', [])
             )
-        self.user_pool.admin_enable_user(username)
+        if not AccountsService.is_idea_token_issuer(self):
+            self.user_pool.admin_enable_user(username)
         self.user_dao.update_user(
             {
                 'username': username,
@@ -1283,7 +1335,8 @@ class AccountsService:
         )
 
         if (
-            not self.ldap_client.is_readonly()
+            not AccountsService.is_idea_token_issuer(self)
+            and not self.ldap_client.is_readonly()
             and not keeps_directory_account(self.context, existing_user)
             and not self.is_sso_enabled()
         ):
@@ -1344,7 +1397,8 @@ class AccountsService:
         # the bastion takes the directory's word: an account the directory keeps
         # enabled would still sign in with its key
         self._ssh_keys(existing_user, aside=True)
-        self.user_pool.admin_disable_user(username)
+        if not AccountsService.is_idea_token_issuer(self):
+            self.user_pool.admin_disable_user(username)
         self.group_dao.update_group(
             {'group_name': existing_user['group_name'], 'enabled': False}
         )
@@ -1391,9 +1445,10 @@ class AccountsService:
             # one; a read-only directory keeps the account, and with it the home
             self._archive_home(user)
 
-        # delete user in user pool
-        self.logger.info(f'{log_tag} delete user from user pool')
-        self.user_pool.admin_delete_user(username=username)
+        if not AccountsService.is_idea_token_issuer(self):
+            # delete user in user pool
+            self.logger.info(f'{log_tag} delete user from user pool')
+            self.user_pool.admin_delete_user(username=username)
 
         # delete user's group from db
         self.logger.info(f'{log_tag} deleting group: {group_name}')
@@ -1555,6 +1610,8 @@ class AccountsService:
         return keep_account
 
     def _remove_from_user_pool_group(self, username: str, group_name: str):
+        if AccountsService.is_idea_token_issuer(self):
+            return
         try:
             self.user_pool.admin_remove_user_from_group(
                 username=username, group_name=group_name
@@ -1571,7 +1628,11 @@ class AccountsService:
         if self.token_service is not None:
             self.token_service.revoke_user_api_tokens(username)
 
-    def reset_password(self, username: str):
+    def reset_password(self, username: str, password: Optional[str] = None):
+        if AccountsService.is_idea_token_issuer(self):
+            self.idea_auth.reset_password(username, password=password)
+            return
+
         username = AuthUtils.sanitize_username(username)
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')
@@ -1697,6 +1758,8 @@ class AccountsService:
             character classes the user pool counts: ASCII letters and digits, and the
             symbols the create-user check takes
         """
+        if AccountsService.is_idea_token_issuer(self):
+            return self.idea_auth.password_policy_rules()
         now = time.monotonic()
         if self._password_policy is None or (
             now - self._password_policy[1] >= self.PASSWORD_POLICY_SECONDS
@@ -1894,7 +1957,11 @@ class AccountsService:
         :return: the account's username, as its record and its tasks know it
         """
         user = self.user_dao.get_user(username)
-        if user is None and '@' in username:
+        if (
+            user is None
+            and '@' in username
+            and not AccountsService.is_idea_token_issuer(self)
+        ):
             # the user pool signs in by email too, and no username has an '@'
             pool_user = self.user_pool.admin_get_user(username.strip(), use_cache=False)
             if pool_user is not None and pool_user.Username:
@@ -2133,13 +2200,26 @@ class AccountsService:
                 continue
 
     def change_password(
-        self, access_token: str, username: str, old_password: str, new_password: str
+        self,
+        access_token: str,
+        username: str,
+        old_password: str,
+        new_password: str,
+        source: Optional[str] = None,
     ):
         """
         change password for given username in user pool and ldap
         this method expects an access token from an already logged-in user, who is trying to change their password.
         :return:
         """
+        if AccountsService.is_idea_token_issuer(self):
+            self.idea_auth.change_password(
+                username=username,
+                old_password=old_password,
+                new_password=new_password,
+                source=source,
+            )
+            return
 
         self._remove_password_leftovers()
         self._check_password_policy(new_password)
@@ -2176,12 +2256,18 @@ class AccountsService:
             key_user = AuthUtils.sanitize_username(username)
             # Per address only: wrong passwords sent from elsewhere must not keep a
             # person out of their own account. The user pool slows guesses made from
-            # many addresses.
-            if self._password_refused(key_user, source, include_all_sources=False):
+            # many addresses. IDEA checking the password itself has to do that too.
+            all_sources = AccountsService.is_idea_token_issuer(self)
+            if self._password_refused(
+                key_user, source, include_all_sources=all_sources
+            ):
                 raise exceptions.unauthorized_access('Invalid username or password')
 
             try:
-                result = self.user_pool.initiate_username_password_auth(request)
+                if AccountsService.is_idea_token_issuer(self):
+                    result = self.idea_auth.initiate_username_password_auth(request)
+                else:
+                    result = self.user_pool.initiate_username_password_auth(request)
             except exceptions.SocaException as e:
                 if e.error_code in (
                     errorcodes.UNAUTHORIZED_ACCESS,
@@ -2191,7 +2277,7 @@ class AccountsService:
                         key_user,
                         source,
                         count=True,
-                        include_all_sources=False,
+                        include_all_sources=all_sources,
                     )
                 raise
 
@@ -2207,6 +2293,10 @@ class AccountsService:
             if Utils.is_empty(refresh_token):
                 raise exceptions.invalid_params('refresh_token is required.')
 
+            if AccountsService.is_idea_token_issuer(self):
+                return self.idea_auth.refresh_access_token(
+                    username=username, refresh_token=refresh_token, sso=False
+                )
             return self.user_pool.initiate_refresh_token_auth(username, refresh_token)
 
         elif auth_flow == 'SSO_AUTH':
@@ -2242,13 +2332,41 @@ class AccountsService:
             if Utils.is_empty(refresh_token):
                 raise exceptions.invalid_params('refresh_token is required.')
 
+            if AccountsService.is_idea_token_issuer(self):
+                return self.idea_auth.refresh_access_token(
+                    username=username, refresh_token=refresh_token, sso=True
+                )
             return self.user_pool.initiate_refresh_token_auth(
                 username, refresh_token, sso=True
             )
 
+    def issue_service_token(
+        self, request: IssueServiceTokenRequest, source: Optional[str] = None
+    ) -> IssueServiceTokenResult:
+        return self.idea_token_issuer.issue_service_token(
+            request=request,
+            source=source,
+            rate_limiter=self._password_refused,
+        )
+
+    def sign_in_sso_user(self, username: str) -> AuthResult:
+        return self.idea_auth.sign_in_sso_user(username)
+
+    def open_local_sign_in(
+        self, hours: float, actor: str = 'cli'
+    ) -> OpenLocalSignInResult:
+        return self.idea_auth.open_local_sign_in(hours=hours, actor=actor)
+
+    def close_local_sign_in(self, actor: str = 'cli') -> CloseLocalSignInResult:
+        return self.idea_auth.close_local_sign_in(actor=actor)
+
     def respond_to_auth_challenge(
         self, request: RespondToAuthChallengeRequest, source: Optional[str] = None
     ) -> RespondToAuthChallengeResult:
+        if AccountsService.is_idea_token_issuer(self):
+            raise exceptions.invalid_params(
+                'Authentication challenges are not used with IDEA authentication.'
+            )
         if Utils.is_empty(request.username):
             raise exceptions.invalid_params('username is required.')
 
@@ -2288,6 +2406,10 @@ class AccountsService:
         introduce mandatory timing delays to ensure valid / invalid user invocations are processed in approximately the same time
         :param source: the client address, when known: it may hold only a few places
         """
+        if AccountsService.is_idea_token_issuer(self):
+            raise exceptions.invalid_params(
+                'Password reset by email is not available. Ask an administrator to set a password.'
+            )
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')
 
@@ -2326,6 +2448,10 @@ class AccountsService:
         confirmation_code: str,
         source: Optional[str] = None,
     ):
+        if AccountsService.is_idea_token_issuer(self):
+            raise exceptions.invalid_params(
+                'Password reset by email is not available. Ask an administrator to set a password.'
+            )
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')
         if Utils.is_empty(password):
@@ -2351,6 +2477,9 @@ class AccountsService:
         """
         revokes the refresh token issued by InitiateAuth API.
         """
+        if AccountsService.is_idea_token_issuer(self):
+            self.idea_token_issuer.revoke_refresh_token(refresh_token)
+            return
         self.token_service.revoke_authorization(
             refresh_token=refresh_token, sso_auth=sso_auth
         )
@@ -2371,7 +2500,8 @@ class AccountsService:
         # the cutoff first: a token minted while the deletion runs is already refused
         self._end_sessions(username)
         self.revoke_user_api_tokens(username)
-        self.user_pool.admin_global_sign_out(username=username)
+        if not AccountsService.is_idea_token_issuer(self):
+            self.user_pool.admin_global_sign_out(username=username)
 
     def session_signed_in_ms(self, username: str, decoded_token: Optional[Dict]) -> int:
         """
@@ -2472,25 +2602,26 @@ class AccountsService:
                     group_type=constants.GROUP_TYPE_CLUSTER,
                 ),
             )
-        try:
-            # the pool group membership is granted through; the identity provider stack
-            # creates only the administrators and managers groups
-            self.user_pool.ensure_group(
-                group_name, 'Operations leads (read-only reporting)'
-            )
-        except Exception as error:
-            reason = (
-                f'Operations leads group {group_name} could not be created in the user '
-                f'pool ({type(error).__name__}); restart cluster-manager to retry. '
-                'Adding users to it fails until it exists.'
-            )
-            self.operations_leads_configuration_status = dict(
-                status='configuration_required',
-                group_name=group_name,
-                reason=reason,
-            )
-            self.logger.warning(reason)
-            return
+        if not AccountsService.is_idea_token_issuer(self):
+            try:
+                # the pool group membership is granted through; the identity provider stack
+                # creates only the administrators and managers groups
+                self.user_pool.ensure_group(
+                    group_name, 'Operations leads (read-only reporting)'
+                )
+            except Exception as error:
+                reason = (
+                    f'Operations leads group {group_name} could not be created in the user '
+                    f'pool ({type(error).__name__}); restart cluster-manager to retry. '
+                    'Adding users to it fails until it exists.'
+                )
+                self.operations_leads_configuration_status = dict(
+                    status='configuration_required',
+                    group_name=group_name,
+                    reason=reason,
+                )
+                self.logger.warning(reason)
+                return
         self.operations_leads_configuration_status = dict(
             status='ready',
             group_name=group_name,
@@ -2562,16 +2693,22 @@ class AccountsService:
         admin_username = self.context.config().get_string(
             'cluster.administrator_username', required=True
         )
-        admin_email = self.context.config().get_string(
-            'cluster.administrator_email', required=True
-        )
         admin_user = self.user_dao.get_user(username=admin_username)
         if admin_user is None:
             self.logger.info(f'creating cluster admin user: {admin_username}')
-            self.create_user(
-                user=User(username=admin_username, email=admin_email, sudo=True),
-                email_verified=False,
-            )
+            if AccountsService.is_idea_token_issuer(self):
+                admin_email = self.context.config().get_string(
+                    'cluster.administrator_email', default=''
+                )
+                self.idea_auth.create_cluster_administrator(admin_username, admin_email)
+            else:
+                admin_email = self.context.config().get_string(
+                    'cluster.administrator_email', required=True
+                )
+                self.create_user(
+                    user=User(username=admin_username, email=admin_email, sudo=True),
+                    email_verified=False,
+                )
 
         # create managers group
         cluster_managers_group_name = (

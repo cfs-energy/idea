@@ -20,6 +20,14 @@ __all__ = (
 from ideasdk.protocols import SocaContextProtocol, TokenServiceProtocol
 from ideadatamodel import SocaBaseModel, AuthResult, exceptions, errorcodes
 from ideasdk.utils import Utils
+from ideasdk.auth.idea_service_token import (
+    SERVICE_TOKEN_REFRESH_MARGIN_SECONDS,
+    TOKEN_ISSUER_COGNITO,
+    TOKEN_ISSUER_IDEA,
+    is_idea_token_issuer,
+    request_service_token,
+    user_groups_from_accounts,
+)
 
 from typing import Optional, Dict, List, Tuple
 from pydantic import Field
@@ -86,21 +94,33 @@ class TokenServiceOptions(SocaBaseModel):
 
 def service_token_options(config, module_name: str) -> Dict:
     """
-    the TokenServiceOptions a module adds when service tokens come from the Cognito API.
-    its own stack writes the row with the client, so it changes over when that stack deploys.
-    a missing client fails here: the module does not go back to the domain.
+    the TokenServiceOptions a module adds when service tokens come from the Cognito API
+    or from IDEA's cluster manager. its own stack writes the row with the client, so it
+    changes over when that stack deploys. a missing client fails here: the module does
+    not go back to the domain.
     """
-    if not config.get_bool(f'{module_name}.service_token_api', False):
-        return {}
-    return {
-        'service_token_api': True,
-        'service_client_id': config.get_secret(
-            f'{module_name}.service_client_id', required=True
-        ),
-        'service_client_secret': config.get_secret(
-            f'{module_name}.service_client_secret', required=True
-        ),
-    }
+    if config.get_bool(f'{module_name}.service_token_api', False):
+        return {
+            'service_token_api': True,
+            'service_client_id': config.get_secret(
+                f'{module_name}.service_client_id', required=True
+            ),
+            'service_client_secret': config.get_secret(
+                f'{module_name}.service_client_secret', required=True
+            ),
+        }
+    if is_idea_token_issuer(config) and Utils.is_not_empty(
+        config.get_string(f'{module_name}.service_client_id')
+    ):
+        return {
+            'service_client_id': config.get_secret(
+                f'{module_name}.service_client_id', required=True
+            ),
+            'service_client_secret': config.get_secret(
+                f'{module_name}.service_client_secret', required=True
+            ),
+        }
+    return {}
 
 
 class ApiAuthorizationType(str, Enum):
@@ -129,23 +149,31 @@ class TokenService(TokenServiceProtocol):
         self._context = context
         self._logger = context.logger('token-service')
 
-        self.validate_options(options)
+        self.validate_options(
+            options, idea_issuer=is_idea_token_issuer(context.config())
+        )
         self.options = options
 
         self._client_id = options.client_id
         self._client_secret = options.client_secret
 
-        self._jwk: Optional[PyJWKClient] = PyJWKClient(
-            uri=self.cognito_well_known_url,
-            cache_keys=Utils.get_as_bool(
-                options.jwk_cache_keys, DEFAULT_JWK_CACHE_KEYS
-            ),
-            max_cached_keys=Utils.get_as_int(
-                options.jwk_max_cached_keys, DEFAULT_JWK_MAX_CACHED_KEYS
-            ),
+        self._jwk: Optional[PyJWKClient] = (
+            PyJWKClient(
+                uri=self.cognito_well_known_url,
+                cache_keys=Utils.get_as_bool(
+                    options.jwk_cache_keys, DEFAULT_JWK_CACHE_KEYS
+                ),
+                max_cached_keys=Utils.get_as_int(
+                    options.jwk_max_cached_keys, DEFAULT_JWK_MAX_CACHED_KEYS
+                ),
+            )
+            if Utils.is_not_empty(options.cognito_user_pool_provider_url)
+            else None
         )
 
         self._client_credentials_grant: Optional[AuthResult] = None
+        self._client_credentials_grant_issuer: Optional[str] = None
+        self._client_credentials_grant_refresh_at: float = 0.0
         self._client_credentials_lock = RLock()
 
         self._refresh_token_grant: Optional[AuthResult] = None
@@ -162,6 +190,12 @@ class TokenService(TokenServiceProtocol):
 
         self._sso_client_id: Optional[str] = None
         self._sso_client_secret: Optional[str] = None
+
+    def _is_idea_issuer(self) -> bool:
+        context = getattr(self, '_context', None)
+        if context is None:
+            return False
+        return is_idea_token_issuer(context.config())
 
     def users_table(self):
         return (
@@ -384,28 +418,37 @@ class TokenService(TokenServiceProtocol):
             < int(user.get('sessions_revoked_on') or 0)
         ):
             raise exceptions.unauthorized_access()
-        request = {
-            'UserPoolId': self._context.config().get_string(
-                'identity-provider.cognito.user_pool_id', required=True
-            ),
-            'Username': username,
-        }
-        groups = []
-        try:
-            while True:
-                page = (
-                    self._context.aws()
-                    .cognito_idp()
-                    .admin_list_groups_for_user(**request)
-                )
-                groups.extend(group['GroupName'] for group in page.get('Groups', []))
-                if not page.get('NextToken'):
-                    break
-                request['NextToken'] = page['NextToken']
-        except ClientError as error:
-            if error.response['Error']['Code'] == 'UserNotFoundException':
-                raise exceptions.unauthorized_access()
-            raise
+        if self._is_idea_issuer():
+            groups = user_groups_from_accounts(
+                self._context,
+                user,
+                administrators_group_name=self.options.administrators_group_name,
+            )
+        else:
+            request = {
+                'UserPoolId': self._context.config().get_string(
+                    'identity-provider.cognito.user_pool_id', required=True
+                ),
+                'Username': username,
+            }
+            groups = []
+            try:
+                while True:
+                    page = (
+                        self._context.aws()
+                        .cognito_idp()
+                        .admin_list_groups_for_user(**request)
+                    )
+                    groups.extend(
+                        group['GroupName'] for group in page.get('Groups', [])
+                    )
+                    if not page.get('NextToken'):
+                        break
+                    request['NextToken'] = page['NextToken']
+            except ClientError as error:
+                if error.response['Error']['Code'] == 'UserNotFoundException':
+                    raise exceptions.unauthorized_access()
+                raise
 
         if (row.get('last_used_on') or 0) <= now - 60:
             try:
@@ -445,7 +488,9 @@ class TokenService(TokenServiceProtocol):
         return dict(decoded, **{'cognito:groups': list(groups)})
 
     @staticmethod
-    def validate_options(options: TokenServiceOptions):
+    def validate_options(options: TokenServiceOptions, idea_issuer: bool = False):
+        if idea_issuer:
+            return
         if Utils.is_empty(options.cognito_user_pool_provider_url):
             raise exceptions.soca_exception(
                 error_code=errorcodes.CONFIG_ERROR,
@@ -510,7 +555,19 @@ class TokenService(TokenServiceProtocol):
         :return: AuthResult
         """
 
-        if self.options.service_token_api:
+        use_idea = self._is_idea_issuer()
+        current_issuer = TOKEN_ISSUER_IDEA if use_idea else TOKEN_ISSUER_COGNITO
+
+        if use_idea:
+            if not Utils.are_empty(
+                self.options.service_client_id, self.options.service_client_secret
+            ):
+                client_id = self.options.service_client_id
+                client_secret = self.options.service_client_secret
+            else:
+                client_id = self.client_id
+                client_secret = self.client_secret
+        elif self.options.service_token_api:
             client_id = self.options.service_client_id
             client_secret = self.options.service_client_secret
         else:
@@ -532,12 +589,24 @@ class TokenService(TokenServiceProtocol):
         def get_cached_grant() -> Optional[AuthResult]:
             if force_renewal:
                 return None
-            if self._client_credentials_grant is None:
+            cached_grant = getattr(self, '_client_credentials_grant', None)
+            if cached_grant is None:
                 return None
-            access_token_ = self._client_credentials_grant.access_token
+            if (
+                getattr(self, '_client_credentials_grant_issuer', None)
+                != current_issuer
+            ):
+                return None
+            if use_idea:
+                if time.monotonic() < getattr(
+                    self, '_client_credentials_grant_refresh_at', 0.0
+                ):
+                    return cached_grant
+                return None
+            access_token_ = cached_grant.access_token
             if self.is_token_expired(access_token_):
                 return None
-            return self._client_credentials_grant
+            return cached_grant
 
         access_token = get_cached_grant()
         if access_token is not None:
@@ -549,10 +618,26 @@ class TokenService(TokenServiceProtocol):
             if access_token is not None:
                 return access_token
 
+            if use_idea:
+                grant = request_service_token(
+                    self._context,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                    scopes=self.options.client_credentials_scope,
+                )
+                expires_in = Utils.get_as_int(grant.expires_in, 3600)
+                self._client_credentials_grant = grant
+                self._client_credentials_grant_issuer = TOKEN_ISSUER_IDEA
+                self._client_credentials_grant_refresh_at = time.monotonic() + max(
+                    0, expires_in - SERVICE_TOKEN_REFRESH_MARGIN_SECONDS
+                )
+                return self._client_credentials_grant
+
             if self.options.service_token_api:
                 self._client_credentials_grant = self._get_client_token(
                     client_id, client_secret
                 )
+                self._client_credentials_grant_issuer = TOKEN_ISSUER_COGNITO
                 return self._client_credentials_grant
 
             access_token_url = self.oauth2_access_token_url
@@ -575,14 +660,21 @@ class TokenService(TokenServiceProtocol):
                 expires_in=Utils.get_value_as_int('expires_in', result),
                 token_type=Utils.get_value_as_string('token_type', result),
             )
+            self._client_credentials_grant_issuer = TOKEN_ISSUER_COGNITO
             return self._client_credentials_grant
 
     def check_service_token(self):
         """
-        get a service token from the Cognito API as the module starts. while the domain is
+        get a service token as the module starts. while the Cognito domain is
         still there a failure stops the start: the rollout fails, the previous tasks keep
         serving, and the domain they use is not removed.
         """
+        if self._is_idea_issuer():
+            try:
+                self.get_access_token_using_client_credentials(force_renewal=False)
+            except Exception as e:
+                self._logger.error(f'no service token yet: {e}')
+            return
         if not self.options.service_token_api:
             return
         try:
@@ -730,6 +822,8 @@ class TokenService(TokenServiceProtocol):
     def _decode_jwt(self, token: str, verify_exp: Optional[bool] = True) -> Dict:
         key_set = self._idea_key_set(token)
         if key_set is None:
+            if self._jwk is None:
+                raise jwt.InvalidTokenError('not signed by a trusted issuer')
             signing_key = self._jwk.get_signing_key_from_jwt(token)
             decoded_token = jwt.decode(
                 token,
@@ -964,12 +1058,18 @@ class TokenService(TokenServiceProtocol):
         decoded_token = self.decode_token(access_token, verify_exp=verify_exp)
         return Utils.get_value_as_string('username', decoded_token)
 
-    def get_access_token(self, force_renewal=True) -> Optional[str]:
+    def get_access_token(self, force_renewal: Optional[bool] = None) -> Optional[str]:
+        if force_renewal is None:
+            force_renewal = not self._is_idea_issuer()
         auth_result = None
 
         if Utils.is_not_empty(self.options.refresh_token):
             auth_result = self.get_access_token_using_refresh_token(force_renewal)
-        if not Utils.are_empty(self.client_id, self.client_secret):
+        if not Utils.are_empty(
+            self.client_id, self.client_secret
+        ) or not Utils.are_empty(
+            self.options.service_client_id, self.options.service_client_secret
+        ):
             auth_result = self.get_access_token_using_client_credentials(force_renewal)
 
         if auth_result is None:

@@ -13,7 +13,7 @@ from ideaclustermanager.app.accounts.account_reconciler import AccountReconciler
 import threading
 
 import ideasdk.app
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import TokenService, TokenServiceOptions, is_idea_token_issuer
 from ideasdk.auth.token_service import BLOCK_PUBLIC_ACCESS_KEY
 from ideadatamodel import constants
 from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
@@ -47,6 +47,7 @@ from ideaclustermanager.app.accounts.cognito_user_pool import (
     CognitoUserPool,
     CognitoUserPoolOptions,
 )
+from ideaclustermanager.app.accounts.idea_token_issuer import register_jwks_routes
 
 from ideaclustermanager.app.accounts.ldapclient.ldap_client_factory import (
     build_ldap_client,
@@ -133,17 +134,18 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         )
 
         # token service
+        cognito_required = not is_idea_token_issuer(self.context.config())
         domain_url = self.context.config().get_string(
             'identity-provider.cognito.domain_url'
         )
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         client_id = self.context.config().get_secret(
-            'cluster-manager.client_id', required=True
+            'cluster-manager.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'cluster-manager.client_secret', required=True
+            'cluster-manager.client_secret', required=cognito_required
         )
         self.context.token_service = TokenService(
             context=self.context,
@@ -160,19 +162,22 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             ),
         )
 
-        # cognito user pool
+        # cognito user pool (absent on a new cluster with no user pool)
         user_pool_id = self.context.config().get_string(
-            'identity-provider.cognito.user_pool_id', required=True
+            'identity-provider.cognito.user_pool_id', required=cognito_required
         )
-        self.context.user_pool = CognitoUserPool(
-            context=self.context,
-            options=CognitoUserPoolOptions(
-                user_pool_id=user_pool_id,
-                admin_group_name=administrators_group_name,
-                client_id=client_id,
-                client_secret=client_secret,
-            ),
-        )
+        if Utils.is_not_empty(user_pool_id):
+            self.context.user_pool = CognitoUserPool(
+                context=self.context,
+                options=CognitoUserPoolOptions(
+                    user_pool_id=user_pool_id,
+                    admin_group_name=administrators_group_name,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                ),
+            )
+        else:
+            self.context.user_pool = None
 
         # accounts service
         ds_provider = self.context.config().get_string(
@@ -276,6 +281,9 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         self.context.terminal = TerminalService(self.context)
         self.context.terminal.initialize()
         self.context.terminal.register(self.server)
+
+        # public JWKS endpoint for IDEA tokens
+        register_jwks_routes(self.context, self.server)
 
         # web portal
         self.web_portal = WebPortal(context=self.context, server=self.server)

@@ -54,6 +54,8 @@ from ideadatamodel.auth import (
     RemoveSudoUserRequest,
     GlobalSignOutRequest,
     GlobalSignOutResult,
+    OpenLocalSignInRequest,
+    CloseLocalSignInRequest,
 )
 from ideadatamodel import constants, exceptions
 from ideasdk.auth.token_service import ApiAuthorizationType
@@ -159,6 +161,14 @@ class AccountsAPI(BaseAPI):
                 'scope': self.SCOPE_WRITE,
                 'method': self.reset_password,
             },
+            'Accounts.OpenLocalSignIn': {
+                'scope': self.SCOPE_WRITE,
+                'method': self.open_local_sign_in,
+            },
+            'Accounts.CloseLocalSignIn': {
+                'scope': self.SCOPE_WRITE,
+                'method': self.close_local_sign_in,
+            },
         }
 
     @property
@@ -168,11 +178,13 @@ class AccountsAPI(BaseAPI):
     def is_applicable(self, context: ApiInvocationContext, scope: str) -> bool:
         decoded_token = context.get_decoded_token()
 
+        admin_group = (
+            self.context.user_pool.admin_group_name
+            if self.context.user_pool is not None
+            else GroupNameHelper(self.context).get_cluster_administrators_group()
+        )
         groups = Utils.get_value_as_list('cognito:groups', decoded_token)
-        if (
-            Utils.is_not_empty(groups)
-            and self.context.user_pool.admin_group_name in groups
-        ):
+        if Utils.is_not_empty(groups) and admin_group in groups:
             return True
 
         token_scope = Utils.get_value_as_string('scope', decoded_token)
@@ -319,8 +331,32 @@ class AccountsAPI(BaseAPI):
     def reset_password(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(ResetPasswordRequest)
         self.check_target_administrator_authorization(context, request.username)
-        self.context.accounts.reset_password(request.username)
+        if Utils.is_not_empty(request.password):
+            self.context.accounts.reset_password(
+                request.username, password=request.password
+            )
+        else:
+            self.context.accounts.reset_password(request.username)
         context.success(ResetPasswordResult())
+
+    def open_local_sign_in(self, context: ApiInvocationContext):
+        # only from inside the container: a stolen portal session must not open password sign-in
+        if not context.is_unix_domain_socket_invocation():
+            raise exceptions.unauthorized_access()
+        request = context.get_request_payload_as(OpenLocalSignInRequest)
+        actor = context.get_username() or context.invocation_source or 'cli'
+        result = self.context.accounts.open_local_sign_in(
+            hours=request.hours, actor=actor
+        )
+        context.success(result)
+
+    def close_local_sign_in(self, context: ApiInvocationContext):
+        if not context.is_unix_domain_socket_invocation():
+            raise exceptions.unauthorized_access()
+        context.get_request_payload_as(CloseLocalSignInRequest)
+        actor = context.get_username() or context.invocation_source or 'cli'
+        result = self.context.accounts.close_local_sign_in(actor=actor)
+        context.success(result)
 
     def create_group(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(CreateGroupRequest)
@@ -502,6 +538,8 @@ class AccountsAPI(BaseAPI):
                 'Accounts.AddSudoUser',
                 'Accounts.RemoveSudoUser',
                 'Accounts.ModifyUser',
+                'Accounts.OpenLocalSignIn',
+                'Accounts.CloseLocalSignIn',
             )
 
         if not is_sudo_authorization_required:

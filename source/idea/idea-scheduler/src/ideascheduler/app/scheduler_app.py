@@ -10,7 +10,12 @@
 #  and limitations under the License.
 
 import ideasdk.app
-from ideasdk.auth import TokenService, TokenServiceOptions, service_token_options
+from ideasdk.auth import (
+    TokenService,
+    TokenServiceOptions,
+    is_idea_token_issuer,
+    service_token_options,
+)
 from ideadatamodel import constants
 from ideasdk.server import SocaServerOptions
 from ideasdk.client import (
@@ -93,8 +98,9 @@ class SchedulerApp(ideasdk.app.SocaApp):
 
     def app_initialize(self):
         group_name_helper = GroupNameHelper(self.context)
+        cognito_required = not is_idea_token_issuer(self.context.config())
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         domain_url = self.context.config().get_string(
             'identity-provider.cognito.domain_url'
@@ -105,10 +111,10 @@ class SchedulerApp(ideasdk.app.SocaApp):
             constants.MODULE_CLUSTER_MANAGER
         )
         client_id = self.context.config().get_secret(
-            'scheduler.client_id', required=True
+            'scheduler.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'scheduler.client_secret', required=True
+            'scheduler.client_secret', required=cognito_required
         )
 
         self.context.token_service = TokenService(

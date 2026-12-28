@@ -15,14 +15,32 @@ from ideadatamodel import exceptions, errorcodes, constants
 
 from ideaclustermanager.app.accounts.ldapclient.abstract_ldap_client import (
     AbstractLDAPClient,
+    DEFAULT_LDAP_CONNECTION_TIMEOUT,
     LdapClientOptions,
 )
 
 from typing import Dict, Optional
 import ldap  # noqa
+import os
+import re
+import subprocess
+import tempfile
 from ldap.filter import escape_filter_chars
 import time
 from typing import List
+
+
+# what kinit says when the directory answered and the answer is no. Anything else means it did not answer.
+KERBEROS_REFUSALS = (
+    'password incorrect',
+    'preauthentication failed',
+    'credentials have been revoked',
+    'not found in kerberos database',
+    'password has expired',
+    'password expired',
+    'must change',
+    'kdc policy rejects',
+)
 
 
 class PasswordRefused(Exception):
@@ -133,6 +151,78 @@ class ActiveDirectoryClient(AbstractLDAPClient):
 
     def build_samaccountname_filterstr(self, username: str) -> str:
         return f'(&{self.ldap_user_filterstr}(sAMAccountName={escape_filter_chars(username)}))'
+
+    def verify_password(self, username: str, password: str) -> bool:
+        """
+        A simple bind sends the password itself, so it is used only over TLS. Without
+        TLS, which is how AWS Managed AD runs unless a certificate is added to it, the
+        password is checked with Kerberos, which never puts it on the network.
+        """
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().verify_password(username, password)
+        if (
+            not isinstance(password, str)
+            or len(password) == 0
+            or any(character in password for character in '\r\n\0')
+            or re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', username or '') is None
+        ):
+            return False
+        timeout = Utils.get_as_float(
+            self.options.connection_timeout, DEFAULT_LDAP_CONNECTION_TIMEOUT
+        )
+        realm = self.domain_name.upper()
+        # shortcut: proves the password to whatever answers as the domain controller, as the
+        # bind did; checking the controller too needs a keytab, add one if the network is shared
+        with tempfile.TemporaryDirectory(prefix='idea-krb5-') as folder:
+            config = os.path.join(folder, 'krb5.conf')
+            with open(config, 'w') as file:
+                file.write(
+                    f'[libdefaults]\n default_realm = {realm}\n dns_lookup_kdc = true\n'
+                    ' dns_lookup_realm = false\n udp_preference_limit = 1\n'
+                    ' forwardable = false\n'
+                )
+            try:
+                result = subprocess.run(
+                    ['kinit', '-c', f'FILE:{folder}/tickets', f'{username}@{realm}'],
+                    input=f'{password}\n',
+                    env={
+                        'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+                        'KRB5_CONFIG': config,
+                        'LC_ALL': 'C',
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                raise ldap.TIMEOUT({'desc': 'Kerberos check timed out'}) from None
+            except OSError as error:
+                raise ldap.SERVER_DOWN(
+                    {'desc': f'Kerberos check could not run: {type(error).__name__}'}
+                ) from None
+        if result.returncode == 0:
+            return True
+        said = result.stderr.lower()
+        if any(refusal in said for refusal in KERBEROS_REFUSALS):
+            return False
+        # kinit names the principal and the reason here, never the password
+        self.logger.error(f'Kerberos check failed: {result.stderr.strip()[:300]}')
+        raise ldap.SERVER_DOWN({'desc': 'Kerberos check failed'})
+
+    def resolve_user_bind_dn(self, username: str) -> Optional[str]:
+        try:
+            results = self.search_s(
+                base=self.ldap_user_base,
+                filterstr=self.build_samaccountname_filterstr(username=username),
+                attrlist=['dn'],
+                trace=False,
+            )
+        except ldap.NO_SUCH_OBJECT:
+            return None
+        dns = [dn for dn, _ in results if dn]
+        if len(dns) != 1:
+            return None
+        return dns[0]
 
     def build_nestedgroup_membership_filterstr(
         self, username: str, groupname: str
@@ -323,7 +413,11 @@ class ActiveDirectoryClient(AbstractLDAPClient):
 
         if existing:
             user_attrs = [
-                ('mail', [Utils.to_bytes(email)]),
+                *(
+                    [('mail', [Utils.to_bytes(email)])]
+                    if Utils.is_not_empty(email)
+                    else []
+                ),
                 ('uidNumber', [Utils.to_bytes(str(uid))]),
                 ('gidNumber', [Utils.to_bytes(str(gid))]),
                 ('loginShell', [Utils.to_bytes(login_shell)]),
@@ -343,7 +437,11 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 ('displayName', [Utils.to_bytes(username)]),
                 ('givenName', [Utils.to_bytes(username)]),
                 ('sn', [Utils.to_bytes(username)]),
-                ('mail', [Utils.to_bytes(email)]),
+                *(
+                    [('mail', [Utils.to_bytes(email)])]
+                    if Utils.is_not_empty(email)
+                    else []
+                ),
                 ('sAMAccountName', [Utils.to_bytes(username)]),
                 ('userPrincipalName', [Utils.to_bytes(user_principal_name)]),
                 ('cn', [Utils.to_bytes(username)]),

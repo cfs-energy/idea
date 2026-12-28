@@ -21,7 +21,12 @@ from ideadatamodel import ImageKind
 from ideasdk.aws.image_builds import ImageRowsCollector
 from ideasdk.metrics.health import CollectorRunner
 from ideasdk.utils import Utils, GroupNameHelper
-from ideasdk.auth import TokenService, TokenServiceOptions, service_token_options
+from ideasdk.auth import (
+    TokenService,
+    TokenServiceOptions,
+    is_idea_token_issuer,
+    service_token_options,
+)
 from ideasdk.server import SocaServerOptions
 
 import ideavirtualdesktopcontroller
@@ -291,8 +296,9 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
 
     def _initialize_clients(self):
         group_name_helper = GroupNameHelper(self.context)
+        cognito_required = not is_idea_token_issuer(self.context.config())
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         domain_url = self.context.config().get_string(
             'identity-provider.cognito.domain_url'
@@ -304,10 +310,10 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         )
 
         client_id = self.context.config().get_secret(
-            'virtual-desktop-controller.client_id', required=True
+            'virtual-desktop-controller.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'virtual-desktop-controller.client_secret', required=True
+            'virtual-desktop-controller.client_secret', required=cognito_required
         )
 
         self.context.token_service = TokenService(

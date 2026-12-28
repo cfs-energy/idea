@@ -25,6 +25,7 @@ from ideaclustermanager.app.accounts.ldapclient.ldap_utils import LdapUtils
 from typing import Optional, Dict, List, Tuple
 import ast
 import ldap  # noqa
+from ldap.dn import escape_dn_chars  # noqa
 from ldap.filter import escape_filter_chars  # noqa
 from ldap.ldapobject import LDAPObject  # noqa
 from ldap.controls import SimplePagedResultsControl  # noqa
@@ -483,6 +484,44 @@ class AbstractLDAPClient:
             return True
         except ldap.INVALID_CREDENTIALS:
             return False
+
+    def resolve_user_bind_dn(self, username: str) -> Optional[str]:
+        """Return the bind DN for a user simple bind."""
+        return self.build_user_dn(escape_dn_chars(username))
+
+    def verify_password(self, username: str, password: str) -> bool:
+        """
+        Verify a user's password with a simple bind over the directory client's
+        configured URI and TLS options, outside the root connection pool.
+        Refuses empty passwords before binding so anonymous binds never succeed.
+        """
+        if (
+            Utils.is_empty(username)
+            or not isinstance(password, str)
+            or len(password) == 0
+        ):
+            return False
+        bind_dn = self.resolve_user_bind_dn(username)
+        if Utils.is_empty(bind_dn):
+            return False
+        timeout = Utils.get_as_float(
+            self.options.connection_timeout, DEFAULT_LDAP_CONNECTION_TIMEOUT
+        )
+        conn = ldap.initialize(self.ldap_uri)
+        try:
+            conn.set_option(ldap.OPT_PROTOCOL_VERSION, ldap.VERSION3)
+            conn.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
+            conn.set_option(ldap.OPT_NETWORK_TIMEOUT, timeout)
+            conn.set_option(ldap.OPT_TIMEOUT, timeout)
+            conn.bind_s(who=bind_dn, cred=password, method=ldap.AUTH_SIMPLE)
+            return True
+        except (ldap.INVALID_CREDENTIALS, ldap.UNWILLING_TO_PERFORM):
+            return False
+        finally:
+            try:
+                conn.unbind_ext_s()
+            except Exception:
+                pass
 
     def refresh_root_username_password(self):
         self._root_username = self.fetch_root_username()

@@ -179,6 +179,9 @@ class AwsClientProviderProtocol(SocaBaseProtocol):
     @abstractmethod
     def backup(self): ...
 
+    @abstractmethod
+    def kms(self): ...
+
 
 AwsClientProviderType = TypeVar(
     'AwsClientProviderType', bound=AwsClientProviderProtocol

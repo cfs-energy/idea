@@ -21,6 +21,7 @@ import jwt
 import requests
 
 from ideadatamodel import constants, exceptions
+from ideasdk.auth import is_idea_token_issuer
 from ideasdk.auth.token_service import BLOCK_PUBLIC_ACCESS_KEY, HTTP_TIMEOUT_SECONDS
 from ideasdk.context import SocaContext
 from ideasdk.utils import Utils
@@ -67,6 +68,8 @@ def signs_in_directly(config) -> bool:
     provider_type = config.get_string('identity-provider.cognito.sso_idp_provider_type')
     if provider_type != constants.SSO_IDP_PROVIDER_OIDC:
         return False
+    if is_idea_token_issuer(config):
+        return True
     if Utils.is_empty(config.get_string('identity-provider.cognito.domain_url')):
         return True
     return config.get_bool(BLOCK_PUBLIC_ACCESS_KEY, True) and config.get_bool(
@@ -275,20 +278,71 @@ class OidcSignIn:
             self._provider_until = time.monotonic() + PROVIDER_CACHE_SECONDS
         return provider
 
+    def _read_provider_details_from_settings(self) -> Optional[Dict]:
+        config = self.context.config()
+        issuer = config.get_string(
+            'identity-provider.cognito.sso_oidc_issuer'
+        ) or config.get_string('identity-provider.cognito.sso_issuer')
+        if Utils.is_empty(issuer):
+            return None
+        client_id = config.get_string(
+            'identity-provider.cognito.sso_oidc_client_id'
+        ) or config.get_string('identity-provider.cognito.sso_client_id')
+        secret_key = (
+            'identity-provider.cognito.sso_oidc_client_secret'
+            if Utils.is_not_empty(
+                config.get_string('identity-provider.cognito.sso_oidc_client_secret')
+            )
+            else 'identity-provider.cognito.sso_client_secret'
+        )
+        secret_ref = config.get_string(secret_key)
+        client_secret = None
+        if Utils.is_not_empty(secret_ref):
+            if secret_ref.startswith('arn:'):
+                client_secret = config.get_secret(secret_key)
+            else:
+                client_secret = secret_ref
+        return {
+            'oidc_issuer': issuer,
+            'client_id': client_id,
+            'client_secret': client_secret,
+            'authorize_scopes': config.get_string(
+                'identity-provider.cognito.sso_oidc_authorize_scopes'
+            )
+            or config.get_string('identity-provider.cognito.sso_authorize_scopes')
+            or 'openid email',
+            'authorize_url': config.get_string(
+                'identity-provider.cognito.sso_oidc_authorize_url'
+            ),
+            'token_url': config.get_string(
+                'identity-provider.cognito.sso_oidc_token_url'
+            ),
+            'jwks_uri': config.get_string(
+                'identity-provider.cognito.sso_oidc_jwks_uri'
+            ),
+            'attributes_url': config.get_string(
+                'identity-provider.cognito.sso_oidc_attributes_url'
+            ),
+        }
+
     def _read_provider(self) -> OidcProvider:
         config = self.context.config()
-        details = (
-            self.context.aws()
-            .cognito_idp()
-            .describe_identity_provider(
-                UserPoolId=config.get_string(
-                    'identity-provider.cognito.user_pool_id', required=True
-                ),
-                ProviderName=config.get_string(
-                    'identity-provider.cognito.sso_idp_provider_name', required=True
-                ),
-            )['IdentityProvider']['ProviderDetails']
-        )
+        details = self._read_provider_details_from_settings()
+        if details is None:
+            user_pool_id = config.get_string('identity-provider.cognito.user_pool_id')
+            if Utils.is_empty(user_pool_id):
+                raise refuse('the provider configuration is incomplete')
+            details = (
+                self.context.aws()
+                .cognito_idp()
+                .describe_identity_provider(
+                    UserPoolId=user_pool_id,
+                    ProviderName=config.get_string(
+                        'identity-provider.cognito.sso_idp_provider_name',
+                        required=True,
+                    ),
+                )['IdentityProvider']['ProviderDetails']
+            )
         issuer = details.get('oidc_issuer') or ''
         urls = {
             'authorization_endpoint': details.get('authorize_url'),

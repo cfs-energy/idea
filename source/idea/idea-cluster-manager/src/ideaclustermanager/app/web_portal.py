@@ -13,6 +13,7 @@ import ideaclustermanager
 import ideaclustermanager.app.app_messages as app_messages
 from ideaclustermanager.app.accounts.oidc_sign_in import OidcSignIn, signs_in_directly
 
+from ideasdk.auth import is_idea_token_issuer
 from ideasdk.utils import Utils, EnvironmentUtils, Jinja2Utils, ModuleMetadataHelper
 from ideasdk.server import SocaServer
 from ideadatamodel import errorcodes, exceptions, constants
@@ -526,9 +527,11 @@ class WebPortal:
                 raise exceptions.invalid_params(
                     f'sso state already used: {state[:200]!r}'
                 )
-            auth_result = self.context.user_pool.sign_in_sso_user(
-                self._oidc_sign_in.finish(authorization_code, sso_state)
-            )
+            matched_username = self._oidc_sign_in.finish(authorization_code, sso_state)
+            if is_idea_token_issuer(self.context.config()):
+                auth_result = self.context.accounts.sign_in_sso_user(matched_username)
+            else:
+                auth_result = self.context.user_pool.sign_in_sso_user(matched_username)
         else:
             sso_state = self.context.accounts.sso_state_dao.claim_hosted_sso_state(
                 state, browser_key_hash
@@ -564,10 +567,14 @@ class WebPortal:
             self.logger.warning(
                 f'SSO auth: {username} is not previously known. User must be created before first SSO attempt'
             )
-            self.logger.info(f'disabling federated user in user pool: {username}')
-            self.context.user_pool.admin_disable_user(username=username)
-            self.logger.info(f'deleting federated user in user pool: {username}')
-            self.context.user_pool.admin_delete_user(username=username)
+            if (
+                not is_idea_token_issuer(self.context.config())
+                and self.context.user_pool is not None
+            ):
+                self.logger.info(f'disabling federated user in user pool: {username}')
+                self.context.user_pool.admin_disable_user(username=username)
+                self.logger.info(f'deleting federated user in user pool: {username}')
+                self.context.user_pool.admin_delete_user(username=username)
             return failed
         if not Utils.get_value_as_bool('enabled', existing_user, False):
             # disabled here though the user pool may not have caught up yet
