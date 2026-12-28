@@ -48,6 +48,7 @@ import {ServicesPage} from "./pages/cluster-admin/services-page";
 import ReconciliationRuns from "./pages/cluster-admin/reconciliation-runs";
 import ScratchCleanup from "./pages/hpc/scratch-cleanup";
 import ClusterStatus from "./pages/cluster-admin/cluster-status";
+import ClusterSetup from "./pages/cluster-admin/cluster-setup";
 import Projects from "./pages/cluster-admin/projects";
 import {Alert, Button, StatusIndicator, Toasts, toast} from "./ui"
 import type {FlashbarProps, NonCancelableCustomEvent} from "./ui"
@@ -340,14 +341,19 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                         <IdeaAuthLogin/>
                     </IdeaAuthenticatedRoute>
                 }/>
+                <Route path="/auth/administrator" element={
+                    <IdeaAuthenticatedRoute path="/auth/administrator" isLoggedIn={this.state.isLoggedIn}>
+                        <IdeaAuthLogin administrator={true}/>
+                    </IdeaAuthenticatedRoute>
+                }/>
                 <Route path="/auth/forgot-password" element={
                     <IdeaAuthenticatedRoute path="/auth/forgot-password" isLoggedIn={this.state.isLoggedIn}>
-                        <IdeaAuthForgotPassword/>
+                        {Utils.isForgotPasswordEnabled() ? <IdeaAuthForgotPassword/> : <Navigate to="/auth/login" replace/>}
                     </IdeaAuthenticatedRoute>
                 }/>
                 <Route path="/auth/confirm-forgot-password" element={
                     <IdeaAuthenticatedRoute path="/auth/confirm-forgot-password" isLoggedIn={this.state.isLoggedIn}>
-                        <IdeaAuthConfirmForgotPassword/>
+                        {Utils.isForgotPasswordEnabled() ? <IdeaAuthConfirmForgotPassword/> : <Navigate to="/auth/login" replace/>}
                     </IdeaAuthenticatedRoute>
                 }/>
                 <Route path="/auth/challenge" element={
@@ -895,6 +901,19 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
                     <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
                         <ClusterStatus
                             ideaPageId="cluster-status"
+                            onPageChange={this.onPageChange}
+                            sideNavItems={this.state.sideNavItems}
+                            sideNavHeader={this.state.sideNavHeader}
+                            onSideNavChange={this.onSideNavChange}
+                            onFlashbarChange={this.onFlashbarChange}
+                            flashbarItems={this.state.flashbarItems}
+                        />
+                    </IdeaAuthenticatedRoute>
+                }/>
+                <Route path="/cluster/setup" element={
+                    <IdeaAuthenticatedRoute isLoggedIn={this.state.isLoggedIn}>
+                        <ClusterSetup
+                            ideaPageId="cluster-setup"
                             onPageChange={this.onPageChange}
                             sideNavItems={this.state.sideNavItems}
                             sideNavHeader={this.state.sideNavHeader}

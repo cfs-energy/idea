@@ -12,6 +12,7 @@ export function initTestAppData() {
     window.idea = window.idea || {};
     window.idea.app = {
         sso: false,
+        forgot_password_enabled: true,
         version: '26.08.0',
         title: 'Integrated Digital Engineering on AWS',
         logo: '/logo.png',

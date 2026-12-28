@@ -4,6 +4,7 @@ import type {StatusIndicatorProps} from "../../ui";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {AppContext} from "../../common";
+import Utils from "../../common/utils";
 import {SocaJob, VirtualDesktopSession} from "../../client/data-model";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "../virtual-desktops/desktop-connection";
 import {bastionAvailable, SHELL_LABEL, shellStore, terminalEnabled, useShell} from "./terminal/shell-store";
@@ -299,8 +300,15 @@ export function HomeCockpit(props: HomeCockpitProps) {
             return false
         })
 
+    const showSetupNotice = hasAccess(context, "cluster-admin") && !Utils.isForgotPasswordEnabled() && !Utils.isSsoEnabled()
+
     const content = <div className="idea-home">
-        {problem && <Alert type="error" dismissible onDismiss={() => setProblem(null)}>{problem}</Alert>}
+        {(showSetupNotice || problem) && <div className="idea-home__alerts">
+            {showSetupNotice && <Alert type="info" header="Single sign-on is not set up" action={<Button href="#/cluster/setup">Finish setup</Button>}>
+                People can sign in with passwords until single sign-on is on.
+            </Alert>}
+            {problem && <Alert type="error" dismissible onDismiss={() => setProblem(null)}>{problem}</Alert>}
+        </div>}
 
         {desktopsOn && <Container header={<Header variant="h2" actions={<Link href={DESKTOPS_PATH}>{hidden > 0 ? `All ${ordered.length} desktops` : 'My desktops'}</Link>}>Your desktops</Header>}>
             <div ref={grid}>

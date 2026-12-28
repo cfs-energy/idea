@@ -69,6 +69,57 @@ describe('reset password', () => {
         await waitFor(() => expect(flash).toHaveBeenCalled());
         expect(flash.mock.calls[0][0].items[0].content).toBe('Reset email sent to person-a. Their API tokens were revoked.');
     });
+
+    const madeUp = 'Aa1!'.repeat(4);
+
+    it('lets an administrator set a password in the idea state while SSO is off, showing rules before typing', async () => {
+        window.idea.app.forgot_password_enabled = false;
+        window.idea.app.sso = false;
+        const reset = vi.spyOn(accounts, 'resetPassword').mockResolvedValue({} as any);
+        await mount();
+        await select();
+        await pick('Set password');
+        const modal = await dialog('Set password');
+        // Rules are visible before anything is typed.
+        expect(modal.getByText('At least 14 characters')).toBeInTheDocument();
+        expect(modal.getByText('An uppercase letter')).toBeInTheDocument();
+        expect(modal.getByText('A lowercase letter')).toBeInTheDocument();
+        expect(modal.getByText('A number')).toBeInTheDocument();
+        expect(modal.getByText('A symbol, such as ! or #')).toBeInTheDocument();
+        expect(modal.getByRole('button', {name: 'Set password'})).toBeDisabled();
+
+        await userEvent.type(modal.getByLabelText('New password'), madeUp);
+        await userEvent.type(modal.getByLabelText('Confirm new password'), madeUp);
+        expect(modal.getByRole('button', {name: 'Set password'})).toBeEnabled();
+        await userEvent.click(modal.getByRole('button', {name: 'Set password'}));
+        await waitFor(() => expect(reset).toHaveBeenCalledWith({username: 'person-a', password: madeUp}));
+        await waitFor(() => expect(flash).toHaveBeenCalled());
+        expect(flash.mock.calls[0][0].items[0].content).toBe('Password set for person-a. Their sessions and API tokens were revoked.');
+    });
+
+    it('shows the server error inside Set password when setting fails', async () => {
+        window.idea.app.forgot_password_enabled = false;
+        window.idea.app.sso = false;
+        vi.spyOn(accounts, 'resetPassword').mockRejectedValue({message: 'Passwords are managed by the directory.'});
+        await mount();
+        await select();
+        await pick('Set password');
+        const modal = await dialog('Set password');
+        await userEvent.type(modal.getByLabelText('New password'), madeUp);
+        await userEvent.type(modal.getByLabelText('Confirm new password'), madeUp);
+        await userEvent.click(modal.getByRole('button', {name: 'Set password'}));
+        expect(await modal.findByText('Passwords are managed by the directory.')).toBeInTheDocument();
+    });
+
+    it('hides Set password in the idea state when SSO is on', async () => {
+        window.idea.app.forgot_password_enabled = false;
+        window.idea.app.sso = true;
+        await mount();
+        await select();
+        await userEvent.click(actions());
+        expect(screen.queryByRole('menuitem', {name: 'Set password'})).toBeNull();
+        expect(screen.queryByRole('menuitem', {name: 'Reset password'})).toBeNull();
+    });
 });
 
 describe('searching', () => {

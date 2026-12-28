@@ -29,7 +29,7 @@ When single sign-on is on, password sign-in is refused for every account, includ
 ./idea-admin.sh local-sign-in close --cluster-name <cluster-name> --aws-region <aws-region>
 ```
 
-On a writable directory this sets a new random password for `clusteradmin` and prints it once. On a directory IDEA cannot write to, it opens the window and the directory's own password applies. Sessions created this way end when the window closes.
+On a writable directory this sets a new random password for `clusteradmin` and prints it once, with the address to sign in at (`https://<portal address>/#/auth/administrator`). The normal sign-in page does not link there. On a directory IDEA cannot write to, it opens the window and the directory's own password applies. Sessions created this way end when the window closes.
 
 ### Manual ECS Exec steps
 

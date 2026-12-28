@@ -32,6 +32,7 @@ export interface AppContextProps {
 
 export interface AppData {
     sso: boolean
+    forgot_password_enabled?: boolean
     version: string
     title: string
     subtitle?: string

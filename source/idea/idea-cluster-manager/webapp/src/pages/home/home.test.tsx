@@ -248,3 +248,44 @@ it('says "No desktops running" and lists no empty jobs table when nothing runs',
     expect(await screen.findByText('No jobs running or queued.')).toBeInTheDocument();
     expect(screen.queryByRole('table', {name: 'Your jobs'})).toBeNull();
 });
+
+describe('finish setup notice on Home', () => {
+    const setupHome = (opts: {admin: boolean; ideaState: boolean; sso: boolean}) => {
+        const context = initTestAppContext();
+        window.idea.app.forgot_password_enabled = !opts.ideaState;
+        window.idea.app.sso = opts.sso;
+        const settings = context.getClusterSettingsService();
+        vi.spyOn(settings, 'isVirtualDesktopDeployed').mockReturnValue(true);
+        vi.spyOn(settings, 'isSchedulerDeployed').mockReturnValue(true);
+        vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(true);
+        vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(opts.admin);
+        vi.spyOn(context.auth(), 'getUser').mockResolvedValue({username: opts.admin ? 'clusteradmin' : 'sam'} as any);
+        vi.spyOn(context.client().virtualDesktop(), 'listSessions').mockResolvedValue({listing: []} as any);
+        vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockResolvedValue({listing: [], paginator: {total: 0}} as any);
+        vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
+        vi.spyOn(context.client().myCosts(), 'getCosts').mockResolvedValue(COSTS as any);
+        vi.spyOn(context.client().myCosts(), 'getInsights').mockRejectedValue(new Error('not needed'));
+        vi.spyOn(context.client().terminal(), 'listTargets').mockResolvedValue({targets: []} as any);
+        return render(<MemoryRouter><HomeCockpit {...PAGE_PROPS}/></MemoryRouter>);
+    };
+
+    it('shows the non-dismissible Finish setup notice to administrators in the idea state while SSO is off', async () => {
+        setupHome({admin: true, ideaState: true, sso: false});
+        expect(await screen.findByText('Single sign-on is not set up')).toBeInTheDocument();
+        expect(screen.getByText('People can sign in with passwords until single sign-on is on.')).toBeInTheDocument();
+        const button = screen.getByRole('link', {name: 'Finish setup'});
+        expect(button).toHaveAttribute('href', '#/cluster/setup');
+        expect(screen.queryByRole('button', {name: 'Dismiss'})).toBeNull();
+    });
+
+    it.each([
+        ['non-administrators', {admin: false, ideaState: true, sso: false}],
+        ['when single sign-on is already on', {admin: true, ideaState: true, sso: true}],
+        ['when the user pool issues tokens', {admin: true, ideaState: false, sso: false}],
+    ])('hides the notice for %s', async (_label, opts) => {
+        setupHome(opts);
+        await screen.findByText('No desktops running');
+        expect(screen.queryByText('Single sign-on is not set up')).toBeNull();
+        expect(screen.queryByRole('link', {name: 'Finish setup'})).toBeNull();
+    });
+});

@@ -15,6 +15,7 @@ export type ClientErrorSender = (report: ClientErrorReport) => Promise<unknown>;
 // App.tsx routes, as patterns, so a live path with an id or a person's input never leaves the page.
 export const ROUTE_PATTERNS = [
     "/",
+    "/auth/administrator",
     "/auth/challenge",
     "/auth/confirm-forgot-password",
     "/auth/forgot-password",
@@ -26,6 +27,7 @@ export const ROUTE_PATTERNS = [
     "/cluster/reconciliation-runs",
     "/cluster/services",
     "/cluster/settings/*",
+    "/cluster/setup",
     "/cluster/status",
     "/cluster/user-costs",
     "/cluster/users",

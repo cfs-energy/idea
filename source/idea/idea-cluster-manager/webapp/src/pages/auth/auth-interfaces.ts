@@ -15,7 +15,7 @@ import {SocaUserInputParamMetadata} from "../../client/data-model";
 import {IdeaAppNavigationProps} from "../../navigation/navigation-utils";
 
 export interface IdeaAuthProps extends IdeaAppNavigationProps {
-
+    administrator?: boolean
 }
 
 export interface IdeaAuthState {

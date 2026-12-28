@@ -204,6 +204,7 @@ class WebPortal:
             'version': ideaclustermanager.__version__,
             'sso': sso_enabled,
             'sso_url': self.make_route_path('/sso'),
+            'forgot_password_enabled': not is_idea_token_issuer(self.context.config()),
             'cluster_name': self.context.cluster_name(),
             'aws_region': self.context.aws().aws_region(),
             'title': self.context.config().get_string(

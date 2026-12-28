@@ -409,6 +409,15 @@ class AuthService {
                 return false
             }
 
+            // Administrator password sign-in must stay reachable when the identity provider is down.
+            const rawHash = typeof window.location?.hash === "string"
+                ? window.location.hash
+                : (window.location?.href?.includes("#") ? `#${window.location.href.split("#")[1]}` : "")
+            const hashPath = rawHash.replace(/^#/, "").split(/[?#]/)[0]
+            if (hashPath === "/auth/administrator") {
+                return false
+            }
+
             const authStatus = window.idea.app.sso_auth_status
             if (authStatus === 'FAIL') {
                 return false

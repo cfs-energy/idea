@@ -12,7 +12,7 @@
  */
 
 import {IdeaFormValidate} from "../../components/form-field/form-field";
-import React, {Component, RefObject} from "react";
+import React, {Component, RefObject, useRef, useState} from "react";
 import {USERNAME_PATTERN, USERNAME_RULE} from "../../common/form-patterns";
 
 import {AppContext} from "../../common";
@@ -22,7 +22,9 @@ import {GetParamChoicesRequest, GetParamChoicesResult, SocaFilter, SocaUserInput
 import {AccountsClient} from "../../client";
 import Utils from "../../common/utils";
 import IdeaConfirm from "../../components/modals";
-import {StatusIndicator, Badge, Box, Button, FormField, Modal, Multiselect, MultiselectProps, SpaceBetween} from "../../ui";
+import {Alert, StatusIndicator, Badge, Box, Button, FormField, Input, Modal, Multiselect, MultiselectProps, SpaceBetween} from "../../ui";
+import {PasswordStrengthCheck} from "../../components/password-strength-check";
+import {PASSWORD_MISMATCH} from "../auth/auth-interfaces";
 import {GroupCell, groupsExport, ListDate, TaskFailureStatus} from "./group-cell";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -40,11 +42,128 @@ export interface UsersState {
     // the create user form does not have any dynamic options and hence not required.
     showAddUserToGroupForm: boolean
     showRemoveUserFromGroupForm: boolean
+    showSetPasswordModal: boolean
+    setPasswordUsername: string
     showInstanceTypeExceptionsModal: boolean
     instanceTypeExceptionOptions: ReadonlyArray<MultiselectProps.Option>
     selectedInstanceTypeExceptions: ReadonlyArray<MultiselectProps.Option>
     loadingInstanceTypeExceptions: boolean
     savingInstanceTypeExceptions: boolean
+}
+
+interface SetPasswordDialogProps {
+    username: string;
+    onClose: () => void;
+    onSaved: (username: string) => void;
+}
+
+/**
+ * Sets a new password for a user in the IDEA token state while single sign-on is off.
+ * Shows password rules immediately before the administrator starts typing.
+ */
+function SetPasswordDialog({username, onClose, onSaved}: SetPasswordDialogProps): React.JSX.Element {
+    const [nextPassword, setNextPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [strong, setStrong] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const rulesRef = useRef<PasswordStrengthCheck>(null);
+    const mismatch = confirmPassword !== "" && confirmPassword !== nextPassword;
+    const ready = strong && nextPassword === confirmPassword && !busy;
+
+    const dismiss = () => {
+        if (busy) {
+            return;
+        }
+        onClose();
+    };
+
+    const submit = async () => {
+        if (!ready) {
+            return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+            await AppContext.get().client().accounts().resetPassword({
+                username,
+                password: nextPassword
+            });
+            onSaved(username);
+        } catch (failure: unknown) {
+            const message = failure instanceof Error
+                ? failure.message
+                : (typeof failure === "object" && failure !== null && "message" in failure && typeof failure.message === "string")
+                    ? failure.message
+                    : "Could not set password. Try again.";
+            setError(message);
+            setBusy(false);
+        }
+    };
+
+    const onKeyDown = (event: {detail: {key: string}}) => {
+        if (event.detail.key === "Enter") {
+            void submit();
+        }
+    };
+
+    return (
+        <Modal
+            visible={true}
+            header="Set password"
+            closeAriaLabel="Close"
+            onDismiss={dismiss}
+            footer={
+                <Box float="right">
+                    <SpaceBetween direction="horizontal" size="xs">
+                        <Button disabled={busy} onClick={dismiss}>Cancel</Button>
+                        <Button
+                            variant="primary"
+                            loading={busy}
+                            loadingText="Setting password"
+                            disabled={!ready}
+                            onClick={() => void submit()}
+                        >
+                            Set password
+                        </Button>
+                    </SpaceBetween>
+                </Box>
+            }
+        >
+            <SpaceBetween size="m">
+                <Box variant="p">
+                    Set a new password for <Box variant="strong" display="inline">{username}</Box>. This signs them out and revokes their API tokens.
+                </Box>
+                {error && <Alert type="error">{error}</Alert>}
+                <FormField label="New password">
+                    <Input
+                        type="password"
+                        value={nextPassword}
+                        autoComplete={false}
+                        autoFocus
+                        disabled={busy}
+                        onKeyDown={onKeyDown}
+                        onChange={(event) => {
+                            const value = event.detail.value;
+                            setNextPassword(value);
+                            setStrong(rulesRef.current?.checkPassword(value) ?? false);
+                        }}
+                    />
+                </FormField>
+                <PasswordStrengthCheck ref={rulesRef} title="The password needs"/>
+                <FormField label="Confirm new password" errorText={mismatch ? PASSWORD_MISMATCH : undefined}>
+                    <Input
+                        type="password"
+                        value={confirmPassword}
+                        autoComplete={false}
+                        disabled={busy}
+                        onKeyDown={onKeyDown}
+                        onChange={(event) => setConfirmPassword(event.detail.value)}
+                    />
+                </FormField>
+            </SpaceBetween>
+        </Modal>
+    );
 }
 
 export const USER_TABLE_COLUMN_DEFINITIONS: IdeaListViewColumn<User>[] = [
@@ -150,6 +269,8 @@ class Users extends Component<UsersProps, UsersState> {
             userSelected: false,
             showAddUserToGroupForm: false,
             showRemoveUserFromGroupForm: false,
+            showSetPasswordModal: false,
+            setPasswordUsername: "",
             showInstanceTypeExceptionsModal: false,
             instanceTypeExceptionOptions: [],
             selectedInstanceTypeExceptions: [],
@@ -826,13 +947,26 @@ class Users extends Component<UsersProps, UsersState> {
                             this.getToggleAdminUserConfirmModal().show()
                         }
                     },
-                    {
-                        id: 'reset-password',
-                        text: 'Reset password',
-                        onClick: () => {
-                            this.getResetPasswordConfirmModal().show()
-                        }
-                    },
+                    ...(Utils.isForgotPasswordEnabled()
+                        ? [{
+                            id: 'reset-password',
+                            text: 'Reset password',
+                            onClick: () => {
+                                this.getResetPasswordConfirmModal().show()
+                            }
+                        }]
+                        : (!Utils.isSsoEnabled()
+                            ? [{
+                                id: 'reset-password',
+                                text: 'Set password',
+                                onClick: () => {
+                                    const username = this.getSelectedUser()?.username ?? "";
+                                    if (username.length > 0) {
+                                        this.setState({showSetPasswordModal: true, setPasswordUsername: username});
+                                    }
+                                }
+                            }]
+                            : [])),
                     {
                         id: 'set-instance-type-exceptions',
                         text: 'Set virtual desktop instance types',
@@ -930,7 +1064,18 @@ class Users extends Component<UsersProps, UsersState> {
                         {this.state.showRemoveUserFromGroupForm && this.buildRemoveUserFromGroupForm()}
                         {this.buildToggleAdminUserConfirmModal()}
                         {this.buildToggleUserEnabledConfirmModal()}
-                        {this.buildResetPasswordConfirmModal()}
+                        {Utils.isForgotPasswordEnabled() && this.buildResetPasswordConfirmModal()}
+                        {this.state.showSetPasswordModal && (
+                            <SetPasswordDialog
+                                username={this.state.setPasswordUsername}
+                                onClose={() => this.setState({showSetPasswordModal: false, setPasswordUsername: ""})}
+                                onSaved={(username) => {
+                                    this.setState({showSetPasswordModal: false, setPasswordUsername: ""});
+                                    this.getListing().fetchRecords();
+                                    this.setFlashMessage(`Password set for ${username}. Their sessions and API tokens were revoked.`, "success");
+                                }}
+                            />
+                        )}
                         {this.buildInstanceTypeExceptionsModal()}
                         {this.buildListing()}
                     </div>

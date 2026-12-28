@@ -17,6 +17,7 @@ import "./password-strength-check.css"
 
 export interface PasswordStrengthCheckProps {
     password?: string
+    title?: string
 }
 
 interface PasswordStrengthCheckState {
@@ -65,7 +66,7 @@ export class PasswordStrengthCheck extends Component<PasswordStrengthCheckProps,
             ['special_char', 'A symbol, such as ! or #'],
         ]
         return <div className="idea-pw-rules">
-            <div className="idea-pw-rules__title" id="idea-pw-rules">Your password needs</div>
+            <div className="idea-pw-rules__title" id="idea-pw-rules">{this.props.title ?? "Your password needs"}</div>
             <ul aria-labelledby="idea-pw-rules">
                 {rules.map(([key, text]) => {
                     const met = this.state[key] === 'success'

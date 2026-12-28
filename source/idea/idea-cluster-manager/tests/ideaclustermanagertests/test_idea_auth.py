@@ -1060,20 +1060,31 @@ def test_break_glass_cli_commands_print_password_once_or_readonly_notice(monkeyp
     fake_cli_ctx = MagicMock()
     printed = []
     fake_cli_ctx.print.side_effect = printed.append
+    fake_cli_ctx.config.return_value.get_cluster_external_endpoint.return_value = (
+        'https://portal.example.invalid'
+    )
+    fake_cli_ctx.config.return_value.get_string.return_value = '/'
     fake_cli_ctx.unix_socket_client.invoke_alt.return_value = SimpleNamespace(
         username='clusteradmin',
         open_until=1800000000,
         password=GENERATED_PASSWORD,
         readonly_directory=False,
     )
-    monkeypatch.setattr(accounts_cli, 'build_cli_context', lambda: fake_cli_ctx)
+    monkeypatch.setattr(
+        accounts_cli, 'build_cli_context', lambda **kwargs: fake_cli_ctx
+    )
 
     res = runner.invoke(accounts_cli.accounts, ['open-local-sign-in', '--hours', '2'])
     assert res.exit_code == 0
     assert any(GENERATED_PASSWORD in line for line in printed)
+    assert any(
+        'https://portal.example.invalid/#/auth/administrator' in line
+        for line in printed
+    )
 
-    # Read-only directory output
+    # Non-root context path and read-only directory output
     printed.clear()
+    fake_cli_ctx.config.return_value.get_string.return_value = '/portal/'
     fake_cli_ctx.unix_socket_client.invoke_alt.return_value = SimpleNamespace(
         username='clusteradmin',
         open_until=1800000000,
@@ -1085,6 +1096,10 @@ def test_break_glass_cli_commands_print_password_once_or_readonly_notice(monkeyp
     )
     assert res_ro.exit_code == 0
     assert any('read-only' in line.lower() for line in printed)
+    assert any(
+        'https://portal.example.invalid/portal/#/auth/administrator' in line
+        for line in printed
+    )
 
     # Close command
     printed.clear()

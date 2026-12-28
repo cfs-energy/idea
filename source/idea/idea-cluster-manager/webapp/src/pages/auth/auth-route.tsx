@@ -24,7 +24,8 @@ import {terminalEnabled} from '../home/terminal/shell-store';
 // Pages outside the task map get the same check the task pages get; before, anyone signed in reached them.
 const UNLISTED_PAGES: Record<string, () => boolean> = {
     '/home/account-settings': () => hasAccess(AppContext.get(), 'cluster'),
-    '/home/terminal': () => hasAccess(AppContext.get(), 'cluster') && terminalEnabled()
+    '/home/terminal': () => hasAccess(AppContext.get(), 'cluster') && terminalEnabled(),
+    '/cluster/setup': () => hasAccess(AppContext.get(), 'cluster-admin')
 }
 
 /** False when the signed-in person may not open this path. */

@@ -793,3 +793,46 @@ def test_portal_csp_narrows_img_src_to_configured_or_signed_logo_origin(
         WebPortal._csp_origin('https://someone' + '@cdn.example/logo.png', ('https',))
         == 'https://cdn.example'
     )
+
+
+@pytest.mark.parametrize(
+    ('token_issuer', 'expected'),
+    [(None, True), ('cognito', True), ('idea', False)],
+)
+def test_app_init_data_forgot_password_and_no_local_window_hint(
+    token_issuer, expected, monkeypatch
+):
+    idp = {
+        'cognito': {'sso_enabled': True},
+        'local_sign_in': {'open_until': int(time.time()) + 7200},
+    }
+    if token_issuer is not None:
+        idp['token_issuer'] = token_issuer
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {'web_resources_context_path': '/'},
+            'identity-provider': idp,
+            'global-settings': {
+                'module_sets': {
+                    'default': {'cluster-manager': {'module_id': 'cluster-manager'}}
+                }
+            },
+        }
+    )
+    context.module_set.return_value = 'default'
+    context.cluster_name.return_value = 'sample-cluster'
+    context.aws().aws_region.return_value = 'us-west-2'
+    server = MagicMock()
+    server.get_query_param_as_string.return_value = None
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: '/tmp/webapp')
+
+    portal = WebPortal(context, server)
+    data = portal.build_app_init_data(MagicMock())
+
+    assert data['forgot_password_enabled'] is expected
+    serialized = json.dumps(data).lower()
+    assert 'open_until' not in serialized
+    assert 'local_sign_in' not in serialized
+    assert 'break_glass' not in serialized
+    assert 'token_issuer' not in serialized

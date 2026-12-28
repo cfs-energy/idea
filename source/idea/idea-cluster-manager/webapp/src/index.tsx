@@ -54,6 +54,7 @@ if (window.idea.app_init_data.startsWith('{{') && window.idea.app_init_data.ends
 
     window.idea.app = {
         sso: false,
+        forgot_password_enabled: true,
         version: IDEA_RELEASE_VERSION,
         title: 'Integrated Digital Engineering on AWS',
         logo: '/logo.png',

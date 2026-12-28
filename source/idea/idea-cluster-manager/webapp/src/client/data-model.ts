@@ -2684,6 +2684,7 @@ export interface RepairHomeOwnershipResult {
 }
 export interface ResetPasswordRequest {
   username?: string;
+  password?: string;
 }
 export interface ResetPasswordResult {}
 export interface RespondToAuthChallengeRequest {

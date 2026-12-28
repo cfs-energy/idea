@@ -415,6 +415,20 @@ def batch_create_users(
     ClusterManagerUtils.print_create_user_status(create_users_response, context)
 
 
+def _administrator_sign_in_url(context) -> str:
+    try:
+        config = context.config()
+        endpoint = config.get_cluster_external_endpoint()
+        if Utils.is_empty(endpoint):
+            return ''
+        context_path = (
+            config.get_string('cluster-manager.web_resources_context_path', '/') or '/'
+        ).rstrip('/')
+        return f'{endpoint.rstrip("/")}{context_path}/#/auth/administrator'
+    except Exception:
+        return ''
+
+
 @accounts.command(name='open-local-sign-in', context_settings=constants.CLICK_SETTINGS)
 @click.option(
     '--hours',
@@ -426,7 +440,7 @@ def open_local_sign_in(hours: float):
     """
     Open a temporary local sign-in window for the cluster administrator.
     """
-    context = build_cli_context()
+    context = build_cli_context(cluster_config=True)
     try:
         result = context.unix_socket_client.invoke_alt(
             namespace='Accounts.OpenLocalSignIn',
@@ -441,6 +455,9 @@ def open_local_sign_in(hours: float):
         '%Y-%m-%d %H:%M:%S UTC'
     )
     context.print(f'Local sign-in is open for {result.username} until {until}.')
+    sign_in_url = _administrator_sign_in_url(context)
+    if sign_in_url:
+        context.print(f'Sign in at: {sign_in_url}')
     if result.readonly_directory:
         context.print(
             'The directory is read-only. Use the directory password for this account.'

@@ -1031,6 +1031,11 @@ class Utils {
         return typeof window.idea.app.sso !== 'undefined' && window.idea.app.sso
     }
 
+    /** True only when the Cognito user pool issues tokens and can send password reset codes. */
+    static isForgotPasswordEnabled(): boolean {
+        return window.idea?.app?.forgot_password_enabled !== false
+    }
+
     static getBrowserTimezoneId(): string {
         const options = Intl.DateTimeFormat().resolvedOptions()
         return Utils.asString(options.timeZone)

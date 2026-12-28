@@ -41,6 +41,7 @@ ERROR_CODES = frozenset(
 ROUTES = frozenset(
     [
         '/',
+        '/auth/administrator',
         '/auth/challenge',
         '/auth/confirm-forgot-password',
         '/auth/forgot-password',
@@ -52,6 +53,7 @@ ROUTES = frozenset(
         '/cluster/reconciliation-runs',
         '/cluster/services',
         '/cluster/settings/*',
+        '/cluster/setup',
         '/cluster/status',
         '/cluster/user-costs',
         '/cluster/users',

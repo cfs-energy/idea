@@ -53,7 +53,7 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
                 AppContext.get().auth().login(values.username, values.password).catch(error => {
                     if (error.errorCode === AUTH_LOGIN_CHALLENGE) {
                         this.props.navigate('/auth/challenge')
-                    } else if (error.errorCode === AUTH_PASSWORD_RESET_REQUIRED) {
+                    } else if (error.errorCode === AUTH_PASSWORD_RESET_REQUIRED && Utils.isForgotPasswordEnabled()) {
                         this.props.navigate('/auth/confirm-forgot-password')
                     } else {
                         if(error.errorCode === NETWORK_ERROR || error.errorCode === REQUEST_TIMEOUT || error.errorCode === SERVER_ERROR) {
@@ -85,16 +85,19 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
             return Utils.isNotEmpty(getSubtitle())
         }
 
+        const isAdministrator = this.props.administrator === true;
         const isSsoEnabled = Utils.isSsoEnabled();
+        const showPasswordForm = isAdministrator || !isSsoEnabled;
+        const forgotPasswordEnabled = Utils.isForgotPasswordEnabled();
 
         return <AuthLayout
             content={
                 <div className="auth-content">
-                    <h1 className="title">{AppContext.get().getTitle()}</h1>
+                    <h1 className="title">{isAdministrator ? "Administrator sign-in" : AppContext.get().getTitle()}</h1>
                     {hasSubtitle() && <p className="subtitle">{getSubtitle()}</p>}
-                    {this.sessionEnded && <Alert type="info">Your session ended. Sign in to continue.</Alert>}
-                    {isSsoEnabled && AppContext.get().auth().ssoDidNotComplete() && <Alert type="error">Sign-in with your company account did not complete. Try again. If it keeps failing, contact your administrator.</Alert>}
-                    {!isSsoEnabled && <>
+                    {!isAdministrator && this.sessionEnded && <Alert type="info">Your session ended. Sign in to continue.</Alert>}
+                    {!isAdministrator && isSsoEnabled && AppContext.get().auth().ssoDidNotComplete() && <Alert type="error">Sign-in with your company account did not complete. Try again. If it keeps failing, contact your administrator.</Alert>}
+                    {showPasswordForm && <>
                         <IdeaForm name="login-form"
                                   ref={this.form}
                                   modalSize={"max"}
@@ -106,10 +109,13 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
                         />
                         <div className="actions">
                             <Button variant="primary" loading={this.state.loading} loadingText="Signing in" onClick={() => { this.onSubmit(); }}>Sign in</Button>
-                            <a className="auth-link" href="#/auth/forgot-password">Forgot password?</a>
+                            {!isAdministrator && (forgotPasswordEnabled
+                                ? <a className="auth-link" href="#/auth/forgot-password">Forgot password?</a>
+                                : <p className="auth-help">Forgot your password? Ask an administrator to set a new one.</p>
+                            )}
                         </div>
                     </>}
-                    {isSsoEnabled && <div className="actions">
+                    {!showPasswordForm && <div className="actions">
                         <Button variant="primary" onClick={() => { AppContext.get().auth().initiateSso(); }}>Sign in with SSO</Button>
                     </div>}
                 </div>

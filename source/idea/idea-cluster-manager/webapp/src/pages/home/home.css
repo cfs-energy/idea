@@ -11,11 +11,13 @@
 }
 
 /* a wide window: the month's spend stands beside the desktops and jobs instead of under them */
+.idea-home__alerts {display: flex; flex-direction: column; gap: var(--space-3);}
 @media (min-width: 1800px) {
-    .idea-home:has(> :nth-child(2)) {display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); align-items: start;}
+    .idea-home:has(> .ui-panel) {display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); align-items: start;}
     .idea-home > * {grid-column: 1;}
-    .idea-home > .ui-alert {grid-column: 1 / -1;}
+    .idea-home > .ui-alert, .idea-home > .idea-home__alerts {grid-column: 1 / -1; grid-row: 1;}
     .idea-home > .idea-home__spend {grid-column: 2; grid-row: 1 / span 9;}
+    .idea-home:has(> .idea-home__alerts) > .idea-home__spend {grid-row: 2 / span 9;}
     .idea-home .costs-legend {grid-template-columns: 1fr;}
     .idea-home .costs-legend > div {display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);}
     .idea-home .costs-legend__amount {margin-top: 0; font-size: 14px;}

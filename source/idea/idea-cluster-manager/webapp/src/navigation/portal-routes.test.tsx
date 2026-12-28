@@ -31,6 +31,7 @@ vi.mock('../pages/hpc/hpc-nodes', () => ({default: (props: any) => <IdeaAppLayou
 vi.mock('../pages/hpc/scratch-cleanup', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ScratchCleanup content</p>}/>}));
 vi.mock('../pages/cluster-admin/reconciliation-runs', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ReconciliationRuns content</p>}/>}));
 vi.mock('../pages/cluster-admin/cluster-status', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ClusterStatus content</p>}/>}));
+vi.mock('../pages/cluster-admin/cluster-setup', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>ClusterSetup content</p>}/>}));
 vi.mock('../pages/cluster-admin/projects', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>Projects content</p>}/>}));
 vi.mock('../pages/hpc/hpc-licenses', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>HpcLicenses content</p>}/>}));
 vi.mock('../pages/hpc/hpc-custom-amis', () => ({default: (props: any) => <IdeaAppLayout {...props} content={<p>HpcCustomAmis content</p>}/>}));
@@ -355,5 +356,31 @@ describe('returning after the session ends', () => {
         clearSignedOut();
         act(() => {void onLogin();});
         await waitFor(() => expect(screen.getByTestId('url')).not.toHaveTextContent('/cluster/users'));
+    });
+});
+
+describe('idea-state auth and setup routes', () => {
+    it.each(['/auth/forgot-password', '/auth/confirm-forgot-password'])('redirects %s to /auth/login when forgot password is off', async path => {
+        window.idea.app.forgot_password_enabled = false;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        open(path);
+        await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('/auth/login'));
+    });
+
+    it('renders administrator sign-in at /auth/administrator when SSO is on', async () => {
+        window.idea.app.sso = true;
+        window.idea.app.forgot_password_enabled = false;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        open('/auth/administrator');
+        expect(await screen.findByRole('heading', {level: 1, name: 'Administrator sign-in'})).toBeInTheDocument();
+        expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    });
+
+    it('denies /cluster/setup to plain users before mounting', async () => {
+        vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(false);
+        open('/cluster/setup');
+        expect(await screen.findByText('You do not have access to this page')).toBeInTheDocument();
+        expect(screen.queryByText('ClusterSetup content')).toBeNull();
     });
 });

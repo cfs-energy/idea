@@ -276,3 +276,10 @@ it('keeps a first-password challenge in this tab only, and removes the copy an e
     expect(auth.getChallengeParams()).toEqual({challenge_name: 'NEW_PASSWORD_REQUIRED', session: 'marker-session', params: {USER_ID_FOR_SRP: 'marker-user'}});
     expect(sessionStorage.getItem('idea.challenge-session')).toBe('marker-session');
 });
+
+it('does not auto-redirect to SSO when visiting #/auth/administrator', async () => {
+    window.location.href = 'https://portal.example/#/auth/administrator';
+    const auth = new AuthService(props);
+    await expect(auth.isLoggedIn()).resolves.toBe(false);
+    expect(window.location.href).toBe('https://portal.example/#/auth/administrator');
+});
