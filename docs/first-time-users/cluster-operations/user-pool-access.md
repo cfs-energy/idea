@@ -52,13 +52,13 @@ aws ecs execute-command --cluster <cluster-name>-ecs --task <task-arn> \
 3. Run the sign-in window command inside the container:
 
 ```bash
-accounts open-local-sign-in --hours 2
+ideactl accounts open-local-sign-in --hours 2
 ```
 
 4. Close the window as soon as you finish, then exit the shell:
 
 ```bash
-accounts close-local-sign-in
+ideactl accounts close-local-sign-in
 exit
 ```
 
@@ -73,14 +73,25 @@ Upgrading an older cluster that still has a Cognito user pool takes two runs. In
 ```
 
 2. Move SAML single sign-on to OIDC if the cluster still uses SAML.
-3. Run 2 sets `identity-provider.token_issuer` to `idea` so cluster-manager issues new tokens. The Cognito user pool stays in place, unused, so setting `identity-provider.token_issuer` back to `cognito` restores the earlier sign-in:
+3. With OIDC single sign-on, print the portal's redirect URL, register it at the identity provider beside the existing one, confirm it, then sign in to the portal once. Run 2 stops before it changes anything until this is done:
+
+```bash
+./idea-admin.sh sso show-idp-info --provider-type OIDC --cluster-name <cluster-name> --aws-region <aws-region>
+./idea-admin.sh sso confirm-callback --cluster-name <cluster-name> --aws-region <aws-region>
+```
+
+4. Run 2 copies the provider's settings out of the user pool, then sets `identity-provider.token_issuer` to `idea` so cluster-manager issues new tokens. Everyone signs in again. The Cognito user pool stays in place, unused, so setting `identity-provider.token_issuer` back to `cognito` restores the earlier sign-in:
 
 ```bash
 ./idea-admin.sh upgrade-cluster --cluster-name <cluster-name> --aws-region <aws-region>
 ```
 
-4. After run 2 is verified and you no longer need a fallback, remove the Cognito user pool and its module clients:
+5. After run 2 is verified and you no longer need a fallback, remove the Cognito user pool and its module clients:
 
 ```bash
 ./idea-admin.sh sso remove-user-pool --cluster-name <cluster-name> --aws-region <aws-region>
 ```
+
+## Passwords
+
+A password is checked by signing in to the directory with it, so people use their user name, not their email address, and an OpenLDAP directory of your own should accept TLS (`ldaps://`). There is no "forgot password" email: an administrator sets a new password, or the person changes it in the directory.

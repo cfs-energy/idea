@@ -418,11 +418,11 @@ In plain terms, most disruptive first.
 
 When the desktop controller stack holds its own broker listener rules, `upgrade-cluster` deploys the cluster stack once more at the end, which removes the VPC-wide broker client and gateway rules, and reads the template back. If that pass fails, every module is still upgraded and serving with the wide rules in place; the rest of the upgrade completes and the command reports the failure: re-run `upgrade-cluster`. After rolling a desktop controller stack back by hand (a run with `--no-rollback` that failed), deploy the cluster module before anything else, so the wide rules come back while the controller has none of its own.
 
-### User Pool Access at the End of the Upgrade
+### Two Runs on a Cluster With a Cognito User Pool
 
-Upgrading to 26.12.2 closes the Cognito user pool to everything outside the cluster, unless `identity-provider.cognito.block_public_access` is `false`. The last step of the run deploys `identity-provider` once more, after the cluster verifies, to remove the user pool's public sign-in domain. A cluster with OIDC single sign-on keeps the domain until you confirm the portal's own redirect URL, and one with SAML keeps it for good; the run finishes either way and prints what is left. See [User pool access and single sign-on](../user-pool-access.md).
+This release stops using Cognito. A cluster that still has a user pool upgrades in two runs: `upgrade-cluster --migration-mode`, then `upgrade-cluster`. Without the flag the first run stops before it changes anything. Between the runs, a cluster on SAML moves to OIDC, and one on OIDC confirms the portal's redirect URL. The user pool stays, unused, until you run `sso remove-user-pool`. Follow [Two-run upgrade from Cognito](../user-pool-access.md#two-run-upgrade-from-cognito).
 
-The next release stops using Cognito altogether. Upgrade every cluster to 26.12.2 before it, and move SAML or password sign-in to OIDC first.
+While the user pool is there, it is closed to everything outside the cluster, unless `identity-provider.cognito.block_public_access` is `false`. The last step of a run deploys `identity-provider` once more, after the cluster verifies, to remove the pool's public sign-in domain once nothing uses it.
 
 ### Deploy Order, Timing and Verification
 

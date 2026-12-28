@@ -17,9 +17,9 @@ TO be rewritten
 API Authorization is available in 4 categories:
 
 * **Public** - As long as client has network access to the endpoint.
-* **Authenticated User** - The calling user must send a valid JWT token issued by the cluster's Cognito User Pool
-* **Manager** - The user must be part of the **managers** Cognito User Group.
-* **Administrator** - The user must be part of the **administrators** Cognito User Group, in addition to the Sudoers LDAP Group.
+* **Authenticated User** - The calling user must send a valid access token issued by the cluster
+* **Manager** - The user must be part of the **managers** group.
+* **Administrator** - The user must be part of the **administrators** group, in addition to the Sudoers LDAP Group.
 
 ### API Samples <a href="#apiinterfaceguide-apisamples" id="apiinterfaceguide-apisamples"></a>
 
