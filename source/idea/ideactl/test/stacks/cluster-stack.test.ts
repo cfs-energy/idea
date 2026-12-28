@@ -386,3 +386,43 @@ test('us-gov-west-1 writes a CNAME for the internal ALB instead of a cross-zone 
   assert.ok(record !== undefined);
   assert.equal((record.Properties as Json).Type, 'CNAME');
 });
+
+test('backup vault denies manual recovery point deletion and vault modification by default, and lifts when allow_manual_delete is true', async () => {
+  const { template: protectedTemplate } = await synthCluster({
+    configFile: configWith({ 'cluster.backups.enabled': { BOOL: true } }),
+  });
+  const protectedVault = Object.values(protectedTemplate.Resources as Json).find(
+    (resource) => (resource as Json).Type === 'AWS::Backup::BackupVault',
+  ) as Json | undefined;
+  assert.ok(protectedVault !== undefined);
+  const policy = (protectedVault.Properties as Json).AccessPolicy as { Statement: Json[] } | undefined;
+  assert.ok(policy !== undefined);
+  const denyDelete = policy.Statement.find((s) => s.Sid === 'DenyManualRecoveryPointDeletion');
+  assert.ok(denyDelete !== undefined);
+  assert.equal(denyDelete.Effect, 'Deny');
+  assert.deepEqual(denyDelete.Principal, { AWS: '*' });
+  assert.deepEqual([denyDelete.Action].flat().sort(), [
+    'backup:DeleteRecoveryPoint',
+    'backup:DisassociateRecoveryPoint',
+    'backup:UpdateRecoveryPointLifecycle',
+  ]);
+  const denyModify = policy.Statement.find((s) => s.Sid === 'DenyVaultModification');
+  assert.ok(denyModify !== undefined);
+  assert.equal(denyModify.Effect, 'Deny');
+  assert.ok([denyModify.Action].flat().includes('backup:DeleteBackupVault'));
+  assert.ok([denyModify.Action].flat().includes('backup:PutBackupVaultAccessPolicy'));
+  assert.ok([denyModify.Action].flat().includes('backup:DeleteBackupVaultAccessPolicy'));
+  assert.ok((denyModify.Condition as Json)?.ArnNotEquals?.['aws:PrincipalArn']?.['Fn::Sub'] !== undefined);
+
+  const { template: liftedTemplate } = await synthCluster({
+    configFile: configWith({
+      'cluster.backups.enabled': { BOOL: true },
+      'cluster.backups.backup_vault.allow_manual_delete': { BOOL: true },
+    }),
+  });
+  const liftedVault = Object.values(liftedTemplate.Resources as Json).find(
+    (resource) => (resource as Json).Type === 'AWS::Backup::BackupVault',
+  ) as Json | undefined;
+  assert.ok(liftedVault !== undefined);
+  assert.equal((liftedVault.Properties as Json).AccessPolicy, undefined);
+});

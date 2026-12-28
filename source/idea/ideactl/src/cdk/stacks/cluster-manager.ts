@@ -25,6 +25,7 @@ import { ArnBuilder } from '../../config/arn-builder.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { acknowledgeForScan, addCommonTags, addNagSuppression, kmsKeyArn } from '../constructs/base.ts';
 import {
   CustomResourceProvider,
@@ -51,6 +52,7 @@ import {
   grantInjectedSecret,
   healthCheckGrace,
   roleSizing,
+  scratchLinuxParameters,
   serviceArn,
   taskRoleName,
   type ContainerScope,
@@ -558,6 +560,8 @@ export class ClusterManagerStack extends IdeaBaseStack {
         : actions.some((action) => /^(iam|bedrock):/.test(action)) ? 'projects' : 'application';
       groups[group]!.push(iam.PolicyStatement.fromJson(statement));
     }
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) groups['application']!.push(openSearchStatement);
     const taskPolicies = Object.entries(groups).filter(([, statements]) => statements.length > 0).map(([group, statements]) => {
       const policy = new iam.ManagedPolicy(this.stack, `cluster-manager-task-${group}-policy`, {
         description: `Cluster-manager task ${group} permissions`,
@@ -594,18 +598,29 @@ export class ClusterManagerStack extends IdeaBaseStack {
       taskRole,
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}`;
+    const scratch = scratchLinuxParameters(this.stack, 'cluster-manager-linux-parameters', [
+      { containerPath: '/tmp', sizeMiB: 128 },
+      { containerPath: '/run', sizeMiB: 32 },
+      { containerPath: '/root', sizeMiB: 16 },
+    ]);
     const container = taskDefinition.addContainer('cluster-manager-container', {
       ...applicationContainerSettings('cluster-manager'),
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'cluster-manager'),
-      environment: commonEnvironment(scope, {
-        role: 'cluster-manager',
-        moduleId: this.moduleId,
-        moduleName: MODULE_CLUSTER_MANAGER,
-      }),
+      environment: {
+        ...commonEnvironment(scope, {
+          role: 'cluster-manager',
+          moduleId: this.moduleId,
+          moduleName: MODULE_CLUSTER_MANAGER,
+        }),
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
       image: containerImage(scope),
+      linuxParameters: scratch.linuxParameters,
       logging: adoptedLogDriver(scope, 'cluster-manager-log-group', logGroupName, STREAM_PREFIX_APPLICATION),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     container.addPortMappings({ containerPort: 8443, protocol: ecs.Protocol.TCP });
     addStorageMounts(scope, taskDefinition, container, "cluster-manager");

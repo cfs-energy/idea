@@ -31,8 +31,8 @@ Statement:
   - Effect: Allow
     Action:
       - es:ESHttpPost
-      - es:ESHttpPut
-    Resource: '*'
+    Resource:
+      - '{{ context.vars.opensearch_domain_arn }}/*'
 
     {% if context.config.get_string('analytics.opensearch.kms_key_id') %}
   - Action:

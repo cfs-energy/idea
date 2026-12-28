@@ -84,6 +84,7 @@
     "cluster.aws.dns_suffix",
     "cluster.aws.partition",
     "cluster.aws.region",
+    "cluster.backups.backup_vault.allow_manual_delete",
     "cluster.backups.backup_vault.kms_key_id",
     "cluster.backups.backup_vault.removal_policy",
     "cluster.backups.enable_restore",

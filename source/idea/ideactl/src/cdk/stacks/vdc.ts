@@ -43,6 +43,7 @@ import { isEmpty } from '../../config/cluster-config.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { BackupPlan } from '../constructs/backup.ts';
 import {
   instanceProfileArn
@@ -76,9 +77,9 @@ import {
   healthCheckGrace,
   requiredInt as requiredEcsInt,
   roleSizing,
+  scratchLinuxParameters,
   serviceArn,
   STOP_SIGNAL_ENVIRONMENT,
-  stopSignalInit,
   STREAM_PREFIX_APPLICATION,
   STREAM_PREFIX_BROKER,
   STREAM_PREFIX_GATEWAY,
@@ -404,6 +405,8 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     });
     this.controllerTaskRole = taskRole;
     taskRole.addManagedPolicy(this.desktopMovePolicy());
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) taskRole.addToPrincipalPolicy(openSearchStatement);
     const executionRole = buildExecutionRole(
       scope,
       'controller-task-execution-role',
@@ -415,19 +418,30 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}/controller`;
     const internalCertificate = this.internalAlbCertificate(executionRole, 'controller');
+    const scratch = scratchLinuxParameters(this.stack, 'controller-linux-parameters', [
+      { containerPath: '/tmp', sizeMiB: 256 },
+      { containerPath: '/run', sizeMiB: 32 },
+      { containerPath: '/root', sizeMiB: 16 },
+    ]);
     const container = taskDefinition.addContainer('controller-container', {
       secrets: { IDEA_INTERNAL_ALB_CERTIFICATE_PEM: internalCertificate },
       ...applicationContainerSettings('vdc'),
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'vdc'),
-      environment: commonEnvironment(scope, {
-        role: 'vdc',
-        moduleId: this.moduleId,
-        moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
-      }),
+      environment: {
+        ...commonEnvironment(scope, {
+          role: 'vdc',
+          moduleId: this.moduleId,
+          moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+        }),
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
       image: containerImage(scope),
+      linuxParameters: scratch.linuxParameters,
       logging: adoptedLogDriver(scope, 'controller-log-group', logGroupName, STREAM_PREFIX_APPLICATION),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     container.addPortMappings({ containerPort: 8443, protocol: ecs.Protocol.TCP });
     addStorageMounts(scope, taskDefinition, container, "virtual-desktop-controller");
@@ -477,6 +491,15 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}/dcv-broker`;
     const namespaceName = this.requiredString('ecs.namespace_name');
+    const scratch = scratchLinuxParameters(
+      this.stack,
+      'dcv-broker-linux-parameters',
+      [
+        { containerPath: '/tmp', sizeMiB: 256 },
+        { containerPath: '/run', sizeMiB: 16 },
+      ],
+      true,
+    );
     const container = taskDefinition.addContainer('dcv-broker-container', {
       ...applicationContainerSettings('dcv-broker', this.brokerTargetGroupPorts),
       cpu: sizing.cpu,
@@ -496,10 +519,12 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
         // The vendor launcher is a bash script that runs Java as its child.
         ...STOP_SIGNAL_ENVIRONMENT,
       },
-      linuxParameters: stopSignalInit(this.stack, 'dcv-broker-linux-parameters'),
+      linuxParameters: scratch.linuxParameters,
       image: containerImage(scope),
       logging: adoptedLogDriver(scope, 'dcv-broker-log-group', logGroupName, STREAM_PREFIX_BROKER),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     for (const port of [
       this.brokerClientCommunicationPort,
@@ -509,11 +534,25 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       container.addPortMappings({ containerPort: port, protocol: ecs.Protocol.TCP });
     }
     taskDefinition.addVolume({ name: 'broker-logs' });
-    container.addMountPoints({
-      containerPath: BROKER_LOG_DIRECTORY,
-      readOnly: false,
-      sourceVolume: 'broker-logs',
-    });
+    taskDefinition.addVolume({ name: 'broker-config' });
+    taskDefinition.addVolume({ name: 'broker-state' });
+    container.addMountPoints(
+      {
+        containerPath: BROKER_LOG_DIRECTORY,
+        readOnly: false,
+        sourceVolume: 'broker-logs',
+      },
+      {
+        containerPath: '/etc/dcv-session-manager-broker',
+        readOnly: false,
+        sourceVolume: 'broker-config',
+      },
+      {
+        containerPath: '/var/lib/dcvsmbroker',
+        readOnly: false,
+        sourceVolume: 'broker-state',
+      },
+    );
     addStorageMounts(scope, taskDefinition, container, "virtual-desktop-controller");
     addLogTailContainer(scope, taskDefinition, {
       containerId: 'dcv-broker-file-logs',
@@ -1239,6 +1278,19 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     grantInjectedSecret(scope, executionRole, certificateSecrets.certificate);
     grantInjectedSecret(scope, executionRole, certificateSecrets.privateKey);
     const internalCertificate = this.internalAlbCertificate(executionRole, 'dcv-connection-gateway');
+    const gatewayMemory = requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.memory');
+    const scratch = scratchLinuxParameters(
+      this.stack,
+      'dcv-connection-gateway-linux-parameters',
+      [
+        { containerPath: '/tmp', sizeMiB: 64 },
+        { containerPath: '/run', sizeMiB: 16 },
+        { containerPath: '/etc/dcv-connection-gateway', sizeMiB: 16 },
+        { containerPath: '/var/log/nginx', sizeMiB: 64 },
+        { containerPath: '/var/lib/nginx/tmp', sizeMiB: 64 },
+      ],
+      true,
+    );
     const container = taskDefinition.addContainer('dcv-connection-gateway-container', {
       ...applicationContainerSettings('dcv-gateway'),
       cpu: requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.cpu'),
@@ -1253,10 +1305,12 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
           'cluster.load_balancers.internal_alb.load_balancer_dns_name',
         )}`,
       },
-      linuxParameters: stopSignalInit(this.stack, 'dcv-connection-gateway-linux-parameters'),
+      linuxParameters: scratch.linuxParameters,
       image: containerImage(scope),
       logging: adoptedLogDriver(scope, 'dcv-connection-gateway-log-group', logGroupName, STREAM_PREFIX_GATEWAY),
-      memoryLimitMiB: requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.memory'),
+      memoryReservationMiB: gatewayMemory,
+      memoryLimitMiB: gatewayMemory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
       secrets: {
         DCV_GATEWAY_CERT_PEM: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretCompleteArn(

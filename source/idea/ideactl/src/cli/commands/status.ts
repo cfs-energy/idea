@@ -7,6 +7,7 @@ import { request } from 'node:https';
 
 import type { Command } from 'commander';
 
+import { requiresSignedSearch } from '../../cdk/constructs/analytics.ts';
 import { ClusterConfig, isEmpty, type ModuleInfo } from '../../config/cluster-config.ts';
 import { ExitWithCode, type Deps } from '../cdk-invoker.ts';
 import { ideaVersion } from '../../version.ts';
@@ -16,6 +17,7 @@ const MODULE_TYPE_APP = 'app';
 
 /** The dashboard route on the external load balancer is opt-in; see the analytics stack. */
 function dashboardsPublished(config: ClusterConfig, moduleId: string): boolean {
+  if (requiresSignedSearch(config) && !config.getBool(`${moduleId}.opensearch.use_existing`, false)) return false;
   return config.getBool(`${moduleId}.opensearch.endpoints.external.enabled`, false) === true;
 }
 

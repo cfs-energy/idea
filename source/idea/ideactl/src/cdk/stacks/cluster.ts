@@ -17,7 +17,7 @@
  */
 
 import { WIDE_BROKER_CLIENT_RULE } from '../broker-rules.ts';
-import { CustomResource, Duration, RemovalPolicy } from 'aws-cdk-lib';
+import { CustomResource, Duration, Fn, RemovalPolicy } from 'aws-cdk-lib';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
@@ -282,10 +282,60 @@ export class ClusterStack extends IdeaBaseStack {
     const backupVaultEncryptionKey = isEmpty(backupVaultKmsKeyId)
       ? undefined
       : kms.Key.fromKeyArn(this.stack, 'backup-vault-kms-key', kmsKeyArn(this.context, backupVaultKmsKeyId as string));
+    const allowManualDelete = this.config.getBool(
+      'cluster.backups.backup_vault.allow_manual_delete',
+      false,
+    );
+    let accessPolicy: iam.PolicyDocument | undefined;
+    if (!allowManualDelete) {
+      // CloudFormation must stay able to update or lift this policy when the operator changes
+      // allow_manual_delete and redeploys the cluster module. Scheduled plan lifecycle expiry runs
+      // inside AWS Backup and is not blocked by denying IAM principals backup:DeleteRecoveryPoint.
+      const cfnExecRole = this.stack.synthesizer.cloudFormationExecutionRole;
+      if (cfnExecRole === undefined) {
+        throw new Error(
+          'the backup vault policy needs the CloudFormation execution role of the stack synthesizer',
+        );
+      }
+      accessPolicy = new iam.PolicyDocument({
+        statements: [
+          new iam.PolicyStatement({
+            sid: 'DenyManualRecoveryPointDeletion',
+            effect: iam.Effect.DENY,
+            principals: [new iam.AnyPrincipal()],
+            actions: [
+              'backup:DeleteRecoveryPoint',
+              'backup:UpdateRecoveryPointLifecycle',
+              'backup:DisassociateRecoveryPoint',
+            ],
+            resources: ['*'],
+          }),
+          new iam.PolicyStatement({
+            sid: 'DenyVaultModification',
+            effect: iam.Effect.DENY,
+            principals: [new iam.AnyPrincipal()],
+            actions: [
+              'backup:DeleteBackupVault',
+              'backup:DeleteBackupVaultAccessPolicy',
+              'backup:PutBackupVaultAccessPolicy',
+              'backup:PutBackupVaultLockConfiguration',
+              'backup:DeleteBackupVaultLockConfiguration',
+              'backup:PutBackupVaultNotifications',
+              'backup:DeleteBackupVaultNotifications',
+            ],
+            resources: ['*'],
+            conditions: {
+              ArnNotEquals: { 'aws:PrincipalArn': Fn.sub(cfnExecRole) },
+            },
+          }),
+        ],
+      });
+    }
     const backupVault = new backup.BackupVault(this.stack, 'backup-vault', {
       backupVaultName: `${this.clusterName}-${this.moduleId}-backup-vault`,
       encryptionKey: backupVaultEncryptionKey,
       removalPolicy: removalPolicyByName(backupVaultRemovalPolicy),
+      accessPolicy,
     });
 
     // The immutable reference keeps BackupSelection from attaching the AWS Backup managed

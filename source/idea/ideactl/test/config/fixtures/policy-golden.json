@@ -88,12 +88,22 @@
         "Resource": "*"
       },
       {
-        "Action": [
-          "es:ESHttpPost",
-          "es:ESHttpPut"
-        ],
+        "Action": "es:ESHttpPost",
         "Effect": "Allow",
-        "Resource": "*"
+        "Resource": {
+          "Fn::Join": [
+            "",
+            [
+              {
+                "Fn::GetAtt": [
+                  "analytics",
+                  "Arn"
+                ]
+              },
+              "/*"
+            ]
+          ]
+        }
       },
       {
         "Action": [

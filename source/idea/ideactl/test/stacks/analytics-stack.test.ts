@@ -529,3 +529,65 @@ describe('analytics stack, use-existing branch', () => {
     assert.ok(resources.analyticskinesisstreamEF4F5950 !== undefined);
   });
 });
+
+describe('analytics stack, OpenSearch domain access policy and sink scope', () => {
+  function accessPolicyStatements(resources: Record<string, Json>): Json[] {
+    const create = resources.analyticsAccessPolicy13397FB5.Properties.Create as unknown;
+    const raw = typeof create === 'string'
+      ? create
+      : ((create as { 'Fn::Join': [string, unknown[]] })['Fn::Join'][1])
+          .map((part) => (typeof part === 'string' ? part : 'sample-one-analytics'))
+          .join('');
+    const parsed = JSON.parse(raw) as { parameters: { AccessPolicies: string } };
+    const doc = JSON.parse(parsed.parameters.AccessPolicies) as { Statement: Json[] };
+    return doc.Statement;
+  }
+
+  test('absent or cognito token_issuer keeps AnyPrincipal on the domain access policy', () => {
+    for (const overrides of [undefined, { 'identity-provider.token_issuer': { S: 'cognito' } }]) {
+      const resources = resourcesOf(synthDirect(overrides ? { configFile: configWith(overrides) } : {}));
+      const statements = accessPolicyStatements(resources);
+      assert.equal(statements.length, 1);
+      assert.deepEqual(statements[0]?.Principal, { AWS: '*' });
+      assert.equal(statements[0]?.Action, 'es:ESHttp*');
+    }
+  });
+
+  test('idea token_issuer names the account, so each role needs its own grant and no role has to exist yet', () => {
+    const resources = resourcesOf(
+      synthDirect({ configFile: configWith({ 'identity-provider.token_issuer': { S: 'idea' } }) }),
+    );
+    const statements = accessPolicyStatements(resources);
+    assert.equal(statements.length, 1);
+    assert.match(String((statements[0]!.Principal as { AWS: string }).AWS), /^arn:aws:iam::\d{12}:root$/);
+  });
+
+  test('idea token_issuer drops the browser route, which cannot sign requests', () => {
+    const published = { 'analytics.opensearch.endpoints.external.enabled': { BOOL: true } };
+    const route = (overrides: Record<string, Json>): boolean =>
+      JSON.stringify(resourcesOf(synthDirect({ configFile: configWith(overrides) }))).includes('_dashboards*');
+    assert.equal(route(published), true);
+    assert.equal(route({ ...published, 'identity-provider.token_issuer': { S: 'idea' } }), false);
+  });
+
+  test('sink lambda inline policy grants only es:ESHttpPost scoped to the domain ARN', () => {
+    const resources = resourcesOf(synthDirect());
+    const policies = Object.entries(resources)
+      .filter(
+        ([id, resource]) =>
+          resource.Type === 'AWS::IAM::Policy' &&
+          !id.includes('DefaultPolicy') &&
+          JSON.stringify(resource.Properties.Roles).includes('analyticssinklambdarole'),
+      )
+      .map(([, resource]) => resource);
+    assert.equal(policies.length, 1);
+    const esStatements = (policies[0]!.Properties.PolicyDocument.Statement as Json[]).filter((statement) =>
+      [statement.Action].flat().some((action) => String(action).startsWith('es:')),
+    );
+    assert.equal(esStatements.length, 1);
+    assert.deepEqual([esStatements[0]?.Action].flat(), ['es:ESHttpPost']);
+    assert.deepEqual(esStatements[0]?.Resource, {
+      'Fn::Join': ['', [{ 'Fn::GetAtt': ['analytics367A4110', 'Arn'] }, '/*']],
+    });
+  });
+});

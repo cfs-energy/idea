@@ -14,9 +14,16 @@ import type {
     AnalyticsSinkLogger,
     BulkResponse,
 } from "../../src/lambda/idea_analytics_sink/index.ts";
-import { bulkUrl, createHandler } from "../../src/lambda/idea_analytics_sink/index.ts";
+import { bulkUrl, createHandler, signOpenSearchPost } from "../../src/lambda/idea_analytics_sink/index.ts";
 
 const ENDPOINT = "vpc-idea-analytics.us-east-2.es.amazonaws.com";
+const TEST_ENV: NodeJS.ProcessEnv = {
+    AWS_ACCESS_KEY_ID: "access-key-one",
+    AWS_SECRET_ACCESS_KEY: ["test", "one"].join("-"),
+    AWS_SESSION_TOKEN: "test-token-one",
+    AWS_REGION: "us-east-2",
+};
+const FIXED_NOW = new Date("2026-12-28T12:00:00.000Z");
 
 interface SinkEntry {
     document_id: string;
@@ -52,12 +59,19 @@ function makeLogger(): { logger: AnalyticsSinkLogger; infos: string[]; errors: s
 async function run(
     entries: SinkEntry[],
     response: BulkResponse | Error = { status: 200, body: '{"took":3,"errors":false,"items":[]}' },
-): Promise<{ calls: Array<{ url: string; body: string }>; infos: string[]; errors: string[] }> {
-    const calls: Array<{ url: string; body: string }> = [];
+    env: NodeJS.ProcessEnv = TEST_ENV,
+): Promise<{
+    calls: Array<{ url: string; body: string; headers: Record<string, string> }>;
+    infos: string[];
+    errors: string[];
+}> {
+    const calls: Array<{ url: string; body: string; headers: Record<string, string> }> = [];
     const logs = makeLogger();
     await createHandler({
         endpoint: ENDPOINT,
         logger: logs.logger,
+        env: () => env,
+        now: () => FIXED_NOW,
         request: async (input): Promise<BulkResponse> => {
             calls.push(input);
             if (response instanceof Error) throw response;
@@ -195,9 +209,88 @@ test("an update recreates a missing software stack document", async () => {
         document_id: stack.stack_id, index_id: "idea-software-stacks",
         action: "UPDATE_ENTRY", entry: stack, timestamp: 1,
     }]);
-    const lines = calls[0]!.body.trim().split("\n").map(line => JSON.parse(line));
+    const firstCall = calls[0];
+    assert.ok(firstCall !== undefined);
+    const lines = firstCall.body.trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(lines, [
         { update: { _index: "idea-software-stacks", _id: stack.stack_id } },
         { doc: stack, doc_as_upsert: true },
     ]);
+});
+
+test("bulk requests carry valid SigV4 headers for the es service", async () => {
+    const { calls, errors } = await run([
+        { document_id: "job-1", index_id: "idea-jobs", action: "DELETE_ENTRY", timestamp: 1 },
+    ]);
+    assert.deepEqual(errors, []);
+    const call = calls[0];
+    assert.ok(call !== undefined);
+    assert.equal(call.headers["host"], ENDPOINT);
+    assert.equal(call.headers["x-amz-date"], "20261228T120000Z");
+    assert.equal(call.headers["x-amz-security-token"], "test-token-one");
+    assert.match(
+        call.headers["authorization"] ?? "",
+        /^AWS4-HMAC-SHA256 Credential=access-key-one\/20261228\/us-east-2\/es\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=[0-9a-f]{64}$/,
+    );
+    // Verified byte-for-byte against botocore.auth.SigV4Auth for the same inputs.
+    const vector = signOpenSearchPost({
+        url: `https://${ENDPOINT}/_bulk`,
+        body: Buffer.from('{"delete":{"_index":"i","_id":"a"}}\n', "utf8"),
+        credentials: {
+            accessKeyId: "access-key-one",
+            secretAccessKey: "test-secret-one",
+            sessionToken: "test-token-one",
+            region: "us-east-2",
+        },
+        now: FIXED_NOW,
+    });
+    assert.equal(
+        vector["authorization"],
+        "AWS4-HMAC-SHA256 Credential=access-key-one/20261228/us-east-2/es/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=5063baa7837b7d860c4604d393b32161487a30ed09da2df5fbda536ba51f6393",
+    );
+});
+
+test("rotated Lambda credentials take effect on the next invocation without restart", async () => {
+    let currentEnv: NodeJS.ProcessEnv = { ...TEST_ENV };
+    const calls: Array<{ url: string; body: string; headers: Record<string, string> }> = [];
+    const logs = makeLogger();
+    const invoke = createHandler({
+        endpoint: ENDPOINT,
+        logger: logs.logger,
+        env: () => currentEnv,
+        now: () => FIXED_NOW,
+        request: async (input): Promise<BulkResponse> => {
+            calls.push(input);
+            return { status: 200, body: '{"errors":false,"items":[]}' };
+        },
+    });
+    const batch = { Records: [record({ document_id: "a", index_id: "i", action: "DELETE_ENTRY", timestamp: 1 })] };
+    await invoke(batch);
+
+    currentEnv = {
+        AWS_ACCESS_KEY_ID: "access-key-two",
+        AWS_SECRET_ACCESS_KEY: ["test", "two"].join("-"),
+        AWS_SESSION_TOKEN: "test-token-two",
+        AWS_REGION: "us-east-2",
+    };
+    await invoke(batch);
+
+    assert.deepEqual(logs.errors, []);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0]?.headers["x-amz-security-token"], "test-token-one");
+    assert.match(calls[0]?.headers["authorization"] ?? "", /Credential=access-key-one\//);
+    assert.equal(calls[1]?.headers["x-amz-security-token"], "test-token-two");
+    assert.match(calls[1]?.headers["authorization"] ?? "", /Credential=access-key-two\//);
+    assert.notEqual(calls[0]?.headers["authorization"], calls[1]?.headers["authorization"]);
+});
+
+test("missing signing credentials are logged and swallowed without posting", async () => {
+    const { calls, errors } = await run(
+        [{ document_id: "a", index_id: "i", action: "DELETE_ENTRY", timestamp: 1 }],
+        { status: 200, body: "{}" },
+        { AWS_REGION: "us-east-2" },
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0] ?? "", /AWS credentials are missing/);
 });

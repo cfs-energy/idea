@@ -1,14 +1,31 @@
-"""Exercise the pinned HTTP client and bulk helper without an OpenSearch server."""
+"""Exercise the pinned HTTP client, bulk helper, and SigV4 signer without an OpenSearch server."""
 
 from unittest.mock import Mock
 
+from botocore.credentials import Credentials, ReadOnlyCredentials
+from opensearchpy import Urllib3AWSV4SignerAuth
+import pytest
+
+from ideadatamodel import exceptions
 from ideasdk.aws.opensearch.aws_opensearch_client import AwsOpenSearchClient
 
 
-def test_http_client_supports_the_sdk_operations():
+def _make_context(credentials=None, region='us-east-2'):
     context = Mock()
-    context.config().get_string.return_value = 'search.example.invalid'
-    client = AwsOpenSearchClient(context)
+    values = {
+        'analytics.opensearch.domain_endpoint': 'search.example.invalid',
+        'cluster.aws.region': region,
+    }
+    context.config().get_string.side_effect = lambda key, **_: values[key]
+    context.aws().aws_region.return_value = region
+    context.aws().aws_profile.return_value = None
+    context.aws()._session.get_credentials.return_value = credentials
+    return context
+
+
+def test_http_client_supports_the_sdk_operations():
+    creds = Credentials('AKIAEXAMPLE000000001', 'secret-one', 'token-one')
+    client = AwsOpenSearchClient(_make_context(credentials=creds))
     request = Mock()
     client.os_client.transport.perform_request = request
 
@@ -42,3 +59,54 @@ def test_http_client_supports_the_sdk_operations():
         ('DELETE', '/jobs-1/_alias/jobs'),
         ('DELETE', '/jobs-1'),
     ]
+
+
+def test_http_client_signs_requests_with_sigv4_and_refreshes_credentials():
+    class RotatingCredentials:
+        def __init__(self):
+            self.current = ReadOnlyCredentials(
+                'AKIAEXAMPLE000000001', 'secret-one', 'token-one'
+            )
+
+        def get_frozen_credentials(self):
+            return self.current
+
+    rotating = RotatingCredentials()
+    client = AwsOpenSearchClient(
+        _make_context(credentials=rotating, region='us-west-2')
+    )
+
+    connection = client.os_client.transport.get_connection()
+    assert isinstance(connection.http_auth, Urllib3AWSV4SignerAuth)
+
+    first = connection.http_auth(
+        'POST',
+        'https://search.example.invalid:443/jobs/_search',
+        '{"query":{"match_all":{}}}',
+        {},
+    )
+    assert first['Authorization'].startswith(
+        'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE000000001/'
+    )
+    assert '/us-west-2/es/aws4_request,' in first['Authorization']
+    assert first['X-Amz-Security-Token'] == 'token-one'
+    assert 'X-Amz-Date' in first
+
+    rotating.current = ReadOnlyCredentials(
+        'AKIAEXAMPLE000000002', 'secret-two', 'token-two'
+    )
+    second = connection.http_auth(
+        'POST',
+        'https://search.example.invalid:443/jobs/_search',
+        '{"query":{"match_all":{}}}',
+        {},
+    )
+    assert second['Authorization'].startswith(
+        'AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE000000002/'
+    )
+    assert second['X-Amz-Security-Token'] == 'token-two'
+
+
+def test_http_client_fails_when_aws_credentials_are_missing():
+    with pytest.raises(exceptions.SocaException, match='AWS credentials'):
+        AwsOpenSearchClient(_make_context(credentials=None))

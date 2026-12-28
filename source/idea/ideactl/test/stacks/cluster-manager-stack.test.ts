@@ -443,5 +443,23 @@ describe('cluster-manager branches', () => {
     assert.equal(ofType("AWS::ECS::TaskDefinition").length, 1, "one task definition");
     assert.equal(ofType("AWS::ECS::Service").length, 1, "one service");
     assert.equal(ofType("AWS::ElasticLoadBalancingV2::TargetGroup").length, 3, "three target groups");
+
+    const taskDef = Object.values(resources).find((resource) => (resource as Json).Type === "AWS::ECS::TaskDefinition") as Json;
+    const container = (taskDef.Properties.ContainerDefinitions as Json[]).find(
+      (entry) => entry.Name === "cluster-manager-container",
+    ) as Json;
+    assert.equal(container.ReadonlyRootFilesystem, true);
+    assert.deepEqual(
+      (container.LinuxParameters.Tmpfs as Json[]).map((entry) => [entry.ContainerPath, entry.Size]),
+      [["/tmp", 128], ["/run", 32], ["/root", 16], ["/var/lib/amazon", 16], ["/var/log/amazon", 16]],
+    );
+    assert.equal(container.Memory, container.MemoryReservation + 208);
+    assert.ok(
+      (container.Environment as Json[]).some(
+        (entry) => entry.Name === "PYTHONDONTWRITEBYTECODE" && entry.Value === "1",
+      ),
+    );
+    const service = Object.values(resources).find((resource) => (resource as Json).Type === "AWS::ECS::Service") as Json;
+    assert.equal(service.Properties.EnableExecuteCommand, true);
   });
 });

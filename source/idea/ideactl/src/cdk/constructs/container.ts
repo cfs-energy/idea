@@ -442,6 +442,46 @@ export function adoptedLogDriver(
   return ecs.LogDrivers.awsLogs({ logGroup, streamPrefix });
 }
 
+/** One size-limited tmpfs scratch mount for a container with a read-only root filesystem. */
+export interface ScratchTmpfsMount {
+  containerPath: string;
+  sizeMiB: number;
+}
+
+/** ECS Exec starts an agent inside the container, and it needs somewhere to write its state and logs. */
+const EXEC_AGENT_MOUNTS: readonly ScratchTmpfsMount[] = [
+  { containerPath: '/var/lib/amazon', sizeMiB: 16 },
+  { containerPath: '/var/log/amazon', sizeMiB: 16 },
+];
+
+/**
+ * Size-limited `tmpfs` mounts for a read-only container root filesystem.
+ * Scratch files count against container memory, so callers reserve the configured
+ * memory and raise `memoryLimitMiB` by the returned `totalMiB`.
+ */
+export function scratchLinuxParameters(
+  scope: Construct,
+  constructId: string,
+  mounts: readonly ScratchTmpfsMount[],
+  initProcessEnabled = false,
+): { linuxParameters: ecs.LinuxParameters; totalMiB: number } {
+  const linuxParameters = new ecs.LinuxParameters(
+    scope,
+    constructId,
+    initProcessEnabled ? { initProcessEnabled: true } : undefined,
+  );
+  let totalMiB = 0;
+  for (const mount of [...mounts, ...EXEC_AGENT_MOUNTS]) {
+    linuxParameters.addTmpfs({
+      containerPath: mount.containerPath,
+      size: mount.sizeMiB,
+      mountOptions: [ecs.TmpfsMountOption.NOSUID, ecs.TmpfsMountOption.NODEV],
+    });
+    totalMiB += mount.sizeMiB;
+  }
+  return { linuxParameters, totalMiB };
+}
+
 /**
  * Sidecar that tails a role's log files into a preserved group.
  * The main container still has its own awslogs driver for stdout.

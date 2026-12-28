@@ -28,7 +28,7 @@ import * as opensearch from 'aws-cdk-lib/aws-opensearchservice';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
-import { OpenSearch } from '../constructs/analytics.ts';
+import { OpenSearch, requiresSignedSearch } from '../constructs/analytics.ts';
 import { kmsKeyArn, removalPolicyByName } from '../constructs/base.ts';
 import {
   CustomResourceProvider,
@@ -127,9 +127,12 @@ export class AnalyticsStack extends IdeaBaseStack {
    * The external ALB is internet-facing and the dashboard route carries no authentication, so
    * the route is opt-in. Turning it off on an existing cluster drops the custom resource, whose
    * delete removes the listener rule (and is a no-op when the rule is already gone).
+   * A domain that takes only signed requests cannot serve a browser, so the route goes with it.
    */
   dashboardsPublished(): boolean {
-    return this.context.config.getBool('analytics.opensearch.endpoints.external.enabled', false);
+    const config = this.context.config;
+    if (requiresSignedSearch(config) && !config.getBool('analytics.opensearch.use_existing', false)) return false;
+    return config.getBool('analytics.opensearch.endpoints.external.enabled', false);
   }
 
   dataNodes(): number {
@@ -345,9 +348,9 @@ export class AnalyticsStack extends IdeaBaseStack {
     streamProcessingLambdaRole.attachInlinePolicy(
       new Policy(this.context, `${lambdaName}-policy`, this.stack, {
         policyTemplateName: 'analytics-sink-lambda.yml',
+        vars: { opensearch_domain_arn: this.opensearch.domainArn },
       }),
     );
-
     const streamProcessingLambda = new LambdaFunction(this.context, lambdaName, this.stack, {
       ideaCodeAsset: new IdeaCodeAsset('idea_analytics_sink'),
       description: 'Lambda to process analytics-kinesis-stream data',

@@ -360,14 +360,31 @@ function resourceId(value: unknown): string | undefined {
 }
 
 /**
- * Requires a container to hold no host control: not privileged, and Linux parameters that are at
- * most the init process that forwards the stop signal, with no added capability or device.
+ * Requires a container to hold no host control: not privileged, and Linux parameters that carry at
+ * most the init process and size-limited `nosuid,nodev` tmpfs scratch mounts, with no added
+ * capability or device.
  */
 function assertNoHostControl(container: Json, label: string): void {
   assert.notEqual(container["Privileged"], true, `${label} is not privileged`);
   const linux = container["LinuxParameters"];
   if (linux !== undefined) {
-    assert.deepEqual(linux, { Capabilities: {}, InitProcessEnabled: true }, `${label} runs only the init process`);
+    const params = record(linux, `${label} LinuxParameters`);
+    const allowedKeys = new Set(["Capabilities", "InitProcessEnabled", "Tmpfs"]);
+    for (const key of Object.keys(params)) {
+      assert.ok(allowedKeys.has(key), `${label} carries unexpected LinuxParameters key: ${key}`);
+    }
+    assert.deepEqual(params["Capabilities"], {}, `${label} adds no Linux capabilities`);
+    if (params["InitProcessEnabled"] !== undefined) {
+      assert.equal(params["InitProcessEnabled"], true, `${label} only sets InitProcessEnabled to true`);
+    }
+    if (params["Tmpfs"] !== undefined) {
+      assert.ok(Array.isArray(params["Tmpfs"]), `${label} Tmpfs is an array`);
+      for (const entry of params["Tmpfs"]) {
+        const mount = record(entry, `${label} Tmpfs mount`);
+        assert.ok(typeof mount["Size"] === "number" && mount["Size"] > 0, `${label} Tmpfs mount has a positive size`);
+        assert.deepEqual(mount["MountOptions"], ["nosuid", "nodev"], `${label} Tmpfs mount is nosuid,nodev`);
+      }
+    }
   }
 }
 

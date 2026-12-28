@@ -66,6 +66,10 @@ export function templateDigest(template: any): string {
 // what they were before it existed; identity-provider.test.ts covers what is built without the row.
 // The cluster manager policy also grants access to its file-operations DynamoDB table.
 // The bastion's /tmp and /var/tmp are size-limited, with the task's memory limit raised to match.
+// OpenSearch sink and task roles hold scoped es:ESHttp* grants; cluster-manager, desktop controller,
+// broker and gateway run with read-only root filesystems and sized scratch mounts; the backup vault
+// denies manual recovery-point deletion and vault modification unless allow_manual_delete is true;
+// Active Directory security groups keep only outbound UDP 0-1024.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));

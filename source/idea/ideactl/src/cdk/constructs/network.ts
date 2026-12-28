@@ -193,11 +193,8 @@ export class SecurityGroup extends ec2.SecurityGroup {
   }
 
   addActiveDirectoryRules(): void {
-    this.addIngressRule(
-      ec2.Peer.ipv4(this.vpc.vpcCidrBlock),
-      ec2.Port.udpRange(0, 1024),
-      'Allow UDP Traffic from VPC. Required for Directory Service',
-    );
+    // Directory clients only initiate outbound UDP flows (DNS, Kerberos, CLDAP, NTP); AWS
+    // security groups are stateful and allow the return traffic without an inbound rule.
     this.addEgressRule(
       ec2.Peer.ipv4('0.0.0.0/0'),
       ec2.Port.udpRange(0, 1024),

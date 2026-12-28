@@ -547,3 +547,37 @@ test('the bastion service stack is deleted before its capacity with no bastion i
   assertBefore(trace, `delete-stack:${target}-ecs`, `delete-stack:${target}-cluster`);
   assert.ok(!trace.some((entry) => entry.startsWith('disable-instance-protection:')));
 });
+
+test("delete-backups points the operator at allow_manual_delete when the vault policy denies deletion", async () => {
+  const { deps } = makeDeps();
+  const errors: string[] = [];
+  deps.err = (line: string) => errors.push(line);
+  deps.deleteRecoveryPoint = async () => {
+    const err = new Error("User is not authorized to perform backup:DeleteRecoveryPoint with an explicit deny");
+    err.name = "AccessDeniedException";
+    throw err;
+  };
+  await assert.rejects(
+    deleteBackupsCommand(deps, { clusterName: target, force: true }),
+    /explicit deny/,
+  );
+  assert.ok(
+    errors.some((line) => line.includes("cluster.backups.backup_vault.allow_manual_delete")),
+    `expected vault setting hint in stderr, got: ${errors.join("\n")}`,
+  );
+});
+
+test("delete-cluster --delete-backups refuses before deleting anything while vault protection is active", async () => {
+  const { deps } = makeDeps();
+  const load = deps.loadConfig;
+  deps.loadConfig = async (input) => {
+    const config = await load(input);
+    assert.ok(config);
+    config.setEntry("cluster.backups.enabled", true);
+    return config;
+  };
+  let touched = false;
+  deps.findInstances = async () => { touched = true; return []; };
+  await assert.rejects(deleteCluster(deps, allOptions()), /backup_vault\.allow_manual_delete/);
+  assert.equal(touched, false);
+});

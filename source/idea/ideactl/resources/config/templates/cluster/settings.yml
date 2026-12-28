@@ -239,6 +239,11 @@ backups:
     # Note that removing a vault that contains recovery points will fail.
     removal_policy: "DESTROY"
 
+    # Deny manual deletion of recovery points and vault modification by default.
+    # Scheduled backup plan lifecycle expiration still runs.
+    # Set to true and deploy the cluster module before deleting recovery points during teardown.
+    allow_manual_delete: false
+
   # backup plan configuration applicable for infrastructure nodes + (new) shared storage provisioned by IDEA across all modules
   # for eVDI nodes, refer to backup-plan configuration in eVDI settings.
   backup_plan:

@@ -598,7 +598,7 @@ Delete a cluster. Bootstrap, databases, backups, and log groups stay unless thei
 
 ## `delete-backups`
 
-Delete completed or expired recovery points in `<cluster>-cluster-backup-vault`.
+Delete completed or expired recovery points in `<cluster>-cluster-backup-vault`. Set `cluster.backups.backup_vault.allow_manual_delete` to `true` (`Type=bool`) and deploy the `cluster` module first to lift the default vault protection policy.
 
 **Usage:** `ideactl delete-backups [options]`
 

@@ -1,11 +1,9 @@
+import { createHash, createHmac } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 
 /**
  * Kinesis sink for the analytics stream: every module writes its documents onto the stream and
- * this turns one batch into one OpenSearch `_bulk` request.
- *
- * The domain is reached over its VPC endpoint under a resource policy, so the request carries no
- * authentication, which is what the Python handler did and what the domain still expects.
+ * this turns one batch into one SigV4-signed OpenSearch `_bulk` request.
  */
 
 /** The two log lines this handler produces. */
@@ -20,16 +18,29 @@ export interface BulkResponse {
     body: string;
 }
 
+/** Credentials and region resolved fresh per request so renewed Lambda tokens take effect. */
+export interface SigningCredentials {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken?: string;
+    region: string;
+}
+
 /** The request the handler makes, injectable so unit tests stay offline. */
 export type BulkRequest = (input: {
     url: string;
     body: string;
+    headers: Record<string, string>;
 }) => Promise<BulkResponse>;
 
 export interface AnalyticsSinkDependencies {
     endpoint?: string;
     request?: BulkRequest;
     logger?: AnalyticsSinkLogger;
+    /** Environment lookup used on every invocation so rotated Lambda credentials take effect. */
+    env?: () => NodeJS.ProcessEnv;
+    /** Clock used for SigV4 timestamps, injectable for deterministic tests. */
+    now?: () => Date;
 }
 
 interface KinesisRecord {
@@ -52,6 +63,106 @@ interface AnalyticsEntry {
 const CREATE_ENTRY = "CREATE_ENTRY";
 const UPDATE_ENTRY = "UPDATE_ENTRY";
 const CONTENT_TYPE = "application/x-ndjson";
+const SIGV4_ALGORITHM = "AWS4-HMAC-SHA256";
+const SIGV4_SERVICE = "es";
+const SIGV4_TERMINATOR = "aws4_request";
+
+function sha256Hex(data: Buffer | string): string {
+    return createHash("sha256").update(data).digest("hex");
+}
+
+function hmac(key: Buffer | string, data: string): Buffer {
+    return createHmac("sha256", key).update(data, "utf8").digest();
+}
+
+/** Read AWS signing credentials and region from the environment on each request. */
+export function resolveSigningCredentials(env: NodeJS.ProcessEnv): SigningCredentials {
+    const accessKeyId = env.AWS_ACCESS_KEY_ID ?? "";
+    const secretAccessKey = env.AWS_SECRET_ACCESS_KEY ?? "";
+    const sessionToken = env.AWS_SESSION_TOKEN;
+    const region = env.AWS_REGION ?? env.AWS_DEFAULT_REGION ?? "";
+    if (accessKeyId === "" || secretAccessKey === "") {
+        throw new Error("AWS credentials are missing from the Lambda environment");
+    }
+    if (region === "") {
+        throw new Error("AWS region is missing from the Lambda environment");
+    }
+    return {
+        accessKeyId,
+        secretAccessKey,
+        ...(sessionToken !== undefined && sessionToken !== "" ? { sessionToken } : {}),
+        region,
+    };
+}
+
+/** Build AWS Signature Version 4 headers for a `POST` request to OpenSearch. */
+export function signOpenSearchPost(input: {
+    url: string;
+    body: Buffer;
+    credentials: SigningCredentials;
+    now: Date;
+}): Record<string, string> {
+    const parsed = new URL(input.url);
+    const amzDate = input.now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+    const dateStamp = amzDate.slice(0, 8);
+    const payloadHash = sha256Hex(input.body);
+    const canonicalUri = parsed.pathname === "" ? "/" : parsed.pathname;
+    const queryEntries = [...parsed.searchParams.entries()].sort(([aKey, aVal], [bKey, bVal]) =>
+        aKey === bKey ? (aVal < bVal ? -1 : aVal > bVal ? 1 : 0) : (aKey < bKey ? -1 : 1),
+    );
+    const canonicalQueryString = queryEntries
+        .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+        .join("&");
+
+    const toSign: Array<[string, string]> = [
+        ["content-type", CONTENT_TYPE],
+        ["host", parsed.host],
+        ["x-amz-content-sha256", payloadHash],
+        ["x-amz-date", amzDate],
+    ];
+    if (input.credentials.sessionToken !== undefined) {
+        toSign.push(["x-amz-security-token", input.credentials.sessionToken]);
+    }
+    toSign.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+
+    const canonicalHeaders = toSign.map(([name, value]) => `${name}:${value.trim()}\n`).join("");
+    const signedHeaders = toSign.map(([name]) => name).join(";");
+    const canonicalRequest = [
+        "POST",
+        canonicalUri,
+        canonicalQueryString,
+        canonicalHeaders,
+        signedHeaders,
+        payloadHash,
+    ].join("\n");
+
+    const credentialScope = `${dateStamp}/${input.credentials.region}/${SIGV4_SERVICE}/${SIGV4_TERMINATOR}`;
+    const stringToSign = [
+        SIGV4_ALGORITHM,
+        amzDate,
+        credentialScope,
+        sha256Hex(canonicalRequest),
+    ].join("\n");
+
+    const kDate = hmac(`AWS4${input.credentials.secretAccessKey}`, dateStamp);
+    const kRegion = hmac(kDate, input.credentials.region);
+    const kService = hmac(kRegion, SIGV4_SERVICE);
+    const kSigning = hmac(kService, SIGV4_TERMINATOR);
+    const signature = createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+
+    const headers: Record<string, string> = {
+        "content-type": CONTENT_TYPE,
+        "content-length": String(input.body.byteLength),
+        host: parsed.host,
+        "x-amz-content-sha256": payloadHash,
+        "x-amz-date": amzDate,
+        authorization: `${SIGV4_ALGORITHM} Credential=${input.credentials.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    };
+    if (input.credentials.sessionToken !== undefined) {
+        headers["x-amz-security-token"] = input.credentials.sessionToken;
+    }
+    return headers;
+}
 
 const defaultLogger: AnalyticsSinkLogger = {
     info: (message: string): void => console.info(message),
@@ -104,18 +215,15 @@ export function bulkUrl(endpoint: string): string {
     return `${endpoint.startsWith("https://") ? endpoint : `https://${endpoint}`}/_bulk`;
 }
 
-/** POST the bulk body over TLS with no authentication. */
-const nativeRequest: BulkRequest = async ({ url, body }) => {
+/** POST the SigV4-signed bulk body over TLS. */
+const nativeRequest: BulkRequest = async ({ url, body, headers }) => {
     const payload = Buffer.from(body, "utf8");
     return new Promise<BulkResponse>((resolve, reject) => {
         const outgoing = httpsRequest(
             url,
             {
                 method: "POST",
-                headers: {
-                    "content-type": CONTENT_TYPE,
-                    "content-length": String(payload.byteLength),
-                },
+                headers,
             },
             (incoming) => {
                 const chunks: Buffer[] = [];
@@ -156,6 +264,8 @@ export function createHandler(
 ): (event: AnalyticsSinkEvent) => Promise<void> {
     const logger = dependencies.logger ?? defaultLogger;
     const post = dependencies.request ?? nativeRequest;
+    const readEnv = dependencies.env ?? (() => process.env);
+    const now = dependencies.now ?? (() => new Date());
 
     return async (event: AnalyticsSinkEvent): Promise<void> => {
         try {
@@ -165,9 +275,18 @@ export function createHandler(
                 logger.info("no analytics records in this batch");
                 return;
             }
+            const env = readEnv();
             const endpoint =
-                dependencies.endpoint ?? process.env.opensearch_endpoint ?? "";
-            logger.info(responseSummary(entries.length, await post({ url: bulkUrl(endpoint), body })));
+                dependencies.endpoint ?? env.opensearch_endpoint ?? "";
+            const url = bulkUrl(endpoint);
+            const credentials = resolveSigningCredentials(env);
+            const headers = signOpenSearchPost({
+                url,
+                body: Buffer.from(body, "utf8"),
+                credentials,
+                now: now(),
+            });
+            logger.info(responseSummary(entries.length, await post({ url, body, headers })));
         } catch (error: unknown) {
             // Never throw. A thrown error makes the stream event source retry the whole batch and
             // block the shard behind it until the records age out; the Python handler swallowed

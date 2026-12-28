@@ -24,6 +24,7 @@ import { ArnBuilder } from '../../config/arn-builder.ts';
 import type { ClusterConfig } from '../../config/cluster-config.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { IDEA_TAG_CLUSTER_NAME, IDEA_TAG_MODULE_ID, IDEA_TAG_MODULE_NAME } from '../constructs/base.ts';
 import { InstanceProfile, ManagedPolicy, Policy, Role, SQSQueue } from '../constructs/common.ts';
 import {
@@ -440,6 +441,8 @@ export class SchedulerStack extends IdeaBaseStack {
       }));
       grantInjectedSecret(scope, taskRole, datadogSecretArn);
     }
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) taskRole.addToPrincipalPolicy(openSearchStatement);
     const executionRole = buildExecutionRole(
       scope,
       'scheduler-task-execution-role',

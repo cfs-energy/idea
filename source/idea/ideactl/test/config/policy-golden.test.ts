@@ -42,6 +42,7 @@ const VARS = {
   scheduler_role_arn: Fn.getAtt('schedulerrole', 'Arn').toString(),
   compute_node_role_arn: Fn.getAtt('computenoderole', 'Arn').toString(),
   challenge_secret_arn: Fn.ref('ssochallengekey'),
+  opensearch_domain_arn: Fn.getAtt('analytics', 'Arn').toString(),
   spot_fleet_request_role_arn: Fn.getAtt('spotfleetrequestrole', 'Arn').toString(),
 };
 

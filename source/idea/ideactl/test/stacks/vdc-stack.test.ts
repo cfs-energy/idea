@@ -749,3 +749,72 @@ describe('vdc service token client', () => {
     assert.deepEqual(off, on);
   });
 });
+
+describe('vdc stack, read-only root filesystems and OpenSearch grant', () => {
+  test('controller, broker, and gateway containers use read-only root filesystems with sized scratch mounts', async () => {
+    const { template } = await synthVdc();
+    const resources = template.Resources as Record<string, Json>;
+    const taskDefs = Object.values(resources).filter((resource) => resource.Type === 'AWS::ECS::TaskDefinition');
+    const findContainer = (name: string): { taskDef: Json; container: Json } => {
+      for (const taskDef of taskDefs) {
+        const container = (taskDef.Properties.ContainerDefinitions as Json[]).find((entry) => entry.Name === name);
+        if (container !== undefined) return { taskDef, container };
+      }
+      throw new Error(`container not found: ${name}`);
+    };
+
+    const controller = findContainer('controller-container');
+    assert.equal(controller.container.ReadonlyRootFilesystem, true);
+    assert.deepEqual(
+      (controller.container.LinuxParameters.Tmpfs as Json[]).map((entry) => [entry.ContainerPath, entry.Size]),
+      [['/tmp', 256], ['/run', 32], ['/root', 16], ['/var/lib/amazon', 16], ['/var/log/amazon', 16]],
+    );
+    assert.equal(controller.container.Memory, controller.container.MemoryReservation + 336);
+
+    const broker = findContainer('dcv-broker-container');
+    assert.equal(broker.container.ReadonlyRootFilesystem, true);
+    assert.deepEqual(
+      (broker.container.LinuxParameters.Tmpfs as Json[]).map((entry) => [entry.ContainerPath, entry.Size]),
+      [['/tmp', 256], ['/run', 16], ['/var/lib/amazon', 16], ['/var/log/amazon', 16]],
+    );
+    assert.equal(broker.container.Memory, broker.container.MemoryReservation + 304);
+    const brokerVolumes = (broker.taskDef.Properties.Volumes as Json[]).map((v) => v.Name).sort();
+    assert.ok(brokerVolumes.includes('broker-config'));
+    assert.ok(brokerVolumes.includes('broker-state'));
+    assert.ok(brokerVolumes.includes('broker-logs'));
+
+    const gateway = findContainer('dcv-connection-gateway-container');
+    assert.equal(gateway.container.ReadonlyRootFilesystem, true);
+    assert.deepEqual(
+      (gateway.container.LinuxParameters.Tmpfs as Json[]).map((entry) => [entry.ContainerPath, entry.Size]),
+      [
+        ['/tmp', 64],
+        ['/run', 16],
+        ['/etc/dcv-connection-gateway', 16],
+        ['/var/log/nginx', 64],
+        ['/var/lib/nginx/tmp', 64],
+        ['/var/lib/amazon', 16],
+        ['/var/log/amazon', 16],
+      ],
+    );
+    assert.equal(gateway.container.Memory, gateway.container.MemoryReservation + 256);
+
+    for (const service of Object.values(resources).filter((r) => r.Type === 'AWS::ECS::Service')) {
+      assert.equal(service.Properties.EnableExecuteCommand, true);
+    }
+
+    const controllerPolicies = Object.values(resources).filter(
+      (r) => r.Type === 'AWS::IAM::Policy' && JSON.stringify(r.Properties.Roles).includes('controllertaskrole'),
+    );
+    const esStatements = controllerPolicies.flatMap((p) => p.Properties.PolicyDocument.Statement as Json[]).filter((s) =>
+      [s.Action].flat().some((a) => String(a).startsWith('es:')),
+    );
+    assert.equal(esStatements.length, 1);
+    assert.deepEqual([esStatements[0]?.Action].flat().sort(), [
+      'es:ESHttpDelete',
+      'es:ESHttpGet',
+      'es:ESHttpPost',
+      'es:ESHttpPut',
+    ]);
+  });
+});

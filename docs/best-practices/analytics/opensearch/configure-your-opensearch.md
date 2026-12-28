@@ -22,6 +22,15 @@ aws ec2 authorize-security-group-ingress --region <REGION> --group-id "$SG" --pr
 
 Remove it afterwards with the same arguments to `aws ec2 revoke-security-group-ingress`.
 
+Once the cluster issues its own sign-in tokens (`identity-provider.token_issuer` is `idea`), the domain accepts only requests signed with AWS credentials. A browser cannot sign them, so put a signing proxy in front, using credentials allowed `es:ESHttp*` on the domain, then open `http://localhost:8080/_dashboards`:
+
+```bash
+docker run --rm -p 127.0.0.1:8080:8080 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+  public.ecr.aws/aws-observability/aws-sigv4-proxy:latest --name es --region <REGION> --host <domain_endpoint>
+```
+
+The two methods below work without signing, on a cluster that still uses Cognito tokens.
+
 **From a network routed to the VPC**: open `https://<domain_endpoint>/_dashboards`.
 
 **From a workstation with Session Manager**: forward a local port through the instance you admitted above (any cluster instance that runs the SSM agent):
