@@ -1584,6 +1584,7 @@ class AccountsService:
     # refusals sent from elsewhere rarely reach the user's own attempts
     PASSWORD_REFUSALS_PER_USERNAME = 50
     PASSWORD_REFUSALS_WINDOW_SECONDS = 900
+    PASSWORD_REFUSALS_TRACKED = 50000
     # A signed-in change is counted apart: the sign-in page's refusals never block it.
     SIGNED_IN = 'signed-in'
     # the user pool's answers to a code or session it did not give, or to too many
@@ -1723,14 +1724,25 @@ class AccountsService:
         window = self.PASSWORD_REFUSALS_WINDOW_SECONDS
         used_up = False
         with self._password_refusals_lock:
-            if count and len(self._password_refusals) > 4096:
-                for key, (_, since) in list(self._password_refusals.items()):
-                    if now - since >= window:
-                        del self._password_refusals[key]
+            if count:
+                # oldest window first, so expired entries are at the front. At the cap the
+                # oldest live ones go too: made-up usernames must not grow this without end.
+                while self._password_refusals:
+                    key = next(iter(self._password_refusals))
+                    since = self._password_refusals[key][1]
+                    if (
+                        now - since < window
+                        and len(self._password_refusals)
+                        < self.PASSWORD_REFUSALS_TRACKED
+                    ):
+                        break
+                    del self._password_refusals[key]
             for key, allowed in limits:
                 refusals, since = self._password_refusals.get(key, (0, now))
                 if now - since >= window:
                     refusals, since = 0, now
+                    # a new window goes to the back: entries stay ordered by age
+                    self._password_refusals.pop(key, None)
                 if count:
                     refusals += 1
                     self._password_refusals[key] = (refusals, since)

@@ -861,3 +861,19 @@ def test_initiate_auth_rate_limits_and_protects_break_glass_administrator(
     )
     result = invoke_login(admin_name, '203.0.113.99')
     assert result['payload']['auth']['access_token'] == 'admin-tok'
+
+
+def test_made_up_usernames_cannot_grow_the_refusal_table_without_end(
+    context, monkeypatch
+):
+    accounts = context.accounts
+    accounts._password_refusals.clear()
+    monkeypatch.setattr(accounts, 'PASSWORD_REFUSALS_TRACKED', 20)
+    for i in range(200):
+        accounts._password_refused(f'made-up-{i}', '198.51.100.10', count=True)
+    assert len(accounts._password_refusals) <= 21
+    # the newest are kept, so a run of guesses at one account still reaches its limit
+    for _ in range(accounts.PASSWORD_REFUSALS_ALLOWED):
+        accounts._password_refused('sampleuser', '198.51.100.10', count=True)
+    assert accounts._password_refused('sampleuser', '198.51.100.10') is True
+    accounts._password_refusals.clear()

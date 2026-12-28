@@ -124,6 +124,7 @@ class SshdConfig(unittest.TestCase):
             'PasswordAuthentication': 'no',
             'KbdInteractiveAuthentication': 'no',
             'UsePAM': 'yes',
+            'MACs': '-hmac-sha1*,umac-64*',
             'LoginGraceTime': '30',
             'MaxAuthTries': '6',
         }.items():

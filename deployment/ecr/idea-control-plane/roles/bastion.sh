@@ -30,6 +30,8 @@ AuthorizedKeysFile .ssh/authorized_keys
 StrictModes yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
+# sshd's defaults without the SHA-1 and 64-bit ones; every current client has a SHA-2 one
+MACs -hmac-sha1*,umac-64*
 LoginGraceTime 30
 MaxAuthTries 6
 PermitUserEnvironment no
