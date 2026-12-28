@@ -690,3 +690,57 @@ def test_a_move_naming_another_fsx_is_still_refused_on_a_restricted_queue(submit
     result, _ = _restricted_fsx_move(submit, other, src_queue='normal')
     assert result.accept is False
     assert 'fsx_lustre' in result.formatted_user_message
+
+
+@pytest.mark.parametrize('event_type', ['queuejob', 'modifyjob'])
+def test_a_job_on_a_persistent_queue_runs_on_that_queues_nodes_only(submit, event_type):
+    # the submitter's compute_node was taken for the pool's, so the job ran on another one
+    settings = {'keep_forever': True, 'stack_uuid': 'pool-1'}
+    named = {'select': '1:ncpus=4:compute_node=idea-mock-keepforever-other'}
+    job_o = None
+    if event_type == 'modifyjob':
+        job_o = OpenPBSJob(
+            id='9.scheduler',
+            queue='normal',
+            project='project-a',
+            Resource_List={
+                'select': '1:ncpus=4:compute_node=idea-mock-keepforever-pool1',
+                'job_uid': 'uid-9',
+            },
+        )
+    else:
+        named['stack_id'] = 'arn:other'
+    result, hook = submit(
+        named, queue_settings=settings, event_type=event_type, job_o=job_o
+    )
+    assert result.accept is True, result.formatted_user_message
+    assert (
+        result.resources_updated['select']
+        == '1:ncpus=4:compute_node=idea-mock-keepforever-pool1'
+    )
+    if event_type == 'queuejob':
+        assert result.resources_updated['stack_id'] is None
+
+
+@pytest.mark.parametrize('stored', [{'job_uid': 'uid-9'}, {}])
+@pytest.mark.parametrize(
+    'edit', [{'job_uid': 'uid-of-another-job'}, {'stack_id': 'arn:other'}]
+)
+def test_an_edit_cannot_change_what_idea_assigned(submit, monkeypatch, stored, edit):
+    monkeypatch.setattr(
+        OpenPBSAPIInvocationContext, '_cached_job_uid', lambda self: None
+    )
+    job_o = OpenPBSJob(
+        id='9.scheduler',
+        queue='normal',
+        project='project-a',
+        Resource_List={
+            'select': '1:ncpus=4:compute_node=ideamock-normal-job-7',
+            **stored,
+        },
+    )
+    result, _ = submit(edit, event_type='modifyjob', job_o=job_o)
+    assert result.accept is False
+    assert 'cannot be edited' in result.formatted_user_message
+    result, _ = submit({'walltime': '00:10:00'}, event_type='modifyjob', job_o=job_o)
+    assert result.accept is True, result.formatted_user_message

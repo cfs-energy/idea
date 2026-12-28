@@ -1538,6 +1538,8 @@ class AccountsService:
         username = AuthUtils.sanitize_username(username)
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')
+        # the user pool also answers to an email address, which names no account here
+        self.get_user(username)
 
         # the cutoff first: a token minted while the deletion runs is already refused
         self._end_sessions(username)
@@ -2328,6 +2330,8 @@ class AccountsService:
         username = AuthUtils.sanitize_username(username)
         if Utils.is_empty(username):
             raise exceptions.invalid_params('username is required')
+        # the user pool also answers to an email address, which names no account here
+        self.get_user(username)
 
         # the cutoff first: a token minted while the deletion runs is already refused
         self._end_sessions(username)

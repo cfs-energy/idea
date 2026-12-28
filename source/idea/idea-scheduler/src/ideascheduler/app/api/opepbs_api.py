@@ -232,6 +232,12 @@ class OpenPBSAPI(BaseAPI):
                         formatted_user_message=None,
                         resources_updated={
                             **({'select': select} if select else {}),
+                            # a stack named at submission is not the pool's
+                            **(
+                                {'stack_id': None}
+                                if pbs_context.event.type == 'queuejob'
+                                else {}
+                            ),
                             'job_uid': job.job_uid,
                             'job_group': job.get_job_group(),
                             'cluster_name': job.cluster_name,

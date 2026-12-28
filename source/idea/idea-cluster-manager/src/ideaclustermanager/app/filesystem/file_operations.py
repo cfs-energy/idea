@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import arrow
@@ -65,7 +65,10 @@ MAX_OVERLAP_PATHS = 200
 MAX_CHUNK_BYTES = 200_000
 MAX_ATTEMPTS = 3
 SWEEP_BATCH_SIZE = 500
+MAX_REQUEST_ITEMS = 25_000
 MAX_WALK_DEPTH = 256
+# a copied folder keeps its group and sticky bits, which shared folders rely on
+COPIED_DIR_MODE = 0o3777
 MAX_CONFLICT_ATTEMPTS = 1000
 
 LEASE_SECONDS = 30
@@ -1400,7 +1403,8 @@ def _copy_regular_file_fd(
             progress.emit(force=False)
 
         try:
-            os.fchmod(tmp_fd, stat.S_IMODE(sinfo.st_mode))
+            # the copy belongs to whoever asked for it: never carry set-user-id across
+            os.fchmod(tmp_fd, sinfo.st_mode & 0o777)
         except OSError:
             pass
         _set_times_fd(tmp_fd, sinfo.st_atime_ns, sinfo.st_mtime_ns)
@@ -1601,7 +1605,7 @@ def _open_or_create_dst_dir(
     for attempt in range(MAX_CONFLICT_ATTEMPTS):
         candidate = _conflict_candidate(name, True, attempt)
         try:
-            os.mkdir(candidate, (stat.S_IMODE(mode) | 0o700), dir_fd=parent_fd)
+            os.mkdir(candidate, ((mode & COPIED_DIR_MODE) | 0o700), dir_fd=parent_fd)
             fd = os.open(candidate, DIR_READ_FLAGS, dir_fd=parent_fd)
             return fd, candidate, int(os.fstat(fd).st_ino)
         except FileExistsError:
@@ -1670,7 +1674,7 @@ def _copy_or_move_tree_fd(
             except StopIteration:
                 iterator.close()
                 try:
-                    os.fchmod(cur_dst_fd, stat.S_IMODE(cur_info.st_mode))
+                    os.fchmod(cur_dst_fd, cur_info.st_mode & COPIED_DIR_MODE)
                 except OSError:
                     pass
                 _set_times_fd(cur_dst_fd, cur_info.st_atime_ns, cur_info.st_mtime_ns)
@@ -2781,11 +2785,18 @@ class FileOperationsStore:
             )
             self._record_server_time(resp2)
 
-    def list_due_trash(
-        self, now: int, limit: Optional[int] = None
-    ) -> List[Dict[str, Any]]:
+    def iter_due_trash(self, now: int) -> Iterator[Dict[str, Any]]:
         cutoff = f'{int(now):013d}:~'
-        return list(self._query(TRASH_DUE_SUBJECT, '0', last=cutoff, limit=limit))
+        return self._query(TRASH_DUE_SUBJECT, '0', last=cutoff)
+
+
+def _check_request_list(name: str, value: Any) -> None:
+    if not isinstance(value, list) or not value:
+        raise exceptions.invalid_params(f'{name} must be a non-empty list.')
+    if len(value) > MAX_REQUEST_ITEMS:
+        raise exceptions.invalid_params(
+            f'Choose up to {MAX_REQUEST_ITEMS:,} items at a time, or the folder that holds them.'
+        )
 
 
 class FileOperationsService:
@@ -2897,8 +2908,7 @@ class FileOperationsService:
     # --- Synchronous Trash APIs ---
 
     def trash_files(self, username: str, paths: Any) -> Dict[str, Any]:
-        if not isinstance(paths, list) or not paths:
-            raise exceptions.invalid_params('paths must be a non-empty list.')
+        _check_request_list('paths', paths)
         identity = self._identity(username)
         home = self._user_home(username)
         mounts = self._mounts()
@@ -3179,9 +3189,9 @@ class FileOperationsService:
             except Exception:
                 existing_records = None
             if existing_records is not None:
-                for entry in entries:
-                    if entry['id'] in existing_records:
-                        continue
+                missing = [e for e in entries if e['id'] not in existing_records]
+                # one write each: the rest are recorded the next time Trash is opened
+                for entry in missing[:SWEEP_BATCH_SIZE]:
                     t_at = entry['trashed_at']
                     e_at = entry['empties_at']
                     if (
@@ -3203,8 +3213,7 @@ class FileOperationsService:
         return {'entries': entries, 'retention_days': TRASH_RETENTION_DAYS}
 
     def restore_trash(self, username: str, ids: Any) -> Dict[str, Any]:
-        if not isinstance(ids, list) or not ids:
-            raise exceptions.invalid_params('ids must be a non-empty list.')
+        _check_request_list('ids', ids)
         identity = self._identity(username)
         home = self._user_home(username)
         mounts = self._mounts()
@@ -3416,8 +3425,7 @@ class FileOperationsService:
         if kind == 'empty_trash':
             empty_all = ids is None
             if ids is not None:
-                if not isinstance(ids, list) or not ids:
-                    raise exceptions.invalid_params('ids must be a non-empty list.')
+                _check_request_list('ids', ids)
                 seen_ids = set()
                 clean_ids = []
                 for item in ids:
@@ -3478,8 +3486,7 @@ class FileOperationsService:
                 'overlap_paths': [trash_root],
             }
         else:
-            if not isinstance(sources, list) or not sources:
-                raise exceptions.invalid_params('sources must be a non-empty list.')
+            _check_request_list('sources', sources)
             norm_sources = []
             seen_sources = set()
             for raw in sources:
@@ -3851,17 +3858,12 @@ class FileOperationsService:
         try:
             if hasattr(self.context, 'is_leader') and not self.context.is_leader():
                 return 0
-            due_rows = self.store.list_due_trash(now, limit=SWEEP_BATCH_SIZE * 4)
-            db_now = self.store.server_time()
-            if db_now is not None and abs(now - db_now) > MAX_CLOCK_SKEW_SECONDS:
-                self.logger.warning(
-                    'System clock disagrees with database time; skipping trash sweep.'
-                )
-                return 0
-            effective_now = min(now, db_now) if db_now is not None else now
-
-            by_user: Dict[str, List[str]] = {}
-            for row in due_rows:
+            # Rows of accounts that cannot be swept now stay, oldest first: read past them,
+            # or enough of them would keep everyone else's Trash from ever emptying
+            by_user: Dict[str, Dict[str, int]] = {}
+            sweepable: Dict[str, bool] = {}
+            taken = 0
+            for row in self.store.iter_due_trash(now):
                 username = row.get('username')
                 entry_id = row.get('entry_id')
                 empties_at = row.get('empties_at')
@@ -3870,26 +3872,30 @@ class FileOperationsService:
                     or not isinstance(entry_id, str)
                     or not TRASH_ID_RE.match(entry_id)
                     or not _is_valid_epoch(empties_at)
-                    or empties_at > effective_now
                 ):
                     continue
-                by_user.setdefault(username, []).append(entry_id)
+                if username not in sweepable:
+                    sweepable[username] = self._can_sweep(username)
+                ids = by_user.setdefault(username, {})
+                if not sweepable[username] or len(ids) >= SWEEP_BATCH_SIZE:
+                    continue
+                ids[entry_id] = int(empties_at)
+                taken += 1
+                if taken >= SWEEP_BATCH_SIZE * 4:
+                    break
+            db_now = self.store.server_time()
+            if db_now is not None and abs(now - db_now) > MAX_CLOCK_SKEW_SECONDS:
+                self.logger.warning(
+                    'System clock disagrees with database time; skipping trash sweep.'
+                )
+                return 0
+            effective_now = min(now, db_now) if db_now is not None else now
 
             queued = 0
             for username, ids in by_user.items():
-                if self._account_status(username) != 'enabled':
+                batch_ids = sorted(i for i, due in ids.items() if due <= effective_now)
+                if not batch_ids:
                     continue
-                # Avoid piling up duplicate auto-sweep operations for the same user
-                active_sweeps = [
-                    op
-                    for op in self.store.list_user_operations(username)
-                    if op['kind'] == 'empty_trash'
-                    and op['state'] in ACTIVE_STATES
-                    and op['payload'].get('auto_sweep')
-                ]
-                if active_sweeps:
-                    continue
-                batch_ids = sorted(set(ids))[:SWEEP_BATCH_SIZE]
                 day_bucket = effective_now // 86400
                 digest = hashlib.sha256(
                     ','.join(batch_ids).encode('utf-8')
@@ -3912,6 +3918,17 @@ class FileOperationsService:
         finally:
             if lock is not None:
                 lock.release(key=lock_key)
+
+    def _can_sweep(self, username: str) -> bool:
+        if self._account_status(username) != 'enabled':
+            return False
+        # Avoid piling up duplicate auto-sweep operations for the same user
+        return not any(
+            op['kind'] == 'empty_trash'
+            and op['state'] in ACTIVE_STATES
+            and op['payload'].get('auto_sweep')
+            for op in self.store.list_user_operations(username)
+        )
 
     def _sweep_loop(self) -> None:
         while not self._stop.is_set():

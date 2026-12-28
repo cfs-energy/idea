@@ -67,6 +67,13 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Browser security headers**: the portal sends a content security policy, and every service sends `nosniff`, a same-origin referrer policy and HSTS. Pages on other origins can no longer read the API from a browser. A custom logo must load from the address set in `cluster-manager.web_portal.logo`, without a redirect to another host.
 * **Desktop overview query**: `Analytics.OpenSearchQuery` accepts `index` and `body` only.
 * **Bastion**: a person can run at most 4096 processes at once. SSH no longer offers SHA-1 or 64-bit message checks, so a very old SSH client may need an update. `/tmp` and `/var/tmp` hold up to 1 GB each, shared by everyone on that login node, and empty when it restarts. Keep larger files in your home folder.
+* **Container hosts**: `--refresh-hosts` also replaces hosts that run an older system image than the current ECS one. Without it, an upgrade says how many do. Pass it on this upgrade to pick up kernel fixes.
+* **Copied files** no longer keep the set-user-ID and set-group-ID bits. Copied folders keep the set-group-ID and sticky bits.
+* **File requests**: one request names at most 25,000 items. A disabled account's Trash no longer delays emptying anyone else's.
+* **Job edits**: `job_uid` and `stack_id` cannot be changed with `qalter`, and a node named in a submission is not used: the scheduler chooses it.
+* **Password reset and sign-out** by an administrator take a username that has an account.
+* **Desktop controller queue** is encrypted at rest when no KMS key is configured.
+* **Datadog agent** moves to 7.86.3.
 * **Copyright line**: the portal footer and sign-in page name Commonwealth Fusion Systems, with Amazon's notice for the original code. A footer text set in `cluster-manager.web_portal.copyright_text` is kept; the former Amazon default is read as unset. The control plane image now carries `LICENSE.txt`, `NOTICE.txt` and `THIRD_PARTY_LICENSES.txt` in `/opt/idea/licenses`.
 * **Password hashes** for directory accounts are SHA-512 crypt (`$6$rounds=10000$`) from the standard library; existing hashes verify unchanged.
 * **Distributed locks** are kept by `ideasdk.distributed_lock.dynamodb_lock`, on the same table, item attributes and lease rules, so nodes on either side of the upgrade honour each other's locks.

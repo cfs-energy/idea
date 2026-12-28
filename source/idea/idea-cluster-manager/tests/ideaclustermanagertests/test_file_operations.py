@@ -2404,7 +2404,7 @@ def test_every_step_works_through_the_real_aws_library(env, dynamodb):
 
     # The 7-day sweep, whose rows are read back from the table
     service.trash_files('alice', [path('d')])
-    assert len(env.store.list_due_trash(env.clock() + 8 * DAY)) == 1
+    assert len(list(env.store.iter_due_trash(env.clock() + 8 * DAY))) == 1
 
 
 def test_utf8_sanitization_of_operation_and_trash_replies(env):
@@ -2435,3 +2435,72 @@ def test_utf8_sanitization_of_operation_and_trash_replies(env):
     }
     pub = env.store.to_public(fake_op)
     json.dumps(pub, ensure_ascii=False).encode('utf-8')
+
+
+def test_a_copy_does_not_carry_set_user_id(env):
+    tool = env.shared / 'tools' / 'run'
+    tool.parent.mkdir()
+    tool.write_text('#!/bin/sh\n')
+    os.chmod(tool, 0o6755)
+    os.chmod(tool.parent, 0o3775)
+    folder_mode = stat.S_IMODE(os.lstat(tool.parent).st_mode)
+    if os.geteuid() == 0:
+        os.chown(tool.parent, 65534, 65534)
+    env.service.start_operation(
+        'alice',
+        'copy',
+        'req-setuid',
+        sources=[str(tool.parent)],
+        destination=str(env.alice_home),
+    )
+    assert env.service.run_once() is True
+    copied = env.alice_home / 'tools'
+    assert stat.S_IMODE(os.lstat(copied / 'run').st_mode) == 0o755
+    assert stat.S_IMODE(os.lstat(copied).st_mode) == folder_mode
+
+
+def test_a_disabled_accounts_trash_does_not_hold_up_everyone_elses(env, monkeypatch):
+    monkeypatch.setattr(file_operations, 'SWEEP_BATCH_SIZE', 2)
+    due = env.clock() - DAY
+
+    def put(username, number, at):
+        env.store.put_trash_entry(
+            username,
+            {
+                'id': f'{number:032x}',
+                'name': 'x',
+                'original_path': '/x',
+                'kind': 'file',
+                'size': 1,
+                'trashed_at': at - TRASH_RETENTION_SECONDS,
+                'empties_at': at,
+            },
+        )
+
+    for i in range(20):  # more than one sweep reads, and the oldest
+        put('bob', i, due - 100 + i)
+    for i in range(3):
+        put('alice', 100 + i, due)
+    env.context.accounts.get_user('bob').enabled = False
+
+    assert env.service.sweep_due_trash() == 1
+    [op] = env.store.list_user_operations('alice')
+    assert len(env.store.load_input_items('alice', op['id'], op['payload'])) == 2
+    assert env.store.list_user_operations('bob') == []
+    # the disabled account's entries stay recorded for when it is enabled again
+    assert len(env.store.list_trash_records('bob')) == 20
+
+
+def test_a_request_names_at_most_the_allowed_number_of_items(env, monkeypatch):
+    monkeypatch.setattr(file_operations, 'MAX_REQUEST_ITEMS', 2)
+    three = [str(env.alice_home / str(n)) for n in range(3)]
+    ids = [f'{n:032x}' for n in range(3)]
+    for call in (
+        lambda: env.service.trash_files('alice', three),
+        lambda: env.service.restore_trash('alice', ids),
+        lambda: env.service.start_operation('alice', 'empty_trash', 'r1', ids=ids),
+        lambda: env.service.start_operation('alice', 'delete', 'r2', sources=three),
+    ):
+        with pytest.raises(exceptions.SocaException) as refused:
+            call()
+        assert 'up to 2 items' in refused.value.message

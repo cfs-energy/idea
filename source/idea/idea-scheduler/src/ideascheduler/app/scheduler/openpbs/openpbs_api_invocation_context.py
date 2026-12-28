@@ -195,6 +195,20 @@ class OpenPBSAPIInvocationContext:
                 return cached.job_uid if cached is not None else None
         return None
 
+    @staticmethod
+    def _drop_named_capacity(resources: Optional[dict]):
+        """
+        the scheduler places a job, and its own edits do not come through the hook: a node
+        or stack named in a submission or an edit is the submitter's, and is not read
+        """
+        if not resources:
+            return
+        resources.pop('compute_node', None)
+        resources.pop('stack_id', None)
+        select = resources.get('select')
+        if select and 'compute_node=' in select:
+            resources['select'] = select_compute_node(select, 'tbd')
+
     def build_and_validate_job(self):
         try:
             queue_name = None
@@ -210,9 +224,14 @@ class OpenPBSAPIInvocationContext:
                 project_name = self.event.job_o.project
 
             if self.event.job:
+                named_uid = self.event.job.get_job_uid()
+                named_stack = (self.event.job.Resource_List or {}).get('stack_id')
+                if self.event.type in ('queuejob', 'modifyjob'):
+                    self._drop_named_capacity(self.event.job.Resource_List)
                 job_params = self.event.job.get_soca_job_params()
                 queue_name = self.event.job.queue or queue_name
-                job_uid = self.event.job.get_job_uid() or job_uid
+                if self.event.type != 'modifyjob':
+                    job_uid = named_uid or job_uid
                 if Utils.is_not_empty(self.event.job.project):
                     project_name = self.event.job.project
 
@@ -228,6 +247,19 @@ class OpenPBSAPIInvocationContext:
             # create temporary job, in case of queue profile not found or disabled errors
             # and correlate with job submission handler
             self._job = SocaJob(job_uid=job_uid, owner=self._owner_username())
+
+            if self.event.type == 'modifyjob' and self.event.job is not None:
+                old_stack = old_job_params.get('stack_id')
+                if (
+                    Utils.is_not_empty(named_uid)
+                    and (self.existing_uid_unknown or named_uid != job_uid)
+                ) or (
+                    Utils.is_not_empty(named_stack)
+                    and named_stack not in ('tbd', old_stack)
+                ):
+                    raise exceptions.invalid_params(
+                        'job_uid and stack_id are assigned by IDEA and cannot be edited.'
+                    )
 
             # job_uid names the bootstrap package a compute node downloads as root, so a
             # value carried on the job must keep the letters, digits, underscores and dashes it is made of.
