@@ -166,8 +166,8 @@ export class BastionHostStack extends IdeaBaseStack {
     environment['IDEA_SSH_CLIENT_CIDRS'] = [...new Set(config.getList<string>('cluster.network.ssh_client_ip', [])
       .filter((ip) => !isEmpty(ip)).map((ip) => (ip.includes('/') ? ip : `${ip}/32`)))].join(',');
     environment['IDEA_DATA_DIR'] = config.getString('shared-storage.data.mount_dir', undefined, { required: true }) as string;
-    // Set, the site hook runs only when its SHA-256 matches (roles/bastion.sh); unset, it runs as
-    // before and the task log warns with the digest to set.
+    // The site hook runs only when its SHA-256 matches (roles/bastion.sh); unset, it is skipped and
+    // the task log warns with the digest to set.
     checkSiteHookSettings(config, this.stack, ['bastion-host.site_hook_sha256']);
     environment['IDEA_SITE_HOOK_SHA256'] = siteHookDigest(config, 'bastion-host.site_hook_sha256');
     // the site hook lives under the cluster home on /apps, as the compute and desktop hooks do

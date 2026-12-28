@@ -1279,7 +1279,7 @@ def test_the_bastion_site_hook_checksum_is_empty_or_a_sha256(value, accepted):
     assert not setting['read_only'] and not setting['hidden']
     # the bastion skips a mismatched hook, unlike the other hosts
     assert 'skips the hook' in setting['description']
-    assert 'runs unchecked' in setting['description']
+    assert 'the hook is skipped' in setting['description']
     if accepted:
         assert coerce_value(setting, value) == value.strip().lower()
     else:

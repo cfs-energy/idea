@@ -567,41 +567,33 @@ class SiteHook(unittest.TestCase):
         self.assertIn(f'is not the configured {"0" * 64}', result.stdout)
         self.assertEqual(lines[-1], 'reached-sshd')
 
-    def test_without_a_digest_the_hook_runs_as_before_with_a_warning(self):
+    def test_without_a_digest_the_hook_is_skipped_and_the_value_to_set_is_logged(self):
         with tempfile.TemporaryDirectory() as tmp:
-            hook = self.write_hook(tmp, 'echo "ran $0"\n')
+            hook = self.write_hook(tmp, 'echo ran\n')
             digest = self.digest(hook)
             result = self.run_block(tmp, digest=None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = result.stdout.splitlines()
-        # the task-local copy whose SHA-256 the warning printed, not the shared file
-        ran = lines.pop(2)
-        self.assertTrue(ran.startswith('ran /') and ran != f'ran {hook}', ran)
         self.assertEqual(
-            lines,
+            result.stdout.splitlines(),
             [
-                f'WARNING: site hook {hook} runs without a checksum; set'
-                f' bastion-host.site_hook_sha256 to {digest} so only this content runs'
-                ' (set it again after each edit)',
-                f'running site hook {hook}',
-                'clearing set-id bits the site hook may have restored on image files',
-                'strip-ran --image-list',
+                f'WARNING: skipping site hook {hook}: no checksum is configured. After'
+                ' checking the file, set bastion-host.site_hook_sha256 to'
+                f' {digest} and redeploy the bastion (set it again after each edit)',
                 'reached-sshd',
             ],
         )
 
     def test_what_runs_is_the_content_whose_digest_was_logged(self):
-        for digest in (None, 'match'):
-            with self.subTest(digest=digest), tempfile.TemporaryDirectory() as tmp:
-                hook = self.write_hook(tmp, 'echo original\n')
-                logged = self.digest(hook)
-                result = self.run_block(tmp, digest=digest, swap='echo swapped\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                lines = result.stdout.splitlines()
-                self.assertIn('original', lines)
-                self.assertNotIn('swapped', lines)
-                self.assertIn(logged, lines[0])
-                self.assertEqual(hook.read_text(), 'echo swapped\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            hook = self.write_hook(tmp, 'echo original\n')
+            logged = self.digest(hook)
+            result = self.run_block(tmp, digest='match', swap='echo swapped\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertIn('original', lines)
+            self.assertNotIn('swapped', lines)
+            self.assertIn(logged, lines[0])
+            self.assertEqual(hook.read_text(), 'echo swapped\n')
 
     def test_the_checked_copy_runs_not_the_shared_file(self):
         with tempfile.TemporaryDirectory() as tmp:

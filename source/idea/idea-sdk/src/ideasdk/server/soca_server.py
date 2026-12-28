@@ -258,6 +258,10 @@ class ServerOptionsProvider:
             return None
         if Utils.is_not_empty(self.options.tls_certificate_file):
             return self.options.tls_certificate_file
+        # the pair this container made for itself at start
+        task_file = os.environ.get('IDEA_TLS_CERTIFICATE_FILE')
+        if Utils.is_not_empty(task_file):
+            return task_file
         tls_certificate_file = self.context.config().get_string(
             f'{self.context.module_name()}.server.tls_certificate_file',
             module_id=self.context.module_id(),
@@ -274,6 +278,9 @@ class ServerOptionsProvider:
             return None
         if Utils.is_not_empty(self.options.tls_key_file):
             return self.options.tls_key_file
+        task_file = os.environ.get('IDEA_TLS_KEY_FILE')
+        if Utils.is_not_empty(task_file):
+            return task_file
         tls_key_file = self.context.config().get_string(
             f'{self.context.module_name()}.server.tls_key_file',
             module_id=self.context.module_id(),

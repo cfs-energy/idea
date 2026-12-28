@@ -20,48 +20,29 @@ setting() {
     --key "{\"key\":{\"S\":\"$1\"}}" --query 'Item.value.S' --output text
 }
 
-# The three module roles bind TLS against one certificate pair under the cluster home on the
-# applications file system. This substrate owns creating it: no host bootstrap runs, so on a fresh
-# install the pair does not exist and the module raises a file-not-found before it binds its port.
-# The roles start together on the same shared volume, so the pair is published under a link that
-# elects one writer rather than by two roles each writing half of it.
+# Each module task makes its own certificate pair at start and keeps it inside the container. The
+# load balancer in front of it does not check the certificate, and nothing else connects by it. A key
+# on the applications file system, as releases before 26.12.2 kept it, is readable by any host whose
+# root mounts that file system. A site that named its own files in the settings keeps them.
 ensure_app_certs() {
-  local home certs key crt zone tmp
+  local home configured zone certs
   home="$(setting cluster.home_dir)"
   case "${home}" in ''|None) echo "[entrypoint] cluster.home_dir is not set" >&2; return 1 ;; esac
-  certs="${home}/certs"
-  key="${certs}/idea.key"
-  crt="${certs}/idea.crt"
-  if [[ -s "${key}" && -s "${crt}" ]]; then
-    return 0
-  fi
+  configured="$(setting "${IDEA_MODULE_ID}.server.tls_certificate_file")"
+  case "${configured}" in ''|None|"${home}/certs/idea.crt") ;; *) return 0 ;; esac
   zone="$(setting cluster.route53.private_hosted_zone_name)"
   case "${zone}" in ''|None) echo "[entrypoint] cluster.route53.private_hosted_zone_name is not set" >&2; return 1 ;; esac
+  certs="${IDEA_TLS_DIR:-/run/idea-tls}"
   install -d -m 700 "${certs}"
-  tmp="$(mktemp -d "${certs}/.new.XXXXXX")"
-  openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
+  (umask 077 && openssl req -new -newkey rsa:2048 -days 3650 -nodes -x509 \
     -subj "/C=US/ST=California/L=Sunnyvale/CN=*.${zone}" \
-    -keyout "${tmp}/idea.key" -out "${tmp}/idea.crt" 2>/dev/null
-  chmod 600 "${tmp}/idea.key"
-  # A hard link fails when the name is taken, so the first role to get there publishes the pair it
-  # generated and the rest wait for that one.
-  if ln "${tmp}/idea.key" "${key}" 2>/dev/null; then
-    mv -f "${tmp}/idea.crt" "${crt}"
-    echo "[entrypoint] generated the application certificate pair in ${certs}"
-  else
-    for _ in $(seq 1 60); do
-      [[ -s "${crt}" ]] && break
-      sleep 1
-    done
-    # a winner that stopped between its two steps left a key with no certificate; clear it so the
-    # next start elects a new writer instead of waiting on this one for good
-    [[ -s "${crt}" ]] || rm -f "${key}"
-  fi
-  rm -rf "${tmp}"
-  if [[ ! -s "${key}" || ! -s "${crt}" ]]; then
+    -keyout "${certs}/idea.key" -out "${certs}/idea.crt" 2>/dev/null)
+  if [[ ! -s "${certs}/idea.key" || ! -s "${certs}/idea.crt" ]]; then
     echo "[entrypoint] no application certificate pair in ${certs}" >&2
     return 1
   fi
+  export IDEA_TLS_CERTIFICATE_FILE="${certs}/idea.crt" IDEA_TLS_KEY_FILE="${certs}/idea.key"
+  echo "[entrypoint] generated the application certificate pair in ${certs}"
 }
 
 case "${ROLE}" in

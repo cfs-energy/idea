@@ -1123,3 +1123,28 @@ def test_generate_download_url_checks_access_before_isdir(server, monkeypatch):
 
     assert payload['success'] is False
     assert payload['error_code'] == errorcodes.UNAUTHORIZED_ACCESS
+
+
+def test_the_containers_own_certificate_pair_is_used_over_the_settings(
+    context, monkeypatch
+):
+    from ideasdk.server.soca_server import SocaServerOptions
+    import inspect
+    from ideasdk.server import soca_server
+
+    # the settings object of whichever class resolves the files
+    owner = next(
+        cls
+        for _, cls in inspect.getmembers(soca_server, inspect.isclass)
+        if isinstance(cls.__dict__.get('tls_key_file'), property)
+    )
+    resolver = object.__new__(owner)
+    resolver.__dict__['context'] = context
+    resolver.__dict__['options'] = SocaServerOptions()
+    monkeypatch.setattr(owner, 'enable_tls', True)
+    monkeypatch.setenv('IDEA_TLS_CERTIFICATE_FILE', '/run/idea-tls/idea.crt')
+    monkeypatch.setenv('IDEA_TLS_KEY_FILE', '/run/idea-tls/idea.key')
+    assert resolver.tls_certificate_file == '/run/idea-tls/idea.crt'
+    assert resolver.tls_key_file == '/run/idea-tls/idea.key'
+    resolver.options = SocaServerOptions(tls_key_file='/given/by.key')
+    assert resolver.tls_key_file == '/given/by.key'
