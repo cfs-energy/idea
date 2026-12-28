@@ -62,7 +62,9 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * **Write script and Submit job**: the script and the fields beside it stay in step. A change is checked with a dry run after 3 seconds. An unsaved script is kept in the browser until it is restored or discarded, and saving over a file that exists or has changed asks first. Jobs record the paths of their script, output and error files, taken from what PBS reports, for jobs submitted after the upgrade. The jobs index template goes to version 2.
 * **Active jobs** refreshes every 30 seconds while the page is visible. The **Queued** and **Provisioning** states are separate filters.
 * **Ended sessions**: disabling or deleting an account, resetting its password or signing it out everywhere now takes effect in every service within 10 seconds, and the portal goes to sign-in.
-* **Password sign-in** is refused for 15 minutes after 5 wrong passwords from one address, or 50 for one account. The cluster administrator is held to the limit per address only.
+* **Password sign-in** is refused for 15 minutes after 5 wrong passwords from one address. Wrong passwords sent from other addresses do not count against a person.
+* **One email per account**: with single sign-on on, creating, changing or enabling an account is refused when another enabled account has the same email address. The cluster administrator may share one.
+* **Payload tracing** (`cluster.logging.audit_logs.enable_payload_tracing`) no longer writes the bodies of `Auth` requests and responses, and masks key material in every other one.
 * **Administrator accounts**: only an administrator can enable, disable, delete, reset or sign out an administrator or a person with sudo.
 * **Browser security headers**: the portal sends a content security policy, and every service sends `nosniff`, a same-origin referrer policy and HSTS. Pages on other origins can no longer read the API from a browser. A custom logo must load from the address set in `cluster-manager.web_portal.logo`, without a redirect to another host.
 * **Desktop overview query**: `Analytics.OpenSearchQuery` accepts `index` and `body` only.

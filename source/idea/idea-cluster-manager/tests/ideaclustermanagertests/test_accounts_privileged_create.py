@@ -4,7 +4,7 @@ import pytest
 
 from ideaclustermanager import AppContext
 from ideaclustermanager.app.api.accounts_api import AccountsAPI
-from ideadatamodel import errorcodes, exceptions
+from ideadatamodel import User, errorcodes, exceptions
 from ideasdk.api import ApiInvocationContext
 from ideasdk.auth.token_service import ApiAuthorization, ApiAuthorizationType
 from ideasdk.utils import GroupNameHelper
@@ -825,7 +825,7 @@ def test_initiate_auth_rate_limits_and_protects_break_glass_administrator(
     assert still_blocked.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
     assert pool.initiate_username_password_auth.call_count == allowed + 1
 
-    # ordinary user across many addresses hits the per-username ceiling
+    # ordinary user, sprayed from many addresses, still signs in from their own
     accounts._password_refusals.clear()
     pool.initiate_username_password_auth.reset_mock()
     pool.initiate_username_password_auth.side_effect = exceptions.unauthorized_access(
@@ -835,7 +835,13 @@ def test_initiate_auth_rate_limits_and_protects_break_glass_administrator(
     for i in range(ceiling + 5):
         with pytest.raises(exceptions.SocaException):
             invoke_login('sprayuser', f'198.51.100.{(i // allowed) + 1}')
-    assert pool.initiate_username_password_auth.call_count == ceiling
+    assert pool.initiate_username_password_auth.call_count == ceiling + 5
+    pool.initiate_username_password_auth.side_effect = None
+    pool.initiate_username_password_auth.return_value = InitiateAuthResult(
+        auth=AuthResult(access_token='own-tok')
+    )
+    result = invoke_login('sprayuser', '203.0.113.50')
+    assert result['payload']['auth']['access_token'] == 'own-tok'
 
     # break-glass cluster administrator: sprayed from many addresses, still signs in from own address
     admin_name = context.config().get_string(
@@ -877,3 +883,42 @@ def test_made_up_usernames_cannot_grow_the_refusal_table_without_end(
         accounts._password_refused('sampleuser', '198.51.100.10', count=True)
     assert accounts._password_refused('sampleuser', '198.51.100.10') is True
     accounts._password_refusals.clear()
+
+
+def test_two_enabled_accounts_cannot_hold_one_email_with_single_sign_on(
+    context: AppContext, monkeypatch
+):
+    accounts = context.accounts
+    call(context, ADMINISTRATOR, 'Accounts.CreateUser', new_user('mailowner'))
+    call(context, ADMINISTRATOR, 'Accounts.CreateUser', new_user('mailother'))
+    monkeypatch.setattr(accounts, 'is_sso_enabled', lambda: True)
+    monkeypatch.setattr(accounts.user_pool, 'admin_link_idp_for_user', Mock())
+    taken = 'MailOwner@example.com'
+
+    with pytest.raises(exceptions.SocaException) as refused:
+        call(
+            context, MANAGER, 'Accounts.CreateUser', new_user('mailthief', email=taken)
+        )
+    assert refused.value.error_code == errorcodes.INVALID_PARAMS
+    # refused before anything was made
+    assert accounts.user_dao.get_user('mailthief') is None
+
+    with pytest.raises(exceptions.SocaException):
+        accounts.modify_user(User(username='mailother', email=taken))
+    assert accounts.user_dao.get_user('mailother')['email'] == 'mailother@example.com'
+
+    # a disabled account may hold it, and is refused when it is enabled
+    accounts.user_dao.update_user(
+        {'username': 'mailother', 'email': taken.lower(), 'enabled': False}
+    )
+    with pytest.raises(exceptions.SocaException):
+        accounts.enable_user('mailother')
+    assert accounts.user_dao.get_user('mailother')['enabled'] is False
+
+    # the cluster administrator may share a person's address, either way round
+    admin = context.config().get_string('cluster.administrator_username')
+    accounts._check_email_not_shared(admin, taken)
+
+    # without single sign-on nothing looks an account up by email
+    monkeypatch.setattr(accounts, 'is_sso_enabled', lambda: False)
+    accounts._check_email_not_shared('mailthief', taken)

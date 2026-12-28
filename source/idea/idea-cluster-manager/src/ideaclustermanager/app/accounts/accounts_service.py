@@ -759,6 +759,28 @@ class AccountsService:
         )
         return self.user_dao.convert_from_db(updated)
 
+    def _check_email_not_shared(self, username: str, email: str):
+        """
+        Single sign-on finds an account by its email and refuses an address two enabled
+        accounts hold, so a second one would lock both people out. The cluster
+        administrator never signs in that way and may share a person's address.
+        """
+        if not self.is_sso_enabled() or self.is_cluster_administrator(username):
+            return
+        email = email.strip().lower()
+        for other in Utils.scan_all(self.user_dao.table, {'ConsistentRead': True}):
+            if (
+                other['username'] != username
+                and Utils.get_value_as_bool('enabled', other, False)
+                and Utils.get_value_as_string('email', other, '').strip().lower()
+                == email
+                and not self.is_cluster_administrator(other['username'])
+            ):
+                raise exceptions.invalid_params(
+                    f'{email} belongs to the account {other["username"]}. Single '
+                    'sign-on needs a different email address for each account.'
+                )
+
     def create_user(self, user: User, email_verified: bool = False) -> User:
         """
         create a new user
@@ -785,6 +807,7 @@ class AccountsService:
         # email
         email = user.email
         email = AuthUtils.sanitize_email(email)
+        self._check_email_not_shared(username, email)
 
         # password
         password = user.password
@@ -1133,6 +1156,7 @@ class AccountsService:
             new_email = AuthUtils.sanitize_email(user.email)
             existing_email = Utils.get_value_as_string('email', existing_user)
             if existing_email != new_email:
+                self._check_email_not_shared(username, new_email)
                 user_updates['email'] = new_email
                 self.user_pool.admin_update_email(
                     username, new_email, email_verified=email_verified
@@ -1220,6 +1244,10 @@ class AccountsService:
             raise AuthUtils.invalid_operation(
                 f'User: {username} is part way through being deleted. Delete it again.'
             )
+
+        self._check_email_not_shared(
+            username, Utils.get_value_as_string('email', existing_user, '')
+        )
 
         if existing_user.get('disable_pending'):
             self.disable_user(
@@ -1709,8 +1737,8 @@ class AccountsService:
             (then only the per-username bound applies)
         :param count: record one more refusal
         :param include_all_sources: when False and source is known, enforce only
-            the per-address bound so distributed guesses cannot lock out a
-            break-glass account from its own address
+            the per-address bound, so wrong guesses sent from other addresses
+            cannot lock a person out from their own
         :return: True once the username has used up its refusals for the window
         """
         # without a known address only the per-username bound applies: the low one
@@ -2137,12 +2165,10 @@ class AccountsService:
                 raise exceptions.invalid_params('password is required.')
 
             key_user = AuthUtils.sanitize_username(username)
-            # Keep the cluster administrator reachable from their own address even if
-            # other addresses spray failed sign-ins against the account.
-            include_all_sources = not self.is_cluster_administrator(key_user)
-            if self._password_refused(
-                key_user, source, include_all_sources=include_all_sources
-            ):
+            # Per address only: wrong passwords sent from elsewhere must not keep a
+            # person out of their own account. The user pool slows guesses made from
+            # many addresses.
+            if self._password_refused(key_user, source, include_all_sources=False):
                 raise exceptions.unauthorized_access('Invalid username or password')
 
             try:
@@ -2156,7 +2182,7 @@ class AccountsService:
                         key_user,
                         source,
                         count=True,
-                        include_all_sources=include_all_sources,
+                        include_all_sources=False,
                     )
                 raise
 

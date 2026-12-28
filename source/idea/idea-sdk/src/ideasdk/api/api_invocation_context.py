@@ -33,7 +33,14 @@ from pydantic import ValidationError
 
 # payload tracing writes whole requests and responses, so a field named for a credential is
 # masked wherever it is nested; *_id fields (token_id) are identifiers and stay readable
-_TRACE_MASKED_WORDS = ('password', 'secret', 'token', 'credential')
+_TRACE_MASKED_WORDS = (
+    'password',
+    'secret',
+    'token',
+    'credential',
+    'key_material',
+    'private_key',
+)
 
 
 def _trace_masked(value):
@@ -519,7 +526,8 @@ class ApiInvocationContext(ApiInvocationContextProtocol):
     # begin: audit logging methods
 
     def is_payload_tracing_enabled(self) -> bool:
-        if self.namespace == 'Auth.CreateApiToken':
+        # sign-in codes, sessions and SSH keys: these bodies are never written
+        if str(self.namespace).startswith('Auth.'):
             return False
         return self._context.config().get_bool(
             'cluster.logging.audit_logs.enable_payload_tracing', default=False

@@ -514,7 +514,7 @@ class WebPortal:
             Utils.get_value_as_string('browser_key_hash', sso_state, ''),
         ):
             raise exceptions.invalid_params(
-                f'sso state not found for this browser: {state}'
+                f'sso state not found for this browser: {state[:200]!r}'
             )
 
         # the way this sign-in started, whatever the settings say by now
@@ -523,7 +523,9 @@ class WebPortal:
                 state, browser_key_hash
             )
             if sso_state is None:
-                raise exceptions.invalid_params(f'sso state already used: {state}')
+                raise exceptions.invalid_params(
+                    f'sso state already used: {state[:200]!r}'
+                )
             auth_result = self.context.user_pool.sign_in_sso_user(
                 self._oidc_sign_in.finish(authorization_code, sso_state)
             )
@@ -533,7 +535,7 @@ class WebPortal:
             )
             if sso_state is None:
                 raise exceptions.invalid_params(
-                    f'sso state expired or already used: {state}'
+                    f'sso state expired or already used: {state[:200]!r}'
                 )
             auth_result = (
                 self.context.token_service.get_access_token_using_sso_auth_code(
