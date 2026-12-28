@@ -93,6 +93,23 @@ def match_username(users: List[Dict], email: str, administrator: str) -> str:
     return matches[0]
 
 
+def linked_username(users: List[Dict], identity: str, administrator: str):
+    """
+    the enabled account that signed in with this provider identity before, whatever email
+    either side has by now. None when no account is linked to it.
+    """
+    linked = [user for user in users if user.get('sso_identity') == identity]
+    if not linked:
+        return None
+    if (
+        len(linked) != 1
+        or not Utils.get_value_as_bool('enabled', linked[0], False)
+        or linked[0]['username'].strip().lower() == administrator.strip().lower()
+    ):
+        raise refuse('the account linked to this person cannot sign in')
+    return linked[0]['username']
+
+
 class OidcSignIn:
     def __init__(self, context: SocaContext):
         self.context = context
@@ -152,13 +169,25 @@ class OidcSignIn:
         claims = self._id_token_claims(
             provider, tokens.get('id_token'), sso_state['nonce']
         )
-        return match_username(
-            Utils.scan_all(self.context.accounts.user_dao.table, {}),
-            self._email(provider, claims, tokens.get('access_token')),
-            self.context.config().get_string(
-                'cluster.administrator_username', required=True
-            ),
+        administrator = self.context.config().get_string(
+            'cluster.administrator_username', required=True
         )
+        user_dao = self.context.accounts.user_dao
+        users = Utils.scan_all(user_dao.table, {'ConsistentRead': True})
+        # only sub with its issuer names a person for good: an email can be changed or
+        # given to someone else, so it finds the account at the first sign-in only
+        identity = f'{provider.issuer}#{claims["sub"]}'
+        username = linked_username(users, identity, administrator)
+        if username is not None:
+            return username
+        username = match_username(
+            users,
+            self._email(provider, claims, tokens.get('access_token')),
+            administrator,
+        )
+        if not user_dao.link_sso_identity(username, provider.issuer, claims['sub']):
+            raise refuse(f'{username} is linked to another person at the provider')
+        return username
 
     def _id_token_claims(self, provider: OidcProvider, id_token, nonce: str) -> Dict:
         if not isinstance(id_token, str) or not id_token:

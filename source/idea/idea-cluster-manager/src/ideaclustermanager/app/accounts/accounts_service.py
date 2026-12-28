@@ -1158,6 +1158,8 @@ class AccountsService:
             if existing_email != new_email:
                 self._check_email_not_shared(username, new_email)
                 user_updates['email'] = new_email
+                # the new address may be another person's: whoever has it links next
+                user_updates['sso_identity'] = None
                 self.user_pool.admin_update_email(
                     username, new_email, email_verified=email_verified
                 )
@@ -1255,7 +1257,14 @@ class AccountsService:
             )
         self.user_pool.admin_enable_user(username)
         self.user_dao.update_user(
-            {'username': username, 'enabled': True, 'reconcile_sources': []}
+            {
+                'username': username,
+                'enabled': True,
+                'reconcile_sources': [],
+                # how an administrator lets a person whose identity provider account
+                # was made again sign in: disable the account, then enable it
+                'sso_identity': None,
+            }
         )
         self._ssh_keys(existing_user, aside=False)
         self.group_dao.update_group(

@@ -10,6 +10,8 @@
 #  and limitations under the License.
 import logging
 
+import botocore.exceptions
+
 from ideasdk.utils import Utils
 from ideadatamodel import ListUsersRequest, ListUsersResult, SocaPaginator, User
 from ideasdk.context import SocaContext
@@ -166,6 +168,28 @@ class UserDAO:
         updated_user = result['Attributes']
         updated_user['username'] = username
         return updated_user
+
+    def link_sso_identity(self, username: str, issuer: str, subject: str) -> bool:
+        """
+        records who signs in as this account at the identity provider, once. a link made
+        under another issuer is replaced: the cluster has moved to a new provider since.
+        :return: False when the account is linked to someone else at this issuer
+        """
+        identity = f'{issuer}#{subject}'
+        linked = Attr('sso_identity')
+        try:
+            self.table.update_item(
+                Key={'username': AuthUtils.sanitize_username(username)},
+                ConditionExpression=Attr('username').exists()
+                & (linked.eq(identity) | ~linked.begins_with(f'{issuer}#')),
+                UpdateExpression='SET sso_identity = :identity',
+                ExpressionAttributeValues={':identity': identity},
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                return False
+            raise
+        return True
 
     def delete_user(self, username: str):
         username = AuthUtils.sanitize_username(username)

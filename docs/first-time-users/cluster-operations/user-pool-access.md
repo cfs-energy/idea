@@ -48,7 +48,7 @@ With the domain gone, the portal talks to the identity provider itself, so the p
     ./idea-admin.sh sso remove-domain --cluster-name <CLUSTER_NAME> --aws-region <REGION>
     ```
 
-The portal finds a person's account by email address. A sign-in is refused when no enabled account, or more than one, has the address, or when the provider says the address is not verified. The cluster administrator cannot sign in through single sign-on; someone who shares the administrator's address gets their own account.
+At a person's first sign-in, the portal finds their account by email address and saves the provider's permanent ID for them. Later sign-ins go by that ID, so an address given to someone else does not open the account. If a person's account at the provider was deleted and made again, disable their IDEA account and enable it, and the next sign-in links it again. A first sign-in is refused when no enabled account, or more than one, has the address, or when the provider says the address is not verified. The cluster administrator cannot sign in through single sign-on; someone who shares the administrator's address gets their own account.
 
 On a cluster without the domain, set up OIDC with `sso show-idp-info` and `sso configure`; there is nothing to confirm. `sso configure` refuses SAML there: turn the setting off first, as below.
 

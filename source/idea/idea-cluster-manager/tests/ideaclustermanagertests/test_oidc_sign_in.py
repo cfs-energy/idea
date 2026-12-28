@@ -406,3 +406,51 @@ def test_a_pool_without_the_trigger_or_that_says_no_is_a_refusal(pool):
     pool.client.admin_initiate_auth.return_value = {'ChallengeName': 'NEW_PASSWORD'}
     with pytest.raises(exceptions.SocaException):
         pool.pool.sign_in_sso_user('alice')
+
+
+def test_after_the_first_sign_in_the_email_finds_nobody_elses_account(idp, context):
+    dao = context.accounts.user_dao
+    for name in ('linkone', 'linktwo'):
+        dao.create_user(user(name, f'{name}@example.com'))
+    idp.sign_in.context.accounts.user_dao = dao
+
+    def sign_in(subject, email):
+        idp.claims.update(sub=subject, email=email)
+        idp.users = [dao.get_user('linkone'), dao.get_user('linktwo')]
+        return idp.finish()
+
+    assert sign_in('one', 'linkone@example.com') == 'linkone'
+    assert dao.get_user('linkone')['sso_identity'] == f'{ISSUER}#one'
+    # someone else who is given that address does not get the account
+    with pytest.raises(exceptions.SocaException, match='linked to another person'):
+        sign_in('two', 'linkone@example.com')
+    assert sign_in('two', 'linktwo@example.com') == 'linktwo'
+    # a person whose address changes keeps their account, and gets no second one
+    assert sign_in('one', 'linktwo@example.com') == 'linkone'
+    # a disabled account is refused, not looked up again by email
+    dao.update_user({'username': 'linkone', 'enabled': False})
+    with pytest.raises(exceptions.SocaException, match='cannot sign in'):
+        sign_in('one', 'linktwo@example.com')
+    # cleared by an administrator: the next sign-in links again
+    dao.update_user({'username': 'linkone', 'enabled': True, 'sso_identity': None})
+    assert sign_in('new', 'linkone@example.com') == 'linkone'
+    # another issuer: the cluster changed provider, so its people link again
+    dao.update_user({'username': 'linkone', 'sso_identity': 'https://old#one'})
+    assert sign_in('three', 'linkone@example.com') == 'linkone'
+    assert dao.get_user('linkone')['sso_identity'] == f'{ISSUER}#three'
+
+
+def test_a_new_email_or_an_enable_lets_the_account_be_linked_again(context):
+    from ideadatamodel import User
+
+    accounts = context.accounts
+    accounts.create_user(User(username='relink', email='relink@example.com'))
+    assert accounts.user_dao.link_sso_identity('relink', ISSUER, 'one')
+    assert not accounts.user_dao.link_sso_identity('relink', ISSUER, 'two')
+    accounts.modify_user(User(username='relink', email='relink2@example.com'))
+    assert accounts.user_dao.link_sso_identity('relink', ISSUER, 'two')
+    accounts.disable_user('relink')
+    # still linked while disabled
+    assert not accounts.user_dao.link_sso_identity('relink', ISSUER, 'three')
+    accounts.enable_user('relink')
+    assert accounts.user_dao.link_sso_identity('relink', ISSUER, 'three')
