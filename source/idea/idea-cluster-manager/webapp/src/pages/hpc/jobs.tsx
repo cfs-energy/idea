@@ -16,22 +16,24 @@ import React, {Component, RefObject} from "react";
 
 import IdeaListView, {IdeaListViewColumn} from "../../components/list-view";
 import {TableProps} from "../../ui";
-import {DeleteJobRequest, DeleteJobResult, SocaJob} from "../../client/data-model"
+import {DeleteJobRequest, DeleteJobResult, SocaFilter, SocaJob, SocaUserInputParamMetadata} from "../../client/data-model"
 import {AppContext} from "../../common";
 import {SchedulerAdminClient, SchedulerClient} from "../../client"
 import IdeaSplitPanel from "../../components/split-panel";
-import {Box, Button, ColumnLayout, ExpandableSection, formatMoney, Mono, SpaceBetween, StatusIndicator, Table, Tabs, useMedia, usePhone} from "../../ui";
+import {Alert, Box, Button, ColumnLayout, ExpandableSection, formatMoney, Mono, SpaceBetween, StatusIndicator, Table, Tabs, useMedia, usePhone} from "../../ui";
 import "./hpc.css";
 import {KeyValue, KeyValueGroup} from "../../components/key-value";
 import IdeaConfirm from "../../components/modals";
 import Utils from "../../common/utils";
 import {formatDateTime} from "../../common/dates";
 import {
-    displayJobId, formatDurationMinutes, formatProvisioningAttempt, getJobWaitingSignals, isArrayJobId, jobCostSoFar,
+    diagnoseJobFailure, displayJobId, formatDurationMinutes, formatProvisioningAttempt, getJobWaitingSignals, isArrayJobId, jobCostSoFar,
     JobElapsedState, jobFailureNextStep, JobRates, JobUtils, readJobRates
 } from "./hpc-utils";
 import {JobSelectionBar} from "./job-selection-bar";
 import {DateCell, formatColumnMoney} from "./hpc-cells";
+import {JobLogPreview} from "./job-log-preview";
+import {NoSchedulerState} from "./no-scheduler-state";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -425,22 +427,45 @@ export function hideOwnerByDefault() {
 export interface JobInfoProps {
     job: SocaJob
     now?: Date  // fixed clock for tests; defaults to the browser clock
+    canOpenFiles?: boolean
+    onOpenInFiles?: (folder: string) => void
+    onWatchFullLog?: (file: string) => void
 }
 
-/** Job Info tab of the job split panel. Every value is already on the client in the job listing
- * response; nothing is fetched and nothing is predicted. */
+/** Job Info tab of the job split panel. Metadata is already on the client in the job listing
+ * response; when the signed-in user owns the job, log previews tail the recorded error/output files. */
 export function JobInfo(props: JobInfoProps) {
     const job = props.job
     const now = (props.now) ? props.now : new Date()
     const jobUtil = new JobUtils(job)
+    const diagnosis = diagnoseJobFailure(job)
+    const isFailed = jobStatusLabel(job).startsWith('Failed') || job.disposition === 'failed'
     // ids, times and durations are figures: the mono face (DESIGN type rules); an empty one keeps the dash
     const mono = (value: any) => Utils.isEmpty(value) ? undefined : <Mono>{value}</Mono>
     const date = (value?: string) => {
         const parsed = value ? new Date(value) : undefined
         return parsed && !Number.isNaN(parsed.getTime()) ? mono(formatDateTime(parsed)) : undefined
     }
+    const logPreview =
+        props.canOpenFiles && (job.error_path || job.output_path || job.working_directory) ? (
+            <JobLogPreview
+                key={`${job.job_id ?? ''}:${job.error_path ?? ''}:${job.output_path ?? ''}`}
+                errorPath={job.error_path}
+                outputPath={job.output_path}
+                workingDirectory={job.working_directory}
+                autoLoad={isFailed}
+                onOpenInFiles={props.onOpenInFiles}
+                onWatchFullLog={props.onWatchFullLog}
+            />
+        ) : null
     return (
         <SpaceBetween size="m">
+        {isFailed && diagnosis && (
+            <Alert type="error" header={diagnosis.headline}>
+                {diagnosis.detail}
+            </Alert>
+        )}
+        {isFailed && logPreview}
         <ColumnLayout columns={3} variant="text-grid">
             {/* the status carries the run time against the walltime, so no second elapsed row */}
             <KeyValue title="Status" type="react-node" value={<JobStatus job={job} now={now} detail={true}/>}/>
@@ -459,6 +484,8 @@ export function JobInfo(props: JobInfoProps) {
             {/* a job that never started has no run time; 0 seconds would read as "less than 1 min" */}
             <KeyValue title="Total Time" type="react-node"
                       value={mono(Utils.isEmpty(job.start_time) ? '-' : formatDurationMinutes(jobUtil.getTotalTimeSeconds()))}/>
+            {job.job_script_path && <KeyValue title="Script" type="react-node" value={mono(job.job_script_path)}/>}
+            {job.working_directory && <KeyValue title="Working Folder" type="react-node" value={mono(job.working_directory)}/>}
             {job.scratch_removed_at && <KeyValue title="Scratch Folder" type="react-node" value={
                 <StatusIndicator type="info">Removed by scratch cleanup on {new Date(job.scratch_removed_at).toLocaleString()}</StatusIndicator>
             }/>}
@@ -468,6 +495,7 @@ export function JobInfo(props: JobInfoProps) {
                     <StatusIndicator type="error">{job.error_message}</StatusIndicator>
                 }/>}
         </ColumnLayout>
+        {!isFailed && logPreview}
         <ExpandableSection headerText="Technical details">
             <ColumnLayout columns={3} variant="text-grid">
                 <KeyValue title="Job Group" value={job.job_group} clipboard={true}/>
@@ -501,6 +529,8 @@ export interface JobsState {
     jobSelected: boolean
     // hourly rates by instance type, from recent finished jobs, for the cost-so-far estimate
     rates?: JobRates
+    queueNames: string[]
+    projectNames: string[]
 }
 
 class Jobs extends Component<JobsProps, JobsState> {
@@ -524,14 +554,162 @@ class Jobs extends Component<JobsProps, JobsState> {
         }
         this.state = {
             splitPanelOpen: !!this.linkedJobId,
-            jobSelected: !!this.linkedJobId
+            jobSelected: !!this.linkedJobId,
+            queueNames: [],
+            projectNames: []
+        }
+    }
+
+    isSchedulerDeployed(): boolean {
+        try {
+            return AppContext.get().getClusterSettingsService().isSchedulerDeployed() !== false
+        } catch {
+            return true
+        }
+    }
+
+    isAnalyticsDeployed(): boolean {
+        try {
+            return AppContext.get().getClusterSettingsService().isAnalyticsDeployed() !== false
+        } catch {
+            return true
         }
     }
 
     componentDidMount() {
+        if (!this.isSchedulerDeployed()) {
+            return
+        }
         if (this.isActiveJobs()) {
             this.loadRates()
         }
+        this.loadFilterOptions()
+    }
+
+    /** Populate Queue and Project filter choices from cluster metadata; failures fall back to values seen in rows. */
+    loadFilterOptions() {
+        try {
+            const projectsClient = AppContext.get().client().projects()
+            if (this.props.scope === 'user') {
+                Promise.resolve(projectsClient.getUserProjects({})).then(res => {
+                    const names = (res?.projects ?? [])
+                        .map(p => p.name)
+                        .filter((n): n is string => typeof n === 'string' && n.length > 0)
+                    if (names.length > 0) {
+                        this.mergeFilterNames([], names)
+                    }
+                }).catch(() => undefined)
+            } else {
+                Promise.resolve(projectsClient.listProjects({paginator: {page_size: 100}})).then(res => {
+                    const names = (res?.listing ?? [])
+                        .map(p => p.name)
+                        .filter((n): n is string => typeof n === 'string' && n.length > 0)
+                    if (names.length > 0) {
+                        this.mergeFilterNames([], names)
+                    }
+                }).catch(() => undefined)
+            }
+        } catch {
+            // ignore when projects client is unmocked in lightweight unit tests
+        }
+        try {
+            if (this.props.scope === 'admin') {
+                Promise.resolve(this.schedulerAdmin().listQueueProfiles({})).then(res => {
+                    const queues: string[] = []
+                    for (const profile of (res?.listing ?? [])) {
+                        for (const q of (profile.queues ?? [])) {
+                            if (q) queues.push(q)
+                        }
+                    }
+                    if (queues.length > 0) {
+                        this.mergeFilterNames(queues, [])
+                    }
+                }).catch(() => undefined)
+            } else {
+                Promise.resolve(this.scheduler().listQueues({})).then(res => {
+                    const queues = (res?.listing ?? [])
+                        .map(q => q.name)
+                        .filter((n): n is string => typeof n === 'string' && n.length > 0)
+                    if (queues.length > 0) {
+                        this.mergeFilterNames(queues, [])
+                    }
+                }).catch(() => undefined)
+            }
+        } catch {
+            // ignore when queues are unmocked in lightweight unit tests
+        }
+    }
+
+    mergeFilterNames(queues: string[], projects: string[]) {
+        const nextQueues = Array.from(new Set([...this.state.queueNames, ...queues])).sort()
+        const nextProjects = Array.from(new Set([...this.state.projectNames, ...projects])).sort()
+        if (nextQueues.length !== this.state.queueNames.length || nextProjects.length !== this.state.projectNames.length) {
+            this.setState({queueNames: nextQueues, projectNames: nextProjects})
+        }
+    }
+
+    buildSelectFilters(): SocaUserInputParamMetadata[] {
+        const stateFilter: SocaUserInputParamMetadata = this.isActiveJobs()
+            ? {
+                name: 'state',
+                title: 'State',
+                choices: [
+                    {title: 'All states', value: ''},
+                    {title: 'Running', value: 'running'},
+                    {title: 'Provisioning', value: 'provisioning'},
+                    {title: 'Queued', value: 'queued'},
+                    {title: 'Held', value: 'held'},
+                ]
+            }
+            : {
+                name: 'disposition',
+                title: 'Outcome',
+                choices: [
+                    {title: 'All outcomes', value: ''},
+                    {title: 'Finished', value: 'ran'},
+                    {title: 'Failed', value: 'failed'},
+                    {title: 'Held', value: 'held'},
+                    {title: 'Deleted', value: 'deleted'},
+                ]
+            }
+        const filters: SocaUserInputParamMetadata[] = [
+            stateFilter,
+            {
+                name: 'queue',
+                title: 'Queue',
+                choices: [
+                    {title: 'All queues', value: ''},
+                    ...this.state.queueNames.map(q => ({title: q, value: q}))
+                ]
+            },
+            {
+                name: 'project',
+                title: 'Project',
+                choices: [
+                    {title: 'All projects', value: ''},
+                    ...this.state.projectNames.map(p => ({title: p, value: p}))
+                ]
+            }
+        ]
+        return filters
+    }
+
+    runAgain(job: SocaJob, recoveryAction?: 'raise-memory' | 'raise-walltime') {
+        if (!job.job_script_path) {
+            return
+        }
+        const params = new URLSearchParams()
+        params.set('file', job.job_script_path)
+        if (recoveryAction) {
+            params.set('suggest', recoveryAction)
+        }
+        if (job.job_id) {
+            params.set('from_job', displayJobId(job.job_id))
+        }
+        if (job.queue_time) {
+            params.set('submitted_at', String(job.queue_time))
+        }
+        this.props.navigate(`/home/script-workbench?${params.toString()}`)
     }
 
     /** Rates for the cost-so-far estimate, read back from the last month of finished jobs: the same
@@ -736,11 +914,15 @@ class Jobs extends Component<JobsProps, JobsState> {
                 ]}
                 showPaginator={true}
                 showLastRefreshed={true}
-                // the active-jobs read shares a lock with the scheduler's provisioning
-                // threads, so polling is opt-in and never offered on the all-jobs views
+                // User Active jobs auto-refresh while the tab is visible (pauses when hidden) and can be toggled off;
+                // never offered on all-users admin views where the read shares the scheduler lock.
                 enableAutoRefresh={this.props.scope === 'user' && this.isActiveJobs()}
-                showFilters={true}
-                showDateRange={(this.props.type === 'completed')}
+                autoRefreshDefault={this.props.scope === 'user' && this.isActiveJobs()}
+                showFilters={this.isActiveJobs() || this.isAnalyticsDeployed()}
+                filterType="select"
+                selectFilters={this.buildSelectFilters()}
+                filteringPlaceholder="Search by name, ID, queue, or project"
+                showDateRange={this.isCompletedJobs() && this.isAnalyticsDeployed()}
                 dateRange={{
                     type: 'relative',
                     amount: 1,
@@ -760,35 +942,33 @@ class Jobs extends Component<JobsProps, JobsState> {
                     }
                 ]}
                 onFilter={(filters) => {
-                    const filterString = Utils.asString(filters[0].value).trim()
-                    if (this.linkedJobId && filterString === this.linkedJobId) return [{key: 'job_id', value: this.linkedJobId}]
-                    this.linkedJobId = null
-                    if (Utils.isEmpty(filterString)) {
-                        return []
-                    } else if (Utils.isPositiveInteger(filterString)) {
-                        return [
-                            {
-                                key: 'job_id',
-                                value: filterString
+                    const out: SocaFilter[] = []
+                    for (const filter of filters) {
+                        if (filter.key === '$all' || filter.key === 'any') {
+                            const filterString = Utils.asString(filter.value).trim()
+                            if (this.linkedJobId && filterString === this.linkedJobId) {
+                                out.push({key: 'job_id', value: this.linkedJobId})
+                                continue
                             }
-                        ]
+                            this.linkedJobId = null
+                            if (Utils.isEmpty(filterString)) {
+                                continue
+                            } else if (Utils.isPositiveInteger(filterString)) {
+                                out.push({key: 'job_id', value: filterString})
+                            } else {
+                                const jobIds = filterString.split(',').map(jobId => jobId.trim()).filter(jobId => jobId.length > 0)
+                                if (filterString.includes(',') && jobIds.length > 0 && jobIds.every(jobId => Utils.isPositiveInteger(jobId))) {
+                                    out.push({key: 'job_id', value: jobIds})
+                                } else {
+                                    out.push({key: '$all', value: filterString})
+                                }
+                            }
+                        } else if (Utils.isNotEmpty(filter.value)) {
+                            this.linkedJobId = null
+                            out.push({key: filter.key, value: filter.value})
+                        }
                     }
-                    const jobIds = filterString.split(',').map(jobId => jobId.trim()).filter(jobId => jobId.length > 0)
-                    if (filterString.includes(',') && jobIds.length > 0 && jobIds.every(jobId => Utils.isPositiveInteger(jobId))) {
-                        return [
-                            {
-                                key: 'job_id',
-                                value: jobIds
-                            }
-                        ]
-                    } else {
-                        return [
-                            {
-                                key: '$all',
-                                value: filterString
-                            }
-                        ]
-                    }
+                    return out
                 }}
                 onRefresh={() => {
                     this.selectedJobId = null
@@ -803,10 +983,24 @@ class Jobs extends Component<JobsProps, JobsState> {
                     this.setState({
                         splitPanelOpen: true,
                         jobSelected: true
-                    }, () => {
+                    })
+                }}
+                onRowClick={(event) => {
+                    const job = event.detail.item
+                    this.selectedJobId = job.job_id ?? null
+                    this.getListing().setSelectedItems([job], () => {
+                        this.setState({
+                            splitPanelOpen: true,
+                            jobSelected: true
+                        })
                     })
                 }}
                 onRecordsFetched={(listing: SocaJob[]) => {
+                    const queues = listing.map(j => j.queue).filter((q): q is string => Boolean(q))
+                    const projects = listing.map(j => j.project).filter((p): p is string => Boolean(p))
+                    if (queues.length > 0 || projects.length > 0) {
+                        this.mergeFilterNames(queues, projects)
+                    }
                     if (!this.state.jobSelected) {
                         return
                     }
@@ -861,24 +1055,69 @@ class Jobs extends Component<JobsProps, JobsState> {
     }
 
     buildSplitPanelContent() {
-        const selected = () => this.getSelected()!
+        const currentJob = this.getSelected()
+        if (!this.isSelected() || currentJob == null) {
+            return null
+        }
+        const selected = () => currentJob
         const jobUtil = () => new JobUtils(selected())
-        const jobParams = () => selected().params!
-        return (this.isSelected() && this.getSelected() != null &&
+        const jobParams = () => selected().params ?? {}
+        const currentUser = (() => {
+            try {
+                return AppContext.get().auth().getUsername()
+            } catch {
+                return ''
+            }
+        })()
+        const isOwner = this.props.scope === 'user' || (Boolean(currentJob.owner) && currentJob.owner === currentUser)
+        const diagnosis = diagnoseJobFailure(currentJob)
+        const canRunAgain = isOwner && Boolean(currentJob.job_script_path)
+        return (
             <IdeaSplitPanel
-                title={`Job ${displayJobId(this.getSelected()?.job_id)}`}
+                title={`Job ${displayJobId(currentJob.job_id)}`}
             >
+                {(canRunAgain || this.isActiveJobs() || (isOwner && !currentJob.job_script_path)) && (
+                    <div className="hpc-detail-actions">
+                        {canRunAgain && (
+                            <Button
+                                variant={this.isActiveJobs() ? 'normal' : 'primary'}
+                                onClick={() => this.runAgain(currentJob, diagnosis?.recoveryAction)}
+                            >
+                                Run again
+                            </Button>
+                        )}
+                        {this.isActiveJobs() && (
+                            <Button
+                                className="ui-btn--danger"
+                                onClick={() => this.getDeleteJobConfirmModal().show()}
+                            >
+                                Delete job
+                            </Button>
+                        )}
+                        {isOwner && !currentJob.job_script_path && (
+                            <span className="hpc-detail-actions__note">
+                                Script path was not recorded for this job.
+                            </span>
+                        )}
+                    </div>
+                )}
+                <div className="hpc-job-detail-tabs">
                 <Tabs
                     tabs={[
                         {
                             label: 'Job info',
                             id: 'job-info',
                             content: (
-                                <JobInfo job={selected()}/>
+                                <JobInfo
+                                    job={selected()}
+                                    canOpenFiles={isOwner}
+                                    onOpenInFiles={folder => this.props.navigate(`/home/file-browser?cwd=${encodeURIComponent(folder)}`)}
+                                    onWatchFullLog={file => this.props.navigate(`/home/file-browser/tail?file=${encodeURIComponent(file)}`)}
+                                />
                             )
                         },
                         {
-                            label: 'Compute stack',
+                            label: this.props.phone ? 'Compute' : 'Compute stack',
                             id: 'compute-stack',
                             content: (
                                 <ColumnLayout columns={2} variant="text-grid">
@@ -951,7 +1190,7 @@ class Jobs extends Component<JobsProps, JobsState> {
                             )
                         },
                         {
-                            label: 'Execution hosts',
+                            label: this.props.phone ? 'Hosts' : 'Execution hosts',
                             id: 'execution-hosts',
                             content: (
                                 <Table items={(selected().execution_hosts) ? selected().execution_hosts! : []}
@@ -990,12 +1229,13 @@ class Jobs extends Component<JobsProps, JobsState> {
                             content: <JobCosts job={selected()} rates={this.state.rates}/>
                         },
                         ...(selected().state === 'finished' && selected().estimated_budget_usage ? [{
-                            label: 'Budget impact',
+                            label: this.props.phone ? 'Budget' : 'Budget impact',
                             id: 'budget-impact',
                             content: <JobBudgetImpact job={selected()}/>
                         }] : [])
                     ]}
                 />
+                </div>
             </IdeaSplitPanel>)
     }
 
@@ -1061,6 +1301,26 @@ class Jobs extends Component<JobsProps, JobsState> {
             }
         }
 
+        if (!this.isSchedulerDeployed()) {
+            return (
+                <IdeaAppLayout
+                    ideaPageId={this.props.ideaPageId}
+                    onPageChange={this.props.onPageChange}
+                    sideNavHeader={this.props.sideNavHeader}
+                    sideNavItems={this.props.sideNavItems}
+                    onSideNavChange={this.props.onSideNavChange}
+                    onFlashbarChange={this.props.onFlashbarChange}
+                    flashbarItems={this.props.flashbarItems}
+                    breadcrumbItems={breadcrumbs()}
+                    content={
+                        <NoSchedulerState
+                            onGoHome={() => this.props.navigate('/home')}
+                        />
+                    }
+                />
+            )
+        }
+
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
@@ -1075,8 +1335,9 @@ class Jobs extends Component<JobsProps, JobsState> {
                     <div>
                         {this.buildDeleteJobConfirmModal()}
                         {this.buildListing()}
-                        {this.props.phone && this.isActiveJobs() && this.isSelected() && this.getSelected() != null &&
-                            <JobSelectionBar label={this.state.splitPanelOpen ? undefined : `Job ${displayJobId(this.getSelected()?.job_id)}`}
+                        {/* On a phone, Delete job sits inside the open detail drawer so there is only one Close button */}
+                        {this.props.phone && this.isActiveJobs() && this.isSelected() && this.getSelected() != null && !this.state.splitPanelOpen &&
+                            <JobSelectionBar label={`Job ${displayJobId(this.getSelected()?.job_id)}`}
                                              actionLabel="Delete job"
                                              onAction={() => this.getDeleteJobConfirmModal().show()}
                                              onClear={() => {
@@ -1089,9 +1350,12 @@ class Jobs extends Component<JobsProps, JobsState> {
                 splitPanelOpen={this.state.splitPanelOpen}
                 splitPanel={this.buildSplitPanelContent()}
                 onSplitPanelToggle={(event: any) => {
-
+                    if (!event.detail.open) {
+                        this.selectedJobId = null
+                        this.getListing()?.setSelectedItems([])
+                    }
                     this.setState({
-                        jobSelected: false,
+                        jobSelected: event.detail.open,
                         splitPanelOpen: event.detail.open
                     })
                 }}

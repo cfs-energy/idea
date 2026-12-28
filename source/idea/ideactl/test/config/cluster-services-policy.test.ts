@@ -62,15 +62,16 @@ it('stays within the role inline policy limit with every conditional block enabl
   const bytes = JSON.stringify({Statement: statements}).length;
   t.diagnostic(`Rendered task policy: ${bytes} bytes; generated policy reserve: 950 bytes`);
   assert.ok(bytes + 950 <= 10240);
-  // The terminal TTL read adds one table-scoped statement; retain the actual role limit above.
-  assert.ok(JSON.stringify({Statement: statements}).length <= 8750, `task policy renders ${JSON.stringify({Statement: statements}).length} bytes`);
+  // The terminal TTL read and file-operations table add to the template; retain the actual role limit above.
+  assert.ok(JSON.stringify({Statement: statements}).length <= 8850, `task policy renders ${JSON.stringify({Statement: statements}).length} bytes`);
 });
 
-it('includes the dedicated personal cost table in the existing DynamoDB statement', () => {
+it('includes the dedicated personal cost and file operations tables in the existing DynamoDB statement', () => {
   const statements = policy(false, {}, true);
   const statement = statements.find(s => s.Action.includes('dynamodb:UpdateItem'))!;
   const resources = statement.Resource as unknown as string[];
   assert.ok(resources.some(resource => resource.endsWith(':table/example.cluster-manager.personal-costs')));
+  assert.ok(resources.some(resource => resource.endsWith(':table/example.cluster-manager.file-operations')));
   assert.ok(statement.Action.includes('dynamodb:CreateTable'));
 });
 

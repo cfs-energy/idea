@@ -22,6 +22,8 @@ import {personalCostsCache} from '../../client/personal-costs-cache';
 import {GetCostTickerResult} from '../../client/data-model';
 import {COMPUTE_NOTE} from '../../pages/reporting/reporting-format';
 import {JumpBox} from './jump-box';
+import FileActivity from './file-activity';
+import {fileActivityStore} from '../../service/file-activity-store';
 import {usePhone} from '../../common/use-media';
 
 export interface IdeaNavbarProps {
@@ -81,7 +83,12 @@ export class IdeaNavbar extends Component<IdeaNavbarProps, IdeaNavbarState> {
     componentDidMount() {
         applyTheme(this.state.darkMode, this.state.compactMode)
         this.unsubscribeShell = shellStore.subscribe(() => this.forceUpdate())
-        if (hasAccess(AppContext.get(), 'cluster')) void shellStore.loadTargets(AppContext.get().client().terminal())
+        if (hasAccess(AppContext.get(), 'cluster')) {
+            void shellStore.loadTargets(AppContext.get().client().terminal())
+            if (!fileActivityStore.get().loaded) {
+                void fileActivityStore.loadOperations(AppContext.get().client().fileBrowser())
+            }
+        }
         this.refreshTicker()
         this.tickerPoll = setInterval(() => {
             if (document.visibilityState === 'visible') this.refreshTicker()
@@ -212,6 +219,7 @@ export class IdeaNavbar extends Component<IdeaNavbarProps, IdeaNavbarState> {
                 </a>
                 <JumpBox/>
                 <div className="idea-header__utilities">
+                    <FileActivity phone={phone}/>
                     {!phone && <span className="idea-header__bell">
                         <ButtonDropdown variant="icon" iconName="notification" ariaLabel="Notifications"
                                         items={[passwordNotice

@@ -1,124 +1,67 @@
-import {useEffect, useRef, useState} from "react";
-import {Alert, Box, Button, Icon, Modal, ProgressBar, SpaceBetween, toast} from "../../ui";
+import {useEffect, useMemo, useRef, useState} from "react";
+import {Alert, Box, Button, Icon, Modal, ProgressBar, SpaceBetween} from "../../ui";
 import {AppContext} from "../../common";
 import {formatFileSize} from "./file-browser-table";
+import {
+    describeUploadFailure,
+    describeUploadOutcome,
+    fileActivityStore,
+    isUploadBatchActive,
+    sendUpload,
+    uploadBody,
+    UploadItem,
+    uploadName,
+    UploadResult,
+    useFileActivity
+} from "../../service/file-activity-store";
 
-/** One file to send, under the name the server should save it as. */
-export interface UploadItem {
-    file: File
-    name: string
-}
+export type {UploadItem, UploadResult};
+export {describeUploadFailure, describeUploadOutcome, sendUpload, uploadBody, uploadName};
 
-/**
- * The name a file is sent under. A file chosen inside a folder (picked or dropped) goes as its path from that folder
- * down, e.g. photos/2024/a.jpg, so the server recreates the tree under the destination; a plain file keeps its name.
- */
-export function uploadName(name: string, relativePath?: unknown): string {
-    if (typeof relativePath !== 'string') return name
-    const path = relativePath.replace(/^\/+/, '')
-    return path.includes('/') ? path : name
-}
+const MAX_SHOWN_PENDING_FILES = 50
+const SUMMARY_PREVIEW_FILES = 5
+const MAX_SHOWN_UPLOAD_FAILURES = 50
+const MAX_SHOWN_UPLOAD_NOTES = 20
 
-/** Anything about a finished upload that differs from what the person chose. */
-export function describeUploadOutcome(payload?: {
-    files_renamed?: {original_name: string, final_name: string}[]
-    files_skipped?: string[]
-}): string | null {
-    const renamed = payload?.files_renamed ?? []
-    const skipped = payload?.files_skipped ?? []
-    const parts: string[] = []
-    if (renamed.length > 0) {
-        const shown = renamed.slice(0, 3).map((file) => `${file.original_name} as ${file.final_name}`).join(', ')
-        const more = renamed.length - 3
-        parts.push(`Saved ${shown}${more > 0 ? `, and ${more} more under new names` : ''}.`)
-    }
-    if (skipped.length > 0) {
-        const shown = skipped.slice(0, 10).join(', ')
-        // the server skips a name with no usable characters, and a folder path it will not create
-        parts.push(`Not saved: ${shown}${skipped.length > 10 ? `, and ${skipped.length - 10} more` : ''}. The name or folder path could not be used: rename it and upload it again.`)
-    }
-    return parts.length > 0 ? parts.join(' ') : null
-}
-
-/** Why an upload failed, from the server's answer, without error codes. */
-export function describeUploadFailure(responseText?: string): string {
-    let answer: {error_code?: string, message?: string} = {}
-    try {
-        answer = JSON.parse(responseText ?? '{}')
-    } catch {
-        // an answer from something in front of the server, not worth showing
-    }
-    if (answer.error_code === 'UNAUTHORIZED_ACCESS') {
-        return "You don't have permission to add files to this folder."
-    }
-    return answer.message ?? 'The upload failed. Try again.'
-}
-
-/** The request body: every file in ONE multipart PUT, field files[], each part named by uploadName. */
-export function uploadBody(items: UploadItem[]): FormData {
-    const body = new FormData()
-    items.forEach(item => body.append('files[]', item.file, item.name))
-    return body
-}
-
-export interface UploadResult {
-    ok: boolean
-    message: string | null
-}
-
-/**
- * Sends the files. One request, not resumable or chunked, as before: the server streams the parts to disk.
- * shortcut: a dropped connection loses the whole request; add chunked/resumable upload when people upload files
- * large enough for that to matter.
- */
-export function sendUpload(endpoint: string, accessToken: string, items: UploadItem[], onProgress: (sent: number, total: number) => void) {
-    const xhr = new XMLHttpRequest()
-    const done = new Promise<UploadResult>(resolve => {
-        xhr.upload.onprogress = event => onProgress(event.loaded, event.total)
-        xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-                let payload
-                try {
-                    payload = JSON.parse(xhr.responseText)?.payload
-                } catch {
-                    payload = undefined
-                }
-                resolve({ok: true, message: describeUploadOutcome(payload)})
-            } else {
-                resolve({ok: false, message: describeUploadFailure(xhr.responseText)})
-            }
-        }
-        xhr.onerror = () => resolve({ok: false, message: 'The upload failed. Check your connection and try again.'})
-        xhr.onabort = () => resolve({ok: false, message: 'Upload cancelled. Nothing after the last finished file was saved.'})
-    })
-    xhr.open('PUT', endpoint)
-    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`)
-    xhr.send(uploadBody(items))
-    return {done, abort: () => xhr.abort()}
+interface FileWithRelativePath extends File {
+    webkitRelativePath: string
 }
 
 /** Every file under a dropped entry, named by its path from the drop. */
-async function entryItems(entry: any): Promise<UploadItem[]> {
-    if (entry == null) return []
+async function entryItems(entry: FileSystemEntry | null | undefined): Promise<UploadItem[]> {
+    if (entry == null) {
+        return []
+    }
     if (entry.isFile) {
-        const file: File = await new Promise((resolve, reject) => entry.file(resolve, reject))
+        const fileEntry = entry as FileSystemFileEntry
+        const file: File = await new Promise((resolve, reject) => fileEntry.file(resolve, reject))
         return [{file, name: uploadName(file.name, entry.fullPath)}]
     }
-    const reader = entry.createReader()
-    const children: any[] = []
-    // readEntries hands back a directory in batches until it returns an empty one
+    if (!entry.isDirectory) {
+        return []
+    }
+    const dirEntry = entry as FileSystemDirectoryEntry
+    const reader = dirEntry.createReader()
+    const children: FileSystemEntry[] = []
+    // readEntries hands back a directory in batches until it returns an empty one.
     for (;;) {
-        const batch: any[] = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))
-        if (batch.length === 0) break
+        const batch: FileSystemEntry[] = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))
+        if (batch.length === 0) {
+            break
+        }
         children.push(...batch)
     }
     return (await Promise.all(children.map(entryItems))).flat()
 }
 
 async function droppedItems(transfer: DataTransfer): Promise<UploadItem[]> {
-    const entries = Array.from(transfer.items ?? []).map(item => (item as any).webkitGetAsEntry?.()).filter(Boolean)
-    if (entries.length > 0) return (await Promise.all(entries.map(entryItems))).flat()
-    return Array.from(transfer.files).map(file => ({file, name: file.name}))
+    const entries = Array.from(transfer.items ?? [])
+        .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
+        .filter((entry): entry is FileSystemEntry => entry != null)
+    if (entries.length > 0) {
+        return (await Promise.all(entries.map(entryItems))).flat()
+    }
+    return Array.from(transfer.files).map((file) => ({file, name: file.name}))
 }
 
 const uploadKey = ({file, name}: UploadItem) => `${name}\u0000${file.size}\u0000${file.lastModified}`
@@ -126,160 +69,287 @@ const uploadKey = ({file, name}: UploadItem) => `${name}\u0000${file.size}\u0000
 /** Adds files to the list, skipping one already in it (same name, size and modified time) or repeated in the batch. */
 export function addUploadItems(current: UploadItem[], more: UploadItem[]): UploadItem[] {
     const seen = new Set(current.map(uploadKey))
-    return [...current, ...more.filter(item => !seen.has(uploadKey(item)) && seen.add(uploadKey(item)))]
+    return [...current, ...more.filter((item) => !seen.has(uploadKey(item)) && Boolean(seen.add(uploadKey(item))))]
 }
 
 const pickedItems = (files: FileList | null): UploadItem[] =>
-    Array.from(files ?? []).map(file => ({file, name: uploadName(file.name, (file as any).webkitRelativePath || undefined)}))
+    Array.from(files ?? []).map((file) => ({
+        file,
+        name: uploadName(file.name, (file as FileWithRelativePath).webkitRelativePath || undefined)
+    }))
 
 export interface UploadDialogProps {
     visible: boolean
-    /** the folder the files go to */
+    /** The folder the files go to. */
     cwd: string
     endpoint: (cwd: string) => string
     onClose: () => void
-    /** after every finished upload, so the listing shows what arrived */
+    /** Called when an upload finishes, so the listing shows what arrived. */
     onUploaded: () => void
 }
 
-/** Pick or drop files and folders, then send them to the folder on show. */
+/**
+ * Pick or drop files and folders, then send them one file per request via the portal-wide Activity store.
+ * Uploads continue if the user closes this dialog or navigates around the portal while this tab stays open.
+ */
 export default function UploadDialog({visible, cwd, endpoint, onClose, onUploaded}: UploadDialogProps) {
     const [items, setItems] = useState<UploadItem[]>([])
     const [dragging, setDragging] = useState(false)
-    const [progress, setProgress] = useState<{sent: number, total: number} | null>(null)
-    const [result, setResult] = useState<UploadResult | null>(null)
-    const abort = useRef<(() => void) | null>(null)
+    const [batchId, setBatchId] = useState<string | null>(null)
     const filesInput = useRef<HTMLInputElement>(null)
     const folderInput = useRef<HTMLInputElement>(null)
-    const shown = useRef(visible)
-    shown.current = visible
+    const activity = useFileActivity()
+    const lastNotifiedVersion = useRef(activity.finishedVersion)
 
-    // Browser Back closes the dialog instead of leaving the page, as the old uploader did.
+    // Notify parent when any upload batch completes while this dialog is mounted.
     useEffect(() => {
-        if (!visible) return
-        window.history.pushState({...window.history.state, ideaUpload: true}, '')
+        if (activity.finishedVersion > lastNotifiedVersion.current) {
+            lastNotifiedVersion.current = activity.finishedVersion
+            if (activity.lastFinished?.kind === "upload") {
+                onUploaded()
+            }
+        }
+    }, [activity.finishedVersion, activity.lastFinished, onUploaded])
+
+    // Browser Back closes the dialog instead of leaving the page.
+    useEffect(() => {
+        if (!visible) {
+            return
+        }
+        const currentState = window.history.state != null && typeof window.history.state === "object"
+            ? (window.history.state as Record<string, unknown>)
+            : {}
+        window.history.pushState({...currentState, ideaUpload: true}, "")
         const onPop = () => onClose()
-        window.addEventListener('popstate', onPop)
+        window.addEventListener("popstate", onPop)
         return () => {
-            window.removeEventListener('popstate', onPop)
-            if (window.history.state?.ideaUpload) window.history.back()
+            window.removeEventListener("popstate", onPop)
+            const latestState = window.history.state != null && typeof window.history.state === "object"
+                ? (window.history.state as {ideaUpload?: boolean})
+                : null
+            if (latestState?.ideaUpload) {
+                window.history.back()
+            }
         }
     }, [visible]) // eslint-disable-line react-hooks/exhaustive-deps
 
-    // webkitdirectory is not a React prop
+    // webkitdirectory is not a standard React prop.
     useEffect(() => {
-        folderInput.current?.setAttribute('webkitdirectory', '')
+        folderInput.current?.setAttribute("webkitdirectory", "")
     }, [visible])
 
+    const currentBatch = batchId != null
+        ? activity.uploads.find((candidate) => candidate.id === batchId) ?? null
+        : null
+    const busy = currentBatch != null && isUploadBatchActive(currentBatch)
+
     const add = (more: UploadItem[]) => {
-        setResult(null)
-        setItems(current => addUploadItems(current, more))
+        setBatchId(null)
+        setItems((current) => addUploadItems(current, more))
     }
 
-    const start = async () => {
-        const sending = items
-        setResult(null)
-        setProgress({sent: 0, total: sending.reduce((sum, item) => sum + item.file.size, 0)})
-        // read at send time, not when the dialog opened: a dialog left open outlives a token
-        let token: string
-        try {
-            token = await AppContext.get().auth().getAccessToken()
-        } catch (error) {
-            console.error(error)
-            setProgress(null)
-            setResult({ok: false, message: 'The upload did not start because your sign-in could not be renewed. Sign in again, then retry.'})
+    const start = () => {
+        if (items.length === 0) {
             return
         }
-        const upload = sendUpload(endpoint(cwd), token, sending, (sent, total) => setProgress({sent, total}))
-        abort.current = upload.abort
-        const outcome = await upload.done
-        abort.current = null
-        setProgress(null)
-        setResult(outcome)
-        if (outcome.ok) setItems([])
-        // a failed bundle may still have saved the parts before it broke
-        onUploaded()
-        // the dialog was closed while the upload ran; say how it went where the person is
-        if (!shown.current && outcome.message) {
-            (outcome.ok ? toast.warn : toast.error)(outcome.message, {autoClose: 15000, toastId: 'upload-outcome'})
-        } else if (!shown.current && outcome.ok) {
-            toast.success(`Uploaded ${sending.length === 1 ? sending[0].name : `${sending.length} files`}.`, {toastId: 'upload-outcome'})
-        }
+        const sending = items
+        const startedId = fileActivityStore.startUpload(
+            cwd,
+            endpoint(cwd),
+            sending,
+            () => AppContext.get().auth().getAccessToken()
+        )
+        setBatchId(startedId)
+        setItems([])
     }
 
-    const busy = progress != null
-    const total = items.reduce((sum, item) => sum + item.file.size, 0)
-    const percent = progress && progress.total > 0 ? Math.round(progress.sent / progress.total * 100) : 0
+    const total = useMemo(() => items.reduce((sum, item) => sum + item.file.size, 0), [items])
+    const batchDoneCount = currentBatch?.doneCount ?? 0
+    const batchTotalFiles = currentBatch?.totalFiles ?? 0
+    const batchFailedCount = currentBatch?.failedCount ?? 0
+    const batchShownFailures = currentBatch ? currentBatch.failures.slice(0, MAX_SHOWN_UPLOAD_FAILURES) : []
+    const batchExtraFailures = Math.max(0, batchFailedCount - batchShownFailures.length)
+    const batchNotes = currentBatch ? currentBatch.notes.slice(0, MAX_SHOWN_UPLOAD_NOTES) : []
+    const batchExtraNotes = currentBatch ? Math.max(0, currentBatch.notes.length - batchNotes.length) : 0
+    const batchTotalBytes = currentBatch?.totalBytes ?? 0
+    const batchSentBytes = currentBatch?.sentBytes ?? 0
+    const batchPercent = batchTotalBytes > 0
+        ? Math.min(100, Math.round((batchSentBytes / batchTotalBytes) * 100))
+        : batchTotalFiles > 0
+            ? Math.round((batchDoneCount / batchTotalFiles) * 100)
+            : 0
 
-    const strip = busy && !visible && <div className="idea-upload-strip" role="status">
-        <ProgressBar value={percent} label={`Uploading ${items.length === 1 ? items[0].name : `${items.length} files`}`}
-                     additionalInfo={`${formatFileSize(progress!.sent)} of ${formatFileSize(progress!.total)}`}/>
-        <Button onClick={() => abort.current?.()}>Cancel upload</Button>
-    </div>
-
-    return <>
-        {strip}
+    return (
         <Modal
             visible={visible}
             size="medium"
             header="Upload files"
-            // a stray click beside the dialog must not drop a list of chosen files
-            onDismiss={event => event.detail.reason !== 'overlay' && onClose()}
-            footer={<Box float="right">
-                <SpaceBetween size="xs" direction="horizontal">
-                    {busy
-                        ? <Button onClick={() => abort.current?.()}>Cancel upload</Button>
-                        : <Button onClick={onClose}>Close</Button>}
-                    <Button variant="primary" disabled={items.length === 0 || busy} onClick={() => void start()}>
-                        {items.length > 1 ? `Upload ${items.length} files` : 'Upload'}
-                    </Button>
-                </SpaceBetween>
-            </Box>}
+            // A stray click beside the dialog must not drop a list of chosen files.
+            onDismiss={(event) => {
+                if (event.detail.reason !== "overlay") {
+                    onClose()
+                }
+            }}
+            footer={
+                <Box float="right">
+                    <SpaceBetween size="xs" direction="horizontal">
+                        {busy && currentBatch != null && (
+                            <Button onClick={() => fileActivityStore.cancelUpload(currentBatch.id)}>
+                                Cancel upload
+                            </Button>
+                        )}
+                        <Button onClick={onClose}>
+                            {busy ? "Hide" : "Close"}
+                        </Button>
+                        <Button
+                            variant="primary"
+                            disabled={items.length === 0 || busy}
+                            onClick={start}
+                        >
+                            {items.length > 1 ? `Upload ${items.length.toLocaleString()} files` : "Upload"}
+                        </Button>
+                    </SpaceBetween>
+                </Box>
+            }
         >
             <SpaceBetween size="m">
-                <div className={`idea-drop${dragging ? ' idea-drop--over' : ''}`}
-                     onDragOver={event => {
-                         event.preventDefault()
-                         setDragging(true)
-                     }}
-                     onDragLeave={() => setDragging(false)}
-                     onDrop={event => {
-                         event.preventDefault()
-                         setDragging(false)
-                         if (!busy) void droppedItems(event.dataTransfer).then(add)
-                     }}>
+                <div
+                    className={`idea-drop${dragging ? " idea-drop--over" : ""}`}
+                    onDragOver={(event) => {
+                        event.preventDefault()
+                        setDragging(true)
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(event) => {
+                        event.preventDefault()
+                        setDragging(false)
+                        if (!busy) {
+                            void droppedItems(event.dataTransfer).then(add)
+                        }
+                    }}
+                >
                     <Icon name="upload"/>
                     <span>Drop files or folders here, or</span>
                     <SpaceBetween size="xs" direction="horizontal">
                         <Button disabled={busy} onClick={() => filesInput.current?.click()}>Choose files</Button>
                         <Button disabled={busy} onClick={() => folderInput.current?.click()}>Choose a folder</Button>
                     </SpaceBetween>
-                    <input ref={filesInput} type="file" multiple hidden aria-label="Choose files"
-                           onChange={event => {
-                               add(pickedItems(event.target.files))
-                               event.target.value = ''
-                           }}/>
-                    <input ref={folderInput} type="file" multiple hidden aria-label="Choose a folder"
-                           onChange={event => {
-                               add(pickedItems(event.target.files))
-                               event.target.value = ''
-                           }}/>
+                    <input
+                        ref={filesInput}
+                        type="file"
+                        multiple
+                        hidden
+                        aria-label="Choose files"
+                        onChange={(event) => {
+                            add(pickedItems(event.target.files))
+                            event.target.value = ""
+                        }}
+                    />
+                    <input
+                        ref={folderInput}
+                        type="file"
+                        multiple
+                        hidden
+                        aria-label="Choose a folder"
+                        onChange={(event) => {
+                            add(pickedItems(event.target.files))
+                            event.target.value = ""
+                        }}
+                    />
                 </div>
-                <Box color="text-body-secondary" fontSize="body-s">To <span className="mono">{cwd}</span></Box>
-                {items.length > 0 && <ul className="idea-upload-list" aria-label="Files to upload">
-                    {items.map((item, index) => <li key={`${item.name}-${index}`}>
-                        <span className="mono idea-upload-list__name">{item.name}</span>
-                        <span className="mono idea-upload-list__size">{formatFileSize(item.file.size)}</span>
-                        <Button variant="icon" iconName="close" ariaLabel={`Remove ${item.name}`} disabled={busy}
-                                onClick={() => setItems(current => current.filter((_, at) => at !== index))}/>
-                    </li>)}
-                </ul>}
-                {items.length > 1 && <Box fontSize="body-s" color="text-body-secondary">{items.length} files, {formatFileSize(total)}</Box>}
-                {busy && <ProgressBar value={percent} label="Uploading"
-                                      additionalInfo={`${formatFileSize(progress!.sent)} of ${formatFileSize(progress!.total)}`}/>}
-                {result?.message && <Alert type={result.ok ? 'warning' : 'error'}>{result.message}</Alert>}
-                {result?.ok && !result.message && <Alert type="success">Uploaded.</Alert>}
+                <Box color="text-body-secondary" fontSize="body-s">
+                    {"To "}
+                    <span className="mono">{cwd}</span>
+                    {". Files send one at a time and continue in Activity while this tab stays open."}
+                </Box>
+                {items.length > 0 && items.length <= MAX_SHOWN_PENDING_FILES && (
+                    <ul className="idea-upload-list" aria-label="Files to upload">
+                        {items.map((item, index) => (
+                            <li key={`${item.name}-${index}`}>
+                                <span className="mono idea-upload-list__name">{item.name}</span>
+                                <span className="mono idea-upload-list__size">{formatFileSize(item.file.size)}</span>
+                                <Button
+                                    variant="icon"
+                                    iconName="close"
+                                    ariaLabel={`Remove ${item.name}`}
+                                    disabled={busy}
+                                    onClick={() => setItems((current) => current.filter((_, at) => at !== index))}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {items.length > MAX_SHOWN_PENDING_FILES && (
+                    <div className="idea-upload-summary" aria-label="Selected files summary">
+                        <div className="idea-upload-summary__head">
+                            <span className="mono">
+                                {`${items.length.toLocaleString()} files selected \u00b7 ${formatFileSize(total)}`}
+                            </span>
+                            <Button disabled={busy} onClick={() => setItems([])}>Clear</Button>
+                        </div>
+                        <ul className="idea-upload-summary__sample">
+                            {items.slice(0, SUMMARY_PREVIEW_FILES).map((item, index) => (
+                                <li key={`${item.name}-${index}`} className="mono">{item.name}</li>
+                            ))}
+                            <li className="idea-upload-summary__more">
+                                {`and ${(items.length - SUMMARY_PREVIEW_FILES).toLocaleString()} more`}
+                            </li>
+                        </ul>
+                    </div>
+                )}
+                {items.length > 1 && items.length <= MAX_SHOWN_PENDING_FILES && (
+                    <Box fontSize="body-s" color="text-body-secondary">
+                        {`${items.length.toLocaleString()} files, ${formatFileSize(total)}`}
+                    </Box>
+                )}
+                {currentBatch != null && busy && (
+                    <ProgressBar
+                        value={batchPercent}
+                        label={`Uploading ${batchDoneCount.toLocaleString()} of ${batchTotalFiles.toLocaleString()} ${batchTotalFiles === 1 ? "file" : "files"}`}
+                        additionalInfo={batchTotalBytes > 0 ? `${formatFileSize(batchSentBytes)} of ${formatFileSize(batchTotalBytes)}` : undefined}
+                    />
+                )}
+                {currentBatch != null && !busy && batchFailedCount === 0 && batchDoneCount > 0 && batchNotes.length === 0 && (
+                    <Alert type="success">
+                        {`Uploaded ${batchDoneCount.toLocaleString()} ${batchDoneCount === 1 ? "file" : "files"}.`}
+                    </Alert>
+                )}
+                {batchNotes.length > 0 && (
+                    <Alert type="warning">
+                        {batchNotes.map((file) => file.message).filter(Boolean).join(" ")}
+                        {batchExtraNotes > 0 ? ` and ${batchExtraNotes.toLocaleString()} more.` : ""}
+                    </Alert>
+                )}
+                {batchFailedCount > 0 && currentBatch != null && (
+                    <Alert type="error" header={`${batchFailedCount.toLocaleString()} ${batchFailedCount === 1 ? "file" : "files"} failed`}>
+                        <ul className="idea-upload-failures">
+                            {batchShownFailures.map((file) => (
+                                <li key={file.id}>
+                                    <div>
+                                        <span className="mono">{file.name}</span>
+                                        {": "}
+                                        {file.message}
+                                    </div>
+                                    <Button
+                                        onClick={() => fileActivityStore.retryUploadFile(
+                                            currentBatch.id,
+                                            file.id,
+                                            () => AppContext.get().auth().getAccessToken()
+                                        )}
+                                    >
+                                        Retry
+                                    </Button>
+                                </li>
+                            ))}
+                            {batchExtraFailures > 0 && (
+                                <li className="idea-upload-summary__more">
+                                    {`and ${batchExtraFailures.toLocaleString()} more failed`}
+                                </li>
+                            )}
+                        </ul>
+                    </Alert>
+                )}
             </SpaceBetween>
         </Modal>
-    </>
+    )
 }

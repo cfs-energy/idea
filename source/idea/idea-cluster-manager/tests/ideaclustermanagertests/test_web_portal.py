@@ -586,7 +586,7 @@ def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
         assert served(f'{prefix}/{name}').headers['Cache-Control'] == 'no-cache'
     for path in (base, f'{prefix}/index.html'):
         page = served(path, sanic.response.html('page'))
-        assert page.headers['Cache-Control'] == 'no-cache'
+        assert page.headers['Cache-Control'] == 'no-store'
     # the page with a one-time code keeps its own rule
     coded = served(
         base, sanic.response.html('page', headers={'Cache-Control': 'no-store'})
@@ -616,3 +616,154 @@ def test_a_former_default_footer_reads_as_the_current_one(stored, shown):
     text = portal.get_copyright_text()
     assert shown in text
     assert '{year}' not in text
+
+
+def test_hosted_sso_state_is_single_use_and_refuses_expired_rows(sso):
+    state, cookie = sso.start()
+    # expire the row before callback
+    sso.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET #t = :past',
+        ExpressionAttributeNames={'#t': 'ttl'},
+        ExpressionAttributeValues={':past': 1},
+    )
+    assert sso.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    sso.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+
+    # valid hosted state succeeds once and cannot be replayed
+    fresh_state, fresh_cookie = sso.start()
+    assert sso.callback(fresh_state, fresh_cookie.value)['sso_auth_status'] == 'SUCCESS'
+    assert sso.tokens.get_access_token_using_sso_auth_code.call_count == 1
+    assert sso.callback(fresh_state, fresh_cookie.value) == {'sso_auth_status': 'FAIL'}
+    assert sso.tokens.get_access_token_using_sso_auth_code.call_count == 1
+
+    # callback decodes the fresh sign-in token with verify_user=False so unknown-user cleanup runs
+    assert sso.tokens.decode_token.call_args.kwargs.get('verify_user') is False
+
+
+def test_portal_page_sets_csp_with_fresh_nonce_and_no_store(tmp_path, monkeypatch):
+    import re
+    import sanic
+
+    (tmp_path / 'index.html').write_text(
+        '<script type="application/javascript" nonce="{{ csp_nonce }}">'
+        "let app_init_data = '{{ app_init_data }}'</script>"
+    )
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {
+                    'custom_dashboard': {
+                        'enabled': True,
+                        'url': 'http://grafana.internal:3000/d/abc',
+                    }
+                },
+            }
+        }
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+    server = MagicMock()
+    server.http_app = sanic.Sanic('portal_csp_marker')
+    portal = WebPortal(context, server)
+    portal.build_app_init_data = lambda request: {'version': '1'}
+
+    first = asyncio_run(portal.index_route(MagicMock()))
+    second = asyncio_run(portal.index_route(MagicMock()))
+
+    csp1 = first.headers['Content-Security-Policy']
+    csp2 = second.headers['Content-Security-Policy']
+    nonce1 = re.search(r"'nonce-([^']+)'", csp1).group(1)
+    nonce2 = re.search(r"'nonce-([^']+)'", csp2).group(1)
+    assert nonce1 != nonce2
+    assert f'nonce="{nonce1}"' in first.body.decode()
+    assert f'nonce="{nonce2}"' in second.body.decode()
+    assert first.headers['Cache-Control'] == 'no-store'
+    assert second.headers['Cache-Control'] == 'no-store'
+    assert "script-src 'self' 'nonce-" in csp1
+    assert "'wasm-unsafe-eval'" in csp1
+    assert "'unsafe-eval'" in csp1
+    assert "style-src 'self' 'unsafe-inline'" in csp1
+    assert "object-src 'none'" in csp1
+    assert "base-uri 'self'" in csp1
+    assert "frame-ancestors 'self'" in csp1
+    assert "font-src 'self'" in csp1
+    assert "worker-src 'self' blob:" in csp1
+    assert "img-src 'self' data:;" in csp1
+    assert "connect-src 'self';" in csp1
+    assert 'wss:' not in csp1
+    assert "frame-src 'self' https: http://grafana.internal:3000" in csp1
+
+
+def test_portal_csp_narrows_img_src_to_configured_or_signed_logo_origin(
+    tmp_path, monkeypatch
+):
+    import sanic
+
+    (tmp_path / 'index.html').write_text(
+        '<script type="application/javascript" nonce="{{ csp_nonce }}">'
+        "let app_init_data = '{{ app_init_data }}'</script>"
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+
+    # Configured external HTTPS logo adds only its exact origin (never wildcard https:)
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {
+                    'logo': 'https://assets.example:8443/brand/logo.png?v=1'
+                },
+            }
+        }
+    )
+    server = MagicMock()
+    server.http_app = sanic.Sanic('portal_csp_logo_https')
+    portal = WebPortal(context, server)
+    csp = portal._build_content_security_policy('nonce1')
+    assert "img-src 'self' data: https://assets.example:8443;" in csp
+    assert "img-src 'self' data: https:;" not in csp
+
+    # S3-key logo resolved in build_app_init_data is reused without re-signing
+    s3_context = MagicMock()
+    s3_context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {'logo': 'logos/brand.png'},
+            }
+        }
+    )
+    s3_context.aws_util.return_value.create_s3_presigned_url.return_value = (
+        'https://demo-bucket.s3.us-west-2.amazonaws.com/logos/brand.png?X-Amz=1'
+    )
+    s3_server = MagicMock()
+    s3_server.http_app = sanic.Sanic('portal_csp_logo_s3')
+    s3_portal = WebPortal(s3_context, s3_server)
+    s3_portal.build_app_init_data = lambda request: {
+        'version': '1',
+        'logo': s3_portal.get_logo_url(),
+    }
+    response = asyncio_run(s3_portal.index_route(MagicMock()))
+    s3_csp = response.headers['Content-Security-Policy']
+    assert (
+        "img-src 'self' data: https://demo-bucket.s3.us-west-2.amazonaws.com;" in s3_csp
+    )
+    assert s3_context.aws_util.return_value.create_s3_presigned_url.call_count == 1
+
+    # Malformed or directive-breaking origins are dropped
+    assert (
+        WebPortal._csp_origin('https://bad.example;script-src/x.png', ('https',))
+        is None
+    )
+    assert WebPortal._csp_origin('http://insecure.example/logo.png', ('https',)) is None
+    assert WebPortal._csp_origin('https://[mistyped/logo.png', ('https',)) is None
+    assert (
+        WebPortal._csp_origin('https://cdn.example:port/logo.png', ('https',)) is None
+    )
+    assert (
+        WebPortal._csp_origin('https://someone' + '@cdn.example/logo.png', ('https',))
+        == 'https://cdn.example'
+    )

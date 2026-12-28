@@ -1,5 +1,8 @@
-import {buildTiles, tileTitle} from './filesystem-tiles';
-import {initTestAppContext} from '../../test-support';
+import {render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import FilesystemTiles, {buildTiles, tileTitle} from './filesystem-tiles';
+import {initTestAppContext, mockViewport} from '../../test-support';
 
 const SETTINGS = {
     security_group_id: 'sg-1',
@@ -48,4 +51,32 @@ it('reads a configured title in sentence case, without the storage prefix', () =
     expect(tileTitle('Shared Storage - Apps')).toBe('Shared apps');
     expect(tileTitle('Scratch (Lustre)')).toBe('Scratch (Lustre)');
     expect(tileTitle('Shared Storage - EFS')).toBe('Shared EFS');
+});
+
+describe('on a phone', () => {
+    let restore: () => void = () => {};
+    afterEach(() => {
+        restore();
+        vi.restoreAllMocks();
+    });
+
+    it('collapses the file system tiles into one compact picker', async () => {
+        restore = mockViewport(375);
+        const context = initTestAppContext();
+        vi.spyOn(context.getClusterSettingsService(), 'getSharedStorageSettings').mockResolvedValue(SETTINGS);
+        vi.spyOn(context.client().fileBrowser(), 'getStorageUsage').mockResolvedValue({state: 'ready', home: '/data/home/sam', quotas: [quota('data', 40, 100)]});
+        vi.spyOn(context.client().myCosts(), 'getCosts').mockRejectedValue(new Error('not needed'));
+
+        const onOpen = vi.fn();
+        render(<FilesystemTiles cwd="/data/home/sam" homeDir="/data/home/sam" onOpen={onOpen}/>);
+
+        const picker = await screen.findByRole('button', {name: /File system/i});
+        expect(picker).toBeInTheDocument();
+        expect(screen.queryByRole('region', {name: 'File systems'})).toBeNull();
+
+        const user = userEvent.setup();
+        await user.click(picker);
+        await user.click(await screen.findByRole('option', {name: /Apps/}));
+        expect(onOpen).toHaveBeenCalledWith('/apps');
+    });
 });

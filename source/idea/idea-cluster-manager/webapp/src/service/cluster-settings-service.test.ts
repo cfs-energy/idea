@@ -189,3 +189,9 @@ it('makes the default maintenance end time a separate sentence', () => {
     expect(maintenanceBannerText({enabled: true, message: '', ends_at: '2026-09-15T18:00:00Z'}))
         .toMatch(/^This cluster is undergoing maintenance\. Expected to end .+\.$/)
 })
+
+it('rejects, and does not throw, when settings are read before they have loaded', async () => {
+    let answer: Promise<any> | undefined
+    expect(() => { answer = buildService({}).getModuleSettings('cluster-manager') }).not.toThrow()
+    await expect(answer).rejects.toBeDefined()
+})

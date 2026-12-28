@@ -1674,6 +1674,21 @@ class InstanceTypesParamBuilder(BaseParamBuilder):
                 value=ec2_instance_type.memory_info_size_in_mib, unit=SocaMemoryUnit.MiB
             )
 
+            # processor architecture (drop i386, which no queue launches)
+            supported_archs = set(
+                ec2_instance_type.processor_info_supported_architectures or []
+            ) - {'i386'}
+            architecture = '/'.join(sorted(supported_archs)) or None
+
+            # GPU summary when the instance carries accelerators
+            gpus = ec2_instance_type.gpu_info_gpus or []
+            gpu_count = sum(Utils.get_value_as_int('Count', g, 0) for g in gpus) or None
+            gpu_name = (
+                Utils.get_value_as_string('Name', gpus[0])
+                if gpu_count and gpus
+                else None
+            )
+
             options = SocaInstanceTypeOptions(
                 name=instance_type,
                 cpu_options_supported=cpu_options_supported,
@@ -1684,6 +1699,9 @@ class InstanceTypesParamBuilder(BaseParamBuilder):
                 ebs_optimized=ebs_optimized,
                 weighted_capacity=weighted_capacity,
                 memory=memory,
+                architecture=architecture,
+                gpu_count=gpu_count,
+                gpu_name=gpu_name,
             )
             result.append(options)
 

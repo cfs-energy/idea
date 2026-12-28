@@ -138,6 +138,36 @@ class SingleSignOnStateDAO:
             raise
         return Utils.get_value_as_dict('Attributes', result)
 
+    def claim_hosted_sso_state(
+        self, state: str, browser_key_hash: str
+    ) -> Optional[Dict]:
+        """
+        Marks a hosted sign-in state as used and returns the row as it was, once:
+        only when it is not a direct OIDC state, has not already been claimed or
+        completed, has not expired, and was started by the browser whose key
+        hashes to browser_key_hash.
+        :return: None when any of those is not so, or another request claimed it first
+        """
+        if Utils.is_empty(state) or Utils.is_empty(browser_key_hash):
+            return None
+        try:
+            result = self.table.update_item(
+                Key={'state': state},
+                ConditionExpression=Attr('browser_key_hash').eq(browser_key_hash)
+                & Attr('direct').not_exists()
+                & Attr('claimed').not_exists()
+                & Attr('access_token').not_exists()
+                & Attr('ttl').gt(Utils.current_time()),
+                UpdateExpression='SET claimed = :claimed',
+                ExpressionAttributeValues={':claimed': True},
+                ReturnValues='ALL_OLD',
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                return None
+            raise
+        return Utils.get_value_as_dict('Attributes', result)
+
     def redeem_sso_state(self, state: str, browser_key_hash: str) -> Optional[Dict]:
         """
         Deletes the state and returns what it held, once: only when it has tokens, has

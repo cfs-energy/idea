@@ -2,7 +2,7 @@
 // Calendar months read the personal costs cache (MyCosts.GetCosts), the same source as the header
 // pill, so the hero, the tiles and the pill agree. Other periods read MyCosts.GetInsights.
 import {useEffect, useRef, useState} from 'react';
-import {Alert, Button, ExpandableSection, Link, StatusIndicator, useMedia} from '../../ui';
+import {Alert, Box, Button, Container, Header, SpaceBetween, StatusIndicator, useMedia} from '../../ui';
 import {AppContext} from '../../common';
 import {GetMyCostsResult, GetMyCostsSummaryResult, MyCostsMonth} from '../../client/data-model';
 import {ReportingInsights, ReportingSummaryRequest} from '../../client/reporting-model';
@@ -15,7 +15,6 @@ import {datesPicked, validateReportingPeriod} from '../reporting/reporting-perio
 import {previousRange} from '../reporting/costs-math';
 import {useFlow} from './costs-flow';
 import {billedAdjustment, calendarDays, COMPUTE_NOTE, date, money, numeric, STORAGE_EXCLUSIONS, storageCategory, updated} from '../reporting/reporting-format';
-import StorageUsage from '../home/storage-usage';
 import {CostsCrumb, CostsToolbar, ViewNav} from './costs-chrome';
 import {SpendHero} from './costs-hero';
 import {BreakdownPanel, BudgetBurn, MixPart, SpendMix, WastePanel} from './costs-panels';
@@ -64,7 +63,6 @@ export function MyCostsView() {
     const [reload, setReload] = useState(0);
     // the next report read skips the short server cache: someone just asked for new numbers
     const fresh = useRef(false);
-    const [storageOpen, setStorageOpen] = useState(false);
     const mounted = useRef(true);
     useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
     useEffect(() => personalCostsCache().subscribe(result => {setCosts(result); setCostError('');},
@@ -190,9 +188,13 @@ export function MyCostsView() {
         storage_type: (insights.storage.by_category ?? []).map(row => ({key: row.category, name: storageCategory(row.category).label, value: numeric(row.cost) ?? 0, href: `${q.href('/costs', {view: 'storage'})}`}))
     }[breakdown]!.filter(row => row.value > 0).sort((a, b) => b.value - a.value) : [];
     const breakdownTotal = insights ? (breakdown === 'storage_type' ? numeric(insights.storage.cost) : numeric(insights.jobs.cost)) : null;
-    const storagePane = <ExpandableSection headerText="Folders and quotas" expanded={storageOpen} onChange={({detail}) => setStorageOpen(detail.expanded)}>
-        {storageOpen && <StorageUsage compact refreshSignal={reload}/>}
-    </ExpandableSection>;
+    const storagePane = <Container
+        header={<Header variant="h2" actions={<Button href="#/home/file-browser?view=free-space">Free up space</Button>}>Folders and cleanup</Header>}
+    >
+        <SpaceBetween size="xs">
+            <Box>See your biggest folders, folders unchanged for 90 days, your quota, and your trash in Files.</Box>
+        </SpaceBetween>
+    </Container>;
     const changePeriod = (value: ReportingSummaryRequest) => q.setPeriod(value);
     const failure = datesPicked(period) && validation ? <Alert type="error">Fix the dates above to load your costs.</Alert>
         : error ? <Alert type="error" action={<Button onClick={() => setReload(value => value + 1)}>Try again</Button>}>{error}</Alert> : null;

@@ -237,7 +237,29 @@ export class IdeaAuthenticationContext {
 
     logout(): Promise<boolean> {
 
-        if (this.refreshToken == null) {
+        if (this.refreshToken == null && this.accessToken == null) {
+            return Promise.resolve(true)
+        }
+
+        const refreshToken = this.refreshToken
+        const accessToken = this.accessToken
+        const ssoAuth = this.ssoAuth
+        this.nextGeneration()
+        // Clear local session state before sending Auth.SignOut so concurrent
+        // AUTH_TOKEN_EXPIRED responses do not fire duplicate sign-out calls or
+        // read stale tokens from localStorage.
+        this.refreshToken = null
+        this.accessToken = null
+        this.idToken = null
+        this.claimsProvider = null
+        if (this.localStorage != null) {
+            this.localStorage.removeItem(KEY_ACCESS_TOKEN)
+            this.localStorage.removeItem(KEY_REFRESH_TOKEN)
+            this.localStorage.removeItem(KEY_SSO_AUTH)
+            this.localStorage.removeItem(KEY_ID_TOKEN)
+        }
+
+        if (refreshToken == null) {
             return Promise.resolve(true)
         }
 
@@ -247,36 +269,30 @@ export class IdeaAuthenticationContext {
                 request_id: Utils.getUUID()
             },
             payload: {
-                sso_auth: this.ssoAuth,
-                refresh_token: this.refreshToken
+                sso_auth: ssoAuth,
+                refresh_token: refreshToken
             }
         }
 
         const signOutEndpoint = `${this.authEndpoint}/Auth.SignOut`
         this.logger.info('logging out ...')
-        const generation = this.nextGeneration()
 
-        return this.invoke(signOutEndpoint, request, false)
+        const headers: Record<string, string> = {
+            'Content-Type': HEADER_CONTENT_TYPE_JSON
+        }
+        if (accessToken != null) {
+            headers['Authorization'] = `Bearer ${accessToken}`
+        }
+
+        return this._fetch(signOutEndpoint, {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify(request)
+        })
             .catch((error) => {
                 this.logger.warn('sign out failed: unable to invalidate refresh token', error)
                 return true
-            }).finally(() => {
-                if (generation !== this.generation) {
-                    // a sign-in started after this sign-out: its session is the current one
-                    return true
-                }
-                this.refreshToken = null
-                this.accessToken = null
-                this.idToken = null
-                this.claimsProvider = null
-                if (this.localStorage != null) {
-                    this.localStorage.removeItem(KEY_ACCESS_TOKEN)
-                    this.localStorage.removeItem(KEY_REFRESH_TOKEN)
-                    this.localStorage.removeItem(KEY_SSO_AUTH)
-                    this.localStorage.removeItem(KEY_ID_TOKEN)
-                }
-                return true
-            })
+            }).then(() => true)
     }
 
     getAccessToken(): Promise<string> {

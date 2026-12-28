@@ -84,6 +84,7 @@ Statement:
     Resource:
       - '{{ context.arns.get_ddb_table_arn("cluster-settings") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.personal-costs") }}'
+      - '{{ context.arns.get_ddb_table_arn("cluster-manager.file-operations") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.terminal") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.reporting-snapshots") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.api-tokens") }}'

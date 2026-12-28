@@ -39,6 +39,7 @@ export interface IdeaTableProps<T = any> {
     filteringPlaceholder?: string
     onPreferenceChange?: (detail: CollectionPreferencesProps.Preferences<T>) => void
     onSelectionChange?: TableProps<T>['onSelectionChange']
+    onRowClick?: TableProps<T>['onRowClick']
     columnDefinitions?: ReadonlyArray<TableProps.ColumnDefinition<T>>
     loading?: boolean
     loadingText?: string
@@ -83,6 +84,8 @@ export interface IdeaTableState<T = any> {
 export interface IdeaTableSelectFiltersProps {
     onFilter: (filters: SocaFilter[]) => void
     params: SocaUserInputParamMetadata[]
+    initialText?: string
+    placeholder?: string
 }
 
 interface IdeaTableSelectFiltersState {
@@ -90,35 +93,43 @@ interface IdeaTableSelectFiltersState {
     selectFilters: any
 }
 
+function buildSelectFilterOptions(params: SocaUserInputParamMetadata[], existing: any = {}) {
+    const selectFilters: any = {}
+    params.forEach((param) => {
+        if (param.name === '$all') {
+            return
+        }
+        const options: any[] = []
+        param.choices?.forEach(choice => {
+            options.push({
+                label: choice.value ? choice.title : sentenceCase(choice.title ?? ''),
+                value: choice.value
+            })
+        })
+        const prevSelected = existing[param.name!]?.selectedOption
+        const kept = prevSelected ? options.find(opt => opt.value === prevSelected.value) : undefined
+        selectFilters[param.name!] = {
+            options,
+            selectedOption: kept ?? options[0]
+        }
+    })
+    return selectFilters
+}
+
 class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, IdeaTableSelectFiltersState> {
     constructor(props: IdeaTableSelectFiltersProps) {
         super(props);
-
-        let selectFilters: any = {}
-        this.props.params.forEach((param) => {
-            let options: any = []
-
-            if (param.name === '$all') {
-                return true
-            }
-
-            param.choices?.forEach(choice => {
-                options.push({
-                    // the "All …" choice is a label, not a name: "All operating systems"
-                    label: choice.value ? choice.title : sentenceCase(choice.title ?? ''),
-                    value: choice.value
-                })
-            })
-
-            selectFilters[param.name!] = {
-                options: options,
-                selectedOption: options[0]
-            }
-        })
-
         this.state = {
-            textFilterValue: '',
-            selectFilters: selectFilters
+            textFilterValue: props.initialText ?? '',
+            selectFilters: buildSelectFilterOptions(this.props.params)
+        }
+    }
+
+    componentDidUpdate(prevProps: IdeaTableSelectFiltersProps) {
+        if (prevProps.params !== this.props.params) {
+            this.setState({
+                selectFilters: buildSelectFilterOptions(this.props.params, this.state.selectFilters)
+            })
         }
     }
 
@@ -156,7 +167,7 @@ class IdeaTableSelectFilters extends Component<IdeaTableSelectFiltersProps, Idea
                     key={`table-filter-all`}
                     className="idea-list-view-text-filter"
                     filteringText={this.state.textFilterValue}
-                    filteringPlaceholder="Search"
+                    filteringPlaceholder={this.props.placeholder ?? "Search"}
                     onChange={(event) => {
                         this.setState({
                             textFilterValue: event.detail.filteringText
@@ -350,7 +361,13 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                 />
             )
         } else if (this.getFilterType() === 'select') {
-            return <IdeaTableSelectFilters ref={this.selectFilters} onFilter={this.props.onFilter!} params={this.props.selectFilters!}/>
+            return <IdeaTableSelectFilters
+                ref={this.selectFilters}
+                onFilter={this.props.onFilter!}
+                params={this.props.selectFilters!}
+                initialText={this.state.filteringText}
+                placeholder={this.props.filteringPlaceholder}
+            />
         } else {
             return (
                 <TextFilter
@@ -570,6 +587,7 @@ export class IdeaTableClass extends Component<IdeaTableClassProps, IdeaTableStat
                         }
                     })
                 }}
+                onRowClick={this.props.onRowClick}
                 columnDefinitions={this.props.columnDefinitions!}
                 cardColumns={this.props.cardColumns}
                 stickyColumns={this.props.stickyColumns}

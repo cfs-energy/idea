@@ -60,12 +60,29 @@ export interface ToastOptions {
     /** milliseconds, or false to stay until dismissed; errors and warnings default to false */
     autoClose?: number | false;
     header?: ReactNode;
+    /** Optional action element rendered at the end of the toast (for example Undo or Empty now). */
+    action?: ReactNode;
+    /** Optional single button label rendered when action is not supplied. */
+    buttonText?: string;
+    /** Click handler paired with buttonText. */
+    onButtonClick?: () => void;
 }
 
 function show(type: FlashbarProps.Type, content: ReactNode, options: ToastOptions = {}): string {
     const id = options.toastId ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const autoClose = options.autoClose ?? (type === 'error' || type === 'warning' ? false : 5000);
-    const item: Queued = {id, type, content, header: options.header, dismissible: true, autoClose, onDismiss: () => toast.dismiss(id)};
+    const autoClose = options.autoClose ?? (type === "error" || type === "warning" ? false : 5000);
+    const item: Queued = {
+        id,
+        type,
+        content,
+        header: options.header,
+        action: options.action,
+        buttonText: options.buttonText,
+        onButtonClick: options.onButtonClick ? () => options.onButtonClick?.() : undefined,
+        dismissible: true,
+        autoClose,
+        onDismiss: () => toast.dismiss(id)
+    };
     queued = [...queued.filter(entry => entry.id !== id), item];
     emit();
     return id;

@@ -312,9 +312,16 @@ class AppContext {
     setHooks(onLogin: () => Promise<boolean>, onLogout: () => Promise<boolean>) {
         this.onLogin = onLogin
         this.onLogout = onLogout
+        let logoutPending: Promise<boolean> | null = null
         const clearAndLogout = () => {
+            if (logoutPending) {
+                return logoutPending
+            }
             this.authService.clearSession()
-            return onLogout()
+            logoutPending = onLogout().finally(() => {
+                logoutPending = null
+            })
+            return logoutPending
         }
         this.authService.setHooks(onLogin, clearAndLogout)
         this.guardedClients().forEach(client => {

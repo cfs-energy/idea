@@ -723,6 +723,9 @@ input[type="file"]:hover::file-selector-button { border-color: var(--line-hover)
 
 /* phone: every control a 44px touch target */
 @media (max-width: 640px) {
+    .ui-tabs__tab { padding: 10px 9px; }
+    .ui-table__card--interactive { cursor: pointer; }
+    .ui-table__card--interactive:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
     /* a record's Edit sits level with its h1, not halfway down the meta lines beside it */
     .ui-header--h1 { align-items: flex-start; }
     /* a header with a description: one action (Edit) stays at the end of the title row and the description runs the

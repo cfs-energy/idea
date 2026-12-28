@@ -43,6 +43,8 @@ DEFAULT_KEY_ALGORITHM = 'RS256'
 HTTP_TIMEOUT_SECONDS = (5, 15)
 API_TOKEN_AUTHORIZATION_TTL = 30
 API_TOKEN_NEGATIVE_TTL = 5
+USER_SESSION_STATUS_TTL = 10
+USER_SESSION_CACHE_MAX_SIZE = 1024
 # nothing outside the cluster can reach the user pool. a cluster without the row is on
 BLOCK_PUBLIC_ACCESS_KEY = 'identity-provider.cognito.block_public_access'
 
@@ -148,8 +150,27 @@ class TokenService(TokenServiceProtocol):
         self._api_token_generation = 0
         self._api_token_lock = RLock()
 
+        self._user_session_cache = OrderedDict()
+        self._user_session_generation = 0
+        self._user_session_lock = RLock()
+
         self._sso_client_id: Optional[str] = None
         self._sso_client_secret: Optional[str] = None
+
+    def users_table(self):
+        return (
+            self._context.aws()
+            .dynamodb_table()
+            .Table(f'{self._context.cluster_name()}.accounts.users')
+        )
+
+    def invalidate_user_session_cache(self, username: str) -> None:
+        normalized = (username or '').strip().lower()
+        if not normalized:
+            return
+        with self._user_session_lock:
+            self._user_session_generation += 1
+            self._user_session_cache.pop(normalized, None)
 
     def api_tokens_table(self):
         return (
@@ -662,9 +683,101 @@ class TokenService(TokenServiceProtocol):
             )
             return self._refresh_token_grant
 
-    def decode_token(self, token: str, verify_exp: Optional[bool] = True) -> Dict:
+    def _decode_jwt(self, token: str, verify_exp: Optional[bool] = True) -> Dict:
+        signing_key = self._jwk.get_signing_key_from_jwt(token)
+        decoded_token = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=[self.key_algorithm],
+            options={'verify_exp': verify_exp},
+        )
+        # an id token carries 'aud' and is refused above; whatever else the pool
+        # signs, only its access tokens carry authority here
+        if decoded_token.get('token_use') != 'access':
+            raise jwt.InvalidTokenError('not an access token')
+        return decoded_token
+
+    def _get_user_session_status(self, username: str):
+        lock = getattr(self, '_user_session_lock', None)
+        if lock is None:
+            lock = RLock()
+            self._user_session_lock = lock
+            self._user_session_cache = OrderedDict()
+            self._user_session_generation = 0
+
+        with lock:
+            now = time.monotonic()
+            generation = self._user_session_generation
+            cached = self._user_session_cache.get(username)
+            if cached is not None and now < cached[0]:
+                self._user_session_cache.move_to_end(username)
+                return cached[1]
+            self._user_session_cache.pop(username, None)
+
+        try:
+            user = (
+                self.users_table()
+                .get_item(Key={'username': username}, ConsistentRead=True)
+                .get('Item')
+            )
+        except Exception as e:
+            self._logger.error(
+                f'Failed to read user session status for {username}: {type(e).__name__}'
+            )
+            raise exceptions.general_exception(
+                'Unable to verify account status right now. Try again.'
+            )
+
+        if user is None:
+            status = None
+        else:
+            enabled = bool(user.get('enabled'))
+            created_on = int(user.get('created_on') or 0)
+            revoked_on = int(user.get('sessions_revoked_on') or 0)
+            status = (enabled, max(created_on, revoked_on) // 1000)
+
+        with lock:
+            if self._user_session_generation == generation:
+                self._user_session_cache[username] = (
+                    time.monotonic() + USER_SESSION_STATUS_TTL,
+                    status,
+                )
+                self._user_session_cache.move_to_end(username)
+                if len(self._user_session_cache) > USER_SESSION_CACHE_MAX_SIZE:
+                    self._user_session_cache.popitem(last=False)
+
+        return status
+
+    def _verify_user_session(self, decoded_token: Dict) -> None:
+        username = Utils.get_value_as_string('username', decoded_token)
+        if Utils.is_empty(username):
+            return
+        signed_in = decoded_token.get('auth_time')
+        if signed_in is None:
+            signed_in = decoded_token.get('iat')
+        if isinstance(signed_in, bool) or not isinstance(signed_in, (int, float)):
+            raise exceptions.unauthorized_access('Invalid Token - missing sign-in time')
+
+        # reported as an expired session: the portal then signs out instead of failing page by page
+        ended = exceptions.soca_exception(
+            error_code=errorcodes.AUTH_TOKEN_EXPIRED,
+            message='Session is no longer active',
+        )
+        status = self._get_user_session_status(username.strip().lower())
+        if status is None:
+            raise ended
+        enabled, floor_seconds = status
+        if not enabled or int(signed_in) < floor_seconds:
+            raise ended
+
+    def decode_token(
+        self,
+        token: str,
+        verify_exp: Optional[bool] = True,
+        verify_user: bool = True,
+    ) -> Dict:
         """
-        decodes the JWT token and verifies signature and expiration.
+        decodes the JWT token and verifies signature, expiration, and active account status.
 
         should be used by all daemon services that expose a public API to validate tokens and authorize API resources using scope or
         additional metadata from the token.
@@ -672,29 +785,20 @@ class TokenService(TokenServiceProtocol):
         :param token: the JWT token.
         :param verify_exp: indicates if expiration time should be verified. useful in scenarios where the token could be expired, but
         service needs to extract other information from the token.
+        :param verify_user: indicates if user account status and session revocation time should be checked.
         :return: A dict object of decoded token.
-        :raises AUTH_TOKEN_EXPIRED if token is expired.
-        :raises UNAUTHORIZED_ACCESS if token is invalid
+        :raises AUTH_TOKEN_EXPIRED if token is expired or the account's session has ended.
+        :raises UNAUTHORIZED_ACCESS if token is invalid.
+        :raises GENERAL_ERROR if account status cannot be read.
         """
+        if Utils.is_empty(token):
+            raise exceptions.unauthorized_access()
+
+        if token.startswith('idea_'):
+            return self.decode_api_token(token)
+
         try:
-            if Utils.is_empty(token):
-                raise exceptions.unauthorized_access()
-
-            if token.startswith('idea_'):
-                return self.decode_api_token(token)
-
-            signing_key = self._jwk.get_signing_key_from_jwt(token)
-            decoded_token = jwt.decode(
-                token,
-                signing_key.key,
-                algorithms=[self.key_algorithm],
-                options={'verify_exp': verify_exp},
-            )
-            # an id token carries 'aud' and is refused above; whatever else the pool
-            # signs, only its access tokens carry authority here
-            if decoded_token.get('token_use') != 'access':
-                raise jwt.InvalidTokenError('not an access token')
-            return decoded_token
+            decoded_token = self._decode_jwt(token, verify_exp=verify_exp)
         except jwt.ExpiredSignatureError:
             # these are normal errors, and will occur during everyday operations
             # clients should renew the access token upon receiving this error code.
@@ -706,6 +810,11 @@ class TokenService(TokenServiceProtocol):
             self._logger.error(f'Invalid Token: {e}')
             raise exceptions.unauthorized_access(f'Invalid Token - {e}')
 
+        if verify_exp and verify_user:
+            self._verify_user_session(decoded_token)
+
+        return decoded_token
+
     def is_token_expired(self, token: str) -> bool:
         """
         check if the token is expired
@@ -713,7 +822,7 @@ class TokenService(TokenServiceProtocol):
         :return:
         """
         try:
-            self.decode_token(token)
+            self._decode_jwt(token)
             return False
         except jwt.ExpiredSignatureError:
             return True

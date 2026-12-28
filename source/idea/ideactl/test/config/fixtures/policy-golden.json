@@ -1004,6 +1004,7 @@
         "Resource": [
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-settings",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.personal-costs",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.file-operations",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.terminal",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.reporting-snapshots",
           "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.cluster-manager.api-tokens",

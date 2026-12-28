@@ -72,6 +72,10 @@ from ideaclustermanager.app.notifications.notifications_service import (
 
 from ideaclustermanager.app.costs.personal_costs_store import PersonalCostsStore
 from ideaclustermanager.app.costs.personal_costs_collector import PersonalCostsCollector
+from ideaclustermanager.app.filesystem.file_operations import (
+    FileOperationsService,
+    FileOperationsStore,
+)
 
 from ideaclustermanager.app.terminal.service import TerminalService
 
@@ -253,6 +257,12 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             self.context, self.context.personal_costs_store
         )
 
+        self.context.file_operations_store = FileOperationsStore(self.context)
+        self.context.file_operations_store.initialize()
+        self.context.file_operations = FileOperationsService(
+            self.context, self.context.file_operations_store
+        )
+
         # email templates
         self.context.email_templates = EmailTemplatesService(context=self.context)
 
@@ -300,6 +310,8 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         finally:
             self.context.distributed_lock().release(key='initialize-defaults')
         self.personal_costs.start()
+        if self.context.file_operations is not None:
+            self.context.file_operations.start()
         # home file system work, off the start path so the API listens at once
         threading.Thread(
             target=self.set_aside_keys_of_disabled_users,
@@ -356,6 +368,9 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             )
 
     def app_stop(self):
+        if self.context.file_operations is not None:
+            self.context.file_operations.stop()
+
         if self.personal_costs is not None:
             self.personal_costs.stop()
 

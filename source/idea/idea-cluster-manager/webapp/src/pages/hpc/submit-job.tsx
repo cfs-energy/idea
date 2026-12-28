@@ -51,6 +51,9 @@ import {ncpusExceedsCoresMessage} from "./hpc-utils";
 
 import {renderJobTemplate, replacePlaceholders} from "./job-template"
 import {availabilityLabel, levelFromReadings} from "../../components/availability/availability"
+import {formatInstanceSizeLabel, formatQueueSizesSummary} from "./instance-size"
+import {JobResultSummary} from "./job-result-summary"
+import {NoSchedulerState} from "./no-scheduler-state"
 import "./hpc.css"
 import {uuid} from "../../common/uuid";
 
@@ -103,6 +106,7 @@ export interface SubmitJobState {
     selectedApplicationId: string | null
     selectedProject: SelectProps.Option | null
     projectOptions: SelectProps.Option[]
+    projectValidationShown: boolean
 
     showJobTemplatesModal: boolean
     jobTemplates: JobTemplate[]
@@ -120,6 +124,8 @@ export interface SubmitJobState {
 
     jobSizeEstimate?: JobSizeEstimate
     queues: QueueSummary[]
+    instanceOptionMap?: Map<string, SocaInstanceTypeOptions>
+    hourlyRates?: Record<string, number>
     // capacity readings for the queues' instance types (Scheduler.ListInstanceAvailability)
     availability?: { [key: string]: any }
     errorMessage: string
@@ -135,15 +141,24 @@ export interface SubmitJobState {
 const JOB_SIZE_CONFIRM_NODE_COUNT = 10
 
 // job params that change the no. of compute nodes the job will request.
-const JOB_SIZE_PARAMS = ['cpus', 'instance_type', 'ht_support', 'enable_ht_support', 'queue', 'queue_name']
+const JOB_SIZE_PARAMS = ['cpus', 'nodes', 'instance_type', 'ht_support', 'enable_ht_support', 'queue', 'queue_name']
 
 const TAB_SUBMIT_JOB = 'submit-job'
 const TAB_COST_ESTIMATES = 'cost-estimates'
 const TAB_JOB_SCRIPT = 'job-script'
 const TAB_JOB_PARAMETERS = 'job-parameters'
 
-/** What a queue allows, as a sentence: the queue's own instance types when it lists them, else its rules text. */
-export function queueRulesText(queue?: {name?: string, instance_types?: string[], instance_type_rules?: string}): string {
+/** What a queue allows, as a sentence: plain-word sizes when specs are loaded, else instance types or rules text. */
+export function queueRulesText(
+    queue?: {name?: string, architecture?: string, instance_types?: string[], instance_type_rules?: string},
+    optionMap?: ReadonlyMap<string, SocaInstanceTypeOptions>
+): string {
+    if (queue?.name && optionMap && optionMap.size > 0) {
+        const plain = formatQueueSizesSummary(queue, optionMap)
+        if (plain) {
+            return plain
+        }
+    }
     const types = queue?.instance_types ?? []
     if (types.length > 0) {
         const list = types.length === 1 ? types[0] : `${types.slice(0, -1).join(', ')} and ${types[types.length - 1]}`
@@ -198,6 +213,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             selectedApplicationId: null,
             selectedProject: null,
             projectOptions: [],
+            projectValidationShown: false,
 
             jobSubmissionParameters: {},
 
@@ -240,7 +256,46 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         return this.saveJobTemplateForm.current!
     }
 
+    isSchedulerDeployed(): boolean {
+        try {
+            return AppContext.get().getClusterSettingsService().isSchedulerDeployed() !== false
+        } catch {
+            return true
+        }
+    }
+
+    loadSizeMetadata(queues: QueueSummary[], extraTypes: string[] = []) {
+        const types = Array.from(new Set([
+            ...queues.flatMap(q => q.instance_types ?? []),
+            ...extraTypes,
+        ].filter(Boolean)))
+        if (types.length === 0) {
+            return
+        }
+        const firstQueue = queues[0]?.name
+        Promise.all([
+            firstQueue
+                ? this.getSchedulerClient().getInstanceTypeOptions({queue_name: firstQueue, instance_types: types}).catch(() => ({instance_types: []}))
+                : Promise.resolve({instance_types: []}),
+            AppContext.get().client().myCosts().getInstanceTypeRates({instance_types: types}).catch(() => ({rates: {}})),
+        ]).then(([optRes, rateRes]) => {
+            const map = new Map<string, SocaInstanceTypeOptions>(this.state.instanceOptionMap ?? [])
+            for (const opt of optRes.instance_types ?? []) {
+                if (opt.name) {
+                    map.set(opt.name, opt)
+                }
+            }
+            this.setState({
+                instanceOptionMap: map,
+                hourlyRates: {...(this.state.hourlyRates ?? {}), ...(rateRes.rates ?? {})}
+            })
+        }).catch(() => undefined)
+    }
+
     componentDidMount() {
+        if (!this.isSchedulerDeployed()) {
+            return
+        }
         // the page opens on the list of forms, so a job is one click from here
         this.getSchedulerClient().getUserApplications({})
             .then(result => this.setState({applications: result.applications ?? [], filteredApplications: result.applications ?? [], applicationsLoaded: true}))
@@ -249,7 +304,11 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 this.onError(error, 'Failed to list applications')
             })
         this.getSchedulerClient().listQueues()
-            .then(result => this.setState({queues: result.listing ?? []}))
+            .then(result => {
+                const queues = result.listing ?? []
+                this.setState({queues})
+                this.loadSizeMetadata(queues)
+            })
             .catch(() => this.setState({queues: []}))
         // a hint only: no readings, no badges
         this.getSchedulerClient().listInstanceAvailability()
@@ -288,7 +347,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         }
     }
 
-    /** A restored project is selected only when the application still offers it; otherwise none is, and submit asks for one. */
+    /** A restored project is selected only when the application still offers it; otherwise none is preselected so a job is never billed to the wrong project. */
     loadApplication(application: HpcApplication, restoredProject?: string) {
         let projectOptions: any = []
         application.projects?.forEach(project => {
@@ -298,6 +357,21 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 value: project.name
             })
         })
+        const appInstanceChoices: string[] = []
+        application.form_template?.sections?.forEach(section => {
+            section.params?.forEach(param => {
+                if (param.name === 'instance_type') {
+                    param.choices?.forEach(choice => {
+                        if (typeof choice.value === 'string') {
+                            appInstanceChoices.push(choice.value)
+                        }
+                    })
+                }
+            })
+        })
+        if (appInstanceChoices.length > 0 && this.state.queues.length > 0) {
+            this.loadSizeMetadata(this.state.queues, appInstanceChoices)
+        }
         this.setState({
             application: {
                 ...application
@@ -305,9 +379,12 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             selectedApplicationId: null,
             showApplicationSelectModal: false,
             projectOptions: projectOptions,
-            selectedProject: restoredProject === undefined
-                ? projectOptions[0]
-                : projectOptions.find((option: SelectProps.Option) => option.value === restoredProject) ?? null
+            projectValidationShown: false,
+            selectedProject: restoredProject !== undefined
+                ? projectOptions.find((option: SelectProps.Option) => option.value === restoredProject) ?? null
+                : projectOptions.length === 1
+                    ? projectOptions[0]
+                    : null
         })
     }
 
@@ -811,13 +888,25 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         const queueName = queueValue('queue_name') || queueValue('queue')
         const queue = this.state.queues.find(queue => queue.name === queueName)
         const readings = this.state.availability
-        // every instance-type choice carries its level; a free-text field names the queue's defaults'
+        const optionMap = this.state.instanceOptionMap ?? new Map<string, SocaInstanceTypeOptions>()
+        const rates = this.state.hourlyRates ?? {}
+        // every instance-type choice carries its level and specs-first label (vCPU, memory, GPU, price, EC2 type second)
         const withLevel = (choice: SocaUserInputChoice): SocaUserInputChoice => {
             if (choice.options) {
                 return {...choice, options: choice.options.map(withLevel)}
             }
-            const level = typeof choice.value === 'string' ? levelFromReadings(readings, choice.value) : undefined
-            return level ? {...choice, availability: level} : choice
+            const name = typeof choice.value === 'string' ? choice.value : undefined
+            const level = name ? levelFromReadings(readings, name) : undefined
+            const opt = name ? optionMap.get(name) : undefined
+            const rate = name ? rates[name] : undefined
+            const formattedTitle = name && (opt || rate != null)
+                ? formatInstanceSizeLabel(name, opt, rate)
+                : choice.title
+            return {
+                ...choice,
+                title: formattedTitle,
+                ...(level ? {availability: level} : {})
+            }
         }
         const defaultsNow = (queue?.instance_types ?? [])
             .map(type => [type, levelFromReadings(readings, type)] as const)
@@ -828,7 +917,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             choices: param.choices?.map(withLevel),
             description: [
                 param.description,
-                queueRulesText(queue),
+                queueRulesText(queue, optionMap),
                 !param.choices?.length && defaultsNow.length ? `Capacity right now: ${defaultsNow.join(', ')}.` : '',
             ].filter(Boolean).join(' ')
         })
@@ -843,7 +932,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
     buildSubmitJobForm() {
 
         const getProjectErrorText = () => {
-            if (this.state.selectedProject) {
+            if (this.state.selectedProject || !this.state.projectValidationShown) {
                 return ''
             }
             return 'Project is required to submit the job'
@@ -867,9 +956,11 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                         >
                             <Select selectedOption={this.state.selectedProject}
                                     options={this.state.projectOptions}
+                                    placeholder="Choose a project"
                                     onChange={(event) => {
                                         this.setState({
-                                            selectedProject: event.detail.selectedOption
+                                            selectedProject: event.detail.selectedOption,
+                                            projectValidationShown: true
                                         })
                                     }}
                             />
@@ -960,7 +1051,8 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             errorMessage: '',
             submitJobResult: undefined,
             activeTab: 'submit-job',
-            dryRunLoading: true
+            dryRunLoading: true,
+            projectValidationShown: true
         })
         this.submitJob(true)
             .then(() => {
@@ -982,7 +1074,8 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         // modal must be a no-op, so clearing waits until runSubmitJob() actually runs.
         this.setState({
             errorMessage: '',
-            submitJobLoading: true
+            submitJobLoading: true,
+            projectValidationShown: true
         }, () => {
             // a job that provisions more than a handful of instances must be confirmed by the user.
             // a transient estimate failure skips confirmation; max_nodes_per_job on the server is the backstop.
@@ -1210,102 +1303,28 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
     }
 
     buildSubmitJobResults() {
-
-        // what a dry run or a submission found, in three rows: the cost, the quotas and the budget. The details
-        // (line items, every quota, the budget chart, the script) are under Show.
-        const buildResultSummary = () => {
-            const result = this.state.submitJobResult
-            const cost = result?.estimated_bom_cost
-            const quotas = result?.service_quotas ?? []
-            const short = quotas.filter(quota => (quota.desired ?? 0) > (quota.available ?? 0) - (quota.consumed ?? 0))
-            const budget = result?.budget_usage
-            const budgetMissing = result?.incidentals?.results?.some(entry => entry.error_code === 'Budgets.LimitExceeded' && entry.message?.includes('Budget not found'))
-            const left = budget ? (budget.budget_limit?.amount ?? 0) - Math.max(budget.actual_spend?.amount ?? 0, budget.forecasted_spend?.amount ?? 0) : 0
-            const amount = (value: number) => Utils.getFormattedAmount({amount: value, unit: budget?.budget_limit?.unit ?? 'USD'})
-            return <dl className="hpc-result-rows">
-                <div>
-                    <dt>Estimated cost</dt>
-                    <dd>{cost && !cost.price_unavailable
-                        ? <span className="mono hpc-money">{Utils.getFormattedAmount(cost.line_items_total)}</span>
-                        : <span className="hpc-cost-none">Price not available</span>}
-                        <span className="hpc-result-rows__note">{costBasisText(this.requestedWalltime())}</span></dd>
-                </div>
-                {quotas.length > 0 && <div>
-                    <dt>Service quotas</dt>
-                    <dd>{short.length === 0 ? <StatusIndicator type="success">Enough for this job</StatusIndicator>
-                        : <StatusIndicator type="error">Short: {short.map(quota => quota.quota_name).join(', ')}</StatusIndicator>}</dd>
-                </div>}
-                <div>
-                    <dt>Budget</dt>
-                    <dd>{budgetMissing ? <StatusIndicator type="error">Budget not found for {this.state.selectedProject?.label}</StatusIndicator>
-                        : budget ? (left < 0 ? <StatusIndicator type="warning">Over by <Mono>{amount(-left)}</Mono> after forecast</StatusIndicator>
-                            : <><span className="mono hpc-money">{amount(left)}</span> <span className="hpc-result-rows__note">left in {budget.budget_name} after forecast</span></>)
-                        : <span className="hpc-result-rows__note">No budget on {this.state.selectedProject?.label ?? 'this project'}</span>}</dd>
-                </div>
-            </dl>
-        }
-
         // gate on the result and not on result.job: a rejected job is returned without a job object,
         // carrying the validations that explain the rejection.
-        if (this.hasSubmitJobResult()) {
-            if (this.hasValidationErrors() || this.hasIncidentalErrors()) {
-                const errors: JobValidationResultEntry[] = []
-                if (this.hasValidationErrors()) {
-                    this.state.submitJobResult?.validations?.results?.forEach(result => {
-                        errors.push(result)
-                    })
-                }
-                if (this.hasIncidentalErrors()) {
-                    this.state.submitJobResult?.incidentals?.results?.forEach(result => {
-                        errors.push(result)
-                    })
-                }
-                return (
-                    <ColumnLayout columns={1}>
-                        <Box variant="h3" color="text-status-error">This job can't be queued:</Box>
-                        <ul>
-                            {errors.map((error, index) => <li key={index}>{error.message}</li>)}
-                        </ul>
-                    </ColumnLayout>
-                )
-            } else if (this.isAccepted()) {
-                if (this.isDryRun()) {
-                    return (
-                        <SpaceBetween size="m">
-                            <h3 className="hpc-result-title">Dry run</h3>
-                            <StatusIndicator type="success">This job can be submitted</StatusIndicator>
-                            {this.isSubmitted() && buildResultSummary()}
-                        </SpaceBetween>
-                    )
-                } else {
-                    return <ColumnLayout columns={1}>
-                        <Box variant="h3" color="text-status-success"><Icon name="status-positive"/> Job submitted</Box>
-                        <SpaceBetween size="m" direction="horizontal">
-                            <Button variant="normal"
-                                    onClick={() => {
-                                        this.resetForm()
-                                    }}>Submit another job</Button>
-                            <Button variant="primary"
-                                    onClick={() => {
-                                        this.props.navigate('/home/active-jobs')
-                                    }}>Show active jobs</Button>
-                        </SpaceBetween>
-                        {this.isSubmitted() && buildResultSummary()}
-                    </ColumnLayout>
-                }
-            } else {
-                // job was rejected without any validation entry - never render the neutral empty state.
-                return (
-                    <div>
-                        <Box variant="h3" color="text-status-error"><Icon name="status-negative"/> Job not submitted</Box>
-                        <p>
-                            <StatusIndicator type="error">
-                                {(this.hasSubmissionErrors()) ? this.state.errorMessage : 'Job was not accepted by the scheduler and no reason was returned. Contact your cluster administrator.'}
-                            </StatusIndicator>
-                        </p>
-                    </div>
-                )
-            }
+        if (this.hasSubmitJobResult() && this.state.submitJobResult) {
+            return (
+                <SpaceBetween size="m">
+                    <JobResultSummary
+                        result={this.state.submitJobResult}
+                        isDryRun={this.isDryRun()}
+                        walltime={this.requestedWalltime()}
+                        projectName={this.state.selectedProject?.label || this.state.selectedProject?.value}
+                        hideInlineDetails={true}
+                        onViewActiveJobs={() => this.props.navigate('/home/active-jobs')}
+                    />
+                    {!this.isDryRun() && this.isAccepted() && (
+                        <div>
+                            <Button variant="normal" onClick={() => this.resetForm()}>
+                                Submit another job
+                            </Button>
+                        </div>
+                    )}
+                </SpaceBetween>
+            )
         } else if (this.hasSubmissionErrors()) {
             return (
                 <div>
@@ -1328,6 +1347,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             }
             return true
         }
+        const hasApplication = !Utils.isEmpty(this.state.application?.application_id)
         return (
             <SpaceBetween size="xs" direction="horizontal">
                 {/* the occasional actions share one menu so the toolbar stays one row on a phone */}
@@ -1346,12 +1366,12 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                         {
                             id: 'reset',
                             text: 'Reset form',
-                            disabled: !canSubmitJob()
+                            disabled: !hasApplication
                         },
                         {
                             id: 'save',
                             text: 'Save job template',
-                            disabled: !canSubmitJob(),
+                            disabled: !hasApplication,
                             disabledReason: 'Choose an application first'
                         },
                         {
@@ -1527,17 +1547,37 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             if (!smallest) {
                 return null
             }
-            const nodeCount = this.computeNodeCount(values.cpus, smallest.cpuCount)
-            if (nodeCount === 0) {
-                return null
+            const params = this.getJobSubmissionFormTemplateParams()
+            const hasCpusField = params.some(param => param.name === 'cpus')
+            const hasNodesField = params.some(param => param.name === 'nodes')
+            if (hasCpusField || (values.cpus != null && values.cpus !== '')) {
+                const nodeCount = this.computeNodeCount(values.cpus, smallest.cpuCount)
+                if (nodeCount === 0) {
+                    return null
+                }
+                return {
+                    nodeCount: nodeCount,
+                    cpusPerInstance: smallest.cpuCount,
+                    instanceType: smallest.name,
+                    cpus: Utils.asNumber(values.cpus, 0),
+                    hyperThreading: smallest.cpuCount > smallest.coreCount
+                }
             }
-            return {
-                nodeCount: nodeCount,
-                cpusPerInstance: smallest.cpuCount,
-                instanceType: smallest.name,
-                cpus: Utils.asNumber(values.cpus, 0),
-                hyperThreading: smallest.cpuCount > smallest.coreCount
+            if (hasNodesField || (values.nodes != null && values.nodes !== '')) {
+                const requestedNodes = Utils.asNumber(values.nodes, 0)
+                if (!Number.isFinite(requestedNodes) || requestedNodes <= 0) {
+                    return null
+                }
+                const nodeCount = Math.ceil(requestedNodes)
+                return {
+                    nodeCount: nodeCount,
+                    cpusPerInstance: smallest.cpuCount,
+                    instanceType: smallest.name,
+                    cpus: nodeCount * smallest.cpuCount,
+                    hyperThreading: smallest.cpuCount > smallest.coreCount
+                }
             }
+            return null
         })
     }
 
@@ -1576,7 +1616,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
         }
         return this.computeJobSizeEstimate(this.getJobSubmissionFormValues())
             .then(jobSizeEstimate => {
-                if (jobSizeEstimate) {
+                if (jobSizeEstimate && this.getJobSubmissionFormTemplateParams().some(param => param.name === 'cpus')) {
                     const nodesFrom = this.syncNodesField(jobSizeEstimate.nodeCount)
                     // a change made earlier keeps its note until the CPUs change the count again
                     jobSizeEstimate.nodesFrom = nodesFrom ?? (this.state.jobSizeEstimate?.nodeCount === jobSizeEstimate.nodeCount ? this.state.jobSizeEstimate?.nodesFrom : undefined)
@@ -1602,22 +1642,44 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 message: 'queue or project are required to generate the job script.'
             }))
         }
-        return this.getInstanceTypeOptionsCached(this.getSelectedInstanceTypes(), this.isHyperThreadingEnabled(), queueName).then(instanceTypeOptions => {
+        if (!this.state.application?.job_script_template) {
+            return Promise.reject(new IdeaException({
+                errorCode: 'JOB_SCRIPT_NOT_FOUND',
+                message: 'Application configuration is not valid. Job script template not found.'
+            }))
+        }
+        const params = this.getJobSubmissionFormTemplateParams()
+        const values = this.getJobSubmissionParameters()
+        if (!values) {
+            return Promise.reject(new IdeaException({
+                errorCode: 'INVALID_PARAMS',
+                message: 'Job parameters validation failed.'
+            }))
+        }
+        if (this.state.selectedProject?.value && Utils.isEmpty(values.project_name)) {
+            values.project_name = this.state.selectedProject.value
+        }
 
-            if (!this.state.application?.job_script_template) {
-                throw new IdeaException({
-                    errorCode: 'JOB_SCRIPT_NOT_FOUND',
-                    message: 'Application configuration is not valid. Job script template not found.'
-                })
+        const hasCpusField = params.some(param => param.name === 'cpus')
+        const hasNodesField = params.some(param => param.name === 'nodes')
+        const selectedInstanceTypes = this.getSelectedInstanceTypes()
+        const needsSizing = hasCpusField || selectedInstanceTypes.length > 0
+
+        if (!needsSizing) {
+            this.setState({
+                jobSubmissionParameters: values,
+                jobSizeEstimate: undefined
+            })
+            let jobScript = this.state.application.job_script_template!
+            if (this.state.application?.job_script_type && this.state.application?.job_script_type === 'jinja2') {
+                jobScript = renderJobTemplate(jobScript, values)
+            } else {
+                jobScript = replacePlaceholders(jobScript, values, params.map(param => param.name!).filter(name => Utils.isNotEmpty(name)))
             }
-            const params = this.getJobSubmissionFormTemplateParams()
-            const values = this.getJobSubmissionParameters()
-            if (!values) {
-                throw new IdeaException({
-                    errorCode: 'INVALID_PARAMS',
-                    message: 'Job parameters validation failed.'
-                })
-            }
+            return Promise.resolve(jobScript)
+        }
+
+        return this.getInstanceTypeOptionsCached(selectedInstanceTypes, this.isHyperThreadingEnabled(), queueName).then(instanceTypeOptions => {
 
             this.setState({
                 jobSubmissionParameters: values
@@ -1649,18 +1711,43 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                     message: ncpusExceedsCoresMessage(smallest.name, smallest.coreCount),
                 })
             }
-            const requestedCpus = Utils.asNumber(values.cpus, 0)
-            if (isNaN(requestedCpus) || requestedCpus <= 0) {
-                throw new IdeaException({
-                    errorCode: 'INVALID_PARAMS',
-                    message: `Node computation failed. cpus must be greater than 0, found: ${values.cpus}`
-                })
+            let requestedCpus: number
+            let nodeCount: number
+            let nodesFrom: number | undefined
+
+            if (hasCpusField || (values.cpus != null && values.cpus !== '')) {
+                requestedCpus = Utils.asNumber(values.cpus, 0)
+                if (isNaN(requestedCpus) || requestedCpus <= 0) {
+                    throw new IdeaException({
+                        errorCode: 'INVALID_PARAMS',
+                        message: `Node computation failed. cpus must be greater than 0, found: ${values.cpus}`
+                    })
+                }
+                nodeCount = Math.ceil(requestedCpus / cpusPerInstance)
+                nodesFrom = this.syncNodesField(nodeCount)
+                if ('nodes' in values) {
+                    // the script's {{ nodes }} says what the select line asks for
+                    values.nodes = nodeCount
+                }
+            } else if (hasNodesField || (values.nodes != null && values.nodes !== '')) {
+                const requestedNodes = Utils.asNumber(values.nodes, 0)
+                if (isNaN(requestedNodes) || requestedNodes <= 0) {
+                    throw new IdeaException({
+                        errorCode: 'INVALID_PARAMS',
+                        message: `Node computation failed. nodes must be greater than 0, found: ${values.nodes}`
+                    })
+                }
+                nodeCount = Math.ceil(requestedNodes)
+                requestedCpus = nodeCount * cpusPerInstance
+                values.cpus = requestedCpus
+            } else {
+                nodeCount = 1
+                requestedCpus = cpusPerInstance
+                values.cpus = requestedCpus
             }
-            const nodeCount = Math.ceil(requestedCpus / cpusPerInstance)
-            const nodesFrom = this.syncNodesField(nodeCount)
-            if ('nodes' in values) {
-                // the script's {{ nodes }} says what the select line asks for
-                values.nodes = nodeCount
+
+            if (this.state.selectedProject?.value && Utils.isEmpty(values.project_name)) {
+                values.project_name = this.state.selectedProject.value
             }
 
             this.setState({
@@ -1676,7 +1763,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
 
             // begin parameter replacement. it runs before the select update: a templated select line
             // ({{ ncpus }} / %ncpus%) is not a parsable PBS directive until the placeholders are gone.
-            let jobScript = this.state.application.job_script_template!
+            let jobScript = this.state.application?.job_script_template ?? ''
             if (this.state.application?.job_script_type && this.state.application?.job_script_type === 'jinja2') {
                 jobScript = renderJobTemplate(jobScript, values)
             } else {
@@ -1729,6 +1816,24 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
     }
 
     render() {
+        if (!this.isSchedulerDeployed()) {
+            return (
+                <IdeaAppLayout
+                    ideaPageId={this.props.ideaPageId}
+                    onPageChange={this.props.onPageChange}
+                    sideNavHeader={this.props.sideNavHeader}
+                    sideNavItems={this.props.sideNavItems}
+                    onSideNavChange={this.props.onSideNavChange}
+                    onFlashbarChange={this.props.onFlashbarChange}
+                    flashbarItems={this.props.flashbarItems}
+                    breadcrumbItems={[
+                        {text: 'My jobs', href: '#/home/active-jobs'},
+                        {text: 'Submit job', href: ''}
+                    ]}
+                    content={<NoSchedulerState onGoHome={() => this.props.navigate('/home')}/>}
+                />
+            )
+        }
         // set by the scheduler only when it kept the script; an older scheduler removes the
         // script and returns no path, so there is nothing to open and no path to guess.
         const scriptPath = this.state.submitJobResult?.job_script_path

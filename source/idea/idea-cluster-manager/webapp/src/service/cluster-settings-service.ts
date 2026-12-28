@@ -274,7 +274,7 @@ class ClusterSettingsService {
         this.moduleSettings = {}
     }
 
-    getModuleSettings(name: string): Promise<any> {
+    async getModuleSettings(name: string): Promise<any> {
         if (name in this.moduleSettings) {
             return Promise.resolve(this.moduleSettings[name])
         }

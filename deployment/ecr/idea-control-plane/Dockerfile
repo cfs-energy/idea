@@ -168,12 +168,12 @@ RUN set -eux; \
 
 # Build ideactl and include its pinned CDK CLI.
 # The build uses the repository path expected by its resource-copy script.
-ARG NODE_VERSION=26.15.0
-# Node archive checksums for 26.15.0
+ARG NODE_VERSION=26.15.1
+# Node archive checksums for 26.15.1
 RUN set -eux; \
     case "${TARGETARCH:-}" in \
-      amd64) N=x64; SUM=a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0 ;; \
-      arm64) N=arm64; SUM=7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67 ;; \
+      amd64) N=x64; SUM=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd ;; \
+      arm64) N=arm64; SUM=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5 ;; \
       *) echo "TARGETARCH must be amd64 or arm64 (build with buildx); got '${TARGETARCH:-}'" >&2; exit 1 ;; \
     esac; \
     mkdir -p /usr/local/node; \

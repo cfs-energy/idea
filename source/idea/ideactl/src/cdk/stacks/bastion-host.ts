@@ -112,6 +112,7 @@ export class BastionHostStack extends IdeaBaseStack {
       taskRole.addToPolicy(new iam.PolicyStatement({
         actions: ['kms:Decrypt', 'kms:GenerateDataKey'],
         resources: [new ArnBuilder(this.context.config).kmsDynamodbKeyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.stack.region}.${this.stack.urlSuffix}` } },
       }));
     }
     const terminalTableArn = this.stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: `${this.clusterName}.cluster-manager.terminal` });

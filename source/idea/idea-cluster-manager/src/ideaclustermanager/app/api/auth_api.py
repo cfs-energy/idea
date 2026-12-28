@@ -98,7 +98,9 @@ class AuthAPI(BaseAPI):
 
     def initiate_auth(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(InitiateAuthRequest)
-        result = self.context.accounts.initiate_auth(request)
+        result = self.context.accounts.initiate_auth(
+            request, self._client_address(context)
+        )
         context.success(result)
 
     def respond_to_auth_challenge(self, context: ApiInvocationContext):

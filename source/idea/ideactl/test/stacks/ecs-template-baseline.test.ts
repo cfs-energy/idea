@@ -64,6 +64,7 @@ export function templateDigest(template: any): string {
 // function's S3Key asset hash moved.
 // Without the public access block the identity provider, the scheduler and the desktop controller are
 // what they were before it existed; identity-provider.test.ts covers what is built without the row.
+// The cluster manager policy also grants access to its file-operations DynamoDB table.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));

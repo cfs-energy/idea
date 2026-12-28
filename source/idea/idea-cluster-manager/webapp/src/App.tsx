@@ -38,6 +38,7 @@ import SubmitJob from "./pages/hpc/submit-job";
 import AccountSettings from "./pages/account/account-settings";
 import {ShellDock, TerminalRedirect, terminalEnabled} from "./pages/home/terminal";
 import {shellStore} from "./pages/home/terminal/shell-store";
+import {fileActivityStore} from "./service/file-activity-store";
 import SSHAccess from "./pages/home/ssh-access";
 import HomeCockpit from "./pages/home/home";
 import CustomDashboard from "./pages/home/custom-dashboard";
@@ -151,8 +152,9 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
         AppContext.setOnRoute(this.onRoute)
         const context = AppContext.get()
         this.unsubscribeReporting = context.auth().subscribeReporting(() => {
-            // Claims change on every refresh; a different user must not inherit open terminals.
+            // Claims change on every refresh; a different user must not inherit open terminals or file activity.
             shellStore.setOwner(context.auth().getUsername())
+            fileActivityStore.setOwner(context.auth().getUsername())
             this.setState({
                 sideNavHeader: IdeaSideNavHeader(context),
                 sideNavItems: IdeaSideNavItems(context)
@@ -195,9 +197,11 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
     onLogin = (): Promise<boolean> => {
         return new Promise((resolve, reject) => {
             const context = AppContext.get()
-            // A new sign-in never restores an earlier session's terminals.
+            // A new sign-in never restores an earlier session's terminals or file activity.
             shellStore.endSession()
             shellStore.setOwner(context.auth().getUsername())
+            fileActivityStore.endSession()
+            fileActivityStore.setOwner(context.auth().getUsername())
             context.getClusterSettingsService().initialize().then(loaded => {
                 this.setState({
                     isLoggedIn: true,
@@ -217,6 +221,7 @@ class IdeaWebPortalApp extends Component<IdeaWebPortalAppProps, IdeaWebPortalApp
     onLogout = (): Promise<boolean> => {
         // Every session end reaches this hook: sign-out, expiry, refresh failure and expired-token API responses.
         shellStore.endSession()
+        fileActivityStore.endSession()
         AppContext.get().getClusterSettingsService().reset()
         return new Promise((resolve, _) => {
             // nothing the previous person was shown stays on screen for the next one

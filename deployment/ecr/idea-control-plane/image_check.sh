@@ -152,6 +152,11 @@ if [[ "$(grep -cxF "${hook}" "${pam}")" == 1 ]]; then
 else
   fail "the tmux hook line is missing or repeated"
 fi
+if grep -Eq '^session +include +password-auth' "${pam}" && grep -Eq '^session .*pam_limits.so' /etc/pam.d/password-auth && [[ -d /etc/security/limits.d ]]; then
+  pass "logins get the process limit through password-auth"
+else
+  fail "sshd logins no longer reach pam_limits.so through password-auth, so bastion.sh's process limit does nothing"
+fi
 if grep -q pam_loginuid.so "${pam}"; then fail "pam_loginuid is still in the stack"; fi
 [[ "$(tail -n 1 "${pam}")" == "${hook}" ]] || fail "the tmux hook is not the last session line"
 ls /usr/lib64/security/pam_exec.so >/dev/null || fail "pam_exec.so is not at /usr/lib64/security; find it with rpm -ql pam | grep pam_exec and compare with the module path in /etc/pam.d/sshd"

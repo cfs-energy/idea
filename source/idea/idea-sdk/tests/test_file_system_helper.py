@@ -2876,3 +2876,142 @@ def test_an_upload_cancelled_during_its_last_close_closes_its_folder_once(
     assert len(folders) == 1
     assert closes.count(folders[0]) == 1
     assert os.listdir(path) == []
+
+
+def test_list_files_hides_idea_trash_in_user_home(tmp_path):
+    mount = tmp_path / 'data'
+    home = mount / 'home' / 'no-passwd-entry'
+    (home / '.idea-trash').mkdir(parents=True)
+    (home / 'visible.txt').write_text('hello')
+    (home / 'sub').mkdir()
+    (home / 'sub' / '.idea-trash').mkdir()
+
+    ctx = account_context()
+    ctx.config().get_string.return_value = str(mount)
+    helper = FileSystemHelper(ctx, 'no-passwd-entry')
+
+    home_listing = helper.list_files(ListFilesRequest(cwd=str(home)))
+    home_names = {item.name for item in home_listing.listing}
+    assert 'visible.txt' in home_names
+    assert '.idea-trash' not in home_names
+
+    # A folder of the same name outside home root is unaffected
+    sub_listing = helper.list_files(ListFilesRequest(cwd=str(home / 'sub')))
+    assert '.idea-trash' in {item.name for item in sub_listing.listing}
+
+
+def test_user_identity_run_progress_and_cancel():
+    import time
+    from ideasdk.filesystem.user_identity import IdentityWorkerCancelled
+
+    ctx = account_context()
+    identity = UserIdentity(ctx.accounts, 'no-passwd-entry')
+
+    seen = []
+
+    def work():
+        for i in range(3):
+            identity.report_progress({'step': i})
+        return 'done'
+
+    result = identity.run(
+        work, timeout=None, on_progress=seen.append, poll_interval=0.05
+    )
+    assert result == 'done'
+    assert seen == [{'step': 0}, {'step': 1}, {'step': 2}]
+
+    # Graceful cancel via cancel_requested()
+    stop_flag = {'stop': False}
+
+    def cancellable():
+        count = 0
+        while not identity.cancel_requested():
+            count += 1
+            identity.report_progress(count)
+            time.sleep(0.02)
+        return ('stopped', count)
+
+    def on_prog(val):
+        if val >= 2:
+            stop_flag['stop'] = True
+
+    res = identity.run(
+        cancellable,
+        timeout=None,
+        on_progress=on_prog,
+        is_cancelled=lambda: stop_flag['stop'],
+        poll_interval=0.02,
+    )
+    assert res[0] == 'stopped' and res[1] >= 2
+
+    # Hard cancel when worker ignores cancel_requested()
+    with pytest.raises(IdentityWorkerCancelled):
+        identity.run(
+            lambda: time.sleep(30),
+            timeout=None,
+            is_cancelled=lambda: True,
+            poll_interval=0.02,
+            cancel_grace=0.1,
+        )
+
+
+def test_user_identity_crash_ack_and_heartbeat_watchdog(tmp_path):
+    import time
+    from ideasdk.filesystem.user_identity import IdentityWorkerCrashed
+
+    ctx = account_context()
+    identity = UserIdentity(ctx.accounts, 'no-passwd-entry')
+
+    # Unexpected worker exit raises IdentityWorkerCrashed (never an access refusal)
+    with pytest.raises(IdentityWorkerCrashed):
+        identity.run(lambda: os._exit(9), timeout=10)
+
+    # Synchronous progress checkpoint waits for parent acknowledgement
+    seen = []
+
+    def acked_work():
+        assert identity.report_progress({'step': 'sync'}, wait_ack=True) is True
+        return 'ok'
+
+    assert (
+        identity.run(
+            acked_work,
+            timeout=10,
+            on_progress=seen.append,
+            poll_interval=0.02,
+        )
+        == 'ok'
+    )
+    assert seen == [{'step': 'sync'}]
+
+    # Heartbeat watchdog self-cancels child if parent stops pinging
+    marker = tmp_path / 'hb.txt'
+
+    def wait_cancel():
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if identity.cancel_requested():
+                marker.write_text('stopped')
+                return 'stopped'
+            time.sleep(0.02)
+        return 'timeout'
+
+    stalled = {'done': False}
+
+    def stall_once():
+        if not stalled['done']:
+            stalled['done'] = True
+            time.sleep(0.5)
+        return False
+
+    assert (
+        identity.run(
+            wait_cancel,
+            timeout=10,
+            is_cancelled=stall_once,
+            poll_interval=0.05,
+            heartbeat_timeout=0.25,
+        )
+        == 'stopped'
+    )
+    assert marker.read_text() == 'stopped'

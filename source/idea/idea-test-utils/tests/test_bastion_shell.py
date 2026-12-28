@@ -212,6 +212,25 @@ class TmuxDirectory(unittest.TestCase):
         self.assertEqual(lines.count(hook), 1)
         self.assertEqual(lines[-1], hook)
 
+    def test_the_process_limit_never_asks_for_more_than_the_container_has(self):
+        # pam_limits refuses the whole login when it cannot raise a limit
+        text = (ROLES / 'bastion.sh').read_text()
+        start = text.index('process_limit="$(ulimit -Hu)"')
+        self.assertLess(start, text.index('/usr/sbin/sshd -t'))
+        block = text[start : text.index('\nfi\n', start) + 4]
+        for container, expected in (
+            ('unlimited', '* hard nproc 4096\n'),
+            ('4096', '* hard nproc 4096\n'),
+            ('2048', None),
+        ):
+            with self.subTest(container), tempfile.TemporaryDirectory() as folder:
+                conf = Path(folder) / '90-idea-bastion.conf'
+                script = f'ulimit() {{ echo {container}; }}\n' + block.replace(
+                    '/etc/security/limits.d/90-idea-bastion.conf', str(conf)
+                )
+                subprocess.run(['bash', '-c', script], check=True)
+                self.assertEqual(conf.read_text() if conf.exists() else None, expected)
+
     def run_tmux(self, tmpdir):
         """the bastion's tmux wrapper, with a stand-in tmux that reports what it was given"""
         with tempfile.TemporaryDirectory() as bin_dir:

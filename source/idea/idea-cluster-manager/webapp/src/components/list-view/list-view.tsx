@@ -90,6 +90,7 @@ export interface IdeaListViewProps<T = any> {
     dateRange?: DateRangePickerProps.Value,
     onDateRange?: (dateRange: SocaDateRange) => SocaDateRange,
     onSelectionChange?: TableProps<T>['onSelectionChange']
+    onRowClick?: TableProps<T>['onRowClick']
     columnDefinitions?: ReadonlyArray<TableProps.ColumnDefinition<T>>
     showPaginator?: boolean
     paginator?: SocaPaginator
@@ -112,6 +113,8 @@ export interface IdeaListViewProps<T = any> {
     onExportAllRecords?: () => Promise<any[]>;
     showLastRefreshed?: boolean;
     enableAutoRefresh?: boolean;
+    /** Start auto-refresh turned on (still pauses when tab is hidden and can be toggled off). */
+    autoRefreshDefault?: boolean;
     /** below 640px each row is a card of these column ids: title, a line under it, then label and value pairs */
     cardColumns?: ReadonlyArray<string>;
     stickyColumns?: {first?: number; last?: number};
@@ -164,7 +167,7 @@ class IdeaListView extends Component<IdeaListViewProps, IdeaListViewState> {
             flashBarItems: [],
             currentPage: 1,
             totalPages: 1,
-            autoRefresh: false,
+            autoRefresh: Boolean(props.enableAutoRefresh && props.autoRefreshDefault),
             exporting: false,
             searching: false,
             sortBy: this.defaultSortBy(),
@@ -276,6 +279,9 @@ class IdeaListView extends Component<IdeaListViewProps, IdeaListViewState> {
     componentDidMount() {
         document.addEventListener('visibilitychange', this.onVisibilityChange)
         this.fetchRecords()
+        if (this.state.autoRefresh) {
+            this.startAutoRefresh()
+        }
     }
 
     componentWillUnmount() {
@@ -778,6 +784,7 @@ class IdeaListView extends Component<IdeaListViewProps, IdeaListViewState> {
                     }
                 })
             }}
+            onRowClick={this.props.onRowClick}
             columnDefinitions={this.sortableColumns()}
             cardColumns={this.props.cardColumns}
             stickyColumns={this.props.stickyColumns}

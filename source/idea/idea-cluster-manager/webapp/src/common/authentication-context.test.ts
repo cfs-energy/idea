@@ -239,4 +239,68 @@ describe('answers that arrive after the session changed', () => {
         await expect(context.isLoggedIn()).resolves.toBe(true);
         await expect(context.getAccessToken()).resolves.toBe(token('marker-b', 4102444800));
     });
+
+    it('sends Auth.SignOut at most once and clears storage synchronously when concurrent calls expire', async () => {
+        const signOutResolvers: ((value: any) => void)[] = [];
+        const fetchMock = vi.fn((_url: string, options: any) => {
+            const body = JSON.parse(options.body);
+            if (body.payload?.auth_flow === 'USER_PASSWORD_AUTH') {
+                return Promise.resolve(answer({success: true, payload: {auth: {access_token: token('marker-a', 4102444800), id_token: token('marker-a', 4102444800), refresh_token: 'refresh-a'}}}));
+            }
+            if (body.header.namespace === 'Auth.SignOut') {
+                return new Promise(resolve => signOutResolvers.push(resolve));
+            }
+            return Promise.resolve(answer({success: false, error_code: 'AUTH_TOKEN_EXPIRED', message: 'Token Expired'}));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const context = new IdeaAuthenticationContext({sessionManagement: 'local-storage', authEndpoint: 'http://localhost/api'});
+        await context.initializeAuthContext({authEndpoint: 'http://localhost/api', defaultLogLevel: 1});
+        await context.initiateAuth({header: {namespace: 'Auth.InitiateAuth'}, payload: {auth_flow: 'USER_PASSWORD_AUTH', username: 'marker-a'}});
+
+        const logouts = [context.logout(), context.logout(), context.logout()];
+        expect(signOutResolvers).toHaveLength(1);
+        expect(localStorage.getItem('idea.auth.access-token')).toBeNull();
+        expect(localStorage.getItem('idea.auth.refresh-token')).toBeNull();
+        await expect(context.isLoggedIn()).resolves.toBe(false);
+
+        signOutResolvers[0](answer({success: false, error_code: 'AUTH_TOKEN_EXPIRED'}));
+        await Promise.all(logouts);
+        expect(signOutResolvers).toHaveLength(1);
+        localStorage.clear();
+    });
+
+    it('coalesces concurrent AUTH_TOKEN_EXPIRED hook calls across clients into one logout', async () => {
+        window.idea.app.session_management = 'local-storage';
+        let resolveSignOut!: (value: any) => void;
+        let signOutCount = 0;
+        vi.stubGlobal('fetch', vi.fn((_url: string, options: any) => {
+            const body = JSON.parse(options.body);
+            if (body.payload?.auth_flow === 'USER_PASSWORD_AUTH') {
+                return Promise.resolve(answer({success: true, payload: {auth: {access_token: token('marker-a', 4102444800), id_token: token('marker-a', 4102444800), refresh_token: 'refresh-a'}}}));
+            }
+            if (body.header.namespace === 'Auth.SignOut') {
+                signOutCount++;
+                return new Promise(resolve => { resolveSignOut = resolve; });
+            }
+            return Promise.resolve(answer({success: false, error_code: 'AUTH_TOKEN_EXPIRED', message: 'Token Expired'}));
+        }));
+        const app: any = new AppContext({httpEndpoint: 'http://localhost', albEndpoint: 'http://localhost', releaseVersion: 'test', app: window.idea.app});
+        await app.authContext.initiateAuth({header: {namespace: 'Auth.InitiateAuth'}, payload: {auth_flow: 'USER_PASSWORD_AUTH', username: 'marker-a'}});
+        vi.spyOn(app.auth(), 'isLoggedIn').mockResolvedValue(true);
+        let resolveHook!: (value: boolean) => void;
+        const onLogout = vi.fn(() => new Promise<boolean>(resolve => { resolveHook = resolve; }));
+        app.setHooks(vi.fn().mockResolvedValue(true), onLogout);
+
+        await Promise.all([
+            app.client().scheduler().apiInvoker.invoke({header: {namespace: 'Scheduler.ListActiveJobs', request_id: '1'}, payload: {}}),
+            app.client().virtualDesktop().apiInvoker.invoke({header: {namespace: 'VirtualDesktop.ListSessions', request_id: '2'}, payload: {}}),
+            app.client().clusterSettings().apiInvoker.invoke({header: {namespace: 'ClusterSettings.GetModuleSettings', request_id: '3'}, payload: {}}),
+        ]);
+        resolveSignOut(answer({success: false, error_code: 'AUTH_TOKEN_EXPIRED'}));
+        await vi.waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1));
+        resolveHook(true);
+        expect(signOutCount).toBe(1);
+        expect(onLogout).toHaveBeenCalledTimes(1);
+        localStorage.clear();
+    });
 });

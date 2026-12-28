@@ -35,7 +35,9 @@ from ideascheduler.app.scheduler.pbs_select import select_chunks, chunk_resource
 from typing import Optional, Union, Dict, List
 import arrow
 import logging
+import os
 import re
+import shlex
 from datetime import datetime
 
 DATE_FORMAT = 'ddd MMM D HH:mm:ss YYYY'
@@ -75,6 +77,164 @@ DEFAULT_QUEUE_NAME = 'normal'
 
 
 _DEPEND_JOB_ID = re.compile(r':([0-9]{1,18}(?:\[[0-9]*\])?)', re.ASCII)
+
+# qsub flags that consume the following token as their argument (OpenPBS qsub(1))
+_QSUB_OPTIONS_WITH_ARG = frozenset(
+    {
+        '-a',
+        '-A',
+        '-c',
+        '-C',
+        '-e',
+        '-J',
+        '-j',
+        '-k',
+        '-l',
+        '-m',
+        '-M',
+        '-N',
+        '-o',
+        '-p',
+        '-P',
+        '-q',
+        '-r',
+        '-R',
+        '-S',
+        '-u',
+        '-v',
+        '-W',
+    }
+)
+
+_JOB_ID_PARTS = re.compile(r'^(\d+)(?:\[(\d*)\])?$')
+
+
+def _is_default_pbs_stream_filename(
+    filename: str,
+    stream: str,
+    job_name: Optional[Union[int, str, float]],
+    job_id: Optional[str],
+) -> bool:
+    """
+    True when filename matches PBS's default stdout/stderr name (<job name>.o<seq> / .e<seq>,
+    including array forms and PBS job-name truncation).
+    """
+    if not filename or job_name is None or not job_id:
+        return False
+    name = str(job_name).strip()
+    if not name:
+        return False
+    match = _JOB_ID_PARTS.match(job_id.strip())
+    if not match:
+        return False
+    seq, array_idx = match.group(1), match.group(2)
+
+    marker = f'.{stream}{seq}'
+    idx = filename.rfind(marker)
+    if idx <= 0:
+        return False
+    prefix = filename[:idx]
+    tail = filename[idx + len(marker) :]
+
+    if array_idx is None:
+        if tail != '':
+            return False
+    elif array_idx == '':
+        if tail not in ('', '[]') and not re.fullmatch(r'\.\d+', tail):
+            return False
+    else:
+        if tail not in (f'.{array_idx}', f'[{array_idx}]', ''):
+            return False
+
+    if prefix == name:
+        return True
+    return len(prefix) >= 10 and name.startswith(prefix)
+
+
+def infer_pbs_submit_dir(
+    output_path: Optional[str],
+    error_path: Optional[str],
+    job_name: Optional[Union[int, str, float]],
+    job_id: Optional[str],
+) -> Optional[str]:
+    """
+    Infer the folder where qsub ran solely from an untouched default Output_Path or Error_Path.
+    Never uses PBS jobdir (which is the job's folder on the execution node, usually $HOME).
+    """
+    for candidate, stream in ((output_path, 'o'), (error_path, 'e')):
+        if not candidate or not candidate.startswith('/'):
+            continue
+        norm = os.path.normpath(candidate)
+        filename = os.path.basename(norm)
+        if _is_default_pbs_stream_filename(filename, stream, job_name, job_id):
+            parent = os.path.dirname(norm)
+            if parent:
+                return parent
+    return None
+
+
+def strip_pbs_host(raw: Optional[str]) -> Optional[str]:
+    """Strip the leading 'host:' prefix PBS writes on Output_Path and Error_Path."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if not text.startswith('/') and ':' in text:
+        prefix, rest = text.split(':', 1)
+        if '/' not in prefix and rest:
+            text = rest.strip()
+    return text or None
+
+
+def resolve_pbs_path(path: Optional[str], workdir: Optional[str]) -> Optional[str]:
+    if not path:
+        return None
+    if path.startswith('/'):
+        return os.path.normpath(path)
+    if workdir and workdir.startswith('/'):
+        return os.path.normpath(os.path.join(workdir, path))
+    return path
+
+
+def extract_pbs_script_path(
+    submit_arguments: Optional[str], workdir: Optional[str]
+) -> Optional[str]:
+    """
+    Extract the script path operand from PBS Submit_arguments.
+    Returns None for stdin submissions or '-- command' invocations.
+    """
+    if not submit_arguments:
+        return None
+    try:
+        tokens = shlex.split(submit_arguments)
+    except ValueError:
+        return None
+
+    operand = None
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == '--':
+            # everything after '--' is an executable and arguments, not a script file
+            return None
+        if token in _QSUB_OPTIONS_WITH_ARG:
+            index += 2
+            continue
+        if token.startswith('-') and len(token) > 1:
+            # bundled option+arg (e.g. -Pproj) or boolean flag (e.g. -V)
+            index += 1
+            continue
+        operand = token
+        break
+
+    if not operand or operand == '-':
+        return None
+    if operand.startswith('/'):
+        return os.path.normpath(operand)
+    if workdir and workdir.startswith('/'):
+        return os.path.normpath(os.path.join(workdir, operand))
+    return None
 
 
 STARTED_JOB_STATES = (
@@ -721,6 +881,31 @@ class OpenPBSJob(SocaBaseModel):
             queue_type = queue_profile.name
             scaling_mode = queue_profile.scaling_mode
 
+        raw_output_path = read_soft(
+            job_id, 'Output_Path', lambda: strip_pbs_host(self.Output_Path)
+        )
+        raw_error_path = read_soft(
+            job_id, 'Error_Path', lambda: strip_pbs_host(self.Error_Path)
+        )
+        # Never use PBS jobdir: that is the compute node directory ($HOME by default), not where qsub ran.
+        working_directory = infer_pbs_submit_dir(
+            raw_output_path, raw_error_path, name, job_id
+        )
+
+        output_path = resolve_pbs_path(raw_output_path, working_directory)
+        error_path = resolve_pbs_path(raw_error_path, working_directory)
+        join_path = (self.Join_Path or '').strip().lower()
+        if join_path == 'oe' and output_path:
+            error_path = output_path
+        elif join_path == 'eo' and error_path:
+            output_path = error_path
+
+        job_script_path = read_soft(
+            job_id,
+            'Submit_arguments',
+            lambda: extract_pbs_script_path(self.Submit_arguments, working_directory),
+        )
+
         return SocaJob(
             cluster_name=cluster_name,
             job_id=job_id,
@@ -747,6 +932,10 @@ class OpenPBSJob(SocaBaseModel):
             execution_hosts=execution_hosts,
             comment=comment,
             notifications=notifications,
+            job_script_path=job_script_path,
+            working_directory=working_directory,
+            output_path=output_path,
+            error_path=error_path,
         )
 
 

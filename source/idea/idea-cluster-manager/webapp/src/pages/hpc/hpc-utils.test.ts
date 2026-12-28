@@ -15,7 +15,9 @@ import {
     JobUtils,
     ncpusExceedsCoresMessage,
     parseWalltimeSeconds,
-    formatShortDateTime
+    formatShortDateTime,
+    diagnoseJobFailure,
+    displaySavedScriptPath
 } from './hpc-utils';
 import {SocaJob} from '../../client/data-model';
 
@@ -487,4 +489,82 @@ it('names the nodes-per-job limit a queue enforces: its own, else the cluster-wi
     expect(nodesPerJobLimit(0, undefined)).toBe('Cluster limit');
     expect(clusterNodesPerJob({})).toBe(100);
     expect(clusterNodesPerJob({job_provisioning: {max_nodes_per_job: 40}})).toBe(40);
+});
+
+describe('displaySavedScriptPath', () => {
+    it('shortens only paths inside the signed-in user home directory', () => {
+        expect(displaySavedScriptPath('/data/home/alice/jobs/run.que', 'alice')).toBe('~/jobs/run.que');
+        expect(displaySavedScriptPath('/home/alice/cases/run.sh', 'alice')).toBe('~/cases/run.sh');
+        expect(displaySavedScriptPath('/data/home/bob/jobs/run.que', 'alice')).toBe('/data/home/bob/jobs/run.que');
+        expect(displaySavedScriptPath('/data/home/alice2/jobs/run.que', 'alice')).toBe('/data/home/alice2/jobs/run.que');
+        expect(displaySavedScriptPath('/projects/aero/jobs/run.que', 'alice')).toBe('/projects/aero/jobs/run.que');
+    });
+});
+
+describe('diagnoseJobFailure', () => {
+    it('says Ran out of memory only when a recorded reason says so; exit 137/265 alone says Killed, often because it ran out of memory', () => {
+        const confirmed = diagnoseJobFailure({
+            job_id: '1',
+            disposition: 'failed',
+            exit_status: 137,
+            status_reason: 'Out of memory on node (exit 137)',
+        });
+        expect(confirmed?.headline).toBe('Ran out of memory');
+        expect(confirmed?.recoveryAction).toBe('raise-memory');
+
+        const bare137 = diagnoseJobFailure({job_id: '2', disposition: 'failed', exit_status: 137});
+        expect(bare137?.headline).toBe('Killed, often because it ran out of memory');
+        expect(bare137?.recoveryAction).toBe('raise-memory');
+
+        const bare265 = diagnoseJobFailure({job_id: '3', disposition: 'failed', exit_status: 265});
+        expect(bare265?.headline).toBe('Killed, often because it ran out of memory');
+        expect(bare265?.recoveryAction).toBe('raise-memory');
+    });
+
+    it('says walltime limit was hit when recorded run time reached requested walltime or reason says so, and never suggests walltime for crashes like signal 11', () => {
+        const byReason = diagnoseJobFailure({
+            job_id: '10',
+            disposition: 'failed',
+            exit_status: 271,
+            status_reason: 'Job exceeded walltime limit',
+        });
+        expect(byReason?.kind).toBe('walltime');
+        expect(byReason?.headline).toMatch(/walltime limit/i);
+        expect(byReason?.recoveryAction).toBe('raise-walltime');
+
+        const byDuration = diagnoseJobFailure({
+            job_id: '11',
+            disposition: 'failed',
+            exit_status: 271,
+            total_time_secs: 14400,
+            params: {walltime: '04:00:00'},
+        });
+        expect(byDuration?.kind).toBe('walltime');
+        expect(byDuration?.recoveryAction).toBe('raise-walltime');
+
+        const earlySigterm = diagnoseJobFailure({
+            job_id: '12',
+            disposition: 'failed',
+            exit_status: 271,
+            total_time_secs: 300,
+            params: {walltime: '04:00:00'},
+        });
+        expect(earlySigterm?.kind).toBe('signal');
+        expect(earlySigterm?.headline).toMatch(/terminated.*signal 15/i);
+        expect(earlySigterm?.recoveryAction).toBeUndefined();
+
+        const segfaultPbs = diagnoseJobFailure({job_id: '13', disposition: 'failed', exit_status: 267});
+        expect(segfaultPbs?.kind).toBe('signal');
+        expect(segfaultPbs?.headline).toMatch(/segmentation fault.*signal 11/i);
+        expect(segfaultPbs?.recoveryAction).toBeUndefined();
+
+        const segfaultShell = diagnoseJobFailure({job_id: '14', disposition: 'failed', exit_status: 139});
+        expect(segfaultShell?.kind).toBe('signal');
+        expect(segfaultShell?.headline).toMatch(/segmentation fault.*signal 11/i);
+        expect(segfaultShell?.recoveryAction).toBeUndefined();
+
+        const aborted = diagnoseJobFailure({job_id: '15', disposition: 'failed', exit_status: 134});
+        expect(aborted?.headline).toMatch(/aborted.*signal 6/i);
+        expect(aborted?.recoveryAction).toBeUndefined();
+    });
 });

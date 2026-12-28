@@ -1233,6 +1233,7 @@ class AccountsService:
         self.group_dao.update_group(
             {'group_name': existing_user['group_name'], 'enabled': True}
         )
+        self._invalidate_user_session_cache(username)
 
         self.task_manager.send(
             task_name='accounts.sync-user',
@@ -1375,6 +1376,7 @@ class AccountsService:
         # delete user from db
         self.logger.info(f'{log_tag} delete user in ddb')
         self.user_dao.delete_user(username=username)
+        self._invalidate_user_session_cache(username)
 
     def _ssh_keys(self, user: Dict, aside: bool, timeout: int = 300) -> Optional[str]:
         """
@@ -1693,12 +1695,19 @@ class AccountsService:
     FORGOT_PASSWORD_WAITS_PER_SOURCE = 2
 
     def _password_refused(
-        self, username: str, source: Optional[str] = None, count: bool = False
+        self,
+        username: str,
+        source: Optional[str] = None,
+        count: bool = False,
+        include_all_sources: bool = True,
     ) -> bool:
         """
         :param source: the client address, SIGNED_IN, or None when it is not known
             (then only the per-username bound applies)
         :param count: record one more refusal
+        :param include_all_sources: when False and source is known, enforce only
+            the per-address bound so distributed guesses cannot lock out a
+            break-glass account from its own address
         :return: True once the username has used up its refusals for the window
         """
         # without a known address only the per-username bound applies: the low one
@@ -1708,7 +1717,7 @@ class AccountsService:
             if source is None
             else [((username, source), self.PASSWORD_REFUSALS_ALLOWED)]
         )
-        if source != self.SIGNED_IN:
+        if source != self.SIGNED_IN and (include_all_sources or source is None):
             limits.append(((username, '*'), self.PASSWORD_REFUSALS_PER_USERNAME))
         now = time.monotonic()
         window = self.PASSWORD_REFUSALS_WINDOW_SECONDS
@@ -1732,6 +1741,13 @@ class AccountsService:
         with self._password_refusals_lock:
             for key in [key for key in self._password_refusals if key[0] == username]:
                 del self._password_refusals[key]
+
+    def _clear_password_refusals_for_source(
+        self, username: str, source: Optional[str] = None
+    ):
+        key = (username, '*' if source is None else source)
+        with self._password_refusals_lock:
+            self._password_refusals.pop(key, None)
 
     def _set_password(
         self,
@@ -2090,7 +2106,9 @@ class AccountsService:
 
     # public API methods for user onboarding, login, forgot password flows.
 
-    def initiate_auth(self, request: InitiateAuthRequest) -> InitiateAuthResult:
+    def initiate_auth(
+        self, request: InitiateAuthRequest, source: Optional[str] = None
+    ) -> InitiateAuthResult:
         auth_flow = request.auth_flow
         if Utils.is_empty(auth_flow):
             raise exceptions.invalid_params('auth_flow is required.')
@@ -2104,7 +2122,32 @@ class AccountsService:
             if Utils.is_empty(password):
                 raise exceptions.invalid_params('password is required.')
 
-            return self.user_pool.initiate_username_password_auth(request)
+            key_user = AuthUtils.sanitize_username(username)
+            # Keep the cluster administrator reachable from their own address even if
+            # other addresses spray failed sign-ins against the account.
+            include_all_sources = not self.is_cluster_administrator(key_user)
+            if self._password_refused(
+                key_user, source, include_all_sources=include_all_sources
+            ):
+                raise exceptions.unauthorized_access('Invalid username or password')
+
+            try:
+                result = self.user_pool.initiate_username_password_auth(request)
+            except exceptions.SocaException as e:
+                if e.error_code in (
+                    errorcodes.UNAUTHORIZED_ACCESS,
+                    errorcodes.AUTH_PASSWORD_RESET_REQUIRED,
+                ):
+                    self._password_refused(
+                        key_user,
+                        source,
+                        count=True,
+                        include_all_sources=include_all_sources,
+                    )
+                raise
+
+            self._clear_password_refusals_for_source(key_user, source)
+            return result
 
         elif auth_flow == 'REFRESH_TOKEN_AUTH':
             username = request.username
@@ -2299,13 +2342,19 @@ class AccountsService:
             raise exceptions.unauthorized_access()
         return signed_in_ms
 
+    def _invalidate_user_session_cache(self, username: str):
+        invalidate = getattr(self.token_service, 'invalidate_user_session_cache', None)
+        if callable(invalidate):
+            invalidate(username)
+
     def _end_sessions(self, username: str):
-        # a session token issued before this cannot mint an API token
+        # a session token issued before this cannot mint an API token or call APIs
         username = AuthUtils.sanitize_username(username)
         if self.user_dao.get_user(username) is not None:
             self.user_dao.update_user(
                 {'username': username, 'sessions_revoked_on': Utils.current_time_ms()}
             )
+        self._invalidate_user_session_cache(username)
 
     def _get_ds_group_name(self, groupname: str) -> str:
         ds_group_name = self.context.config().get_string(

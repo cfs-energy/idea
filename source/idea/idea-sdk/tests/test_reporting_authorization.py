@@ -52,13 +52,25 @@ def reporting_invocation(reporting_context, signing_key):
     service._jwk.get_signing_key_from_jwt.return_value = SimpleNamespace(
         key=signing_key.public_key()
     )
+    users_table = Mock()
+    users_table.get_item.return_value = {
+        'Item': {'username': 'reporting-user', 'enabled': True, 'created_on': 1_000_000}
+    }
+    service._context = SimpleNamespace(
+        cluster_name=lambda: 'cluster-marker',
+        aws=lambda: SimpleNamespace(
+            dynamodb_table=lambda: SimpleNamespace(Table=lambda name: users_table)
+        ),
+    )
 
     def build(groups=(), username='reporting-user', scope='', expired=False):
+        now = int(time.time())
         claims = {
             'cognito:groups': list(groups),
             'scope': scope,
             'token_use': 'access',
-            'exp': int(time.time()) + (-60 if expired else 3600),
+            'auth_time': now,
+            'exp': now + (-60 if expired else 3600),
         }
         if username is not None:
             claims['username'] = username

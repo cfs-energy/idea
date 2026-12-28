@@ -5,6 +5,12 @@ node /opt/idea/ideactl/dist/src/container/bastion.js
 unset IDEA_LDAP_CERTIFICATE
 install -d -m 0755 /run/sshd
 /opt/idea/roles/bastion_pam.sh /etc/pam.d/sshd
+# A process limit for each login, applied by pam_limits in password-auth. The container cannot raise
+# a limit, and pam_limits refuses the whole login if asked to, so a lower container limit stays as is.
+process_limit="$(ulimit -Hu)"
+if [[ "${process_limit}" == unlimited ]] || (( process_limit >= 4096 )); then
+  echo '* hard nproc 4096' > /etc/security/limits.d/90-idea-bastion.conf
+fi
 # Each user's tmux directory sits under a parent only root writes (TMUX_TMPDIR below), made at
 # login by the session hook, so no user can take another's name first as under the shared /tmp.
 # The wrapper falls back to tmux's default location, with a warning, if the hook could not.

@@ -6,6 +6,7 @@ import {initTestAppContext} from '../../test-support';
 
 it('opens a report-linked finished job detail panel beyond the default date range', async () => {
     const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'isSchedulerDeployed').mockReturnValue(true);
     const get = vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockImplementation(async request => ({
         listing: [{job_id: '2345', name: 'Protein study', state: 'finished', owner: 'scientist-a',
             queue_time: '2024-01-01T00:00:00Z', start_time: '2024-01-01T00:00:00Z', end_time: '2024-01-01T01:00:00Z',
@@ -21,6 +22,7 @@ it('opens a report-linked finished job detail panel beyond the default date rang
 
 it('exports the report-linked job the listing shows', async () => {
     const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'isSchedulerDeployed').mockReturnValue(true);
     const get = vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: [], paginator: {}} as any);
     (URL as any).createObjectURL = vi.fn(() => 'blob:csv');
     (URL as any).revokeObjectURL = vi.fn();
@@ -36,6 +38,7 @@ it('exports the report-linked job the listing shows', async () => {
 
 it('opens a running job linked from the nodes page', async () => {
     const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'isSchedulerDeployed').mockReturnValue(true);
     vi.spyOn(context.client().schedulerAdmin(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
     const get = vi.spyOn(context.client().schedulerAdmin(), 'listActiveJobs').mockImplementation(async request => ({
         listing: [{job_id: '3100', name: 'Wing sweep', state: 'running', owner: 'scientist-a', queue_time: '2024-01-01T00:00:00Z',

@@ -6,6 +6,12 @@ import {formatColumnMoney} from './hpc-cells';
 import {SocaJob} from '../../client/data-model';
 import {initTestAppContext, mockViewport} from '../../test-support';
 
+function initJobsContext() {
+    const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'isSchedulerDeployed').mockReturnValue(true);
+    return context;
+}
+
 const props: any = {ideaPageId: 'jobs', onPageChange: () => {}, sideNavHeader: {text: 'IDEA', href: '#/'}, sideNavItems: [], onSideNavChange: () => {}, onFlashbarChange: () => {}, flashbarItems: []};
 
 const cellText = (type: string, id: string, job: SocaJob): string => {
@@ -76,7 +82,7 @@ describe('jobs table columns', () => {
     });
 
     it('offers sort only on columns the scheduler orders across every job', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         const listCompletedJobs = vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockImplementation(async (request: any) => ({
             listing: [{job_id: '999', name: 'Protein study', state: 'finished', queue_time: '2026-08-19T09:00:00Z'}],
             paginator: {...request.paginator, total: 412}
@@ -102,7 +108,7 @@ describe('jobs table columns', () => {
     };
 
     it('sends a comma list as job ids only when every token is a job id', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         const list = vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [], paginator: request.paginator}) as any);
         const {container} = render(<MemoryRouter><ActiveJobs {...props}/></MemoryRouter>);
         await screen.findByText('You have no active jobs.');
@@ -116,14 +122,14 @@ describe('jobs table columns', () => {
     });
 
     it('tells a person where older completed jobs went', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockImplementation(async (request: any) => ({listing: [], paginator: {...request.paginator, total: 0}}) as any);
         render(<MemoryRouter><CompletedJobs {...props}/></MemoryRouter>);
         expect(await screen.findByText('No completed jobs in this date range. Older jobs may still be here: widen the range above.')).toBeInTheDocument();
     });
 
     it('sends the range on its own field and none once it is cleared', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         const list = vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockImplementation(async (request: any) => ({listing: [], paginator: request.paginator}) as any);
         render(<MemoryRouter><CompletedJobs {...props}/></MemoryRouter>);
         await waitFor(() => expect(list).toHaveBeenCalled());
@@ -132,7 +138,7 @@ describe('jobs table columns', () => {
     });
 
     const exportCompleted = async (total: number, rows: number) => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         (URL as any).createObjectURL = vi.fn(() => 'blob:csv');
         vi.spyOn(context.client().schedulerAdmin(), 'listCompletedJobs').mockImplementation(async (request: any) => ({
             listing: Array.from({length: Math.min(rows, request.paginator.page_size)}, (_, index) => ({job_id: `${index}`, name: `job-${index}`, state: 'finished'})),
@@ -163,7 +169,7 @@ describe('jobs table columns', () => {
     });
 
     it('hides owner on the user view and keeps it on the all-users view', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         const listing = async (request: any) => ({listing: [{job_id: '2345', name: 'Protein study', state: 'queued', owner: 'scientist-a', params: {compute_stack: 'tbd'}}], paginator: request.paginator});
         vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(listing as any);
         vi.spyOn(context.client().schedulerAdmin(), 'listActiveJobs').mockImplementation(listing as any);
@@ -181,7 +187,7 @@ describe('jobs table columns', () => {
     });
 
     it('keeps an owner column the user chose to show', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         context.localStorage().setItem(`${MY_JOBS_PREFERENCES_KEY}-table-columns`, JSON.stringify({owner: true}));
         vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockImplementation(async (request: any) => ({listing: [{job_id: '2346', name: 'Mesh run', state: 'finished', owner: 'scientist-a'}], paginator: request.paginator}) as any);
         render(<MemoryRouter><CompletedJobs {...props}/></MemoryRouter>);
@@ -212,8 +218,8 @@ describe('jobs on a phone', () => {
     const running = {job_id: '2345', name: 'Protein study', state: 'running', owner: 'scientist-a', queue: 'normal',
         start_time: '2026-08-19T09:00:00Z', params: {nodes: 1, instance_types: ['c8i.4xlarge']}};
 
-    it('names the owner on the all-users cards and puts the action in a bar once a card is picked', async () => {
-        const context = initTestAppContext();
+    it('names the owner on the all-users cards and opens a single-close drawer with Delete job reachable', async () => {
+        const context = initJobsContext();
         vi.spyOn(context.client().schedulerAdmin(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [running], paginator: request.paginator}) as any);
         vi.spyOn(context.client().schedulerAdmin(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
         render(<MemoryRouter><AdminActiveJobs {...props}/></MemoryRouter>);
@@ -224,17 +230,18 @@ describe('jobs on a phone', () => {
         expect(screen.queryByRole('button', {name: 'Actions'})).toBeNull();
         expect(screen.queryByRole('region', {name: 'Selected job'})).toBeNull();
 
-        await userEvent.click(within(card).getByRole('radio'));
-        const bar = await screen.findByRole('region', {name: 'Selected job'});
-        // the job's panel opens with it and names the job, so the bar does not say it again
-        expect(within(bar).queryByText('Job 2345')).toBeNull();
-        expect(within(bar).getByRole('button', {name: 'Delete job'})).toBeInTheDocument();
-        await userEvent.click(within(bar).getByRole('button', {name: 'Clear'}));
+        await userEvent.click(card);
+        expect(await screen.findByText('Job 2345')).toBeInTheDocument();
+        // Drawer owns the single Close button and exposes Delete job directly; no duplicate bottom bar
         expect(screen.queryByRole('region', {name: 'Selected job'})).toBeNull();
+        expect(screen.getAllByRole('button', {name: 'Close'})).toHaveLength(1);
+        expect(screen.getByRole('button', {name: 'Delete job'})).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', {name: 'Close'}));
+        expect(screen.queryByText('Job 2345')).toBeNull();
     });
 
     it('leaves the owner off a person\'s own cards', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [running], paginator: request.paginator}) as any);
         vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
         render(<MemoryRouter><ActiveJobs {...props}/></MemoryRouter>);
@@ -285,7 +292,7 @@ describe('a job held after its last provisioning attempt', () => {
     });
 
     it('deletes through the usual confirmation from the desktop row', async () => {
-        const context = initTestAppContext();
+        const context = initJobsContext();
         vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [exhausted, ownerHold], paginator: request.paginator}) as any);
         vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
         const remove = vi.spyOn(context.client().scheduler(), 'deleteJob').mockResolvedValue({} as any);
@@ -302,7 +309,7 @@ describe('a job held after its last provisioning attempt', () => {
     it('gets Delete on its phone card too', async () => {
         const restore = mockViewport(390);
         try {
-            const context = initTestAppContext();
+            const context = initJobsContext();
             vi.spyOn(context.client().scheduler(), 'listActiveJobs').mockImplementation(async (request: any) => ({listing: [exhausted, ownerHold], paginator: request.paginator}) as any);
             vi.spyOn(context.client().scheduler(), 'listCompletedJobs').mockResolvedValue({listing: []} as any);
             render(<MemoryRouter><ActiveJobs {...props}/></MemoryRouter>);

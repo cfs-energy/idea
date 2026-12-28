@@ -316,7 +316,21 @@ export function Table<T>(props: TableProps<T>) {
                     const selected = selectionType ? isSelected(item) : false;
                     const key = keyOf(trackBy, item);
                     const total = totalItem != null && index === items.length;
-                    return <li key={total ? '!total' : typeof key === 'string' || typeof key === 'number' ? key : index} className={cx('ui-table__card', selected && 'ui-table__card--selected', total && 'ui-table__card--total')}>
+                    const cardInteractive = interactiveRows && !total;
+                    return <li key={total ? '!total' : typeof key === 'string' || typeof key === 'number' ? key : index}
+                        className={cx('ui-table__card', selected && 'ui-table__card--selected', total && 'ui-table__card--total', cardInteractive && 'ui-table__card--interactive')}
+                        tabIndex={cardInteractive ? 0 : undefined}
+                        onClick={cardInteractive ? event => {
+                            if ((event.target as HTMLElement).closest(INTERACTIVE)) return;
+                            fire(onRowClick, {item, rowIndex: index});
+                        } : undefined}
+                        onKeyDown={cardInteractive ? event => {
+                            if (event.target !== event.currentTarget) return;
+                            if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                fire(onRowClick, {item, rowIndex: index});
+                            }
+                        } : undefined}>
                         <div className="ui-table__card-head">
                             {selectionType && !total && <label className="ui-table__card-select">{selectControl(item, selected, isItemDisabled(item))}</label>}
                             <div className="ui-table__card-heading">

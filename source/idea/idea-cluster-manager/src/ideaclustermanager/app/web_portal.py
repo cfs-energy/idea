@@ -28,6 +28,7 @@ from pathlib import Path
 import sanic
 from typing import Dict, Optional
 from datetime import datetime
+from urllib.parse import urlsplit
 
 
 # any key S3 holds, without control characters, ending in an image extension of any case
@@ -260,6 +261,71 @@ class WebPortal:
 
         return app_init_data
 
+    @staticmethod
+    def _csp_origin(url: Optional[str], allowed_schemes) -> Optional[str]:
+        if Utils.is_empty(url):
+            return None
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError:
+            # a mistyped setting must not stop the page from loading
+            return None
+        if parts.scheme not in allowed_schemes or not parts.hostname:
+            return None
+        if any(ch in parts.hostname for ch in ' \t\r\n;,'):
+            return None
+        host = f'[{parts.hostname}]' if ':' in parts.hostname else parts.hostname
+        return (
+            f'{parts.scheme}://{host}:{port}'
+            if port is not None
+            else f'{parts.scheme}://{host}'
+        )
+
+    def _build_content_security_policy(
+        self, nonce: str, logo_url: Optional[str] = None
+    ) -> str:
+        img_sources = ["'self'", 'data:']
+        resolved_logo = logo_url
+        if resolved_logo is None:
+            configured_logo = self.context.config().get_string(
+                'cluster-manager.web_portal.logo', default=''
+            )
+            if Utils.is_not_empty(configured_logo):
+                resolved_logo = (
+                    configured_logo
+                    if configured_logo.startswith(('https://', '/'))
+                    else self.get_logo_url()
+                )
+        logo_origin = self._csp_origin(resolved_logo, ('https',))
+        if logo_origin:
+            img_sources.append(logo_origin)
+
+        frame_sources = ["'self'", 'https:']
+        dashboard_url = self.context.config().get_string(
+            'cluster-manager.web_portal.custom_dashboard.url', default=''
+        )
+        dashboard_origin = self._csp_origin(dashboard_url, ('http',))
+        if dashboard_origin:
+            frame_sources.append(dashboard_origin)
+
+        directives = [
+            "default-src 'self'",
+            # nunjucks compiles job templates at runtime with Function(); ghostty-web
+            # loads its terminal engine via WebAssembly.
+            f"script-src 'self' 'nonce-{nonce}' 'unsafe-eval' 'wasm-unsafe-eval'",
+            "style-src 'self' 'unsafe-inline'",
+            f'img-src {" ".join(img_sources)}',
+            "font-src 'self'",
+            "connect-src 'self'",
+            f'frame-src {" ".join(frame_sources)}',
+            "worker-src 'self' blob:",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "frame-ancestors 'self'",
+        ]
+        return '; '.join(directives)
+
     async def index_route(self, http_request):
         template = self.web_template_env.get_template('index.html')
         try:
@@ -268,17 +334,26 @@ class WebPortal:
             if error.error_code != errorcodes.INVALID_PARAMS:
                 raise
             return sanic.response.text('unknown module set', status=400)
+        csp_nonce = secrets.token_urlsafe(16)
         result = template.render(
-            app_init_data=Utils.base64_encode(Utils.to_json(app_init_data))
+            app_init_data=Utils.base64_encode(Utils.to_json(app_init_data)),
+            csp_nonce=csp_nonce,
         )
 
-        # add X-Frame-Options header to mitigate ClickJacking (embedding WebPortal within an iframe)
+        # Each page load carries a fresh CSP nonce, so do not allow caches to
+        # store and reuse an earlier render with a mismatched nonce.
         response = sanic.response.html(
-            body=result, status=200, headers={'X-Frame-Options': 'SAMEORIGIN'}
+            body=result,
+            status=200,
+            headers={
+                'X-Frame-Options': 'SAMEORIGIN',
+                'Content-Security-Policy': self._build_content_security_policy(
+                    csp_nonce, logo_url=app_init_data.get('logo')
+                ),
+                'Cache-Control': 'no-store',
+            },
         )
         if 'sso_auth_code' in app_init_data:
-            # the page carries a one-time code: no cache keeps it
-            response.headers['Cache-Control'] = 'no-store'
             # the page now holds the key: this sign-in's cookie has done its work
             response.delete_cookie(
                 self.sso_cookie_name(app_init_data['sso_auth_code'].partition('.')[0]),
@@ -431,10 +506,11 @@ class WebPortal:
         """
         failed = f'{self.web_resources_context_path}?sso_auth_status=FAIL'
 
+        browser_key_hash = Utils.sha256(browser_key)
         sso_state = self.context.accounts.sso_state_dao.get_sso_state(state=state)
         # only the browser that started this sign-in may finish it
         if sso_state is None or not hmac.compare_digest(
-            Utils.sha256(browser_key),
+            browser_key_hash,
             Utils.get_value_as_string('browser_key_hash', sso_state, ''),
         ):
             raise exceptions.invalid_params(
@@ -444,7 +520,7 @@ class WebPortal:
         # the way this sign-in started, whatever the settings say by now
         if sso_state.get('direct'):
             sso_state = self.context.accounts.sso_state_dao.claim_sso_state(
-                state, Utils.sha256(browser_key)
+                state, browser_key_hash
             )
             if sso_state is None:
                 raise exceptions.invalid_params(f'sso state already used: {state}')
@@ -452,6 +528,13 @@ class WebPortal:
                 self._oidc_sign_in.finish(authorization_code, sso_state)
             )
         else:
+            sso_state = self.context.accounts.sso_state_dao.claim_hosted_sso_state(
+                state, browser_key_hash
+            )
+            if sso_state is None:
+                raise exceptions.invalid_params(
+                    f'sso state expired or already used: {state}'
+                )
             auth_result = (
                 self.context.token_service.get_access_token_using_sso_auth_code(
                     authorization_code=authorization_code,
@@ -459,8 +542,11 @@ class WebPortal:
                 )
             )
 
-        # decode the access token and check if the username matches to the user that exists in DB
-        claims = self.context.token_service.decode_token(auth_result.access_token)
+        # decode the access token; the user row check and unknown-account cleanup
+        # happen immediately below against a fresh consistent read
+        claims = self.context.token_service.decode_token(
+            auth_result.access_token, verify_user=False
+        )
         # the username only: neither the sign-in code nor the claims go to the log
         username = Utils.get_value_as_string('username', claims)
         self.logger.info(f'sso sign-in: username={username}')
@@ -515,8 +601,8 @@ class WebPortal:
             return
         name = route.name.rpartition('.')[2]
         if name in ('index', 'index_html'):
-            # the page with a one-time code has already chosen no-store
-            response.headers.setdefault('Cache-Control', self.CACHE_REVALIDATE)
+            # the page carries a per-request CSP nonce (and sometimes a one-time code)
+            response.headers.setdefault('Cache-Control', 'no-store')
         elif name == 'static-content':
             # replaces the framework's own default, which is no-cache for every file
             file_uri = http_request.match_info.get('__file_uri__', '')

@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {Box, Button, Header, Icon, Input, Pagination, Table, useCollection, usePhone} from "../../ui";
 import type {IconName, TableProps} from "../../ui";
+import {storageSize} from "./storage-usage";
 
 /** A directory listing rendered as a kit table. ListFiles returns a whole directory in one
  * response, so the row count is bounded by client-side pagination rather than virtualization:
@@ -19,6 +20,12 @@ export interface FileBrowserEntry {
     isHidden?: boolean
     modDate?: string
     size?: number
+    /** True when a folder's size comes from a partial scan (lower bound). */
+    sizePartial?: boolean
+    /** True when a folder's size is an analytics estimate rather than a live walk. */
+    sizeEstimated?: boolean
+    /** True when the folder cannot be read to compute its size. */
+    sizeUnreadable?: boolean
     path?: string
 }
 
@@ -131,8 +138,51 @@ export function formatShortModified(modDate?: string, now: Date = new Date()): s
     return (parsed.getFullYear() === now.getFullYear() ? SHORT_DAY : SHORT_DATE).format(parsed)
 }
 
-/** Folders have no meaningful size of their own. */
-export const NO_SIZE = '\u2013'
+/** Shown when a folder's size has not been measured yet. */
+export const NO_SIZE = "\u2013"
+
+/**
+ * Formats the displayed size text for a file or folder entry.
+ * Folders with unknown size show NO_SIZE; partial and estimated folder sizes note it briefly.
+ */
+export function formatEntrySize(entry: FileBrowserEntry): string {
+    if (!entry.isDir) {
+        return formatFileSize(entry.size)
+    }
+    if (entry.sizeUnreadable) {
+        return "No access"
+    }
+    if (entry.size == null) {
+        return NO_SIZE
+    }
+    const formatted = storageSize(entry.size)
+    if (entry.sizePartial) {
+        return `At least ${formatted}`
+    }
+    if (entry.sizeEstimated) {
+        return `~${formatted}`
+    }
+    return formatted
+}
+
+function sizeTitle(entry: FileBrowserEntry): string | undefined {
+    if (!entry.isDir) {
+        return undefined
+    }
+    if (entry.sizeUnreadable) {
+        return "You do not have permission to read this folder's size"
+    }
+    if (entry.size == null) {
+        return "Folder size not measured yet"
+    }
+    if (entry.sizePartial) {
+        return `Partial scan: at least ${storageSize(entry.size)}`
+    }
+    if (entry.sizeEstimated) {
+        return `Estimated from storage analytics: about ${storageSize(entry.size)}`
+    }
+    return undefined
+}
 
 function modifiedTime(entry: FileBrowserEntry): number {
     if (entry.modDate == null) {
@@ -180,20 +230,28 @@ const COLUMN_DEFINITIONS: TableProps.ColumnDefinition<FileBrowserEntry>[] = [
         cell: (entry) => <span className="mono">{formatModifiedDate(entry.modDate)}</span>
     },
     {
-        id: 'size',
-        header: 'Size',
-        width: 100,
-        sortingComparator: (a, b) => (a.size ?? 0) - (b.size ?? 0),
-        align: 'end',
-        cell: (entry) => <span className="mono">{entry.isDir ? NO_SIZE : formatFileSize(entry.size)}</span>
+        id: "size",
+        header: "Size",
+        width: 140,
+        nowrap: true,
+        sortingComparator: (a, b) => (a.size ?? -1) - (b.size ?? -1),
+        align: "end",
+        cell: (entry) => (
+            <span className="mono" title={sizeTitle(entry)}>
+                {formatEntrySize(entry)}
+            </span>
+        )
     }
 ]
 
-const TABLE_COLUMNS = COLUMN_DEFINITIONS.map((column) => column.id!)
+const TABLE_COLUMNS = COLUMN_DEFINITIONS.map((column) => column.id ?? "")
 
-/** The second line of a phone card: when, and how big. */
+/** The second line of a phone card: when, and how big (including measured folder sizes). */
 export function cardDetail(entry: FileBrowserEntry): string {
-    return [formatShortModified(entry.modDate), entry.isDir ? '' : formatFileSize(entry.size)].filter(Boolean).join(' \u00b7 ')
+    const sizeText = entry.isDir
+        ? (entry.size != null || entry.sizeUnreadable ? formatEntrySize(entry) : "")
+        : formatFileSize(entry.size)
+    return [formatShortModified(entry.modDate), sizeText].filter(Boolean).join(" \u00b7 ")
 }
 
 /** Directories first, then files, and inside each group whichever column the user chose. The grouping

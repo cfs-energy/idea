@@ -1,31 +1,68 @@
-import React, { Component, createRef } from "react";
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"). You may not use this file except in compliance
+ * with the License. A copy of the License is located at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * or in the 'license' file accompanying this file. This file is distributed on an 'AS IS' BASIS, WITHOUT WARRANTIES
+ * OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
+ * and limitations under the License.
+ */
+
+import React, {Component, createRef} from "react";
 import {
     Alert,
     Box,
     Button,
-    ALL_EDITOR_THEMES,
+    ButtonDropdown,
     CodeEditor,
     CodeEditorProps,
-    ColumnLayout,
     Container,
+    ExpandableSection,
     FormField,
-    ButtonDropdown,
-    Header,
-    Link,
+    Input,
+    Modal,
+    Select,
+    SelectProps,
     SpaceBetween,
-    Table
 } from "../../ui";
-import { Project, SubmitJobResult } from "../../client/data-model";
-import { FileBrowserClient, ProjectsClient, SchedulerClient } from "../../client";
-import { ProjectBedrockModels } from "../../components/common";
+import {
+    Project,
+    QueueSummary,
+    SocaInstanceTypeOptions,
+    SocaJob,
+    SubmitJobResult,
+} from "../../client/data-model";
+import {FileBrowserClient, ProjectsClient, SchedulerClient} from "../../client";
+import {ProjectBedrockModels} from "../../components/common";
 import QueueReference from "./queue-reference";
-import { AppContext } from "../../common";
+import {AppContext} from "../../common";
 import Utils, {decodeFileContent, encodeFileContent} from "../../common/utils";
-import { IdeaSideNavigationProps } from "../../components/side-navigation";
-import IdeaAppLayout, { IdeaAppLayoutProps } from "../../components/app-layout";
-import { withRouter } from "../../navigation/navigation-utils";
-import type { NavigateFunction } from "react-router-dom";
+import {IdeaSideNavigationProps} from "../../components/side-navigation";
+import IdeaAppLayout from "../../components/app-layout";
+import {withRouter} from "../../navigation/navigation-utils";
+import type {NavigateFunction} from "react-router-dom";
 import {uuid} from "../../common/uuid";
+import {
+    buildSamplePbsScript,
+    EditablePbsField,
+    parsePbsScript,
+    suggestRaisedWalltime,
+    updatePbsDirective,
+} from "./pbs-script";
+import {
+    formatInstanceSizeLabel,
+    formatQueueSizesSummary,
+    memoryGiB,
+    pickDefaultNonArmInstance,
+    pickHigherMemoryInstance,
+} from "./instance-size";
+import {collectRefusals, JobResultSummary} from "./job-result-summary";
+import {FilePickerModal} from "./file-picker-modal";
+import {PastJobPickerModal} from "./past-job-picker-modal";
+import {NoSchedulerState} from "./no-scheduler-state";
 import "./hpc.css";
 
 export interface ScriptWorkbenchProps extends IdeaSideNavigationProps {
@@ -37,24 +74,66 @@ export interface ScriptWorkbenchProps extends IdeaSideNavigationProps {
     searchParams: URLSearchParams;
 }
 
+interface DraftRecord {
+    script: string;
+    filePath?: string;
+    savedAt: number;
+}
+
+interface PendingRecovery {
+    kind: 'raise-memory' | 'raise-walltime';
+    fromJobId?: string;
+    summary: string;
+    field: EditablePbsField;
+    nextValue: string;
+}
+
+interface PendingSaveConfirm {
+    targetPath: string;
+    reason: 'exists' | 'changed';
+}
+
 export interface ScriptWorkbenchState {
     jobScript: string;
+    currentFilePath?: string;
+    dirty: boolean;
     clientSubmissionId: string;
     errorMessage: string;
+    saveNotice: string;
+    sourceDiffNotice: string;
     submitJobLoading: boolean;
     dryRunLoading: boolean;
     submitJobResult?: SubmitJobResult;
+    lastResultIsDryRun: boolean;
+    lastSubmittedScript: string | null;
     preferences: CodeEditorProps.Preferences;
     fileUploadError: string;
     isLoading: boolean;
     scriptModifiedSinceDryRun: boolean;
     projects: Project[];
+    queues: QueueSummary[];
+    instanceOptions: Map<string, SocaInstanceTypeOptions>;
+    hourlyRates: Record<string, number>;
+    filePickerMode: 'open' | 'save-as' | null;
+    pastJobPickerOpen: boolean;
+    savingFile: boolean;
+    recoverableDraft: DraftRecord | null;
+    pendingOverwriteAction: (() => void) | null;
+    pendingSaveConfirm: PendingSaveConfirm | null;
+    pendingRecovery: PendingRecovery | null;
+    nodesDraft: string;
+    nodesError: string;
+    walltimeDraft: string;
+    walltimeError: string;
 }
 
-/** What the scheduler does with each directive, so the list states what is really required: the
- * queue profile supplies instance types and nodes when the script leaves them out. Only the project
- * is required here, so a job is never charged to a project the user did not pick. */
-const DIRECTIVES: { directive: string; meaning: string }[] = [
+const DEBOUNCE_CHECK_MS = 3000;
+const DRAFT_SAVE_MS = 500;
+const DRAFT_KEY_PREFIX = 'idea:write-script-draft:';
+
+/** What the scheduler does with each directive. Only the project is required here, so a job is
+ * never charged to a project the user did not pick. */
+const DIRECTIVES: {directive: string; meaning: string}[] = [
     {directive: '#PBS -P <project>', meaning: 'Required. The project the job runs under and is charged to.'},
     {directive: '#PBS -q <queue>', meaning: "Optional. The cluster's default queue is used if omitted."},
     {directive: '#PBS -l instance_type=<type>', meaning: "Optional. The queue's default instance types are used if omitted."},
@@ -62,71 +141,332 @@ const DIRECTIVES: { directive: string; meaning: string }[] = [
     {directive: '#PBS -N <name>', meaning: 'Optional. The job name.'},
 ];
 
-const SAMPLE_PBS_SCRIPT = `#!/bin/bash
-#PBS -N sample_job
-#PBS -P default
-#PBS -l instance_type=c5.large
-#PBS -l nodes=1
-#PBS -q normal
-#PBS -l walltime=05:00:00
+function draftStorageKey(): string {
+    const user = AppContext.get().auth().getUsername() || 'anonymous';
+    return `${DRAFT_KEY_PREFIX}${user}`;
+}
 
-# This is a sample PBS script
-# Change the parameters above to match your requirements
-# Make sure to include all required PBS directives
+function readDraft(): DraftRecord | null {
+    try {
+        const raw = window.localStorage.getItem(draftStorageKey());
+        if (!raw) {
+            return null;
+        }
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.script === 'string' && parsed.script.trim().length > 0) {
+            return parsed as DraftRecord;
+        }
+    } catch {
+        // localStorage can be disabled or corrupt; ignore cleanly
+    }
+    return null;
+}
 
-echo "Job started on $(date)"
-echo "Running on $(hostname)"
+function writeDraft(script: string, filePath?: string) {
+    try {
+        if (!script.trim()) {
+            window.localStorage.removeItem(draftStorageKey());
+            return;
+        }
+        const payload: DraftRecord = {script, filePath, savedAt: Date.now()};
+        window.localStorage.setItem(draftStorageKey(), JSON.stringify(payload));
+    } catch {
+        // storage quota or private mode; ignore cleanly
+    }
+}
 
-# Add your commands here
-sleep 10
-echo "Hello World!"
+function clearDraft() {
+    try {
+        window.localStorage.removeItem(draftStorageKey());
+    } catch {
+        // ignore
+    }
+}
 
-echo "Job completed on $(date)"
-`;
+function dirnameOf(path?: string): string | undefined {
+    if (!path) {
+        return undefined;
+    }
+    const clean = path.replace(/\/+$/, '');
+    const slash = clean.lastIndexOf('/');
+    return slash > 0 ? clean.slice(0, slash) : undefined;
+}
+
+function basenameOf(path?: string): string {
+    if (!path) {
+        return 'job.pbs';
+    }
+    const clean = path.replace(/\/+$/, '');
+    const slash = clean.lastIndexOf('/');
+    return slash >= 0 ? clean.slice(slash + 1) : clean;
+}
+
+function toTimestampMs(value?: string | number | null): number | null {
+    if (value == null || value === '') {
+        return null;
+    }
+    if (typeof value === 'number') {
+        if (!Number.isFinite(value)) {
+            return null;
+        }
+        return value > 1e12 ? value : value * 1000;
+    }
+    const trimmed = String(value).trim();
+    if (!trimmed) {
+        return null;
+    }
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+        const num = Number(trimmed);
+        return num > 1e12 ? num : num * 1000;
+    }
+    const ms = Date.parse(trimmed);
+    return Number.isNaN(ms) ? null : ms;
+}
 
 class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchState> {
     private fileInputRef = createRef<HTMLInputElement>();
+    private projectFieldRef = createRef<HTMLDivElement>();
+    private checkTimer: ReturnType<typeof setTimeout> | null = null;
+    private draftTimer: ReturnType<typeof setTimeout> | null = null;
+    private checkSeq = 0;
+    private checkInFlight = false;
+    private lastCheckedFingerprint: string | null = null;
+    private submittedWithIdScript: string | null = null;
+    private loadedFileModDate: string | null = null;
+    private pendingRecoveryRequest: {kind: 'raise-memory' | 'raise-walltime'; fromJobId?: string} | null = null;
+    private mounted = false;
 
     constructor(props: ScriptWorkbenchProps) {
         super(props);
         this.state = {
             jobScript: "",
+            currentFilePath: undefined,
+            dirty: false,
             clientSubmissionId: uuid(),
             errorMessage: "",
+            saveNotice: "",
+            sourceDiffNotice: "",
             submitJobLoading: false,
             dryRunLoading: false,
+            lastResultIsDryRun: true,
+            lastSubmittedScript: null,
             preferences: {wrapLines: true},
             fileUploadError: "",
             isLoading: false,
             scriptModifiedSinceDryRun: false,
             projects: [],
+            queues: [],
+            instanceOptions: new Map(),
+            hourlyRates: {},
+            filePickerMode: null,
+            pastJobPickerOpen: false,
+            savingFile: false,
+            recoverableDraft: null,
+            pendingOverwriteAction: null,
+            pendingSaveConfirm: null,
+            pendingRecovery: null,
+            nodesDraft: "",
+            nodesError: "",
+            walltimeDraft: "",
+            walltimeError: "",
         };
     }
 
-    componentDidMount() {
-        this.getProjectsClient().getUserProjects({
-            username: AppContext.get().auth().getUsername()
-        }).then((result) => {
-            this.setState({projects: result.projects ?? []});
-        }).catch(() => {
-            // the models block is additive: without the project list it simply does not render
-            this.setState({projects: []});
-        });
-
-        // Check if file path is provided in URL
-        const filePath = this.props.searchParams.get('file');
-        if (filePath) {
-            this.loadFileFromPath(filePath);
+    isSchedulerDeployed(): boolean {
+        try {
+            return AppContext.get().getClusterSettingsService().isSchedulerDeployed() !== false;
+        } catch {
+            return true;
         }
     }
+
+    componentDidMount() {
+        this.mounted = true;
+        window.addEventListener('beforeunload', this.handleBeforeUnload);
+
+        if (!this.isSchedulerDeployed()) {
+            return;
+        }
+
+        const username = AppContext.get().auth().getUsername();
+        this.getProjectsClient()
+            .getUserProjects({username})
+            .then((result) => {
+                if (this.mounted) {
+                    this.setState({projects: result.projects ?? []});
+                }
+            })
+            .catch(() => {
+                if (this.mounted) {
+                    this.setState({projects: []});
+                }
+            });
+
+        this.loadQueuesAndSizes().catch(() => {});
+
+        const draft = readDraft();
+        if (draft) {
+            this.setState({recoverableDraft: draft});
+        }
+
+        const filePath = this.props.searchParams.get('file');
+        const suggest = this.props.searchParams.get('suggest');
+        const fromJob = this.props.searchParams.get('from_job') || undefined;
+        const submittedAt = this.props.searchParams.get('submitted_at') || undefined;
+        if (filePath) {
+            this.loadFileFromPath(filePath, {
+                recoveryRequest:
+                    suggest === 'raise-memory' || suggest === 'raise-walltime'
+                        ? {kind: suggest, fromJobId: fromJob}
+                        : undefined,
+                fromJobId: fromJob,
+                submittedAt,
+            });
+        }
+    }
+
+    componentWillUnmount() {
+        this.mounted = false;
+        window.removeEventListener('beforeunload', this.handleBeforeUnload);
+        if (this.checkTimer) {
+            clearTimeout(this.checkTimer);
+        }
+        if (this.draftTimer) {
+            clearTimeout(this.draftTimer);
+        }
+    }
+
+    handleBeforeUnload = (event: BeforeUnloadEvent) => {
+        if (this.state.dirty && this.state.jobScript.trim().length > 0) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    };
 
     getProjectsClient(): ProjectsClient {
         return AppContext.get().client().projects();
     }
 
-    /** The project named by the script's own #PBS -P directive, when the user is a member of it.
-     * Directives are read at the start of a line only, and qsub applies the last -P, so the
-     * script is scanned from the bottom up. */
+    getSchedulerClient(): SchedulerClient {
+        return AppContext.get().client().scheduler();
+    }
+
+    getFileBrowserClient(): FileBrowserClient {
+        return AppContext.get().client().fileBrowser();
+    }
+
+    async loadQueuesAndSizes() {
+        const scheduler = this.getSchedulerClient();
+        const queueRes = await scheduler.listQueues({});
+        const queues = queueRes.listing ?? [];
+        if (!this.mounted) {
+            return;
+        }
+        this.setState({queues});
+
+        const allTypes = Array.from(
+            new Set(queues.flatMap((q) => q.instance_types ?? []).filter(Boolean))
+        );
+        if (allTypes.length === 0) {
+            return;
+        }
+
+        const firstQueueName = queues[0]?.name;
+        if (firstQueueName) {
+            scheduler
+                .getInstanceTypeOptions({queue_name: firstQueueName, instance_types: allTypes})
+                .then((optRes) => {
+                    if (!this.mounted) {
+                        return;
+                    }
+                    const map = new Map<string, SocaInstanceTypeOptions>();
+                    for (const opt of optRes.instance_types ?? []) {
+                        if (opt.name) {
+                            map.set(opt.name, opt);
+                        }
+                    }
+                    this.setState({instanceOptions: map}, () => {
+                        this.tryResolveRecovery();
+                    });
+                })
+                .catch(() => {});
+        }
+
+        Promise.resolve()
+            .then(() =>
+                AppContext.get()
+                    .client()
+                    .myCosts()
+                    .getInstanceTypeRates({instance_types: allTypes})
+            )
+            .then((rateRes) => {
+                if (this.mounted && rateRes?.rates) {
+                    this.setState({hourlyRates: rateRes.rates});
+                }
+            })
+            .catch(() => {});
+    }
+
+    tryResolveRecovery(scriptOverride?: string) {
+        const req = this.pendingRecoveryRequest;
+        const script = scriptOverride ?? this.state.jobScript;
+        if (!req || !script || this.state.pendingRecovery) {
+            return;
+        }
+        const recovery = this.computeRecovery(script, req.kind, req.fromJobId);
+        if (recovery) {
+            this.pendingRecoveryRequest = null;
+            this.setState({pendingRecovery: recovery});
+        }
+    }
+
+    computeRecovery(
+        script: string,
+        kind: 'raise-memory' | 'raise-walltime',
+        fromJobId?: string
+    ): PendingRecovery | null {
+        const parsed = parsePbsScript(script);
+        const jobLabel = fromJobId ? `Job ${fromJobId}` : 'This job';
+
+        if (kind === 'raise-walltime') {
+            if (parsed.walltime.kind === 'script') {
+                return null;
+            }
+            const current = parsed.walltime.kind === 'value' ? parsed.walltime.value : undefined;
+            const next = suggestRaisedWalltime(current);
+            const summary = current
+                ? `${jobLabel} may have hit its walltime limit. Raise walltime from ${current} to ${next}?`
+                : `${jobLabel} may have hit its walltime limit. Set walltime to ${next}?`;
+            return {kind, fromJobId, summary, field: 'walltime', nextValue: next};
+        }
+
+        // raise-memory
+        if (parsed.instanceType.kind === 'script') {
+            return null;
+        }
+        const currentType = parsed.instanceType.kind === 'value' ? parsed.instanceType.value : undefined;
+        const queueName = parsed.queue.kind === 'value' ? parsed.queue.value : undefined;
+        const queue = this.state.queues.find((q) => q.name === queueName);
+        const candidates = queue?.instance_types?.length
+            ? queue.instance_types
+            : Array.from(this.state.instanceOptions.keys());
+        const nextType = pickHigherMemoryInstance(currentType, candidates, this.state.instanceOptions);
+        if (!nextType) {
+            return null;
+        }
+        const currentMem = memoryGiB(currentType ? this.state.instanceOptions.get(currentType)?.memory : undefined);
+        const nextMem = memoryGiB(this.state.instanceOptions.get(nextType)?.memory);
+        const fromDesc = currentType ? `${currentType}${currentMem ? ` (${currentMem} GiB)` : ''}` : 'the current size';
+        const toDesc = `${nextType}${nextMem ? ` (${nextMem} GiB)` : ''}`;
+        return {
+            kind,
+            fromJobId,
+            summary: `${jobLabel} ran out of memory. Switch from ${fromDesc} to ${toDesc}?`,
+            field: 'instanceType',
+            nextValue: nextType,
+        };
+    }
+
     getScriptProject(): Project | undefined {
         const lines = this.state.jobScript.split('\n');
         for (let index = lines.length - 1; index >= 0; index--) {
@@ -138,642 +478,1215 @@ class ScriptWorkbench extends Component<ScriptWorkbenchProps, ScriptWorkbenchSta
         return undefined;
     }
 
-    buildProjectAiModelsSection() {
-        const project = this.getScriptProject();
-        if (!project?.bedrock?.enabled) {
-            return null;
+    cancelDraftSave() {
+        if (this.draftTimer) {
+            clearTimeout(this.draftTimer);
+            this.draftTimer = null;
         }
-        return (
-            <FormField
-                label="AI Models"
-                description={`Approved for ${project.title ?? project.name}. Compute nodes reach them through the project's instance profile, so the script does not carry credentials.`}
-            >
-                <ProjectBedrockModels project={project}/>
-            </FormField>
+    }
+
+    scheduleDraftSave(script: string, filePath?: string) {
+        if (this.state.recoverableDraft !== null) {
+            // Never overwrite an unacknowledged draft from an earlier session
+            return;
+        }
+        this.cancelDraftSave();
+        this.draftTimer = setTimeout(() => {
+            this.draftTimer = null;
+            if (this.state.recoverableDraft === null) {
+                writeDraft(script, filePath);
+            }
+        }, DRAFT_SAVE_MS);
+    }
+
+    scheduleLiveCheck(script: string) {
+        if (this.checkTimer) {
+            clearTimeout(this.checkTimer);
+            this.checkTimer = null;
+        }
+        if (!script.trim()) {
+            return;
+        }
+        const parsed = parsePbsScript(script);
+        if (!parsed.hasProjectLine) {
+            return;
+        }
+        if (parsed.directiveFingerprint === this.lastCheckedFingerprint) {
+            return;
+        }
+        this.checkTimer = setTimeout(() => {
+            this.checkTimer = null;
+            this.runDryRunCheck(false).catch(() => {});
+        }, DEBOUNCE_CHECK_MS);
+    }
+
+    applyScriptChange(
+        nextScript: string,
+        opts?: {
+            filePath?: string;
+            dirty?: boolean;
+            clearResult?: boolean;
+            keepSourceDiffNotice?: boolean;
+            afterUpdate?: () => void;
+        }
+    ) {
+        const hasPriorDryRun = this.state.submitJobResult != null && this.state.lastResultIsDryRun;
+        const parsed = parsePbsScript(nextScript);
+        const fingerprintChanged = parsed.directiveFingerprint !== this.lastCheckedFingerprint;
+
+        let nextSubmissionId = this.state.clientSubmissionId;
+        if (this.submittedWithIdScript !== null && nextScript !== this.submittedWithIdScript) {
+            nextSubmissionId = uuid();
+            this.submittedWithIdScript = null;
+        }
+
+        const nextNodesDraft = parsed.nodes.kind === 'value' ? String(parsed.nodes.value) : '';
+        const nextWalltimeDraft = parsed.walltime.kind === 'value' ? parsed.walltime.value : '';
+
+        this.setState(
+            {
+                jobScript: nextScript,
+                currentFilePath: opts && 'filePath' in opts ? opts.filePath : this.state.currentFilePath,
+                dirty: opts?.dirty ?? true,
+                clientSubmissionId: nextSubmissionId,
+                errorMessage: "",
+                saveNotice: "",
+                sourceDiffNotice: opts?.keepSourceDiffNotice ? this.state.sourceDiffNotice : "",
+                fileUploadError: "",
+                submitJobResult: opts?.clearResult ? undefined : this.state.submitJobResult,
+                scriptModifiedSinceDryRun: opts?.clearResult
+                    ? false
+                    : hasPriorDryRun
+                        ? fingerprintChanged
+                        : false,
+                nodesDraft: nextNodesDraft,
+                nodesError: "",
+                walltimeDraft: nextWalltimeDraft,
+                walltimeError: "",
+            },
+            () => {
+                if (opts?.dirty !== false) {
+                    this.scheduleDraftSave(nextScript, this.state.currentFilePath);
+                }
+                this.scheduleLiveCheck(nextScript);
+                opts?.afterUpdate?.();
+            }
         );
     }
 
-    getSchedulerClient(): SchedulerClient {
-        return AppContext.get().client().scheduler();
+    async fetchFileMeta(filePath: string): Promise<{exists: boolean; modDate: string | null}> {
+        const dir = dirnameOf(filePath) || '/';
+        const name = basenameOf(filePath);
+        try {
+            const res = await this.getFileBrowserClient().listFiles({cwd: dir});
+            const match = (res.listing ?? []).find((entry) => !entry.is_dir && entry.name === name);
+            if (!match) {
+                return {exists: false, modDate: null};
+            }
+            return {exists: true, modDate: match.mod_date ?? null};
+        } catch {
+            return {exists: false, modDate: null};
+        }
     }
 
-    getFileBrowserClient(): FileBrowserClient {
-        return AppContext.get().client().fileBrowser();
+    confirmIfDirty(action: () => void) {
+        if (this.state.dirty && this.state.jobScript.trim().length > 0) {
+            this.setState({pendingOverwriteAction: action});
+        } else {
+            action();
+        }
     }
 
-    loadFileFromPath(filePath: string) {
-        this.setState({ isLoading: true, fileUploadError: "" });
+    async loadFileFromPath(
+        filePath: string,
+        opts?: {
+            recoveryRequest?: {kind: 'raise-memory' | 'raise-walltime'; fromJobId?: string};
+            fromJobId?: string;
+            submittedAt?: string | number;
+        }
+    ) {
+        this.setState({
+            isLoading: true,
+            errorMessage: "",
+            fileUploadError: "",
+            saveNotice: "",
+            sourceDiffNotice: "",
+        });
+        try {
+            const [response, meta] = await Promise.all([
+                this.getFileBrowserClient().readFile({file: filePath}),
+                this.fetchFileMeta(filePath),
+            ]);
+            if (!this.mounted) {
+                return;
+            }
+            this.loadedFileModDate = meta.modDate;
 
-        this.getFileBrowserClient().readFile({
-            file: filePath
-        }).then(result => {
-            if (result.content != null) {
-                // If we had a successful dry run OR script was already modified, mark as modified
-                const hadSuccessfulDryRun = this.isDryRunSuccessful();
-                const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
+            let sourceDiffNotice = "";
+            if (opts?.fromJobId) {
+                const modMs = toTimestampMs(meta.modDate);
+                const submittedMs = toTimestampMs(opts.submittedAt);
+                if (modMs != null && submittedMs != null) {
+                    if (modMs > submittedMs) {
+                        sourceDiffNotice = `This file changed after job ${opts.fromJobId} was submitted, so it may differ from what ran.`;
+                    }
+                } else {
+                    sourceDiffNotice = `Opened the current file on disk, which may differ from what ran in job ${opts.fromJobId}.`;
+                }
+            }
+
+            if (response.content != null) {
+                const decodedContent = decodeFileContent(response.content);
+                this.lastCheckedFingerprint = null;
+                this.pendingRecoveryRequest = opts?.recoveryRequest ?? null;
+                const recovery = opts?.recoveryRequest
+                    ? this.computeRecovery(
+                          decodedContent,
+                          opts.recoveryRequest.kind,
+                          opts.recoveryRequest.fromJobId
+                      )
+                    : null;
+                if (recovery) {
+                    this.pendingRecoveryRequest = null;
+                }
+                this.setState(
+                    {
+                        isLoading: false,
+                        pendingRecovery: recovery,
+                        sourceDiffNotice,
+                    },
+                    () => {
+                        this.applyScriptChange(decodedContent, {
+                            filePath,
+                            dirty: false,
+                            clearResult: true,
+                            keepSourceDiffNotice: true,
+                        });
+                        this.tryResolveRecovery(decodedContent);
+                    }
+                );
+            } else {
                 this.setState({
-                    jobScript: decodeFileContent(result.content),
                     isLoading: false,
-                    scriptModifiedSinceDryRun: shouldMarkAsModified,
-                    submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
+                    errorMessage: "Could not read that file.",
                 });
             }
-        }).catch(error => {
-            this.setState({
-                fileUploadError: `Failed to load file: ${error.message}`,
-                isLoading: false
-            });
-        });
-    }
-
-    isSubmitted(): boolean {
-        return this.state.submitJobResult !== undefined;
-    }
-
-    isJobSubmissionSuccessful(): boolean {
-        return this.isSubmitted() &&
-               !this.isDryRun() &&
-               this.state.submitJobResult?.job?.job_id !== undefined &&
-               this.state.submitJobResult?.job?.job_id !== 'tbd';
-    }
-
-    hasSubmissionErrors(): boolean {
-        return Utils.isNotEmpty(this.state.errorMessage);
-    }
-
-    hasFileUploadError(): boolean {
-        return Utils.isNotEmpty(this.state.fileUploadError);
-    }
-
-    isDryRun(): boolean {
-        return this.isSubmitted() && Utils.asBoolean(this.state.submitJobResult?.dry_run);
-    }
-
-    hasValidationErrors(): boolean {
-        const results = this.state.submitJobResult?.validations?.results;
-        return results !== undefined && results.length > 0;
-    }
-
-    hasIncidentalErrors(): boolean {
-        const results = this.state.submitJobResult?.incidentals?.results;
-        return results !== undefined && results.length > 0;
-    }
-
-    isDryRunSuccessful(): boolean {
-        // For dry runs, success is determined by empty validation errors AND no incidental errors
-        if (!this.isDryRun()) {
-            return false;
+        } catch (error: any) {
+            if (!this.mounted) {
+                return;
+            }
+            const msg =
+                error?.errorCode === 'NOT_A_TEXT_FILE'
+                    ? "This isn't a text file, so it can't be opened in Write script."
+                    : error?.errorCode === 'FILE_NOT_FOUND'
+                        ? `File not found: ${filePath}. It may have been moved or deleted.`
+                        : error?.message || "Could not open file.";
+            this.setState({isLoading: false, errorMessage: msg});
         }
-
-        // Dry run is successful only if there are no validation or incidental errors
-        return !this.hasValidationErrors() && !this.hasIncidentalErrors();
-    }
-
-    // a rejected submission is returned as a successful API call carrying accepted = false, and its
-    // job keeps the placeholder id. a job script run through the bash interpreter has no job at all.
-    isAccepted(): boolean {
-        return this.isJobSubmissionSuccessful() || Utils.asBoolean(this.state.submitJobResult?.accepted);
-    }
-
-    canSubmitJob(): boolean {
-        return !Utils.isEmpty(this.state.jobScript) &&
-               this.isDryRunSuccessful() &&
-               !this.state.scriptModifiedSinceDryRun;
-    }
-
-    // Helper to format currency to 2 decimal places
-    formatCurrency(value: number | undefined): string {
-        if (value === undefined) return '0.00';
-        return value.toFixed(2);
-    }
-
-    hasProjectDirective(): boolean {
-        // case-sensitive: #PBS -p is the job priority, not the project
-        return /#PBS\s+-P\s+\S+/.test(this.state.jobScript);
-    }
-
-    onDryRun = () => {
-        // Reset previous results first
-        this.setState({
-            submitJobResult: undefined,
-            errorMessage: "",
-            scriptModifiedSinceDryRun: false
-        });
-
-        // Validate form
-        if (Utils.isEmpty(this.state.jobScript)) {
-            this.setState({
-                errorMessage: "Write or paste a job script first.",
-            });
-            return;
-        }
-
-        // instance type and nodes fall back to the queue profile defaults on the server, so only the
-        // project is required before the script goes to the scheduler
-        if (!this.hasProjectDirective()) {
-            this.setState({
-                errorMessage: "Add a #PBS -P <project> line naming the project to run the job under.",
-            });
-            return;
-        }
-
-        this.setState({
-            dryRunLoading: true,
-        }, () => {
-            this.submitJob(true)
-                .then(() => {
-                    this.setState({
-                        dryRunLoading: false,
-                    });
-                }, (error) => {
-                    this.setState({
-                        errorMessage: error.message,
-                        dryRunLoading: false,
-                    });
-                });
-        });
-    }
-
-    onSubmitJob = () => {
-        // Reset previous results first
-        this.setState({
-            submitJobResult: undefined,
-            errorMessage: ""
-        });
-
-        // Validate form
-        if (Utils.isEmpty(this.state.jobScript)) {
-            this.setState({
-                errorMessage: "Write or paste a job script first.",
-            });
-            return;
-        }
-
-        if (!this.isDryRunSuccessful()) {
-            this.setState({
-                errorMessage: "Check the script before submitting it.",
-            });
-            return;
-        }
-
-        if (this.state.scriptModifiedSinceDryRun) {
-            this.setState({
-                errorMessage: "The script changed after it was checked. Check it again before submitting it.",
-            });
-            return;
-        }
-
-        this.setState({
-            submitJobLoading: true,
-        }, () => {
-            this.submitJob(false)
-                .then(() => {
-                    this.setState({
-                        submitJobLoading: false,
-                    });
-                }, (error) => {
-                    this.setState({
-                        errorMessage: error.message,
-                        submitJobLoading: false,
-                    });
-                });
-        });
-    }
-
-    submitJob(dryRun: boolean = false) {
-        return new Promise((resolve, reject) => {
-            const base64Script = encodeFileContent(this.state.jobScript);
-            this.getSchedulerClient().submitJob({
-                job_script_interpreter: "pbs",
-                job_script: base64Script,
-                dry_run: dryRun,
-                client_submission_id: this.state.clientSubmissionId
-            }).then(result => {
-                this.setState({
-                    submitJobResult: result,
-                    // a new id only once the job is really queued, so a retry after a
-                    // timeout still deduplicates against the first attempt
-                    clientSubmissionId: (!dryRun && Utils.asBoolean(result.accepted)) ? uuid() : this.state.clientSubmissionId
-                }, () => {
-                    resolve({});
-                });
-            }).catch(error => {
-                reject(error);
-            });
-        });
-    }
-
-    resetForm = () => {
-        this.setState({
-            jobScript: "",
-            errorMessage: "",
-            submitJobResult: undefined,
-            fileUploadError: "",
-            scriptModifiedSinceDryRun: false
-        });
-
-        // Reset file input
-        if (this.fileInputRef.current) {
-            this.fileInputRef.current.value = "";
-        }
-    }
-
-    getCodeEditorLanguage(): CodeEditorProps.Language {
-        // Use 'sh' for shell script syntax highlighting
-        return "sh";
-    }
-
-    getSampleScript(): string {
-        return SAMPLE_PBS_SCRIPT;
     }
 
     handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-        this.setState({ fileUploadError: "" });
-
         const files = event.target.files;
         if (!files || files.length === 0) {
             return;
         }
-
         const file = files[0];
+        if (file.size > 5 * 1024 * 1024) {
+            this.setState({fileUploadError: "File is larger than 5 MB."});
+            event.target.value = "";
+            return;
+        }
         const reader = new FileReader();
-
         reader.onload = (e) => {
+            const content = e.target?.result as string;
+            this.lastCheckedFingerprint = null;
+            this.applyScriptChange(content, {filePath: undefined, dirty: true, clearResult: true});
+        };
+        reader.onerror = () => {
+            this.setState({fileUploadError: "Could not read the selected file."});
+        };
+        reader.readAsText(file);
+        event.target.value = "";
+    };
+
+    insertSampleScript = () => {
+        const enabledProjects = this.state.projects.filter((p) => p.enabled !== false && p.name);
+        if (enabledProjects.length === 0) {
+            this.setState({
+                errorMessage:
+                    "You aren't in a project yet, so a sample script can't be built for you. Ask your cluster administrator to add you to a project, or open an existing script.",
+            });
+            return;
+        }
+        const singleProject = enabledProjects.length === 1 ? enabledProjects[0].name : undefined;
+        const chosenQueue =
+            this.state.queues.find((q) => q.name === 'normal') ?? this.state.queues[0];
+        const chosenSize = chosenQueue?.instance_types?.length
+            ? pickDefaultNonArmInstance(chosenQueue.instance_types, this.state.instanceOptions)
+            : undefined;
+
+        const script = buildSamplePbsScript({
+            project: singleProject,
+            queue: chosenQueue?.name,
+            instanceType: chosenSize,
+        });
+        this.lastCheckedFingerprint = null;
+        this.loadedFileModDate = null;
+        this.applyScriptChange(script, {
+            filePath: undefined,
+            dirty: true,
+            clearResult: true,
+            afterUpdate: () => {
+                if (!singleProject) {
+                    const projectTrigger = this.projectFieldRef.current?.querySelector('button');
+                    if (projectTrigger instanceof HTMLElement) {
+                        projectTrigger.focus();
+                    }
+                }
+            },
+        });
+    };
+
+    async checkAndSaveToPath(targetPath: string, mode: 'save' | 'save-as') {
+        const meta = await this.fetchFileMeta(targetPath);
+        if (!this.mounted) {
+            return;
+        }
+        if (mode === 'save-as' && meta.exists) {
+            this.setState({pendingSaveConfirm: {targetPath, reason: 'exists'}});
+            return;
+        }
+        if (
+            mode === 'save' &&
+            this.loadedFileModDate &&
+            meta.modDate &&
+            meta.modDate !== this.loadedFileModDate
+        ) {
+            this.setState({pendingSaveConfirm: {targetPath, reason: 'changed'}});
+            return;
+        }
+        await this.saveToPath(targetPath);
+    }
+
+    async saveToPath(targetPath: string) {
+        const scriptAtSaveStart = this.state.jobScript;
+        this.setState({savingFile: true, errorMessage: "", saveNotice: ""});
+        const client = this.getFileBrowserClient();
+        const encoded = encodeFileContent(scriptAtSaveStart);
+        try {
             try {
-                const content = e.target?.result as string;
-                // If we had a successful dry run OR script was already modified, mark as modified
-                const hadSuccessfulDryRun = this.isDryRunSuccessful();
-                const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
+                await client.saveFile({file: targetPath, content: encoded});
+            } catch (err: any) {
+                if (err?.errorCode === 'FILE_NOT_FOUND') {
+                    const dir = dirnameOf(targetPath) || '/';
+                    const name = basenameOf(targetPath);
+                    await client.createFile({cwd: dir, filename: name, is_folder: false});
+                    await client.saveFile({file: targetPath, content: encoded});
+                } else {
+                    throw err;
+                }
+            }
+        } catch (err: any) {
+            if (this.mounted) {
                 this.setState({
-                    jobScript: content,
-                    fileUploadError: "",
-                    scriptModifiedSinceDryRun: shouldMarkAsModified,
-                    submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
-                });
-            } catch (error) {
-                this.setState({
-                    fileUploadError: "Failed to read file content. Please try again."
+                    savingFile: false,
+                    errorMessage: err?.message || `Could not save to ${targetPath}.`,
                 });
             }
-        };
+            return;
+        }
 
-        reader.onerror = () => {
-            this.setState({
-                fileUploadError: "Error reading file. Please try again."
+        const freshMeta = await this.fetchFileMeta(targetPath);
+        if (!this.mounted) {
+            return;
+        }
+        this.loadedFileModDate = freshMeta.modDate;
+        const changedDuringSave = this.state.jobScript !== scriptAtSaveStart;
+        this.cancelDraftSave();
+        if (!changedDuringSave) {
+            clearDraft();
+        }
+        this.setState(
+            {
+                savingFile: false,
+                currentFilePath: targetPath,
+                dirty: changedDuringSave,
+                filePickerMode: null,
+                recoverableDraft: changedDuringSave ? this.state.recoverableDraft : null,
+                saveNotice: `Saved to ${targetPath}`,
+            },
+            () => {
+                if (changedDuringSave) {
+                    this.scheduleDraftSave(this.state.jobScript, targetPath);
+                }
+            }
+        );
+    }
+
+    handleSaveClick = () => {
+        if (this.state.currentFilePath) {
+            this.checkAndSaveToPath(this.state.currentFilePath, 'save').catch(() => {});
+        } else {
+            this.setState({filePickerMode: 'save-as'});
+        }
+    };
+
+    /**
+     * Runs a PBS dry-run check. Returns true if the check succeeded with zero validation findings.
+     * Ensures at most one check runs at a time and drops stale out-of-order answers.
+     */
+    async runDryRunCheck(explicit: boolean, scriptOverride?: string): Promise<boolean> {
+        const script = scriptOverride ?? this.state.jobScript;
+        if (!script.trim()) {
+            if (explicit) {
+                this.setState({errorMessage: "Write or open a PBS script before checking it."});
+            }
+            return false;
+        }
+
+        const parsed = parsePbsScript(script);
+        if (!parsed.hasProjectLine) {
+            if (explicit) {
+                this.setState({
+                    errorMessage: "Add a #PBS -P <project> line or choose a project before checking.",
+                });
+            }
+            return false;
+        }
+
+        if (this.checkInFlight && !explicit) {
+            // Re-schedule after the current in-flight check finishes
+            this.scheduleLiveCheck(script);
+            return false;
+        }
+
+        const seq = ++this.checkSeq;
+        this.checkInFlight = true;
+        const checkedFingerprint = parsed.directiveFingerprint;
+        this.setState({dryRunLoading: true, errorMessage: ""});
+
+        try {
+            const result = await this.getSchedulerClient().submitJob({
+                job_script_interpreter: 'pbs',
+                job_script: encodeFileContent(script),
+                dry_run: true,
             });
-        };
-
-        reader.readAsText(file);
-    }
-
-    triggerFileInput = () => {
-        if (this.fileInputRef.current) {
-            this.fileInputRef.current.click();
+            if (!this.mounted || seq !== this.checkSeq) {
+                return false;
+            }
+            this.lastCheckedFingerprint = checkedFingerprint;
+            const latestFingerprint = parsePbsScript(this.state.jobScript).directiveFingerprint;
+            const stale = latestFingerprint !== checkedFingerprint;
+            this.setState({
+                dryRunLoading: false,
+                submitJobResult: result,
+                lastResultIsDryRun: true,
+                scriptModifiedSinceDryRun: stale,
+            });
+            if (stale) {
+                this.scheduleLiveCheck(this.state.jobScript);
+            }
+            return collectRefusals(result).length === 0;
+        } catch (error: any) {
+            if (!this.mounted || seq !== this.checkSeq) {
+                return false;
+            }
+            this.setState({
+                dryRunLoading: false,
+                errorMessage: error?.message || "Could not check the script.",
+            });
+            return false;
+        } finally {
+            if (seq === this.checkSeq) {
+                this.checkInFlight = false;
+            }
         }
     }
 
-    buildScriptModifiedWarning() {
-        if (this.state.scriptModifiedSinceDryRun) {
-            return (
-                <Alert type="warning" header="Script changed after it was checked">
-                    Check it again before submitting it.
-                </Alert>
-            );
+    isLastCheckPassedAndFresh(): boolean {
+        const result = this.state.submitJobResult;
+        if (!result || !this.state.lastResultIsDryRun || this.state.scriptModifiedSinceDryRun) {
+            return false;
         }
-        return null;
+        return collectRefusals(result).length === 0;
     }
 
-    buildDirectivesSection() {
+    isLastCheckFailedAndFresh(): boolean {
+        const result = this.state.submitJobResult;
+        if (!result || !this.state.lastResultIsDryRun || this.state.scriptModifiedSinceDryRun) {
+            return false;
+        }
+        return collectRefusals(result).length > 0;
+    }
+
+    handleSubmitJob = async () => {
+        if (this.state.submitJobLoading) {
+            return;
+        }
+        const script = this.state.jobScript;
+        if (!script.trim()) {
+            this.setState({errorMessage: "Write or open a PBS script before submitting."});
+            return;
+        }
+        const parsed = parsePbsScript(script);
+        if (!parsed.hasProjectLine) {
+            this.setState({
+                errorMessage: "Add a #PBS -P <project> line or choose a project before submitting.",
+            });
+            return;
+        }
+
+        // If the check hasn't run yet or is stale, check this exact captured script first
+        if (!this.isLastCheckPassedAndFresh()) {
+            const passed = await this.runDryRunCheck(true, script);
+            if (!passed || !this.mounted) {
+                return;
+            }
+        }
+
+        let submissionId = this.state.clientSubmissionId;
+        if (this.submittedWithIdScript !== null && script !== this.submittedWithIdScript) {
+            submissionId = uuid();
+        }
+        this.submittedWithIdScript = script;
+
+        this.setState({submitJobLoading: true, errorMessage: "", clientSubmissionId: submissionId});
+        try {
+            const result = await this.getSchedulerClient().submitJob({
+                job_script_interpreter: 'pbs',
+                job_script: encodeFileContent(script),
+                client_submission_id: submissionId,
+            });
+            if (!this.mounted) {
+                return;
+            }
+            const accepted = Utils.asBoolean(result.accepted, false);
+            const changedDuringSubmit = this.state.jobScript !== script;
+            if (accepted) {
+                this.submittedWithIdScript = null;
+                this.cancelDraftSave();
+                if (!changedDuringSubmit) {
+                    clearDraft();
+                }
+            }
+            this.setState({
+                submitJobLoading: false,
+                submitJobResult: result,
+                lastResultIsDryRun: false,
+                lastSubmittedScript: accepted ? script : this.state.lastSubmittedScript,
+                scriptModifiedSinceDryRun: false,
+                currentFilePath:
+                    this.state.currentFilePath || (accepted ? result.job?.job_script_path : undefined),
+                dirty: accepted ? changedDuringSubmit : this.state.dirty,
+                recoverableDraft: accepted && !changedDuringSubmit ? null : this.state.recoverableDraft,
+                // Rotate once queued so retries of the exact same failed script still deduplicate
+                clientSubmissionId: accepted ? uuid() : submissionId,
+            });
+        } catch (error: any) {
+            if (!this.mounted) {
+                return;
+            }
+            this.setState({
+                submitJobLoading: false,
+                errorMessage: error?.message || "Could not submit the job.",
+            });
+        }
+    };
+
+    commitNodesDraft = () => {
+        const trimmed = this.state.nodesDraft.trim();
+        if (trimmed === '' || /^[1-9][0-9]*$/.test(trimmed)) {
+            this.setState({nodesError: "", nodesDraft: trimmed});
+            this.handlePanelFieldChange('nodes', trimmed);
+        } else {
+            this.setState({nodesError: 'Enter a whole number, 1 or more.'});
+        }
+    };
+
+    commitWalltimeDraft = () => {
+        const trimmed = this.state.walltimeDraft.trim();
+        if (trimmed === '' || /^\d+:[0-5]\d:[0-5]\d$/.test(trimmed)) {
+            this.setState({walltimeError: "", walltimeDraft: trimmed});
+            this.handlePanelFieldChange('walltime', trimmed);
+        } else {
+            this.setState({walltimeError: 'Use HH:MM:SS, such as 04:00:00.'});
+        }
+    };
+
+    handlePanelFieldChange(field: EditablePbsField, value: string) {
+        const next = updatePbsDirective(this.state.jobScript, field, value);
+        if (next !== this.state.jobScript) {
+            this.applyScriptChange(next, {dirty: true});
+        }
+    }
+
+    renderWhatJobNeedsPanel() {
+        const parsed = parsePbsScript(this.state.jobScript);
+        const enabledProjects = this.state.projects.filter((p) => p.enabled !== false && p.name);
+
+        const projectValue = parsed.project.kind === 'value' ? parsed.project.value : undefined;
+        const queueValue = parsed.queue.kind === 'value' ? parsed.queue.value : undefined;
+        const instanceTypeValue =
+            parsed.instanceType.kind === 'value' ? parsed.instanceType.value : undefined;
+
+        const projectOptions: SelectProps.Option[] = enabledProjects.map((p) => ({
+            label: p.title ? `${p.title} (${p.name})` : p.name!,
+            value: p.name!,
+        }));
+        if (projectValue && !projectOptions.some((o) => o.value === projectValue)) {
+            projectOptions.unshift({label: projectValue, value: projectValue});
+        }
+        const selectedProjectOption = projectValue
+            ? projectOptions.find((o) => o.value === projectValue) ?? null
+            : null;
+
+        const queueOptions: SelectProps.Option[] = [
+            {label: 'Queue default', value: ''},
+            ...this.state.queues.map((q) => ({
+                label: q.architecture ? `${q.name} (${q.architecture})` : q.name!,
+                value: q.name!,
+            })),
+        ];
+        if (queueValue && !queueOptions.some((o) => o.value === queueValue)) {
+            queueOptions.push({label: queueValue, value: queueValue});
+        }
+        const selectedQueueOption = queueValue
+            ? queueOptions.find((o) => o.value === queueValue) ?? null
+            : null;
+
+        const activeQueue = queueValue
+            ? this.state.queues.find((q) => q.name === queueValue)
+            : undefined;
+        const allowedSizeNames = activeQueue?.instance_types?.length
+            ? activeQueue.instance_types
+            : Array.from(
+                  new Set(this.state.queues.flatMap((q) => q.instance_types ?? []).filter(Boolean))
+              );
+
+        const sizeOptions: SelectProps.Option[] = [
+            {label: 'Queue default', value: ''},
+            ...allowedSizeNames.map((name) => ({
+                label: formatInstanceSizeLabel(
+                    name,
+                    this.state.instanceOptions.get(name),
+                    this.state.hourlyRates[name]
+                ),
+                value: name,
+            })),
+        ];
+        if (instanceTypeValue && !sizeOptions.some((o) => o.value === instanceTypeValue)) {
+            sizeOptions.push({
+                label: formatInstanceSizeLabel(
+                    instanceTypeValue,
+                    this.state.instanceOptions.get(instanceTypeValue),
+                    this.state.hourlyRates[instanceTypeValue]
+                ),
+                value: instanceTypeValue,
+            });
+        }
+        const selectedSizeOption = instanceTypeValue
+            ? sizeOptions.find((o) => o.value === instanceTypeValue) ?? null
+            : null;
+
+        const submitDisabled =
+            this.state.submitJobLoading ||
+            this.state.dryRunLoading ||
+            this.isLastCheckFailedAndFresh() ||
+            !this.state.jobScript.trim();
+
+        const scriptProject = this.getScriptProject();
+        const walltimeForSummary =
+            parsed.walltime.kind === 'value' ? parsed.walltime.value : undefined;
+        const alreadySubmitted =
+            this.state.lastSubmittedScript !== null &&
+            this.state.lastSubmittedScript === this.state.jobScript;
+        const queueSizesSummary = activeQueue
+            ? formatQueueSizesSummary(activeQueue, this.state.instanceOptions)
+            : undefined;
+
         return (
             <SpaceBetween size="m">
-            <QueueReference queueName={this.state.jobScript.match(/^#PBS\s+-q\s+([^\s@]+)/m)?.[1]}/>
-            <FormField label="Directives">
-                <SpaceBetween size="xxs" direction="vertical">
-                    {DIRECTIVES.map(({directive, meaning}) => (
-                        <div key={directive}>
-                            <Box variant="code">{directive}</Box>{' '}
-                            <Box variant="span" color="text-body-secondary">{meaning}</Box>
-                        </div>
-                    ))}
-                </SpaceBetween>
-            </FormField>
-            </SpaceBetween>
-        );
-    }
+                <Container header={<h3 className="hpc-panel-title">What this job needs</h3>}>
+                    <SpaceBetween size="s">
+                        <FormField
+                            label="Project"
+                            constraintText={
+                                parsed.project.kind === 'script'
+                                    ? 'Set in the script (multiple #PBS -P lines).'
+                                    : !parsed.hasProjectLine && this.state.jobScript.trim()
+                                        ? 'Required to check and submit.'
+                                        : undefined
+                            }
+                        >
+                            {parsed.project.kind === 'script' ? (
+                                <div className="hpc-script-locked mono">Set in the script</div>
+                            ) : (
+                                <div ref={this.projectFieldRef}>
+                                    <Select
+                                        selectedOption={selectedProjectOption}
+                                        options={projectOptions}
+                                        placeholder="Choose a project"
+                                        onChange={(e) =>
+                                            this.handlePanelFieldChange('project', e.detail.selectedOption.value ?? '')
+                                        }
+                                        ariaLabel="Project"
+                                    />
+                                </div>
+                            )}
+                        </FormField>
 
-    buildCostEstimateSection() {
-        const costData = this.state.submitJobResult?.estimated_bom_cost;
-        if (!costData) {
-            return null;
-        }
-        const budget = this.state.submitJobResult?.budget_usage;
-        return (
-            <Container
-                header={<Header description="Based on the walltime in the script (#PBS -l walltime). The actual cost depends on how long the job runs.">Estimated cost</Header>}
-            >
-                <SpaceBetween size="l" direction="vertical">
-                    <ColumnLayout columns={2}>
-                        <div>
-                            <Box variant="awsui-key-label">Total</Box>
-                            <Box variant="h2">
-                                {costData.price_unavailable ? 'Price not available' : `$${this.formatCurrency(costData.line_items_total?.amount || 0)} ${costData.line_items_total?.unit || 'USD'}`}
-                            </Box>
-                        </div>
-                        {budget && (
-                            <div>
-                                <Box variant="awsui-key-label">Budget</Box>
-                                <Box variant="h3">{budget.budget_name || 'N/A'}</Box>
-                                <Box variant="small" color="text-body-secondary">
-                                    ${this.formatCurrency(budget.actual_spend?.amount || 0)} spent of
-                                    ${this.formatCurrency(budget.budget_limit?.amount || 0)} {budget.budget_limit?.unit || 'USD'}
-                                </Box>
-                            </div>
-                        )}
-                    </ColumnLayout>
+                        <FormField
+                            label="Queue"
+                            constraintText={
+                                parsed.queue.kind === 'script'
+                                    ? 'Set in the script.'
+                                    : queueSizesSummary
+                            }
+                        >
+                            {parsed.queue.kind === 'script' ? (
+                                <div className="hpc-script-locked mono">Set in the script</div>
+                            ) : (
+                                <Select
+                                    selectedOption={selectedQueueOption}
+                                    options={queueOptions}
+                                    placeholder="Queue default"
+                                    onChange={(e) =>
+                                        this.handlePanelFieldChange('queue', e.detail.selectedOption.value ?? '')
+                                    }
+                                    ariaLabel="Queue"
+                                />
+                            )}
+                        </FormField>
 
-                    {!costData.price_unavailable && costData.line_items && costData.line_items.length > 0 && (
-                        <Table
-                            header={<Header variant="h3">By resource</Header>}
-                            columnDefinitions={[
-                                {id: "resource", header: "Resource", cell: (item: any) => item.title, width: 350},
-                                {
-                                    id: "details",
-                                    header: "Quantity",
-                                    cell: (item: any) => {
-                                        const formattedQuantity = Number.isInteger(item.quantity)
-                                            ? item.quantity
-                                            : this.formatCurrency(item.quantity);
-                                        const unitDisplay = item.unit === "per hour" ? "hours" : item.unit;
-                                        return `${formattedQuantity} ${unitDisplay}`;
-                                    },
-                                    width: 140
-                                },
-                                {
-                                    id: "rate",
-                                    header: "Rate",
-                                    cell: (item: any) => {
-                                        const price = this.formatCurrency(item.unit_price?.amount || 0);
-                                        const rateLabel = item.unit === "per hour" ? "/hour" : "";
-                                        return `$${price}${rateLabel}`;
-                                    },
-                                    width: 100
-                                },
-                                {
-                                    id: "cost",
-                                    header: "Cost",
-                                    cell: (item: any) => `$${this.formatCurrency(item.total_price?.amount || 0)}`,
-                                    width: 100
+                        <FormField
+                            label="Machine size"
+                            constraintText={
+                                parsed.instanceType.kind === 'script'
+                                    ? 'Set in the script.'
+                                    : undefined
+                            }
+                        >
+                            {parsed.instanceType.kind === 'script' ? (
+                                <div className="hpc-script-locked mono">Set in the script</div>
+                            ) : (
+                                <Select
+                                    selectedOption={selectedSizeOption}
+                                    options={sizeOptions}
+                                    placeholder="Queue default"
+                                    onChange={(e) =>
+                                        this.handlePanelFieldChange(
+                                            'instanceType',
+                                            e.detail.selectedOption.value ?? ''
+                                        )
+                                    }
+                                    ariaLabel="Machine size"
+                                />
+                            )}
+                        </FormField>
+
+                        <div className="hpc-panel-pair">
+                            <FormField
+                                label="Nodes"
+                                constraintText="Whole number, 1 or more"
+                                errorText={this.state.nodesError || undefined}
+                            >
+                                {parsed.nodes.kind === 'script' ? (
+                                    <div className="hpc-script-locked mono">Set in the script</div>
+                                ) : (
+                                    <Input
+                                        type="text"
+                                        inputMode="numeric"
+                                        placeholder="1"
+                                        value={this.state.nodesDraft}
+                                        invalid={Boolean(this.state.nodesError)}
+                                        onChange={(e) =>
+                                            this.setState({nodesDraft: e.detail.value, nodesError: ""})
+                                        }
+                                        onBlur={this.commitNodesDraft}
+                                        onKeyDown={(e) => {
+                                            if (e.detail.key === 'Enter') {
+                                                e.preventDefault();
+                                                this.commitNodesDraft();
+                                            }
+                                        }}
+                                        ariaLabel="Nodes"
+                                    />
+                                )}
+                            </FormField>
+
+                            <FormField
+                                label="Walltime"
+                                constraintText="HH:MM:SS"
+                                errorText={this.state.walltimeError || undefined}
+                            >
+                                {parsed.walltime.kind === 'script' ? (
+                                    <div className="hpc-script-locked mono">Set in the script</div>
+                                ) : (
+                                    <Input
+                                        placeholder="04:00:00"
+                                        value={this.state.walltimeDraft}
+                                        invalid={Boolean(this.state.walltimeError)}
+                                        onChange={(e) =>
+                                            this.setState({walltimeDraft: e.detail.value, walltimeError: ""})
+                                        }
+                                        onBlur={this.commitWalltimeDraft}
+                                        onKeyDown={(e) => {
+                                            if (e.detail.key === 'Enter') {
+                                                e.preventDefault();
+                                                this.commitWalltimeDraft();
+                                            }
+                                        }}
+                                        ariaLabel="Walltime"
+                                    />
+                                )}
+                            </FormField>
+                        </div>
+
+                        <div className="hpc-panel-actions">
+                            <Button
+                                variant="normal"
+                                loading={this.state.dryRunLoading}
+                                disabled={this.state.submitJobLoading || !this.state.jobScript.trim()}
+                                onClick={() => this.runDryRunCheck(true)}
+                            >
+                                Check script
+                            </Button>
+                            <Button
+                                variant={alreadySubmitted ? 'normal' : 'primary'}
+                                loading={this.state.submitJobLoading}
+                                disabled={submitDisabled}
+                                disabledReason={
+                                    this.isLastCheckFailedAndFresh()
+                                        ? 'Fix the script issues before submitting.'
+                                        : undefined
                                 }
-                            ]}
-                            items={costData.line_items}
-                            sortingDisabled
-                            trackBy="title"
-                            variant="embedded"
-                        />
-                    )}
-                </SpaceBetween>
-            </Container>
-        );
-    }
+                                onClick={this.handleSubmitJob}
+                            >
+                                {alreadySubmitted ? 'Submit again' : 'Submit job'}
+                            </Button>
+                        </div>
 
-    /** The scheduler's own messages, verbatim: they name the fix (for example the queues that run an
-     * instance type's architecture), so the page adds no advice of its own. */
-    buildServerMessages() {
-        const messages = [
-            ...(this.state.submitJobResult?.validations?.results ?? []),
-            ...(this.state.submitJobResult?.incidentals?.results ?? [])
-        ].map((result) => result.message).filter((message): message is string => Utils.isNotEmpty(message));
-        if (messages.length === 0) {
-            return <Box>The scheduler did not return a reason. Contact your cluster administrator.</Box>;
-        }
-        if (messages.length === 1) {
-            return <Box>{messages[0]}</Box>;
-        }
-        return (
-            <ul>
-                {messages.map((message, index) => <li key={index}>{message}</li>)}
-            </ul>
-        );
-    }
+                        <div aria-live="polite">
+                            {this.state.errorMessage && (
+                                <Alert type="error">{this.state.errorMessage}</Alert>
+                            )}
 
-    buildSubmitJobResults() {
-        const result = this.state.submitJobResult;
-        if (result === undefined) {
-            if (this.hasSubmissionErrors()) {
-                return <Alert type="error">{this.state.errorMessage}</Alert>;
-            }
-            return null;
-        }
+                            {!this.state.errorMessage &&
+                                this.state.submitJobResult == null &&
+                                this.state.jobScript.trim().length > 0 &&
+                                !parsed.hasProjectLine && (
+                                    <div className="hpc-muted">
+                                        Choose a project or add <span className="mono">#PBS -P &lt;project&gt;</span> to check cost and quotas.
+                                    </div>
+                                )}
 
-        if (this.isDryRun()) {
-            if (!this.isDryRunSuccessful()) {
-                return (
-                    <Alert type="error" header="Fix the script before submitting it">
-                        {this.buildServerMessages()}
-                    </Alert>
-                );
-            }
-            return (
-                <SpaceBetween size="l" direction="vertical">
-                    <Alert type="success" header="Script passed the check">
-                        Submit it to queue the job.
-                    </Alert>
-                    {this.buildCostEstimateSection()}
-                </SpaceBetween>
-            );
-        }
-
-        // a rejected submission is returned as a successful API call carrying accepted = false, with
-        // the reasons in validations/incidentals.
-        if (!this.isAccepted()) {
-            return (
-                <Alert type="error" header="Job submission failed">
-                    {this.buildServerMessages()}
-                </Alert>
-            );
-        }
-
-        const job = result.job;
-        // the scheduler names the script it kept; a name rebuilt here would miss its sanitizing
-        const savedAs = result.job_script_path?.split('/').pop();
-        return (
-            <SpaceBetween size="l" direction="vertical">
-                <Alert
-                    type="success"
-                    header={`Job ${job?.job_id || ''} submitted`}
-                    action={<Button href="#/home/active-jobs">View active jobs</Button>}
-                >
-                    {savedAs && <>The script is saved as <Box variant="code">~/jobs/{savedAs}</Box> for later review or resubmission.</>}
-                </Alert>
-                <Container header={<Header>Job details</Header>}>
-                    <Table
-                        columnDefinitions={[
-                            {id: "property", header: "Property", cell: (item: any) => item.property, width: 200},
-                            {id: "value", header: "Value", cell: (item: any) => item.value}
-                        ]}
-                        items={[
-                            {property: "Name", value: job?.name || 'N/A'},
-                            {property: "Project", value: job?.project || 'N/A'},
-                            {property: "Queue", value: job?.queue || 'N/A'},
-                            {property: "Owner", value: job?.owner || 'N/A'},
-                            {property: "Nodes", value: job?.params?.nodes || 'N/A'},
-                            {property: "CPUs", value: job?.params?.cpus || 'N/A'},
-                            {property: "Walltime", value: job?.params?.walltime || 'N/A'},
-                            {property: "Instance type", value: job?.params?.instance_types?.join(', ') || 'N/A'}
-                        ]}
-                        sortingDisabled
-                        trackBy="property"
-                        variant="embedded"
-                    />
+                            {this.state.submitJobResult && (
+                                <JobResultSummary
+                                    result={this.state.submitJobResult}
+                                    isDryRun={this.state.lastResultIsDryRun}
+                                    stale={this.state.lastResultIsDryRun && this.state.scriptModifiedSinceDryRun}
+                                    checking={this.state.dryRunLoading}
+                                    walltime={walltimeForSummary}
+                                    projectName={scriptProject?.title || scriptProject?.name || projectValue}
+                                    onViewActiveJobs={() => this.props.navigate('/home/active-jobs')}
+                                />
+                            )}
+                        </div>
+                    </SpaceBetween>
                 </Container>
-                {this.buildCostEstimateSection()}
+
+                {scriptProject?.bedrock?.enabled && (
+                    <Container header={<h3 className="hpc-panel-title">Bedrock models</h3>}>
+                        <ProjectBedrockModels project={scriptProject} />
+                    </Container>
+                )}
+
+                <Container>
+                    <ExpandableSection headerText="Queues and PBS directives" defaultExpanded={false}>
+                        <SpaceBetween size="s">
+                            <QueueReference
+                                queueName={queueValue}
+                            />
+                            <dl className="hpc-directives">
+                                {DIRECTIVES.map(({directive, meaning}) => (
+                                    <React.Fragment key={directive}>
+                                        <dt className="mono">{directive}</dt>
+                                        <dd>{meaning}</dd>
+                                    </React.Fragment>
+                                ))}
+                            </dl>
+                        </SpaceBetween>
+                    </ExpandableSection>
+                </Container>
             </SpaceBetween>
         );
     }
 
     render() {
-        const breadcrumbs = [
-            {
-                text: 'IDEA',
-                href: '#/'
-            },
-            {
-                text: 'Write script',
-                href: '#/home/script-workbench'
-            }
-        ];
+        if (!this.isSchedulerDeployed()) {
+            return (
+                <IdeaAppLayout
+                    ideaPageId={this.props.ideaPageId}
+                    onPageChange={this.props.onPageChange}
+                    toolsOpen={false}
+                    tools={null}
+                    sideNavHeader={this.props.sideNavHeader}
+                    sideNavItems={this.props.sideNavItems}
+                    onSideNavChange={this.props.onSideNavChange}
+                    onFlashbarChange={this.props.onFlashbarChange}
+                    flashbarItems={this.props.flashbarItems}
+                    breadcrumbItems={[
+                        {text: 'My jobs', href: '#/home/active-jobs'},
+                        {text: 'Write script', href: ''},
+                    ]}
+                    content={<NoSchedulerState onGoHome={() => this.props.navigate('/home')} />}
+                />
+            );
+        }
 
-        const filePath = this.props.searchParams.get('file');
-        // editor first, like any code editor: its file actions and run actions sit on one bar above it,
-        // and the reference sits beside it on a wide screen and after it otherwise
-        const content = (
-            <div className="hpc-wb">
-                <SpaceBetween size="l">
-                <Container header={<Header variant="h2"
-                                           description={filePath ? <span className="mono">{filePath}</span> : 'Check script runs it past the scheduler without queueing it. Submit job unlocks once it passes.'}
-                                           actions={<div className="hpc-wb-actions">
-                        {/* where the script comes from: one menu, so the run actions share its row */}
-                        <ButtonDropdown
-                            iconName="folder"
-                            items={[
-                                {id: 'sample', text: 'Insert sample script'},
-                                {id: 'upload', text: 'Upload from computer'},
-                                {id: 'browse', text: 'Browse files'}
-                            ]}
-                            onItemClick={({detail}) => {
-                                if (detail.id === 'sample') {
-                                    const hadSuccessfulDryRun = this.isDryRunSuccessful();
-                                    const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
-                                    this.setState({
-                                        jobScript: this.getSampleScript(),
-                                        scriptModifiedSinceDryRun: shouldMarkAsModified,
-                                        submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
-                                    });
-                                } else if (detail.id === 'upload') {
-                                    this.triggerFileInput();
-                                } else if (detail.id === 'browse') {
-                                    this.props.navigate('/home/file-browser');
+        const isEmpty = !this.state.jobScript.trim();
+        const fileLabel = this.state.currentFilePath
+            ? `${this.state.currentFilePath}${this.state.dirty ? ' (unsaved)' : ''}`
+            : this.state.dirty
+                ? 'Unsaved script'
+                : 'New script';
+
+        return (
+            <IdeaAppLayout
+                ideaPageId={this.props.ideaPageId}
+                onPageChange={this.props.onPageChange}
+                toolsOpen={false}
+                tools={null}
+                sideNavHeader={this.props.sideNavHeader}
+                sideNavItems={this.props.sideNavItems}
+                onSideNavChange={this.props.onSideNavChange}
+                onFlashbarChange={this.props.onFlashbarChange}
+                flashbarItems={this.props.flashbarItems}
+                breadcrumbItems={[
+                    {text: 'My jobs', href: '#/home/active-jobs'},
+                    {text: 'Write script', href: ''},
+                ]}
+                content={
+                    <div className="hpc-workbench">
+                        <div className="hpc-workbench__editor">
+                            <Container
+                                header={
+                                    <div className="hpc-editor-bar">
+                                        <div className="hpc-editor-bar__meta">
+                                            <h2 className="hpc-panel-title">Job script</h2>
+                                            <span className="hpc-editor-bar__path mono" title={fileLabel}>
+                                                {fileLabel}
+                                            </span>
+                                        </div>
+                                        <div className="hpc-editor-bar__actions">
+                                            <ButtonDropdown
+                                                items={[
+                                                    {id: 'past-job', text: 'From a past job'},
+                                                    {id: 'browse', text: 'Open from Files'},
+                                                    {id: 'upload', text: 'Upload from computer'},
+                                                    {id: 'sample', text: 'Insert sample script'},
+                                                ]}
+                                                onItemClick={({detail}) => {
+                                                    if (detail.id === 'past-job') {
+                                                        this.confirmIfDirty(() =>
+                                                            this.setState({pastJobPickerOpen: true})
+                                                        );
+                                                    } else if (detail.id === 'browse') {
+                                                        this.confirmIfDirty(() =>
+                                                            this.setState({filePickerMode: 'open'})
+                                                        );
+                                                    } else if (detail.id === 'upload') {
+                                                        this.fileInputRef.current?.click();
+                                                    } else if (detail.id === 'sample') {
+                                                        this.confirmIfDirty(() => this.insertSampleScript());
+                                                    }
+                                                }}
+                                            >
+                                                Open
+                                            </ButtonDropdown>
+                                            <Button
+                                                variant="normal"
+                                                loading={this.state.savingFile}
+                                                disabled={isEmpty}
+                                                onClick={this.handleSaveClick}
+                                            >
+                                                Save
+                                            </Button>
+                                            <Button
+                                                variant="link"
+                                                disabled={isEmpty || this.state.savingFile}
+                                                onClick={() => this.setState({filePickerMode: 'save-as'})}
+                                            >
+                                                Save as
+                                            </Button>
+                                        </div>
+                                    </div>
+                                }
+                            >
+                                <SpaceBetween size="s">
+                                    <input
+                                        ref={this.fileInputRef}
+                                        type="file"
+                                        accept=".sh,.pbs,.que,.txt,.slurm"
+                                        style={{display: 'none'}}
+                                        onChange={this.handleFileUpload}
+                                    />
+
+                                    {this.state.recoverableDraft && (
+                                        <Alert
+                                            type="info"
+                                            header="Unsaved draft found"
+                                            action={
+                                                <SpaceBetween direction="horizontal" size="xs">
+                                                    <Button
+                                                        variant="normal"
+                                                        onClick={() => {
+                                                            const draft = this.state.recoverableDraft;
+                                                            if (draft) {
+                                                                this.cancelDraftSave();
+                                                                this.lastCheckedFingerprint = null;
+                                                                this.loadedFileModDate = null;
+                                                                this.setState({recoverableDraft: null}, () => {
+                                                                    this.applyScriptChange(draft.script, {
+                                                                        filePath: draft.filePath,
+                                                                        dirty: true,
+                                                                        clearResult: true,
+                                                                    });
+                                                                });
+                                                            }
+                                                        }}
+                                                    >
+                                                        Restore draft
+                                                    </Button>
+                                                    <Button
+                                                        variant="link"
+                                                        onClick={() => {
+                                                            this.cancelDraftSave();
+                                                            clearDraft();
+                                                            this.setState({recoverableDraft: null});
+                                                        }}
+                                                    >
+                                                        Discard
+                                                    </Button>
+                                                </SpaceBetween>
+                                            }
+                                        >
+                                            You left an unsaved script in this browser earlier.
+                                        </Alert>
+                                    )}
+
+                                    {this.state.sourceDiffNotice && (
+                                        <div className="hpc-muted">{this.state.sourceDiffNotice}</div>
+                                    )}
+
+                                    {this.state.pendingRecovery && (
+                                        <Alert
+                                            type="info"
+                                            header="Suggested fix before running again"
+                                            action={
+                                                <SpaceBetween direction="horizontal" size="xs">
+                                                    <Button
+                                                        variant="normal"
+                                                        onClick={() => {
+                                                            const rec = this.state.pendingRecovery;
+                                                            if (rec) {
+                                                                this.handlePanelFieldChange(rec.field, rec.nextValue);
+                                                                this.setState({pendingRecovery: null});
+                                                            }
+                                                        }}
+                                                    >
+                                                        Apply change
+                                                    </Button>
+                                                    <Button
+                                                        variant="link"
+                                                        onClick={() => this.setState({pendingRecovery: null})}
+                                                    >
+                                                        Keep original
+                                                    </Button>
+                                                </SpaceBetween>
+                                            }
+                                        >
+                                            {this.state.pendingRecovery.summary}
+                                        </Alert>
+                                    )}
+
+                                    {this.state.saveNotice && (
+                                        <Alert
+                                            type="success"
+                                            dismissible
+                                            onDismiss={() => this.setState({saveNotice: ""})}
+                                        >
+                                            {this.state.saveNotice}
+                                        </Alert>
+                                    )}
+
+                                    {this.state.fileUploadError && (
+                                        <Alert
+                                            type="error"
+                                            dismissible
+                                            onDismiss={() => this.setState({fileUploadError: ""})}
+                                        >
+                                            {this.state.fileUploadError}
+                                        </Alert>
+                                    )}
+
+                                    {isEmpty && !this.state.isLoading && (
+                                        <div className="hpc-start-choices">
+                                            <span className="hpc-muted">Start with:</span>
+                                            <Button
+                                                variant="normal"
+                                                onClick={() => this.setState({pastJobPickerOpen: true})}
+                                            >
+                                                A past job
+                                            </Button>
+                                            <Button
+                                                variant="normal"
+                                                onClick={() => this.setState({filePickerMode: 'open'})}
+                                            >
+                                                A file
+                                            </Button>
+                                            <Button variant="normal" onClick={this.insertSampleScript}>
+                                                Sample script
+                                            </Button>
+                                        </div>
+                                    )}
+
+                                    <CodeEditor
+                                        language="sh"
+                                        value={this.state.jobScript}
+                                        preferences={this.state.preferences}
+                                        onPreferencesChange={(e) =>
+                                            this.setState({preferences: e.detail})
+                                        }
+                                        onChange={(e) => {
+                                            this.applyScriptChange(e.detail.value, {dirty: true});
+                                        }}
+                                        loading={this.state.isLoading}
+                                        editorContentHeight={520}
+                                    />
+                                </SpaceBetween>
+                            </Container>
+                        </div>
+
+                        <aside className="hpc-workbench__side" aria-label="Job settings and check">
+                            {this.renderWhatJobNeedsPanel()}
+                        </aside>
+
+                        <FilePickerModal
+                            mode={this.state.filePickerMode ?? 'open'}
+                            visible={this.state.filePickerMode !== null}
+                            initialDir={
+                                dirnameOf(this.state.currentFilePath) ||
+                                `/data/home/${AppContext.get().auth().getUsername()}`
+                            }
+                            initialFilename={basenameOf(this.state.currentFilePath)}
+                            onDismiss={() => this.setState({filePickerMode: null})}
+                            onSelectPath={(path) => {
+                                const mode = this.state.filePickerMode;
+                                this.setState({filePickerMode: null});
+                                if (mode === 'open') {
+                                    this.loadFileFromPath(path);
+                                } else if (mode === 'save-as') {
+                                    this.checkAndSaveToPath(path, 'save-as').catch(() => {});
                                 }
                             }}
-                        >Open</ButtonDropdown>
-                        {/* the two run actions share one row on a phone, under Open */}
-                        <div className="hpc-wb-run">
-                        <Button
-                            variant="normal"
-                            loading={this.state.dryRunLoading}
-                            onClick={this.onDryRun}
-                            disabled={Utils.isEmpty(this.state.jobScript) || (this.isDryRunSuccessful() && !this.state.scriptModifiedSinceDryRun)}
-                            disabledReason={Utils.isEmpty(this.state.jobScript) ? 'Write or open a script first' : 'This script already passed the check'}
-                        >
-                            Check script
-                        </Button>
-                        <Button
-                            variant="primary"
-                            loading={this.state.submitJobLoading}
-                            onClick={this.onSubmitJob}
-                            disabled={!this.canSubmitJob()}
-                            disabledReason="Check the script first: it is submitted once it passes"
-                        >
-                            Submit job
-                        </Button>
-                        </div>
-                    </div>}>Job script</Header>}>
-                    <SpaceBetween size="s">
-                        <input
-                            type="file"
-                            ref={this.fileInputRef}
-                            hidden
-                            style={{display: 'none'}}
-                            onChange={this.handleFileUpload}
-                            accept="text/plain,.sh,.que"
                         />
-                        {/* an empty editor says how to start and why both run buttons wait */}
-                        {Utils.isEmpty(this.state.jobScript) && !this.state.isLoading && <div className="hpc-wb-empty">
-                            <Box variant="p" color="text-body-secondary">
-                                Type a script with #PBS directives, or start from a sample.
-                            </Box>
-                            <Button onClick={() => this.setState({jobScript: this.getSampleScript()})}>Insert sample script</Button>
-                        </div>}
-                        {this.hasFileUploadError() && (
-                            <Box color="text-status-error">
-                                {this.state.fileUploadError}
-                            </Box>
-                        )}
-                        <CodeEditor
-                            id="job-script-editor"
-                            ariaLabel="Job script"
-                            themes={ALL_EDITOR_THEMES}
-                            language={this.getCodeEditorLanguage()}
-                            value={this.state.jobScript}
-                            preferences={this.state.preferences}
-                            onPreferencesChange={e => this.setState({
-                                preferences: e.detail
-                            })}
-                            onChange={(e) => {
-                                // If we had a successful dry run OR script was already modified, mark as modified
-                                const hadSuccessfulDryRun = this.isDryRunSuccessful();
-                                const shouldMarkAsModified = hadSuccessfulDryRun || this.state.scriptModifiedSinceDryRun;
 
-                                this.setState({
-                                    jobScript: e.detail.value,
-                                    scriptModifiedSinceDryRun: shouldMarkAsModified,
-                                    submitJobResult: hadSuccessfulDryRun ? undefined : this.state.submitJobResult
-                                });
+                        <PastJobPickerModal
+                            visible={this.state.pastJobPickerOpen}
+                            onDismiss={() => this.setState({pastJobPickerOpen: false})}
+                            onSelectJob={(job: SocaJob) => {
+                                this.setState({pastJobPickerOpen: false});
+                                if (job.job_script_path) {
+                                    this.loadFileFromPath(job.job_script_path, {
+                                        fromJobId: job.job_id,
+                                        submittedAt: job.queue_time,
+                                    });
+                                }
                             }}
-                            loading={this.state.isLoading}
                         />
-                    </SpaceBetween>
-                </Container>
-                {this.buildScriptModifiedWarning()}
-                {this.buildSubmitJobResults()}
-                </SpaceBetween>
-                <Container header={<Header variant="h2">Reference</Header>}>
-                    <SpaceBetween size="l">
-                        <Box variant="p" color="text-body-secondary">
-                            See{' '}
-                            <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/submit-a-job">
-                                Submitting a job
-                            </Link>{' '}and{' '}
-                            <Link external href="https://docs.idea-hpc.com/modules/hpc-workloads/user-documentation/supported-ec2-parameters">
-                                Supported EC2 parameters
-                            </Link>.
-                        </Box>
-                        {this.buildDirectivesSection()}
-                        {this.buildProjectAiModelsSection()}
-                    </SpaceBetween>
-                </Container>
-            </div>
+
+                        <Modal
+                            visible={this.state.pendingSaveConfirm !== null}
+                            onDismiss={() => this.setState({pendingSaveConfirm: null})}
+                            size="small"
+                            header={
+                                this.state.pendingSaveConfirm?.reason === 'changed'
+                                    ? 'File changed on disk'
+                                    : 'Overwrite existing file?'
+                            }
+                            footer={
+                                <Box float="right">
+                                    <SpaceBetween direction="horizontal" size="xs">
+                                        <Button
+                                            variant="link"
+                                            onClick={() => this.setState({pendingSaveConfirm: null})}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            variant="primary"
+                                            onClick={() => {
+                                                const confirm = this.state.pendingSaveConfirm;
+                                                this.setState({pendingSaveConfirm: null});
+                                                if (confirm) {
+                                                    this.saveToPath(confirm.targetPath).catch(() => {});
+                                                }
+                                            }}
+                                        >
+                                            Overwrite
+                                        </Button>
+                                    </SpaceBetween>
+                                </Box>
+                            }
+                        >
+                            {this.state.pendingSaveConfirm?.reason === 'changed' ? (
+                                <>
+                                    <span className="mono">{this.state.pendingSaveConfirm.targetPath}</span>{' '}
+                                    changed since you opened it. Overwrite it with your editor contents?
+                                </>
+                            ) : (
+                                <>
+                                    <span className="mono">{this.state.pendingSaveConfirm?.targetPath}</span>{' '}
+                                    already exists. Overwrite it?
+                                </>
+                            )}
+                        </Modal>
+
+                        <Modal
+                            visible={this.state.pendingOverwriteAction !== null}
+                            onDismiss={() => this.setState({pendingOverwriteAction: null})}
+                            size="small"
+                            header="Replace unsaved script?"
+                            footer={
+                                <Box float="right">
+                                    <SpaceBetween direction="horizontal" size="xs">
+                                        <Button
+                                            variant="link"
+                                            onClick={() => this.setState({pendingOverwriteAction: null})}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            variant="primary"
+                                            onClick={() => {
+                                                const run = this.state.pendingOverwriteAction;
+                                                this.setState({pendingOverwriteAction: null});
+                                                run?.();
+                                            }}
+                                        >
+                                            Replace script
+                                        </Button>
+                                    </SpaceBetween>
+                                </Box>
+                            }
+                        >
+                            You have unsaved edits in the editor. Opening another script will replace them.
+                        </Modal>
+                    </div>
+                }
+            />
         );
-
-        const appLayoutProps: IdeaAppLayoutProps = {
-            ...this.props,
-            contentType: "default",
-            breadcrumbItems: breadcrumbs,
-            // no header: the My jobs tab already says Write script, and the panel below says Job script
-            content: content
-        };
-
-        return <IdeaAppLayout {...appLayoutProps} />;
     }
 }
 

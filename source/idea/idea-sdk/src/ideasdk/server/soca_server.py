@@ -21,6 +21,7 @@ from ideasdk.api import ApiInvocationContext
 
 from ideasdk.server.sanic_config import SANIC_LOGGING_CONFIG, SANIC_APP_CONFIG
 from ideasdk.server.cors import add_cors_headers
+from ideasdk.server.security_headers import add_security_headers
 from ideasdk.server.options import setup_options
 from ideasdk.filesystem.filesystem_helper import FileSystemHelper
 from ideasdk.filesystem.user_identity import os_refusal
@@ -44,6 +45,7 @@ import sanic.signals
 import sanic.router
 from sanic.models.handler_types import RouteHandler
 import socket
+import secrets
 from prometheus_client import generate_latest
 import time
 import jwt
@@ -953,6 +955,7 @@ class SocaServer(SocaService):
         if self.options.enable_http:
             self.http_app.register_listener(setup_options, 'before_server_start')
             self.http_app.register_middleware(add_cors_headers, 'response')
+            self.http_app.register_middleware(add_security_headers, 'response')
 
             # health check routes
             self.http_app.add_route(
@@ -1066,7 +1069,9 @@ class SocaServer(SocaService):
                 {'success': False, 'error_code': errorcodes.UNAUTHORIZED_ACCESS},
                 dumps=Utils.to_json,
             )
-        if _token != self.metrics_api_token:
+        if not self.metrics_api_token or not secrets.compare_digest(
+            _token.encode(), self.metrics_api_token.encode()
+        ):
             return sanic.response.json(
                 {'success': False, 'error_code': errorcodes.UNAUTHORIZED_ACCESS},
                 dumps=Utils.to_json,
@@ -1833,12 +1838,12 @@ class SocaServer(SocaService):
                     dumps=Utils.to_json,
                 )
 
-            # Validate file/directory access
+            # Validate file/directory access as the user before any metadata checks
             helper = FileSystemHelper(self._context, username=username)
             await self._off_loop(
                 lambda: helper.check_access(
                     file_path,
-                    check_dir=os.path.isdir(file_path),
+                    check_dir=False,
                     check_read=True,
                     check_write=False,
                 )

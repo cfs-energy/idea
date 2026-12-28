@@ -478,12 +478,18 @@ class FileSystemHelper:
         result = []
         truncated = False
         at_root = os.path.realpath(cwd) == '/'
+        user_home = self.get_user_home()
+        at_home = os.path.normpath(cwd) == os.path.normpath(
+            user_home
+        ) or os.path.realpath(cwd) == os.path.realpath(user_home)
         with os.scandir(cwd) as scandir:
             for entry in scandir:
                 if Utils.is_empty(entry):
                     continue
                 # the system folders are not listed at the root, folders or not
                 if at_root and entry.name in RESTRICTED_ROOT_FOLDERS:
+                    continue
+                if at_home and entry.name == '.idea-trash':
                     continue
                 if len(result) >= MAX_LISTED_ENTRIES:
                     truncated = True

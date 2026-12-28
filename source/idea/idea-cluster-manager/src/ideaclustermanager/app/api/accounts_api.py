@@ -55,7 +55,7 @@ from ideadatamodel.auth import (
     GlobalSignOutRequest,
     GlobalSignOutResult,
 )
-from ideadatamodel import exceptions
+from ideadatamodel import constants, exceptions
 from ideasdk.auth.token_service import ApiAuthorizationType
 from ideasdk.utils import Utils, GroupNameHelper
 
@@ -254,18 +254,53 @@ class AccountsAPI(BaseAPI):
         user = self.context.accounts.modify_user(request.user, email_verified)
         context.success(ModifyUserResult(user=user))
 
+    def _is_protected_administrator_user(self, username: str) -> bool:
+        normalized = AuthUtils.sanitize_username(username)
+        if Utils.is_empty(normalized):
+            return False
+        if self.context.accounts.is_cluster_administrator(normalized):
+            return True
+        user = self.context.accounts.user_dao.get_user(normalized)
+        if not isinstance(user, dict):
+            return False
+        if Utils.get_value_as_bool('sudo', user, False):
+            return True
+        admin_group = (
+            GroupNameHelper(self.context)
+            .get_cluster_administrators_group()
+            .strip()
+            .lower()
+        )
+        additional = {
+            g.strip().lower()
+            for g in Utils.get_value_as_list('additional_groups', user, [])
+            if isinstance(g, str)
+        }
+        return admin_group in additional
+
+    def check_target_administrator_authorization(
+        self, context: ApiInvocationContext, username: str
+    ):
+        if context.is_administrator():
+            return
+        if self._is_protected_administrator_user(username):
+            raise exceptions.unauthorized_access()
+
     def enable_user(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(EnableUserRequest)
+        self.check_target_administrator_authorization(context, request.username)
         self.context.accounts.enable_user(request.username)
         context.success(EnableUserResult())
 
     def disable_user(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(DisableUserRequest)
+        self.check_target_administrator_authorization(context, request.username)
         self.context.accounts.disable_user(request.username)
         context.success(DisableUserResult())
 
     def delete_user(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(DeleteUserRequest)
+        self.check_target_administrator_authorization(context, request.username)
         self.context.accounts.delete_user(request.username)
         context.success(DeleteUserResult())
 
@@ -276,13 +311,14 @@ class AccountsAPI(BaseAPI):
 
     def global_sign_out(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(GlobalSignOutRequest)
-
+        self.check_target_administrator_authorization(context, request.username)
         self.context.accounts.global_sign_out(username=request.username)
 
         context.success(GlobalSignOutResult())
 
     def reset_password(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(ResetPasswordRequest)
+        self.check_target_administrator_authorization(context, request.username)
         self.context.accounts.reset_password(request.username)
         context.success(ResetPasswordResult())
 
@@ -351,6 +387,9 @@ class AccountsAPI(BaseAPI):
         sudoers = self.context.config().get_string(
             'directoryservice.sudoers.group_name', default=None
         )
+        pool_admin = getattr(
+            getattr(self.context, 'user_pool', None), 'admin_group_name', None
+        )
         # compared as the directory compares names: without case
         privileged = {
             name.strip().lower()
@@ -359,12 +398,33 @@ class AccountsAPI(BaseAPI):
                 names.get_cluster_managers_group(),
                 names.get_cluster_operations_leads_group(),
                 sudoers,
+                pool_admin if isinstance(pool_admin, str) else None,
             )
             if name
         }
         asked = (group_name or '').strip().lower()
         if asked in privileged:
             raise exceptions.unauthorized_access()
+        # protect the personal group of the cluster administrator and any sudo user
+        cluster_admin = self.context.config().get_string(
+            'cluster.administrator_username', default=None
+        )
+        if (
+            cluster_admin
+            and asked
+            == names.get_user_group(AuthUtils.sanitize_username(cluster_admin)).lower()
+        ):
+            raise exceptions.unauthorized_access()
+        if asked:
+            group = self.context.accounts.group_dao.get_group(asked)
+            if (
+                isinstance(group, dict)
+                and Utils.get_value_as_string('group_type', group)
+                == constants.GROUP_TYPE_USER
+            ):
+                owner = Utils.get_value_as_string('ref', group)
+                if owner and self._is_protected_administrator_user(owner):
+                    raise exceptions.unauthorized_access()
         own_module = names.get_module_administrators_group(
             module_id=self.context.module_id()
         ).lower()

@@ -647,3 +647,143 @@ export const nodesPerJobLimit = (value?: number, clusterLimit?: number) => value
     : value > 0 ? value
     : clusterLimit == null ? 'Cluster limit'
     : clusterLimit > 0 ? `Cluster limit (${clusterLimit.toLocaleString()})` : 'No limit'
+
+/** Formats a USD amount with commas and two decimal places (e.g. "$1,234.56"). */
+export function formatMoney(amount?: number | null): string {
+    if (amount == null || !Number.isFinite(amount)) {
+        return '—'
+    }
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }).format(amount)
+}
+
+export type JobFailureKind = 'oom' | 'walltime' | 'script' | 'signal'
+
+export interface JobFailureDiagnosis {
+    kind: JobFailureKind
+    headline: string
+    detail: string
+    /** Concrete recovery action offered on Run again, when applicable. */
+    recoveryAction?: 'raise-memory' | 'raise-walltime'
+}
+
+const COMMON_SIGNAL_HEADLINES: Record<number, string> = {
+    1: 'Stopped by hangup (signal 1)',
+    2: 'Interrupted (signal 2)',
+    6: 'Aborted (signal 6)',
+    7: 'Bus error (signal 7)',
+    8: 'Floating-point error (signal 8)',
+    9: 'Killed (signal 9)',
+    11: 'Segmentation fault (signal 11)',
+    13: 'Broken pipe (signal 13)',
+    14: 'Alarm timeout (signal 14)',
+    15: 'Terminated (signal 15)',
+    24: 'CPU time limit exceeded (signal 24)',
+}
+
+function signalFromExitStatus(code?: number | null): number | null {
+    if (code == null || !Number.isFinite(code)) {
+        return null
+    }
+    if (code > 256) {
+        return code - 256
+    }
+    if (code > 128 && code < 192) {
+        return code - 128
+    }
+    return null
+}
+
+/**
+ * Translates a failed job's exit status and recorded reason into plain words and,
+ * for OOM or walltime kills, a concrete Run again recovery suggestion.
+ */
+export function diagnoseJobFailure(job: SocaJob): JobFailureDiagnosis | null {
+    if (job.disposition === 'deleted') {
+        return null
+    }
+    const code = job.exit_status
+    const failedDisposition = job.disposition === 'failed'
+    if (!failedDisposition && (code == null || code <= 0)) {
+        return null
+    }
+    const reasonText = `${job.status_reason ?? ''} ${job.error_message ?? ''} ${job.comment ?? ''}`.toLowerCase()
+    const hasRecordedOom = /out of memory|\boom\b|oom-kill|memory limit/.test(reasonText)
+    if (hasRecordedOom) {
+        return {
+            kind: 'oom',
+            headline: 'Ran out of memory',
+            detail: 'The recorded reason says the job ran out of memory. Run again with a larger memory size or a high-memory queue.',
+            recoveryAction: 'raise-memory',
+        }
+    }
+
+    const sig = signalFromExitStatus(code)
+    const jobUtil = new JobUtils(job)
+    const requestedWalltime = jobUtil.getRequestedWalltimeSeconds()
+    const recordedRunTime =
+        job.total_time_secs != null && Number.isFinite(Number(job.total_time_secs))
+            ? Number(job.total_time_secs)
+            : jobUtil.getElapsedSeconds()
+    const reachedWalltime =
+        requestedWalltime != null &&
+        requestedWalltime > 0 &&
+        recordedRunTime != null &&
+        recordedRunTime >= Math.max(1, requestedWalltime - 2)
+    const hasRecordedWalltime = /walltime|time limit/.test(reasonText)
+    const isCrashSignal = sig === 6 || sig === 7 || sig === 8 || sig === 11
+    if (hasRecordedWalltime || (reachedWalltime && !isCrashSignal)) {
+        return {
+            kind: 'walltime',
+            headline: 'Hit the walltime limit',
+            detail: 'The job reached its requested walltime limit and was stopped by the scheduler. Run again with a longer walltime.',
+            recoveryAction: 'raise-walltime',
+        }
+    }
+
+    if (code === 137 || code === 265) {
+        return {
+            kind: 'oom',
+            headline: 'Killed, often because it ran out of memory',
+            detail: 'The job was stopped by signal 9 (killed). This often happens when a job runs out of memory, though another limit or process can also send signal 9. Check the error log below, or run again with a larger memory size.',
+            recoveryAction: 'raise-memory',
+        }
+    }
+
+    if (sig != null) {
+        const headline = COMMON_SIGNAL_HEADLINES[sig] ?? `Stopped by signal ${sig}`
+        return {
+            kind: 'signal',
+            headline,
+            detail: 'Check the error log below to see what stopped the job.',
+        }
+    }
+
+    const nextStep = jobFailureNextStep(job)
+    return {
+        kind: 'script',
+        headline: code != null ? `Exited with code ${code}` : 'Job failed',
+        detail: nextStep ?? 'The job ended with an error. Check the error log below for details.',
+    }
+}
+
+/** Shortens a saved script path to "~/..." only when it lies inside the signed-in user's own home folder. */
+export function displaySavedScriptPath(path?: string | null, username?: string | null): string | null {
+    if (!path) {
+        return null
+    }
+    const user = (username ?? '').trim()
+    if (!user) {
+        return path
+    }
+    const escaped = user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const homeMatch = path.match(new RegExp(`^(?:/[^/]+)?/home/${escaped}/(.*)$`))
+    if (homeMatch) {
+        return `~/${homeMatch[1]}`
+    }
+    return path
+}

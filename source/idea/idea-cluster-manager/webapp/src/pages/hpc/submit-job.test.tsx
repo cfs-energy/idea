@@ -6,6 +6,12 @@ import { HpcApplication } from '../../client/data-model';
 import IdeaException from '../../common/exceptions';
 import { initTestAppContext } from '../../test-support';
 
+function initSubmitContext(schedulerDeployed = true) {
+    const context = initTestAppContext();
+    vi.spyOn(context.getClusterSettingsService(), 'isSchedulerDeployed').mockReturnValue(schedulerDeployed);
+    return context;
+}
+
 const APPLICATION: HpcApplication = {
     application_id: 'app-1',
     title: 'Ansys Fluent',
@@ -32,7 +38,7 @@ const INSTANCE_TYPE_OPTIONS = {
     instance_types: [{ name: 'c5.large', default_core_count: 1, threads_per_core: 2 }]
 };
 
-function renderSubmitJob(props: any = {}, state = btoa(JSON.stringify({ applicationId: APPLICATION.application_id }))) {
+function renderSubmitJob(props: any = {}, state = btoa(JSON.stringify({ applicationId: APPLICATION.application_id, project: 'proj-1' }))) {
     // the page loads its application from ?state=, as the application catalog links do
     render(
         <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(state)}`]}>
@@ -56,7 +62,7 @@ describe('submit job page', () => {
     });
 
     it('keeps a password field out of the address it saves', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         const withPassword = {...APPLICATION, form_template: {sections: [{name: 'job-params', params: [
             ...APPLICATION.form_template!.sections![0].params!,
@@ -68,7 +74,7 @@ describe('submit job page', () => {
         let search = '';
         const Probe = () => {search = useLocation().search; return null;};
         render(
-            <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id})))}`]}>
+            <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id, project: 'proj-1'})))}`]}>
                 <SubmitJob ideaPageId="submit-job" onPageChange={() => {}}
                            sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}} onFlashbarChange={() => {}} flashbarItems={[]}/>
                 <Probe/>
@@ -87,12 +93,12 @@ describe('submit job page', () => {
     });
 
     it('takes the saved state out of the address on Reset Form', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         vi.spyOn(context.client().scheduler(), 'getUserApplications').mockResolvedValue({applications: [APPLICATION]} as any);
         let search = '';
         const Probe = () => {search = useLocation().search; return null;};
         render(
-            <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id})))}`]}>
+            <MemoryRouter initialEntries={[`/?state=${encodeURIComponent(btoa(JSON.stringify({applicationId: APPLICATION.application_id, project: 'proj-1'})))}`]}>
                 <SubmitJob ideaPageId="submit-job" onPageChange={() => {}}
                            sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}} onFlashbarChange={() => {}} flashbarItems={[]}/>
                 <Probe/>
@@ -110,7 +116,7 @@ describe('submit job page', () => {
     });
 
     it('saves a template with the inputs typed, before any preview', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         const withPassword = {...APPLICATION, form_template: {sections: [{name: 'job-params', params: [
             ...APPLICATION.form_template!.sections![0].params!,
@@ -139,7 +145,7 @@ describe('submit job page', () => {
     describe('a restored submission', () => {
         const TWO_PROJECTS = {...APPLICATION, projects: [{project_id: 'p-1', name: 'proj-1', title: 'Project 1'}, {project_id: 'p-2', name: 'proj-2', title: 'Project 2'}]};
         const restore = async (project?: string) => {
-            const context = initTestAppContext();
+            const context = initSubmitContext();
             const scheduler = context.client().scheduler();
             vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [TWO_PROJECTS]} as any);
             vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
@@ -169,7 +175,7 @@ describe('submit job page', () => {
     });
 
     it('renders the submit job form', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         vi.spyOn(context.client().scheduler(), 'getUserApplications').mockResolvedValue({applications: [APPLICATION]} as any);
         render(
             <MemoryRouter>
@@ -194,7 +200,7 @@ describe('submit job page', () => {
     // a failed Scheduler.SubmitJob rejects the client promise: the reason has to reach the form,
     // otherwise the click looks like it did nothing at all.
     it('reports a rejected SubmitJob call on the form', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({ applications: [APPLICATION] } as any);
         vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
@@ -219,7 +225,7 @@ describe('submit job page', () => {
 
     // the scheduler decodes job_script as UTF-8, and btoa threw on the curly apostrophe before submitting
     it('submits a parameter with non-ASCII text as UTF-8', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({
             applications: [{ ...APPLICATION, job_script_template: APPLICATION.job_script_template + '# %job_name%\n' }]
@@ -229,7 +235,7 @@ describe('submit job page', () => {
 
         const user = userEvent.setup();
         // JSON escapes keep the state ASCII, so the test can build it with btoa
-        renderSubmitJob({}, btoa('{"applicationId": "app-1", "params": {"job_name": "Bob\\u2019s caf\\u00e9 run"}}'));
+        renderSubmitJob({}, btoa('{"applicationId": "app-1", "project": "proj-1", "params": {"job_name": "Bob\\u2019s caf\\u00e9 run"}}'));
 
         await screen.findByText('Job Name');
         const submitButton = (await screen.findAllByRole('button', { name: /^Submit job$/ }))[0];
@@ -243,7 +249,7 @@ describe('submit job page', () => {
 
     // templates saved by earlier releases hold é as one Latin-1 byte
     it('reads a saved state with Latin-1 text', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({ applications: [APPLICATION] } as any);
         vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
@@ -253,7 +259,7 @@ describe('submit job page', () => {
     });
 
     it('confirms a large job before submitting it', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({
             applications: [{
@@ -292,7 +298,7 @@ describe('submit job page', () => {
     });
 
     it('says to lower ncpus or turn hyper-threading on when ncpus exceeds cores', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({
             applications: [{
@@ -330,7 +336,7 @@ describe('submit job page', () => {
     });
 
     it('shows an architecture validation rejection before a job is queued', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({ applications: [APPLICATION] } as any);
         vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
@@ -349,7 +355,7 @@ describe('submit job page', () => {
     });
 
     async function submitWithResult(result: any) {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({ applications: [APPLICATION] } as any);
         vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
@@ -453,7 +459,7 @@ describe('submit job page', () => {
     // a hung scheduler api answers with a timeout rather than an application listing. reported
     // once, the user knows why the form is empty instead of only finding an unusable page.
     it('reports a scheduler api failure while loading the application', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         vi.spyOn(scheduler, 'getUserApplications').mockRejectedValue(
             new IdeaException({
@@ -475,7 +481,7 @@ describe('submit job page', () => {
 });
 
 it('shows the selected queue rules beside the instance type and updates when the queue changes', async () => {
-    const context = initTestAppContext();
+    const context = initSubmitContext();
     const scheduler = context.client().scheduler();
     vi.spyOn(scheduler, 'listQueues').mockResolvedValue({listing: [
         {name: 'normal', instance_type_rules: 'Allowed instance types: c5 (large, xlarge).'},
@@ -507,7 +513,7 @@ describe('job size', () => {
     // 64 CPUs on a type with 16 cores and one thread per core need 4 nodes: a form's own Nodes field
     // (2 here) follows, so the form, the alert and the script's select line all say 4
     it('sets the form\'s Nodes to the count its CPUs need and says why', async () => {
-        const context = initTestAppContext();
+        const context = initSubmitContext();
         const scheduler = context.client().scheduler();
         const withNodes = {...APPLICATION, job_script_type: 'jinja2', job_script_template: '#!/bin/bash\n#PBS -N {{ job_name }}\n#PBS -l nodes={{ nodes }}\n', form_template: {sections: [{name: 'job-params', params: [
             {name: 'job_name', title: 'Job Name', param_type: 'text', data_type: 'str', default: 'wing'},
@@ -519,7 +525,7 @@ describe('job size', () => {
         vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue({instance_types: [{name: 'c8i.8xlarge', default_core_count: 16, threads_per_core: 1}]} as any);
         const submit = vi.spyOn(scheduler, 'submitJob').mockResolvedValue({dry_run: true, accepted: true, job: {job_id: '1'}} as any);
         const user = userEvent.setup();
-        renderSubmitJob({}, btoa(JSON.stringify({applicationId: withNodes.application_id})));
+        renderSubmitJob({}, btoa(JSON.stringify({applicationId: withNodes.application_id, project: 'proj-1'})));
         await screen.findByText('Job Name');
         const dryRun = await screen.findByRole('button', {name: /Dry run/i});
         await waitFor(() => expect(dryRun).not.toBeDisabled());
@@ -532,6 +538,182 @@ describe('job size', () => {
         expect(script).toContain('#PBS -l nodes=4');
         // PBS Pro rejects nodes= beside select=: the nodes line carries the count
         expect(script).not.toMatch(/select=/);
+    });
+
+    it('runs a nodes-only form (like OpenFOAM) and computes cpus for mpirun without failing', async () => {
+        const context = initSubmitContext();
+        const scheduler = context.client().scheduler();
+        const openFoam: HpcApplication = {
+            application_id: 'app-openfoam',
+            title: 'OpenFOAM',
+            job_script_interpreter: 'pbs',
+            job_script_type: 'jinja2',
+            job_script_template: '#!/bin/bash\n#PBS -N {{ job_name }}\n#PBS -P {{ project_name }}\n#PBS -l nodes={{ nodes }},instance_type={{ instance_type }}\nmpirun -np {{ cpus }} simpleFoam\n',
+            projects: [{project_id: 'p-1', name: 'cfd-aero', title: 'CFD Aero'}],
+            form_template: {
+                sections: [{
+                    name: 'job',
+                    params: [
+                        {name: 'job_name', title: 'Job name', param_type: 'text', data_type: 'str', default: 'wing_sweep'},
+                        {name: 'nodes', title: 'Nodes', param_type: 'text', data_type: 'int', default: 2},
+                        {name: 'instance_type', title: 'Instance type', param_type: 'select', data_type: 'str', default: 'c8i.8xlarge',
+                            choices: [{title: 'c8i.8xlarge (32 vCPU)', value: 'c8i.8xlarge'}]},
+                    ]
+                }]
+            }
+        };
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [openFoam]} as any);
+        vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue({
+            instance_types: [{name: 'c8i.8xlarge', default_core_count: 16, default_vcpu_count: 32, threads_per_core: 2, memory: {value: 64, unit: 'gib'}}]
+        } as any);
+        const submit = vi.spyOn(scheduler, 'submitJob').mockResolvedValue({dry_run: true, accepted: true, job: {job_id: '1'}} as any);
+        const user = userEvent.setup();
+        renderSubmitJob({}, btoa(JSON.stringify({applicationId: openFoam.application_id, project: 'cfd-aero'})));
+        await screen.findByText('Job name');
+        const dryRun = await screen.findByRole('button', {name: /Dry run/i});
+        await waitFor(() => expect(dryRun).not.toBeDisabled());
+        await user.click(dryRun);
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+        const script = new TextDecoder().decode(Uint8Array.from(atob((submit.mock.calls[0][0] as any).job_script), c => c.charCodeAt(0)));
+        expect(script).toContain('#PBS -P cfd-aero');
+        expect(script).toContain('#PBS -l nodes=2,instance_type=c8i.8xlarge');
+        expect(script).toContain('mpirun -np 64 simpleFoam');
+    });
+
+    it('runs a form with neither nodes nor cpus (like PyTorch) cleanly', async () => {
+        const context = initSubmitContext();
+        const scheduler = context.client().scheduler();
+        const pytorch: HpcApplication = {
+            application_id: 'app-pytorch',
+            title: 'PyTorch training',
+            job_script_interpreter: 'pbs',
+            job_script_type: 'jinja2',
+            job_script_template: '#!/bin/bash\n#PBS -N {{ job_name }}\n#PBS -q gpu\npython train.py --epochs {{ epochs }}\n',
+            projects: [{project_id: 'p-1', name: 'ml-vision', title: 'ML Vision'}],
+            form_template: {
+                sections: [{
+                    name: 'job',
+                    params: [
+                        {name: 'job_name', title: 'Job name', param_type: 'text', data_type: 'str', default: 'resnet_ft'},
+                        {name: 'epochs', title: 'Epochs', param_type: 'text', data_type: 'int', default: 30},
+                    ]
+                }]
+            }
+        };
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [pytorch]} as any);
+        const submit = vi.spyOn(scheduler, 'submitJob').mockResolvedValue({dry_run: true, accepted: true, job: {job_id: '1'}} as any);
+        const user = userEvent.setup();
+        renderSubmitJob({}, btoa(JSON.stringify({applicationId: pytorch.application_id, project: 'ml-vision'})));
+        await screen.findByText('Job name');
+        const dryRun = await screen.findByRole('button', {name: /Dry run/i});
+        await waitFor(() => expect(dryRun).not.toBeDisabled());
+        await user.click(dryRun);
+        await waitFor(() => expect(submit).toHaveBeenCalled());
+    });
+
+    it('does not preselect an arbitrary project when opening a form fresh, and keeps Reset form enabled', async () => {
+        const context = initSubmitContext();
+        const scheduler = context.client().scheduler();
+        const twoProjects = {...APPLICATION, projects: [{project_id: 'p-1', name: 'proj-1', title: 'Project 1'}, {project_id: 'p-2', name: 'proj-2', title: 'Project 2'}]};
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [twoProjects]} as any);
+        vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
+        render(
+            <MemoryRouter>
+                <SubmitJob
+                    ideaPageId="submit-job"
+                    onPageChange={() => {}}
+                    sideNavHeader={{text: 'IDEA', href: '#/'}}
+                    sideNavItems={[]}
+                    onSideNavChange={() => {}}
+                    onFlashbarChange={() => {}}
+                    flashbarItems={[]}
+                />
+            </MemoryRouter>
+        );
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', {name: /Ansys Fluent/}));
+        expect(await screen.findByText('Choose a project')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', {name: 'More job actions'}));
+        const reset = await screen.findByRole('menuitem', {name: 'Reset form'});
+        expect(reset).not.toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('renders NoSchedulerState when scheduler is not deployed', async () => {
+        initSubmitContext(false);
+        renderSubmitJob();
+        expect(await screen.findByText('Jobs are not set up on this cluster')).toBeInTheDocument();
+    });
+
+    it('item 15: auto-selects the sole project when an application has exactly one', async () => {
+        const context = initSubmitContext();
+        const scheduler = context.client().scheduler();
+        const oneProject = {
+            ...APPLICATION,
+            projects: [{project_id: 'p-1', name: 'cfd-aero', title: 'CFD Aero'}],
+        };
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [oneProject]} as any);
+        vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
+        render(
+            <MemoryRouter>
+                <SubmitJob
+                    ideaPageId="submit-job"
+                    onPageChange={() => {}}
+                    sideNavHeader={{text: 'IDEA', href: '#/'}}
+                    sideNavItems={[]}
+                    onSideNavChange={() => {}}
+                    onFlashbarChange={() => {}}
+                    flashbarItems={[]}
+                />
+            </MemoryRouter>
+        );
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', {name: /Ansys Fluent/}));
+        expect(await screen.findByText('CFD Aero')).toBeInTheDocument();
+        expect(screen.queryByText('Choose a project')).toBeNull();
+    });
+
+    it('item 16: does not show "Project is required" error before the user interacts with the form', async () => {
+        const context = initSubmitContext();
+        const scheduler = context.client().scheduler();
+        const twoProjects = {
+            ...APPLICATION,
+            projects: [
+                {project_id: 'p-1', name: 'proj-1', title: 'Project 1'},
+                {project_id: 'p-2', name: 'proj-2', title: 'Project 2'},
+            ],
+        };
+        vi.spyOn(scheduler, 'getUserApplications').mockResolvedValue({applications: [twoProjects]} as any);
+        vi.spyOn(scheduler, 'getInstanceTypeOptions').mockResolvedValue(INSTANCE_TYPE_OPTIONS as any);
+        render(
+            <MemoryRouter>
+                <SubmitJob
+                    ideaPageId="submit-job"
+                    onPageChange={() => {}}
+                    sideNavHeader={{text: 'IDEA', href: '#/'}}
+                    sideNavItems={[]}
+                    onSideNavChange={() => {}}
+                    onFlashbarChange={() => {}}
+                    flashbarItems={[]}
+                />
+            </MemoryRouter>
+        );
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', {name: /Ansys Fluent/}));
+        expect(await screen.findByText('Choose a project')).toBeInTheDocument();
+        expect(screen.queryByText(/Project is required/i)).toBeNull();
+    });
+
+    it('item 26: describes queue sizes in words when instance specs are known', () => {
+        const specs = new Map<string, any>([
+            ['c8i.4xlarge', {name: 'c8i.4xlarge', default_vcpu_count: 16, memory: {value: 32, unit: 'gib'}}],
+            ['r8i.4xlarge', {name: 'r8i.4xlarge', default_vcpu_count: 16, memory: {value: 128, unit: 'gib'}}],
+        ]);
+        const text = queueRulesText(
+            {name: 'normal', instance_types: ['c8i.4xlarge', 'r8i.4xlarge']},
+            specs
+        );
+        expect(text).toBe('Queue normal: 16 vCPU, 32 to 128 GiB.');
+        expect(text).not.toContain('c8i.4xlarge');
     });
 });
 

@@ -492,18 +492,6 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     choices: this.state.supportedOsChoices
                 },
                 {
-                    name: 'gpu',
-                    title: 'GPU',
-                    description: 'A stack with a GPU offers only sizes that have it. A stack without one offers no GPU sizes.',
-                    data_type: 'str',
-                    param_type: 'select',
-                    validate: {
-                        required: true
-                    },
-                    default: 'NO_GPU',
-                    choices: this.state.supportedGPUChoices
-                },
-                {
                     name: 'root_storage_size',
                     title: 'Minimum storage (GiB)',
                     description: 'At least the root volume size of the AMI',
@@ -549,6 +537,18 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     validate: {
                         required: true
                     }
+                },
+                {
+                    name: 'gpu',
+                    title: 'GPU',
+                    description: 'Sets whether desktops from this stack use GPU sizes. Choose None for CPU-only desktops.',
+                    data_type: 'str',
+                    param_type: 'select',
+                    validate: {
+                        required: true
+                    },
+                    default: 'NO_GPU',
+                    choices: this.state.supportedGPUChoices
                 },
                 {
                     name: 'allowed_instance_types',

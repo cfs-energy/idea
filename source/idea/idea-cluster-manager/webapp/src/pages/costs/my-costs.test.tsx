@@ -127,14 +127,13 @@ it('lists desktop disks', async () => {
     expect(within(disks).getByText('Design desktop')).toBeInTheDocument();
     expect(within(disks).getByText('≈ $8.00')).toBeInTheDocument();
 });
-it('loads folders only on demand', async () => {
+it('links to Free up space in Files instead of loading folder sizes on My costs', async () => {
     const {usage} = setup();
     open('?view=storage');
     await screen.findByText(/Storage is the Cost Explorer storage bill/);
-    const folders = screen.getByRole('button', {name: 'Folders and quotas'});
+    const link = screen.getByRole('link', {name: 'Free up space'});
+    expect(link).toHaveAttribute('href', '#/home/file-browser?view=free-space');
     expect(usage).not.toHaveBeenCalled();
-    await userEvent.click(folders);
-    await waitFor(() => expect(usage).toHaveBeenCalled());
 });
 it('shows AI by project and model', async () => {
     const {summary} = setup();

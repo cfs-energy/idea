@@ -45,23 +45,40 @@ export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel
 }
 
 /**
- * A like-for-like size that reads Available: same architecture and GPU maker, at least the CPUs
- * and memory of the wanted one, the smallest such. Undefined when none qualifies.
+ * A like-for-like size that reads Available: same architecture, same GPU model with at least as
+ * many GPUs, and at least the CPUs and memory of the wanted one — the smallest such. Undefined when
+ * none qualifies.
  */
 export function likeForLike(wanted: any, candidates: any[], zone?: string): any | undefined {
     return candidates
         .filter(t => t.InstanceType !== wanted.InstanceType && levelOf(t, zone) === 'available'
             && fits(wanted, t))
-        .sort((a, b) => cpus(a) - cpus(b) || mem(a) - mem(b))[0]
+        .sort((a, b) => gpuTotal(a) - gpuTotal(b) || cpus(a) - cpus(b) || mem(a) - mem(b))[0]
 }
 
 const arch = (t: any) => (t?.ProcessorInfo?.SupportedArchitectures ?? []).join(',')
-const gpu = (t: any) => (t?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer).join(',')
 const cpus = (t: any) => t?.VCpuInfo?.DefaultVCpus ?? 0
 const mem = (t: any) => t?.MemoryInfo?.SizeInMiB ?? 0
-// a size can replace another in place: same processor architecture and GPU maker (or none), and
-// at least its CPUs and memory
-const fits = (wanted: any, t: any) => arch(t) === arch(wanted) && gpu(t) === gpu(wanted)
+const gpuCounts = (t: any): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const g of t?.GpuInfo?.Gpus ?? []) {
+        const key = `${g?.Manufacturer ?? ''}|${g?.Name ?? ''}`
+        counts.set(key, (counts.get(key) ?? 0) + (g?.Count ?? 1))
+    }
+    return counts
+}
+const gpuTotal = (t: any): number => (t?.GpuInfo?.Gpus ?? []).reduce((sum: number, g: any) => sum + (g?.Count ?? 1), 0)
+const gpuFits = (wanted: any, candidate: any): boolean => {
+    const w = gpuCounts(wanted), c = gpuCounts(candidate)
+    if (w.size !== c.size) return false
+    for (const [key, count] of w) {
+        if ((c.get(key) ?? 0) < count) return false
+    }
+    return true
+}
+// a size can replace another in place: same processor architecture, same GPU model with at least
+// as many GPUs (or none), and at least its CPUs and memory
+const fits = (wanted: any, t: any) => arch(t) === arch(wanted) && gpuFits(wanted, t)
     && cpus(t) >= cpus(wanted) && mem(t) >= mem(wanted)
 // the kind of family: m, c, r, g, gr, ... and its generation number
 const kind = (t: any) => /^[a-z]+/.exec(t?.InstanceType ?? '')?.[0] ?? ''

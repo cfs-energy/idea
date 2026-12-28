@@ -3,10 +3,12 @@ import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 
 // cluster-manager's web_portal.py renders build/index.html as a Jinja2 template and
-// substitutes this one variable. The whole portal bootstrap depends on Vite leaving the
-// inline classic script byte-intact, so the build asserts it rather than trusting it.
+// substitutes these two variables. The whole portal bootstrap depends on Vite leaving
+// the inline classic script byte-intact, so the build asserts it rather than trusting it.
 export const JINJA_APP_INIT_PLACEHOLDER = '{{ app_init_data }}'
+export const JINJA_CSP_NONCE_PLACEHOLDER = '{{ csp_nonce }}'
 
+const REQUIRED_PLACEHOLDERS = [JINJA_APP_INIT_PLACEHOLDER, JINJA_CSP_NONCE_PLACEHOLDER]
 const JINJA_TAG_OPENERS = ['{%', '{#']
 
 function countOccurrences(haystack: string, needle: string): number {
@@ -14,15 +16,17 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 /** Returns a description of the problem, or null when index.html is still a safe Jinja2 template:
- * exactly one expression, and that expression is the app_init_data placeholder. */
+ * only the expected app_init_data and csp_nonce placeholders, each appearing once. */
 export function checkJinjaPlaceholder(html: string): string | null {
-    const placeholders = countOccurrences(html, JINJA_APP_INIT_PLACEHOLDER)
-    if (placeholders !== 1) {
-        return `expected exactly 1 "${JINJA_APP_INIT_PLACEHOLDER}", found ${placeholders}`
+    for (const placeholder of REQUIRED_PLACEHOLDERS) {
+        const count = countOccurrences(html, placeholder)
+        if (count !== 1) {
+            return `expected exactly 1 "${placeholder}", found ${count}`
+        }
     }
     const expressions = countOccurrences(html, '{{')
-    if (expressions !== 1) {
-        return `expected exactly 1 Jinja expression ("{{"), found ${expressions}`
+    if (expressions !== REQUIRED_PLACEHOLDERS.length) {
+        return `expected exactly ${REQUIRED_PLACEHOLDERS.length} Jinja expressions ("{{"), found ${expressions}`
     }
     for (const opener of JINJA_TAG_OPENERS) {
         const count = countOccurrences(html, opener)

@@ -1228,6 +1228,9 @@ export interface SocaInstanceTypeOptions {
   threads_per_core?: number;
   memory?: SocaMemory;
   ebs_optimized?: boolean;
+  architecture?: string;
+  gpu_count?: number;
+  gpu_name?: string;
 }
 export interface GetInstanceTypeRatesRequest {
   instance_types?: string[];
@@ -1288,6 +1291,10 @@ export interface SocaJob {
   notifications?: SocaJobNotifications;
   scratch_removed_at?: string;
   scratch_partly_removed_at?: string;
+  job_script_path?: string;
+  working_directory?: string;
+  output_path?: string;
+  error_path?: string;
 }
 /**
  * how one subjob of an array ended, read from PBS history when the array finished. An array

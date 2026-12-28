@@ -308,6 +308,9 @@ class SocaInstanceTypeOptions(SocaBaseModel):
     threads_per_core: Optional[int] = Field(default=None)
     memory: Optional[SocaMemory] = Field(default=None)
     ebs_optimized: Optional[bool] = Field(default=None)
+    architecture: Optional[str] = Field(default=None)
+    gpu_count: Optional[int] = Field(default=None)
+    gpu_name: Optional[str] = Field(default=None)
 
 
 class SocaJobProvisioningOptions(SocaBaseModel):
@@ -686,6 +689,11 @@ class SocaJob(SocaBaseModel):
     scratch_removed_at: Optional[datetime] = Field(default=None)
     # when a removal stopped part way, leaving the folder incomplete
     scratch_partly_removed_at: Optional[datetime] = Field(default=None)
+    # paths recorded by PBS at submission (never from job environment variables)
+    job_script_path: Optional[str] = Field(default=None)
+    working_directory: Optional[str] = Field(default=None)
+    output_path: Optional[str] = Field(default=None)
+    error_path: Optional[str] = Field(default=None)
 
     def get_total_time_seconds(self) -> Optional[int]:
         if self.total_time_secs is not None:

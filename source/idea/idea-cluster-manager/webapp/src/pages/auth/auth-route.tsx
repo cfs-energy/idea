@@ -33,6 +33,15 @@ export function mayOpen(pathname: string, search: string): boolean {
     if (!resolved) return UNLISTED_PAGES[pathname]?.() ?? true
     // All costs tells checking, check failed and denied apart itself
     if (resolved.view.path === '/costs/all') return true
+    // My jobs pages render an explicit "scheduler isn't turned on" state for signed-in users
+    // rather than an access-denied screen when the scheduler module is not deployed.
+    if (
+        resolved.task.id === 'my-jobs' &&
+        !AppContext.get().getClusterSettingsService().isSchedulerDeployed() &&
+        hasAccess(AppContext.get(), 'cluster')
+    ) {
+        return true
+    }
     if (resolved.task.id === 'settings') return permittedViews(resolved.task, AppContext.get()).length > 0
     const viewAccess = Array.isArray(resolved.view.access) ? resolved.view.access : [resolved.view.access]
     return viewAccess.some(access => hasAccess(AppContext.get(), access))
