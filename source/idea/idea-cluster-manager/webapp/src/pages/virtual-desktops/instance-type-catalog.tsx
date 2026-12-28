@@ -65,7 +65,7 @@ export interface FamilyGroup {
     sizes: CatalogRow[]
 }
 
-/** Rows grouped by family, the family's own entry first; families with the most unavailable days first, then by name. */
+/** Rows grouped by family, the family's own entry first; families with the most unavailable days first, then newest generation first. */
 export function groupByFamily(rows: CatalogRow[]): FamilyGroup[] {
     const groups = new Map<string, FamilyGroup>()
     for (const row of rows) {
@@ -75,10 +75,14 @@ export function groupByFamily(rows: CatalogRow[]): FamilyGroup[] {
         else group.sizes.push(row)
         groups.set(family, group)
     }
-    const worst = (group: FamilyGroup) => Math.max(...[group.row, ...group.sizes].filter(Boolean).map(row => unavailableDays(row!)))
+    const worst = (group: FamilyGroup) => Math.max(...[group.row, ...group.sizes].filter((row): row is CatalogRow => !!row).map(row => unavailableDays(row)))
+    const familyGen = (family: string) => {
+        const match = /^[a-z]+(\d+)/i.exec(family)
+        return match ? Number.parseInt(match[1], 10) : 0
+    }
     return [...groups.values()]
         .map(group => ({...group, sizes: [...group.sizes].sort((a, b) => a.entry.localeCompare(b.entry, 'en', {numeric: true}))}))
-        .sort((a, b) => worst(b) - worst(a) || a.family.localeCompare(b.family))
+        .sort((a, b) => worst(b) - worst(a) || familyGen(b.family) - familyGen(a.family) || a.family.localeCompare(b.family, 'en', {numeric: true}))
 }
 
 function Week({row}: { row: CatalogRow }) {

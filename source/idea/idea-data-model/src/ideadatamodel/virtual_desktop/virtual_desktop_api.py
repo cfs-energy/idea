@@ -514,6 +514,8 @@ class ListAllowedInstanceTypesRequest(SocaPayload):
 # VirtualDesktopUtils.ListAllowedInstanceTypes - Response
 class ListAllowedInstanceTypesResponse(SocaListingPayload):
     listing: List[Any]
+    # families and sizes the cluster blocks, so the portal can say why one is missing
+    denied: Optional[List[str]] = Field(default=None)
 
 
 # VirtualDesktopAdmin.ListInstanceTypeCatalog - Request
@@ -536,6 +538,7 @@ class ListAllowedInstanceTypesForSessionResponse(SocaListingPayload):
     listing: Optional[List[Any]] = Field(default=None)
     # the desktop's own type, allowed or not, so the portal can offer a newer one
     current: Optional[Any] = Field(default=None)
+    denied: Optional[List[str]] = Field(default=None)
 
 
 # VirtualDesktop.CreateSharedSession

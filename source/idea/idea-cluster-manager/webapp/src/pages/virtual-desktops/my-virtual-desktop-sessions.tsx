@@ -12,18 +12,15 @@
  */
 
 import React, {Component, RefObject} from "react";
-import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE, patternOrUnchanged} from "../../common/form-patterns";
 
 import {Alert, Box, Button, SegmentedControl, SpaceBetween, Spinner} from "../../ui";
 import {AppContext} from "../../common";
 import {
     Project,
-    SocaUserInputChoice,
     VirtualDesktopSession, VirtualDesktopSessionPermission, VirtualDesktopSessionScreenshot,
     VirtualDesktopSoftwareStack
 } from '../../client/data-model'
 import {ProjectsClient, VirtualDesktopClient} from '../../client'
-import IdeaForm from "../../components/form";
 import Utils from "../../common/utils";
 import IdeaConfirm from "../../components/modals";
 import {IdeaAppNavigationProps, withRouter} from "../../navigation/navigation-utils";
@@ -33,9 +30,9 @@ import VirtualDesktopSessionCard from "./components/virtual-desktop-session-card
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {DcvClientHelpModal} from "./components/dcv-client-help-modal";
 import UpdateSessionPermissionModal from "./forms/virtual-desktop-update-session-permissions-form";
-import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-session-form";
+import VirtualDesktopCreateSessionForm, {LaunchPreset} from "./forms/virtual-desktop-create-session-form";
+import VirtualDesktopResizeForm from "./forms/virtual-desktop-resize-form";
 import VirtualDesktopUtilsClient from "../../client/virtual-desktop-utils-client";
-import {IdeaFormValidate} from "../../components/form-field/form-field";
 import {DesktopCosts, formatMoney, rateKey, readDesktopCosts, windowLabel} from "./desktop-costs";
 import "./desktops.css";
 import {downloadDcvFile, getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
@@ -81,7 +78,9 @@ export interface MyVirtualDesktopSessionsState {
     previewFailed: { [k: string]: boolean | string }
     selectedSession: VirtualDesktopSession | undefined
     costs?: DesktopCosts
-    selectedSessionApplicableInstanceTypes: SocaUserInputChoice[]
+    selectedSessionListing: unknown[]
+    selectedSessionCurrent?: unknown
+    selectedSessionDenied: string[]
     osFilter: string,
     // the last listing request failed: the rows on screen, if any, are the last known state
     listError: boolean
@@ -218,7 +217,7 @@ export async function listAllSessions(client: VirtualDesktopClient, osFilter: st
 class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, MyVirtualDesktopSessionsState> {
 
     createSessionForm: RefObject<VirtualDesktopCreateSessionForm | null>
-    updateSessionForm: RefObject<IdeaForm | null>
+    updateSessionForm: RefObject<VirtualDesktopResizeForm | null>
     updateSessionPermissionForm: RefObject<UpdateSessionPermissionModal | null>
     sessionActionConfirmModal: RefObject<IdeaConfirm | null>
     activeConnectionConfirmModal: RefObject<IdeaConfirm | null>
@@ -249,7 +248,9 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
             screenshots: {},
             previewFailed: {},
             selectedSession: undefined,
-            selectedSessionApplicableInstanceTypes: [],
+            selectedSessionListing: [],
+            selectedSessionCurrent: undefined,
+            selectedSessionDenied: [],
             osFilter: OS_FILTER_ALL_ID,
             listError: false,
             showDcvClientHelpModal: false,
@@ -377,8 +378,8 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
         return AppContext.get().client().virtualDesktop()
     }
 
-    getUpdateSessionForm(): IdeaForm {
-        return this.updateSessionForm.current!
+    getUpdateSessionForm(): VirtualDesktopResizeForm | null {
+        return this.updateSessionForm.current
     }
 
     getCreateSessionForm(): VirtualDesktopCreateSessionForm {
@@ -811,17 +812,17 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
 
     showUpdateSessionForm() {
         this.setState({
+            showCreateSessionForm: false,
             showUpdateSessionForm: true,
-        }, () => {
-            this.getUpdateSessionForm().showModal()
         })
     }
 
-    showCreateSessionForm() {
+    showCreateSessionForm(preset?: LaunchPreset) {
         const open = () => this.setState({
+            showUpdateSessionForm: false,
             showCreateSessionForm: true
         }, () => {
-            this.getCreateSessionForm().showModal()
+            this.getCreateSessionForm().showModal(preset)
         })
         // the form is where the projects are needed, so a failed page load gets another try here
         if (this.state.userProjectsFailed) {
@@ -859,74 +860,49 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
     }
 
     buildUpdateSessionForm() {
+        const currentSession = this.state.selectedSession
+        if (!currentSession) return null
         return (
-            <IdeaForm
+            <VirtualDesktopResizeForm
+                // the list stays usable beside the panel: another desktop starts the form over
+                key={currentSession.idea_session_id}
                 ref={this.updateSessionForm}
-                name={"update-session"}
-                modal={true}
-                title={"Rename or resize " + this.state.selectedSession?.name}
-                modalSize={"medium"}
-                onCancel={() => {
+                session={currentSession}
+                listing={this.state.selectedSessionListing}
+                current={this.state.selectedSessionCurrent}
+                denied={this.state.selectedSessionDenied}
+                deniedInstanceTypes={this.virtualDesktopSettings?.dcv_session?.instance_types?.deny}
+                costs={this.state.costs}
+                onDismiss={() => this.hideUpdateSessionForm()}
+                onOpenNewDesktop={(preset) => {
                     this.hideUpdateSessionForm()
+                    this.showCreateSessionForm(preset)
                 }}
-                onSubmit={() => {
-                    this.getUpdateSessionForm().clearError()
-                    if (!this.getUpdateSessionForm().validate()) {
-                        return
+                onSubmit={(sessionName, instanceType) => {
+                    if (!currentSession.server) {
+                        return Promise.resolve(false)
                     }
-
-                    if (this.state.selectedSession === undefined || this.state.selectedSession?.server === undefined) {
-                        return
-                    }
-
-                    const values = this.getUpdateSessionForm().getValues()
-                    let session: VirtualDesktopSession = {
-                        idea_session_id: this.state.selectedSession.idea_session_id,
-                        owner: this.state.selectedSession.owner,
-                        name: values.session_name,
+                    const session: VirtualDesktopSession = {
+                        idea_session_id: currentSession.idea_session_id,
+                        owner: currentSession.owner,
+                        name: sessionName,
                         server: {
-                            instance_id: this.state.selectedSession.server.instance_id,
-                            instance_type: values.instance_type
+                            instance_id: currentSession.server.instance_id,
+                            instance_type: instanceType
                         }
                     }
                     return this.getVirtualDesktopClient().updateSession({
                         session: session
                     }).then(result => {
                         this.hideUpdateSessionForm()
-                        return this.setSession(result.session!)
+                        if (result.session) return this.setSession(result.session).then(() => true)
+                        return true
                     }).catch(error => {
-                        this.getUpdateSessionForm().setError(error.errorCode, error.message)
+                        this.getUpdateSessionForm()?.setError(error?.errorCode, error?.message ?? 'Could not update virtual desktop.')
                         return false
                     })
                 }}
-                params={[
-                    {
-                        name: 'session_name',
-                        title: 'Desktop name',
-                        data_type: 'str',
-                        param_type: 'text',
-                        help_text: DESKTOP_NAME_RULE,
-                        default: this.state.selectedSession?.name,
-                        validate: {
-                            required: true,
-                            regex: patternOrUnchanged(DESKTOP_NAME_PATTERN, this.state.selectedSession?.name),
-                            message: DESKTOP_NAME_RULE
-                        } as IdeaFormValidate
-                    },
-                    {
-                        name: 'instance_type',
-                        title: 'Desktop size',
-                        help_text: this.state.selectedSession?.hibernation_enabled ? "A desktop that hibernates can't change size." : '',
-                        data_type: 'str',
-                        readonly: this.state.selectedSession?.hibernation_enabled,
-                        default: this.state.selectedSession?.server?.instance_type,
-                        param_type: 'select_or_text',
-                        validate: {
-                            required: true
-                        },
-                        choices: this.state.selectedSessionApplicableInstanceTypes
-                    }
-                ]}/>
+            />
         )
     }
 
@@ -1182,7 +1158,9 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                         }).then(result => new Promise<boolean>((resolve) => {
                             this.setState({
                                 selectedSession: session,
-                                selectedSessionApplicableInstanceTypes: Utils.generateInstanceTypeListing(result.listing)
+                                selectedSessionListing: result.listing ?? [],
+                                selectedSessionCurrent: result.current,
+                                selectedSessionDenied: result.denied ?? []
                             }, () => {
                                 this.showUpdateSessionForm()
                                 resolve(true)
@@ -1252,8 +1230,8 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                         <div className="vd-launch-layout">
                             {this.buildListing()}
                             {this.state.showCreateSessionForm && this.buildCreateSessionForm()}
+                            {this.state.showUpdateSessionForm && this.buildUpdateSessionForm()}
                         </div>
-                        {this.state.showUpdateSessionForm && this.buildUpdateSessionForm()}
                         {this.state.showUpdateSessionPermissionForm && this.buildUpdateSessionPermissionForm()}
                         {this.buildSessionActionConfirmModal()}
                         {this.buildActiveConnectionConfirmModal()}

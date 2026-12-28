@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import InstanceTypeCatalog, { weekLabel } from './instance-type-catalog';
+import InstanceTypeCatalog, { groupByFamily, weekLabel } from './instance-type-catalog';
 import { AppContext } from '../../common';
 import { initTestAppContext } from '../../test-support';
 
@@ -111,4 +111,13 @@ describe('week label', () => {
         expect(weekLabel({ days: week('LLLLLUU') } as any)).toBe('Limited 5 · unavailable 2 of 7 days');
         expect(weekLabel({ days: week('AAAAAUU') } as any)).toBe('Unavailable 2 of 7 days');
     });
+});
+
+it('orders clean families newest generation first (10 > 9 > 8)', () => {
+    const groups = groupByFamily([
+        { entry: 'r8g', scope: 'family', disabled: false, offered: true, previous_generation: false, in_use: 0, gpu: false, level: null, days: [] },
+        { entry: 'r9g', scope: 'family', disabled: false, offered: true, previous_generation: false, in_use: 0, gpu: false, level: null, days: [] },
+        { entry: 'r10g', scope: 'family', disabled: false, offered: true, previous_generation: false, in_use: 0, gpu: false, level: null, days: [] },
+    ] as any);
+    expect(groups.map(g => g.family)).toEqual(['r10g', 'r9g', 'r8g']);
 });

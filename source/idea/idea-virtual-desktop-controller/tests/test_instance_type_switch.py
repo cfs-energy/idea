@@ -96,3 +96,53 @@ def test_a_different_gpu_maker_or_no_gpu_is_refused():
             'graphics driver would not match'
             in context.fail.call_args.kwargs['message']
         )
+
+
+def test_allowed_instance_type_listings_include_cluster_denied_entries():
+    from ideadatamodel import (
+        ListAllowedInstanceTypesForSessionRequest,
+        ListAllowedInstanceTypesRequest,
+        VirtualDesktopArchitecture,
+        VirtualDesktopSoftwareStack,
+    )
+    from ideavirtualdesktopcontroller.app.api.virtual_desktop_utils_api import (
+        VirtualDesktopUtilsAPI,
+    )
+
+    api = VirtualDesktopUtilsAPI.__new__(VirtualDesktopUtilsAPI)
+    api.context = Mock()
+    api.context.instance_availability = None
+    api.context.config.return_value.get_list.return_value = ['g5', 'm5.large']
+    api._logger = Mock()
+    api.controller_utils = Mock()
+    m8i = {'InstanceType': 'm8i.2xlarge'}
+    api.controller_utils.get_valid_instance_types.return_value = [m8i]
+    api.controller_utils.get_gpu_manufacturer.return_value = VirtualDesktopGPU.NO_GPU
+    api.controller_utils.get_instance_type_info.return_value = m8i
+
+    ctx_all = Mock()
+    ctx_all.get_username.return_value = 'user-a'
+    ctx_all.get_request_payload_as.return_value = ListAllowedInstanceTypesRequest()
+    api.list_allowed_instance_types(ctx_all)
+    listed = ctx_all.success.call_args.args[0]
+    assert listed.listing == [m8i]
+    assert listed.denied == ['g5', 'm5.large']
+
+    ctx_session = Mock()
+    ctx_session.get_username.return_value = 'user-a'
+    ctx_session.get_request_payload_as.return_value = (
+        ListAllowedInstanceTypesForSessionRequest(
+            session=VirtualDesktopSession(
+                hibernation_enabled=False,
+                software_stack=VirtualDesktopSoftwareStack(
+                    architecture=VirtualDesktopArchitecture.X86_64
+                ),
+                server=VirtualDesktopServer(instance_type='m8i.2xlarge'),
+            )
+        )
+    )
+    api.list_allowed_instance_types_for_session(ctx_session)
+    listed = ctx_session.success.call_args.args[0]
+    assert listed.listing == [m8i]
+    assert listed.current == m8i
+    assert listed.denied == ['g5', 'm5.large']

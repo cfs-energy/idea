@@ -18,6 +18,7 @@ import {ProjectsClient} from "../../../client";
 import {AppContext} from "../../../common";
 import Utils from "../../../common/utils";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
+import {asInstanceTypes, sortSizes} from "../desktop-sizes";
 
 export interface VirtualDesktopSoftwareStackEditFormProps {
     softwareStack: VirtualDesktopSoftwareStack
@@ -146,20 +147,13 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
             })
         })
 
-        // Fetch available instance types
+        // Fetch available instance types ordered by the shared newest-first rule
         this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({}).then((result) => {
-            const instanceTypeOptions: SocaUserInputChoice[] = [];
-            if (result.listing) {
-                // Simple array transformation without any complex filtering
-                result.listing.forEach((instance: any) => {
-                    if (instance.instance_type) {
-                        instanceTypeOptions.push({
-                            title: instance.instance_type,
-                            value: instance.instance_type
-                        });
-                    }
-                });
-            }
+            const sorted = sortSizes(asInstanceTypes(result.listing), () => undefined);
+            const instanceTypeOptions: SocaUserInputChoice[] = sorted.map((instance) => ({
+                title: instance.InstanceType,
+                value: instance.InstanceType,
+            }));
 
             this.setState({
                 availableInstanceTypes: instanceTypeOptions
@@ -168,7 +162,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     listing: this.state.availableInstanceTypes
                 });
             });
-        }).catch((error: any) => {
+        }).catch((error: unknown) => {
             console.error("Failed to fetch instance types:", error);
         });
     }

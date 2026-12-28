@@ -22,17 +22,25 @@ import Utils from '../../../common/utils'
 import {AppContext} from '../../../common'
 import {Constants} from '../../../common/constants'
 import {listAllUsersInGroups} from '../../../common/paging'
-import {AvailabilityBars, availabilityColor, levelOf, likeForLike} from '../../../components/availability/availability'
-import {Button, Form, FormField, Input, Mono, Select, SelectProps, Tiles, Toggle} from '../../../ui'
+import {AvailabilityBars, availabilityColor, levelOf} from '../../../components/availability/availability'
+import {Button, Form, FormField, Input, Mono, Select, Toggle} from '../../../ui'
 import {DesktopCosts, formatMoney, rateKey} from '../desktop-costs'
 import {
-    availableNeeds, cheapestFirst, compareNeedPrices, cpuMemFacts, cpuSizeLabel, familyOf,
-    findMatchingStack, gpuLead, gpuNames, hasGpu, hasStackGpu, isDenied, NeedComparison,
-    offeredSizes, PlainSize, plainSizes, SizeFamily, sizeFacts, SizeNeed, sizesFor,
+    asInstanceTypes, availableNeeds, compareNeedPrices, DesktopConstraints,
+    findMatchingStack, gpuNames, hasStackGpu, InstanceTypeRecord, isDenied, NeedComparison,
+    offeredSizes, SizeFamily, sizeFacts, SizeNeed, sizesFor,
     SoftwareChoice, softwareChoicesForNeed, stackNeed, stripTrailingArch, WorkNeed
 } from '../desktop-sizes'
+import {DesktopSizePicker} from '../components/desktop-size-picker'
 
 export {isDenied, offeredSizes}
+
+export interface LaunchPreset {
+    projectId?: string
+    workNeed?: WorkNeed
+    sourceStack?: VirtualDesktopSoftwareStack
+    typeQuery?: string
+}
 
 export interface VirtualDesktopCreateSessionFormProps {
     projects?: Project[]
@@ -55,10 +63,9 @@ const NEED_COPY: Record<WorkNeed, {title: string, short: string, help: string}> 
     gpu: {title: 'Needs a GPU', short: 'GPU', help: '3D, visualization, machine learning.'},
 }
 
-const FAMILIES: {id: SizeFamily, text: string}[] = [{id: 'gpu', text: 'GPU'}, {id: 'compute', text: 'Compute'}, {id: 'memory', text: 'Memory'}]
 const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
-const WORKDAY_HOURS = 8, MAX_NAME = 64, MATCHES_SHOWN = 4, RATES_PER_CALL = 200
+const WORKDAY_HOURS = 8, MAX_NAME = 64, RATES_PER_CALL = 200
 const isWindows = (baseOs: string) => baseOs.startsWith('windows')
 const AVAILABILITY_TEXT = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
 const warning = (level?: string) => level === 'limited' || level === 'unavailable'
@@ -74,7 +81,7 @@ export interface VirtualDesktopCreateSessionFormState {
     open: boolean; submitting: boolean; error: string; values: Values; nameEdited: boolean; storageEdited: boolean; errors: {[k: string]: string}
     users: User[]; userDraft: string; userProjects?: Project[]; userProjectsLoading: boolean; budgetProject?: Project
     stacks: VirtualDesktopSoftwareStack[]; stacksLoaded: boolean; workNeed: WorkNeed | ''; needComparison: NeedComparison
-    keepFiltersOnNextStack: boolean; sizes: any[]; sizesLoading: boolean
+    keepFiltersOnNextStack: boolean; sizes: InstanceTypeRecord[]; sizesLoading: boolean; apiDenied: string[]
     family: SizeFamily | ''; rates: Map<string, number | undefined>; editing: EditableStep | null
     projectQuery: string; osFilter: 'all' | 'linux' | 'windows'; stackQuery: string
     minVcpus: string; minGib: string; gpu: string; allMatches: boolean; showAll: boolean; typeQuery: string
@@ -82,11 +89,14 @@ export interface VirtualDesktopCreateSessionFormState {
 }
 
 class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSessionFormProps, VirtualDesktopCreateSessionFormState> {
-    instanceTypesInfo: {[k: string]: any} = {}
+    instanceTypesInfo: {[k: string]: InstanceTypeRecord} = {}
+    knownClusterSizes = new Map<string, InstanceTypeRecord>()
+    pendingPreset?: LaunchPreset
+    pendingTypeQuery?: string
     userRequest = 0
     stackRequest = 0
     sizeRequest = 0
-    listings = new Map<string, Promise<any[]>>()
+    listings = new Map<string, Promise<InstanceTypeRecord[]>>()
     prices: {[family: string]: Promise<Map<string, number | undefined>>} = {}
     mounted = false
     loadedUser?: string
@@ -97,7 +107,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         this.state = {
             open: false, submitting: false, error: '', values: this.initialValues(), nameEdited: false, storageEdited: false, errors: {},
             users: [], userDraft: '', userProjectsLoading: false, stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
-            keepFiltersOnNextStack: false, sizes: [], sizesLoading: false,
+            keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, apiDenied: [],
             family: '', rates: new Map(), editing: null, projectQuery: '', osFilter: 'all',
             stackQuery: '', minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, typeQuery: '',
             showOptions: false, announcement: ''
@@ -153,9 +163,18 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return this.props.isAdminView ? (state.userProjects ?? []) : (this.props.projects ?? [])
     }
 
-    showModal() {
+    showModal(preset?: LaunchPreset) {
+        this.pendingPreset = preset
+        this.pendingTypeQuery = preset?.typeQuery
         this.setState({open: true, error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
-            if (!this.props.isAdminView && this.props.projects?.length === 1) this.setProject(this.props.projects[0].project_id!)
+            if (this.props.isAdminView) return
+            const presetProject = preset?.projectId && this.props.projects?.some(p => p.project_id === preset.projectId)
+                ? preset.projectId
+                : undefined
+            if (presetProject) this.setProject(presetProject)
+            else if (this.props.projects?.length === 1 && this.props.projects[0].project_id) {
+                this.setProject(this.props.projects[0].project_id)
+            }
         })
     }
 
@@ -304,7 +323,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             .catch(() => undefined)
     }
 
-    setNeed(nextNeed: WorkNeed) {
+    setNeed(nextNeed: WorkNeed, carryQuery?: string) {
         if (nextNeed === this.state.workNeed && this.state.editing === 'needs') {
             this.setState({editing: null})
             return
@@ -313,6 +332,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         const current = this.getSoftwareStack(this.state.values.software_stack)
         const match = this.state.workNeed ? findMatchingStack(current, this.state.stacks, nextNeed) : undefined
         const target = match ?? (choices.length === 1 ? choices[0].stack : undefined)
+        const trimmedQuery = carryQuery?.trim() ?? ''
 
         if (target) {
             const targetChoice = choices.find(c => c.stack.stack_id === target.stack_id)
@@ -321,8 +341,10 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             const note = match
                 ? `Switched to ${NEED_COPY[nextNeed].title}. Kept ${targetChoice?.title ?? target.name}.`
                 : `${NEED_COPY[nextNeed].title} selected. ${targetChoice?.title ?? target.name} selected.`
+            this.pendingTypeQuery = undefined
             this.update({base_os: baseOs, software_stack: stackId, instance_type: '', hibernate_instance: keepHibernate},
-                {workNeed: nextNeed, editing: null, error: '', sizes: [], allMatches: false, showAll: false, family: '', typeQuery: '',
+                {workNeed: nextNeed, editing: null, error: '', sizes: [], allMatches: false,
+                    showAll: trimmedQuery.length > 0, family: '', typeQuery: trimmedQuery,
                     osFilter: 'all', stackQuery: '', keepFiltersOnNextStack: false, announcement: note},
                 () => this.loadSizes())
             return
@@ -330,19 +352,22 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
 
         ++this.sizeRequest
         const changing = !!this.state.workNeed
+        if (trimmedQuery) this.pendingTypeQuery = trimmedQuery
         this.update({base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
             {workNeed: nextNeed, editing: null, error: '', sizes: [], sizesLoading: false, allMatches: false, showAll: false,
                 family: '', typeQuery: '', osFilter: 'all', stackQuery: '', keepFiltersOnNextStack: changing,
                 announcement: changing ? `Switched to ${NEED_COPY[nextNeed].title}. Choose software.` : `${NEED_COPY[nextNeed].title} selected.`})
     }
 
-    setStack(stack: VirtualDesktopSoftwareStack, label?: string) {
+    setStack(stack: VirtualDesktopSoftwareStack, label?: string, carryQuery?: string) {
         const stackId = stack.stack_id ?? '', baseOs = stack.base_os ?? ''
         if (stackId === this.state.values.software_stack && this.state.sizes.length > 0) { this.setState({editing: null}); return }
         const keepFilters = this.state.keepFiltersOnNextStack
         const resetFilters = keepFilters ? {} : {minVcpus: '', minGib: '', gpu: ''}
+        const query = (carryQuery ?? this.pendingTypeQuery ?? '').trim()
+        this.pendingTypeQuery = undefined
         this.update({base_os: baseOs, software_stack: stackId, instance_type: '', hibernate_instance: false},
-            {error: '', sizes: [], editing: null, allMatches: false, showAll: false, family: '', typeQuery: '',
+            {error: '', sizes: [], editing: null, allMatches: false, showAll: query.length > 0, family: '', typeQuery: query,
                 keepFiltersOnNextStack: false, ...resetFilters,
                 announcement: `${label || stripTrailingArch(stack.name || stack.description || '')} selected.`},
             () => this.loadSizes())
@@ -361,12 +386,28 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     .filter(stack => stack.enabled === true && stack.base_os && supported.has(stack.base_os))
                     .sort(this.compare_software_stacks)
                 const needs = availableNeeds(stacks)
-                const soleNeed: WorkNeed | '' = needs.length === 1 ? needs[0] : ''
-                this.setState({stacks, stacksLoaded: true, workNeed: soleNeed, needComparison: {prices: {}}}, () => {
+                const preset = this.pendingPreset
+                this.pendingPreset = undefined
+                const presetNeed = preset?.workNeed && needs.includes(preset.workNeed) ? preset.workNeed : undefined
+                const initialNeed: WorkNeed | '' = presetNeed ?? (needs.length === 1 ? needs[0] : '')
+                this.setState({stacks, stacksLoaded: true, workNeed: initialNeed, needComparison: {prices: {}}}, () => {
                     if (needs.length > 1) {
                         this.prefetchNeedComparisons(stacks, request)
-                    } else if (soleNeed) {
-                        const choices = softwareChoicesForNeed(stacks, soleNeed)
+                    }
+                    if (presetNeed) {
+                        const choices = softwareChoicesForNeed(stacks, presetNeed)
+                        const matched = findMatchingStack(preset?.sourceStack, stacks, presetNeed)
+                        const target = matched ?? (choices.length === 1 ? choices[0].stack : undefined)
+                        if (target) {
+                            const targetChoice = choices.find(c => c.stack.stack_id === target.stack_id)
+                            this.setStack(target, targetChoice?.title, preset?.typeQuery)
+                        } else if (choices.length > 1) {
+                            this.prefetchStack(choices[0].stack)
+                        }
+                        return
+                    }
+                    if (initialNeed) {
+                        const choices = softwareChoicesForNeed(stacks, initialNeed)
                         if (choices.length === 1 && !this.state.values.software_stack) {
                             this.setStack(choices[0].stack, choices[0].title)
                         } else if (choices.length > 1) {
@@ -381,11 +422,23 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         })
     }
 
-    listSizes(stack: VirtualDesktopSoftwareStack, hibernation_support: boolean): Promise<any[]> {
+    allDenied(): string[] {
+        return [...new Set([...(this.props.deniedInstanceTypes ?? []), ...this.state.apiDenied])]
+    }
+
+    listSizes(stack: VirtualDesktopSoftwareStack, hibernation_support: boolean): Promise<InstanceTypeRecord[]> {
         const key = `${this.state.values.project_id}|${stack.stack_id}|${hibernation_support}`
         let listing = this.listings.get(key)
         if (!listing) {
-            listing = this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support, software_stack: stack}).then(result => result.listing ?? [])
+            listing = this.clients().virtualDesktopUtils().listAllowedInstanceTypes({hibernation_support, software_stack: stack}).then(result => {
+                const records = asInstanceTypes(result.listing)
+                for (const item of records) this.knownClusterSizes.set(item.InstanceType, item)
+                if (result.denied?.length && this.mounted) {
+                    const merged = [...new Set([...this.state.apiDenied, ...result.denied])]
+                    if (merged.length !== this.state.apiDenied.length) this.setState({apiDenied: merged})
+                }
+                return records
+            })
             this.listings.set(key, listing)
             listing.catch(() => this.listings.delete(key))
         }
@@ -434,7 +487,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             return this.listSizes(clean, false).then(listing => {
                 if (!this.mounted || request !== this.stackRequest) return
                 const sizes = listing.filter(t => t.InstanceType.split('.')[0] !== 'g4ad' || G4AD_OS.includes(baseOs))
-                const offered = offeredSizes(sizes, baseOs, this.props.deniedInstanceTypes)
+                const offered = offeredSizes(sizes, baseOs, this.allDenied())
                 return this.readPrices(baseOs, sizes.map(t => t.InstanceType)).then(rates => {
                     if (!this.mounted || request !== this.stackRequest) return
                     buckets[need] = {
@@ -465,7 +518,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 if (!this.mounted || request !== this.sizeRequest) return
                 this.instanceTypesInfo = Object.fromEntries(listing.map(t => [t.InstanceType, t]))
                 const sizes = listing.filter(t => t.InstanceType.split('.')[0] !== 'g4ad' || G4AD_OS.includes(base_os))
-                const offered = offeredSizes(sizes, base_os, this.props.deniedInstanceTypes)
+                const offered = offeredSizes(sizes, base_os, this.allDenied())
                 const prev = this.state.values.instance_type
                 this.setState({sizes, rates, sizesLoading: false, family: ''}, () => {
                     if (keepSelected && prev) {
@@ -571,11 +624,10 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return picked
     }
 
-    ask(offered: any[], change: Partial<Pick<VirtualDesktopCreateSessionFormState, 'minVcpus' | 'minGib' | 'gpu'>>) {
+    ask(offered: InstanceTypeRecord[], change: Partial<Pick<VirtualDesktopCreateSessionFormState, 'minVcpus' | 'minGib' | 'gpu'>>) {
         this.setState(state => ({...state, ...change, allMatches: false}), () => this.selectSuggested(offered))
     }
 
-    plainSizes(offered: any[]): PlainSize[] { return plainSizes(offered, type => this.rateOf(type), this.wantsGpu()) }
     money(amount: number): string { return formatMoney(amount, this.props.costs?.currency ?? 'USD') }
 
     budgetTag(project?: Project): {text: string, warn?: boolean} | undefined {
@@ -810,101 +862,55 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         </section>
     }
 
-    renderSizeTile(type: any, opts: {detail?: boolean, label?: string} = {}) {
-        const {detail = false, label} = opts
-        const rate = this.rateOf(type.InstanceType), level = levelOf(type)
-        const lead = detail ? <Mono>{type.InstanceType}</Mono> : (label || (hasGpu(type) ? gpuLead(type) : cpuMemFacts(type)))
-        const showSpecs = !detail && (!!label || hasGpu(type))
-        return {
-            value: type.InstanceType,
-            label: <span className="vd-size__head">
-                <span className="vd-size__name">{lead}</span>
-                {rate !== undefined && <Mono className="vd-size__rate">{this.money(rate)}/h</Mono>}
-            </span>,
-            description: <span className="vd-size__line">
-                {detail ? <span className="vd-size__facts">{sizeFacts(type)}</span>
-                    : <>
-                        {showSpecs && <span className="vd-size__facts">{cpuMemFacts(type)}</span>}
-                        <Mono className="vd-size__type">{type.InstanceType}</Mono>
-                    </>}
-                {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level!)}}><AvailabilityBars level={level!}/>{AVAILABILITY_TEXT[level!]}</span>}
-            </span>
-        }
-    }
-
-    renderMachineStep(offered: any[]) {
-        const {values, sizesLoading, showAll, family, typeQuery, minVcpus, minGib, errors, showOptions} = this.state
-        const stack = this.getSoftwareStack(values.software_stack), selected = this.instanceTypesInfo[values.instance_type]
-        const swap = selected && levelOf(selected) === 'unavailable' ? likeForLike(selected, offered) : undefined
+    renderMachineStep(offered: InstanceTypeRecord[]) {
+        const {values, sizesLoading, showAll, family, typeQuery, minVcpus, minGib, gpu, allMatches, errors, showOptions, stacks} = this.state
+        const stack = this.getSoftwareStack(values.software_stack)
         const hibernationAllowed = !!values.software_stack && HIBERNATION_OS.includes(values.base_os)
         const minStorage = this.getMinRootVolumeSizeInGB(stack, values.hibernate_instance, values.instance_type).value
-        const sessionRule = this.sessionTypeRule(values), priced = offered.some(t => this.rateOf(t.InstanceType) !== undefined)
-        const gpus = gpuNames(offered), need = this.need(offered), matches = need ? this.matches(offered, need) : []
-        const few = this.state.allMatches || matches.findIndex(t => t.InstanceType === values.instance_type) >= MATCHES_SHOWN ? matches : matches.slice(0, MATCHES_SHOWN)
-        const suggested = !need ? this.plainSizes(offered) : []
-        const guidedItems = need
-            ? few.map(t => this.renderSizeTile(t))
-            : (() => {
-                const items = [...suggested]
-                if (selected && !items.some(s => s.type.InstanceType === selected.InstanceType)) {
-                    const label = hasGpu(selected) ? gpuLead(selected) : cpuSizeLabel(selected, items.map(i => i.type))
-                    items.unshift({type: selected, label, rate: this.rateOf(selected.InstanceType), level: levelOf(selected)})
-                }
-                return items.map(s => this.renderSizeTile(s.type, {label: s.label}))
-            })()
-        const gpuOptions: SelectProps.Option[] = [{value: '', label: 'Any GPU'}, ...gpus.map(g => ({value: g.name, label: g.label}))]
-        const presentFamilies = FAMILIES.filter(f => offered.some(t => familyOf(t) === f.id))
-        const q = typeQuery.trim().toLowerCase()
-        const allFiltered = cheapestFirst(offered.filter(t => q ? `${t.InstanceType} ${sizeFacts(t)}`.toLowerCase().includes(q) : !family || familyOf(t) === family), t => this.rateOf(t))
+        const sessionRule = this.sessionTypeRule(values)
         const set = (key: keyof Values) => ({detail}: {detail: {value: string}}) => this.update({[key]: detail.value} as Partial<Values>)
+        const minRamGb = stack?.min_ram?.value
+        const constraints: DesktopConstraints | undefined = stack ? {
+            architecture: stack.architecture === 'arm64' ? 'arm64' : 'x86_64',
+            gpu: stack.gpu === 'AMD' ? 'AMD' : stack.gpu === 'NVIDIA' ? 'NVIDIA' : 'NO_GPU',
+            baseOs: values.base_os,
+            hibernationEnabled: values.hibernate_instance,
+            minRamMiB: typeof minRamGb === 'number' && minRamGb > 0 ? minRamGb * 1024 : undefined,
+            stackAllowedTypes: stack.allowed_instance_types,
+        } : undefined
 
         return <section className="vd-step" ref={this.stepRef} aria-label="Machine">
-            <div className="vd-step__head">
-                <h3 tabIndex={-1} data-step-heading="true">{values.allow_custom_instance_type ? 'Custom machine' : showAll ? `All ${offered.length} types` : 'Machine'}</h3>
-                {values.allow_custom_instance_type
-                    ? <Button variant="inline-link" onClick={() => this.update({allow_custom_instance_type: false, instance_type: ''}, {}, () => this.loadSizes())}>Use stack sizes</Button>
-                    : !sizesLoading && offered.length > 1 && <Button variant="inline-link" onClick={() => this.setState(s => ({showAll: !s.showAll, typeQuery: '', family: ''}))}>
-                        {showAll ? 'Back to suggestions' : `All ${offered.length} types`}
-                    </Button>}
-            </div>
-            {values.allow_custom_instance_type ? <FormField label="EC2 instance type" description="Enter any valid EC2 instance type" errorText={errors.instance_type}>
-                <Input value={values.instance_type} placeholder="e.g. m8i.4xlarge" onChange={({detail}) => this.update({instance_type: detail.value})}/>
-            </FormField>
-            : sizesLoading ? this.renderSkeleton(3, 'Loading desktop sizes')
-            : offered.length === 0 ? <div className="vd-launch__note">No sizes are allowed for this stack. Choose another software stack, or ask your administrator.</div>
-            : showAll ? <div className="vd-launch__all">
-                <div onKeyDown={blockEnter}><Input type="search" value={typeQuery} ariaLabel="Filter instance types" placeholder="Filter by type, e.g. r8i or g6" onChange={({detail}) => this.setState({typeQuery: detail.value})}/></div>
-                {!q && presentFamilies.length > 1 && <div className="vd-filter-group" role="group" aria-label="Size family">
-                    <button type="button" className="vd-chip-btn" aria-pressed={family === ''} onClick={() => this.setState({family: ''})}>All</button>
-                    {presentFamilies.map(f => <button key={f.id} type="button" className="vd-chip-btn" aria-pressed={family === f.id} onClick={() => this.setState({family: f.id})}>{f.text}</button>)}
-                </div>}
-                {allFiltered.length === 0
-                    ? <div className="vd-launch__note" role="status">No instance type matches "{typeQuery}". <Button variant="inline-link" onClick={() => this.setState({typeQuery: ''})}>Clear</Button></div>
-                    : <div className="vd-size-list"><Tiles columns={1} value={values.instance_type || null} ariaLabel="Instance type"
-                        onChange={({detail}) => this.update({instance_type: detail.value})} items={allFiltered.map(t => this.renderSizeTile(t, {detail: true}))}/></div>}
-                <div className="vd-launch__note"><Mono>{offered.length}</Mono> {offered.length === 1 ? 'type' : 'types'} allowed for this stack{isWindows(values.base_os) ? ' · ARM types are hidden on Windows' : ''}</div>
-            </div>
-            : <>
-                {offered.length > 1 && <div className="vd-launch__need" onKeyDown={blockEnter}>
-                    <FormField label="Min vCPU"><Input value={minVcpus} inputMode="numeric" autoComplete={false} placeholder="Any" onChange={({detail}) => this.ask(offered, {minVcpus: detail.value})}/></FormField>
-                    <FormField label="Min memory"><Input value={minGib} inputMode="decimal" autoComplete={false} placeholder="Any" suffix="GiB" onChange={({detail}) => this.ask(offered, {minGib: detail.value})}/></FormField>
-                    {gpus.length > 1 && <FormField label="GPU"><Select selectedOption={gpuOptions.find(o => o.value === (need?.gpu ?? '')) ?? gpuOptions[0]}
-                        options={gpuOptions} onChange={({detail}) => this.ask(offered, {gpu: detail.selectedOption.value ?? ''})}/></FormField>}
-                </div>}
-                {need && <div className="vd-launch__status" role="status">
-                    <span>{matches.length === 0 ? 'No size for this stack has all of that.' : <><Mono>{matches.length}</Mono> {matches.length === 1 ? 'size matches' : 'sizes match'}, cheapest first</>}</span>
-                    <Button variant="inline-link" onClick={() => this.ask(offered, {minVcpus: '', minGib: '', gpu: ''})}>Clear</Button>
-                </div>}
-                {guidedItems.length > 0 && <div className="vd-size-list"><Tiles columns={1} value={values.instance_type || null} ariaLabel="Desktop size"
-                    onChange={({detail}) => this.update({instance_type: detail.value})} items={guidedItems}/></div>}
-                {few.length < matches.length && <Button variant="inline-link" onClick={() => this.setState({allMatches: true})}>{`Show ${matches.length - few.length} more`}</Button>}
-                {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
-            </>}
-            {errors.instance_type && <div className="ui-field__error" role="alert">{errors.instance_type}</div>}
-            {selected && levelOf(selected) === 'unavailable' && <div className="vd-launch__warn" role="status">
-                {selected.InstanceType} is unavailable right now and will probably not start.
-                {swap && <> <Button variant="inline-link" onClick={() => { this.setState({family: ''}); this.update({instance_type: swap.InstanceType}) }}>Switch to {swap.InstanceType}</Button>, same CPU and memory or more, available now.</>}
-            </div>}
+            <DesktopSizePicker
+                mode="launch"
+                offered={offered}
+                clusterSizes={[...this.knownClusterSizes.values()]}
+                denied={this.allDenied()}
+                constraints={constraints}
+                availableProjectNeeds={availableNeeds(stacks)}
+                selectedType={values.instance_type}
+                wantGpu={this.wantsGpu()}
+                baseOs={values.base_os}
+                loading={sizesLoading}
+                showAll={showAll}
+                family={family}
+                typeQuery={typeQuery}
+                minVcpus={minVcpus}
+                minGib={minGib}
+                gpuFilter={gpu}
+                allMatches={allMatches}
+                customMode={values.allow_custom_instance_type}
+                errorText={errors.instance_type}
+                rateOf={type => this.rateOf(type)}
+                formatMoney={amount => this.money(amount)}
+                onSelect={instance_type => this.update({instance_type})}
+                onToggleShowAll={() => this.setState(s => ({showAll: !s.showAll, typeQuery: '', family: ''}))}
+                onFamilyChange={nextFamily => this.setState({family: nextFamily})}
+                onTypeQueryChange={nextQuery => this.setState({typeQuery: nextQuery})}
+                onFilterChange={patch => this.ask(offered, patch)}
+                onShowAllMatches={() => this.setState({allMatches: true})}
+                onExitCustomMode={() => this.update({allow_custom_instance_type: false, instance_type: ''}, {}, () => this.loadSizes())}
+                onOpenNeed={(nextNeed, query) => this.setNeed(nextNeed, query)}
+            />
             <div className="vd-launch__section">
                 <FormField label="Desktop name" errorText={errors.session_name}
                     description={this.state.nameEdited ? DESKTOP_NAME_RULE : `Auto-filled from ${this.props.isAdminView ? 'username' : 'your name'}, system and size. Type to replace.`}>
@@ -981,7 +987,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     render() {
         if (!this.state.open) return null
         const {values, submitting, announcement} = this.state, projects = this.availableProjects()
-        const offered = offeredSizes(this.state.sizes, values.base_os, this.props.deniedInstanceTypes), step = this.activeStep()
+        const offered = offeredSizes(this.state.sizes, values.base_os, this.allDenied()), step = this.activeStep()
         return <>
             <div className="vd-launch__scrim" aria-hidden="true" onClick={() => !submitting && this.hideForm()}/>
             <aside className="vd-launch" aria-label="New desktop" onKeyDown={event => { if (event.key === 'Escape' && !submitting) this.hideForm() }}>

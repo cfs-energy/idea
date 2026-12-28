@@ -151,7 +151,18 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             ListAllowedInstanceTypesForSessionResponse(
                 listing=self._with_availability(allowed_instance_types, session.server),
                 current=current[0] if current else None,
+                denied=self._denied_instance_types(),
             )
+        )
+
+    def _denied_instance_types(self) -> list[str]:
+        """cluster-wide denied families and sizes so the portal can explain blocked searches"""
+        return list(
+            self.context.config().get_list(
+                'virtual-desktop-controller.dcv_session.instance_types.deny',
+                default=[],
+            )
+            or []
         )
 
     def _with_availability(self, listing, server=None):
@@ -185,7 +196,8 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
         )
         context.success(
             ListAllowedInstanceTypesResponse(
-                listing=self._with_availability(allowed_instance_types)
+                listing=self._with_availability(allowed_instance_types),
+                denied=self._denied_instance_types(),
             )
         )
 

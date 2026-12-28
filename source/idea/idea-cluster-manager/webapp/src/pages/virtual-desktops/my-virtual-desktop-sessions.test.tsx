@@ -147,7 +147,7 @@ describe('my virtual desktop sessions', () => {
     });
 });
 
-async function renderSessionWithSchedule(scheduleType: 'START_ALL_DAY' | 'WORKING_HOURS', path = '/', state = 'STOPPED', session: object = {}) {
+async function renderSessionWithSchedule(scheduleType: 'START_ALL_DAY' | 'WORKING_HOURS', path = '/', state = 'STOPPED', session: object = {}, userProjects: object[] = []) {
     const context = initTestAppContext();
 
     const clusterSettings = context.getClusterSettingsService();
@@ -161,7 +161,7 @@ async function renderSessionWithSchedule(scheduleType: 'START_ALL_DAY' | 'WORKIN
     });
 
     const projects = context.client().projects();
-    vi.spyOn(projects, 'getUserProjects').mockResolvedValue({ projects: [] } as any);
+    vi.spyOn(projects, 'getUserProjects').mockResolvedValue({ projects: userProjects } as any);
     vi.spyOn(projects, 'getProject').mockResolvedValue({ project: undefined } as any);
 
     const daySchedule = { schedule_type: scheduleType };
@@ -569,7 +569,7 @@ describe('opening rename or resize', () => {
             await user.clear(name);
             await user.type(name, newName);
         }
-        await user.click(screen.getByRole('button', { name: 'Submit' }));
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
         return updateSession;
     };
 
@@ -585,6 +585,104 @@ describe('opening rename or resize', () => {
         // the rule shows as help text and, once refused, as the field's error
         await waitFor(() => expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.')).toHaveLength(2));
         expect(updateSession).not.toHaveBeenCalled();
+    });
+
+    it('starts over when another desktop is picked while the panel is open', async () => {
+        const stopped = ['first', 'second'].map(name => ({
+            ...STOPPED_SESSION, idea_session_id: `session-${name}`, name, server: { instance_id: `i-${name}`, instance_type: 'm8i.xlarge' },
+        }));
+        let updateSession: any;
+        await renderListing(vi.fn().mockResolvedValue({ listing: stopped }), (virtualDesktop) => {
+            updateSession = vi.spyOn(virtualDesktop, 'updateSession').mockResolvedValue({} as any);
+        });
+        vi.spyOn(AppContext.get().client().virtualDesktopUtils(), 'listAllowedInstanceTypesForSession').mockResolvedValue({ listing: [] } as any);
+        const user = userEvent.setup();
+        for (const [index, name] of ['first', 'second'].entries()) {
+            await user.click((await screen.findAllByRole('button', { name: 'Actions' }))[index]);
+            await user.click(screen.getByText('Rename or resize'));
+            expect(await screen.findByDisplayValue(name)).toBeInTheDocument();
+        }
+        await user.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateSession).toHaveBeenCalledTimes(1));
+        expect(updateSession.mock.calls[0][0].session).toMatchObject({ idea_session_id: 'session-second', name: 'second' });
+    });
+
+    it('starts on the current size, explains ARM/GPU/blocked gaps, and opens New desktop carrying over project and system', async () => {
+        const x64Sizes = [
+            { InstanceType: 'm7i.2xlarge', VCpuInfo: { DefaultVCpus: 8 }, MemoryInfo: { SizeInMiB: 32768 }, ProcessorInfo: { SupportedArchitectures: ['x86_64'] }, CurrentGeneration: true },
+            { InstanceType: 'm8i.2xlarge', VCpuInfo: { DefaultVCpus: 8 }, MemoryInfo: { SizeInMiB: 32768 }, ProcessorInfo: { SupportedArchitectures: ['x86_64'] }, CurrentGeneration: true },
+            { InstanceType: 'r8i.4xlarge', VCpuInfo: { DefaultVCpus: 16 }, MemoryInfo: { SizeInMiB: 131072 }, ProcessorInfo: { SupportedArchitectures: ['x86_64'] }, CurrentGeneration: true },
+        ];
+        const armSizes = [
+            { InstanceType: 'r9g.2xlarge', VCpuInfo: { DefaultVCpus: 8 }, MemoryInfo: { SizeInMiB: 65536 }, ProcessorInfo: { SupportedArchitectures: ['arm64'] }, CurrentGeneration: true },
+            { InstanceType: 'r8g.2xlarge', VCpuInfo: { DefaultVCpus: 8 }, MemoryInfo: { SizeInMiB: 65536 }, ProcessorInfo: { SupportedArchitectures: ['arm64'] }, CurrentGeneration: true },
+        ];
+        const gpuSizes = [
+            { InstanceType: 'g6.2xlarge', VCpuInfo: { DefaultVCpus: 8 }, MemoryInfo: { SizeInMiB: 32768 }, ProcessorInfo: { SupportedArchitectures: ['x86_64'] }, GpuInfo: { Gpus: [{ Count: 1, Name: 'L4', Manufacturer: 'NVIDIA', MemoryInfo: { SizeInMiB: 23034 } }] }, CurrentGeneration: true },
+        ];
+        const stacks = [
+            { stack_id: 's-rocky-x64', name: 'Rocky 9 (x86_64)', description: 'Rocky 9 x64', base_os: 'rocky9', architecture: 'x86_64', gpu: 'NO_GPU', enabled: true, min_storage: { value: 40, unit: 'gb' } },
+            { stack_id: 's-rocky-arm', name: 'Rocky 9 (arm64)', description: 'Rocky 9 ARM', base_os: 'rocky9', architecture: 'arm64', gpu: 'NO_GPU', enabled: true, min_storage: { value: 40, unit: 'gb' } },
+            { stack_id: 's-rocky-gpu', name: 'Rocky 9 NVIDIA', description: 'Rocky 9 GPU', base_os: 'rocky9', architecture: 'x86_64', gpu: 'NVIDIA', enabled: true, min_storage: { value: 60, unit: 'gb' } },
+        ];
+        const { virtualDesktop } = await renderSessionWithSchedule('START_ALL_DAY', '/', 'STOPPED', {
+            name: 'cfd-box',
+            base_os: 'rocky9',
+            project: { project_id: 'p-cfd', title: 'CFD Lab' },
+            software_stack: stacks[0] as any,
+            server: { instance_id: 'i-cfd', instance_type: 'm7i.2xlarge' },
+        }, [{ project_id: 'p-cfd', title: 'CFD Lab' }, { project_id: 'p-other', title: 'Other' }]);
+        const clients = AppContext.get().client();
+        vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({ listing: ['rocky9'] } as any);
+        vi.spyOn(virtualDesktop, 'listSoftwareStacks').mockResolvedValue({ listing: stacks } as any);
+        vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypesForSession').mockResolvedValue({
+            listing: x64Sizes,
+            current: x64Sizes[0],
+            denied: ['g5'],
+        } as any);
+        vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockImplementation(({ software_stack }: any) => {
+            if (!software_stack) return Promise.resolve({ listing: [...x64Sizes, ...armSizes, ...gpuSizes], denied: ['g5'] } as any);
+            if (software_stack.architecture === 'arm64') return Promise.resolve({ listing: armSizes, denied: ['g5'] } as any);
+            if (software_stack.gpu === 'NVIDIA') return Promise.resolve({ listing: gpuSizes, denied: ['g5'] } as any);
+            return Promise.resolve({ listing: x64Sizes, denied: ['g5'] } as any);
+        });
+        vi.spyOn(clients.myCosts(), 'getInstanceTypeRates').mockResolvedValue({
+            currency: 'USD',
+            rates: { 'm7i.2xlarge': 0.40, 'm8i.2xlarge': 0.42, 'r8i.4xlarge': 1.05, 'r9g.2xlarge': 0.48, 'r8g.2xlarge': 0.46 },
+        });
+
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: 'Actions' }));
+        await user.click(screen.getByText('Rename or resize'));
+
+        // Starts on current size (marked Current), shows scope note, live prices, and gap reasons
+        const panel = await screen.findByRole('complementary', { name: 'Rename or resize cfd-box' });
+        expect(within(panel).getByText(/This desktop is x64 without a GPU\. Its disk and everything on it stay when you resize\./)).toBeInTheDocument();
+        const currentRadio = within(panel).getByRole('radio', { name: /m7i\.2xlarge/ }) as HTMLInputElement;
+        expect(currentRadio.checked).toBe(true);
+        expect(currentRadio.closest('label')!.textContent).toContain('Current');
+        expect(await within(panel).findByText('$0.42/h')).toBeInTheDocument();
+        expect(within(panel).getByText('ARM sizes are not shown because this desktop is x64.')).toBeInTheDocument();
+        expect(within(panel).getByText('GPU sizes are not shown because this desktop has no GPU.')).toBeInTheDocument();
+        expect(within(panel).getByText('Blocked by an administrator on this cluster: g5.')).toBeInTheDocument();
+        expect(within(panel).getByText('A new desktop starts with an empty disk; your home folder and shared storage come along.')).toBeInTheDocument();
+
+        // Searching for r9g inside All types gives the real reason and hands off to New desktop on ARM
+        await user.click(within(panel).getByRole('button', { name: 'All 3 types' }));
+        const search = within(panel).getByRole('searchbox', { name: 'Filter instance types' });
+        await user.type(search, 'g5');
+        expect(within(panel).getByText('g5 is blocked by an administrator on this cluster.')).toBeInTheDocument();
+        await user.clear(search);
+        await user.type(search, 'r9g');
+        expect(within(panel).getByText('r9g uses an ARM processor. This desktop is x64 and cannot switch to ARM.')).toBeInTheDocument();
+
+        // Clicking New desktop on ARM opens New desktop with project, ARM need, Rocky 9 ARM, and r9g ready
+        await user.click(within(panel).getByRole('button', { name: 'New desktop on ARM' }));
+        const launch = await screen.findByRole('complementary', { name: 'New desktop' });
+        await waitFor(() => expect(within(launch).getByRole('radio', { name: /r9g\.2xlarge/ })).toBeInTheDocument());
+        expect(within(launch).getByText('CFD Lab')).toBeInTheDocument();
+        expect(within(launch).getByText('ARM')).toBeInTheDocument();
+        expect(within(launch).getByText('Rocky 9')).toBeInTheDocument();
     });
 });
 

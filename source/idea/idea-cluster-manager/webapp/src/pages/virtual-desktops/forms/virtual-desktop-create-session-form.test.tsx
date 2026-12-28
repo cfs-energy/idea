@@ -611,12 +611,12 @@ describe('launch panel sizes', () => {
     it('leads GPU suggestions with card and memory, nothing preselected, and filters by GPU model', async () => {
         await open(ONE, {}, WITH_GPU, RATES);
         await pickNeed('Needs a GPU');
-        await waitFor(() => expect(sizeNames()).toEqual(['g4dn.xlarge', 'g6.2xlarge']));
+        await waitFor(() => expect(sizeNames()).toEqual(['g6.2xlarge', 'g4dn.xlarge']));
         expect(chosen()).toBeUndefined();
         const labels = radios('Desktop size').map(r => r.closest('label')!.textContent);
-        expect(labels[0]).toContain('NVIDIA T4 · 16 GB');
-        expect(labels[1]).toContain('NVIDIA L4 · 22 GB');
-        // picking a GPU model selects the cheapest startable match
+        expect(labels[0]).toContain('NVIDIA L4 · 22 GB');
+        expect(labels[1]).toContain('NVIDIA T4 · 16 GB');
+        // picking a GPU model selects the newest startable match
         await choose('GPU', '^NVIDIA L4$');
         expect(sizeNames()).toEqual(['g6.2xlarge', 'g6.8xlarge', 'g6.xlarge']);
         expect(chosen()).toBe('g6.2xlarge');
@@ -627,7 +627,7 @@ describe('launch panel sizes', () => {
         expect(chosen()).toBeUndefined();
     });
 
-    it('finds and selects the cheapest size with typed vCPU and memory, and Enter never launches', async () => {
+    it('finds and selects the newest startable size with typed vCPU and memory, and Enter never launches', async () => {
         const onSubmit = vi.fn().mockResolvedValue(true);
         await open(ONE, {onSubmit}, WITH_GPU, RATES);
         await pickNeed('Needs x64');
@@ -636,10 +636,10 @@ describe('launch panel sizes', () => {
         expect(chosen()).toBeUndefined();
         const cpu = screen.getByRole('textbox', {name: 'Min vCPU'}), memory = screen.getByRole('textbox', {name: /^Min memory/});
         await userEvent.type(memory, '64');
-        expect(sizeNames()).toEqual(['z1d.3xlarge', 'm7i.4xlarge', 'm7i.8xlarge', 'm7i.12xlarge']);
-        expect(chosen()).toBe('z1d.3xlarge');
+        expect(sizeNames()).toEqual(['m7i.4xlarge', 'm7i.8xlarge', 'm7i.12xlarge', 'm7i.16xlarge']);
+        expect(chosen()).toBe('m7i.4xlarge');
         await userEvent.click(screen.getByRole('button', {name: 'Show 1 more'}));
-        expect(sizeNames()).toContain('m7i.16xlarge');
+        expect(sizeNames()).toContain('z1d.3xlarge');
         await userEvent.type(cpu, '32{Enter}');
         expect(chosen()).toBe('m7i.8xlarge');
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
@@ -649,6 +649,32 @@ describe('launch panel sizes', () => {
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
         await userEvent.click(screen.getByRole('button', {name: 'Clear'}));
         expect(chosen()).toBeUndefined();
+    });
+
+    it('groups All types by family newest generation first (10 > 9 > 8) and explains blocked or ARM searches', async () => {
+        const sizes = [
+            size('m8i.2xlarge', 8, 32),
+            size('r10i.2xlarge', 8, 64),
+            size('r9i.2xlarge', 8, 64),
+            size('r8i.2xlarge', 8, 64),
+            size('r9g.2xlarge', 8, 64, {arch: 'arm64'}),
+        ];
+        const rates = {'r10i.2xlarge': 0.72, 'r9i.2xlarge': 0.68, 'r8i.2xlarge': 0.64, 'm8i.2xlarge': 0.44, 'r9g.2xlarge': 0.52};
+        await open(ONE, {deniedInstanceTypes: ['g5']}, sizes, rates);
+        await pickNeed('Needs x64');
+        await pickStack(/^Rocky 9\b.*General/);
+        const all = await openAllTypes();
+        expect(all).toEqual(['r10i.2xlarge', 'r9i.2xlarge', 'm8i.2xlarge', 'r8i.2xlarge']);
+        const headings = Array.from(document.querySelectorAll('.vd-size-group__head')).map(n => n.textContent);
+        expect(headings).toEqual(['r10i', 'r9i', 'm8i', 'r8i']);
+        const search = screen.getByRole('searchbox', {name: 'Filter instance types'});
+        await userEvent.type(search, 'g5');
+        expect(screen.getByText(/g5 is blocked by an administrator on this cluster\./)).toBeInTheDocument();
+        await userEvent.clear(search);
+        await userEvent.type(search, 'r9g');
+        expect(screen.getByText(/r9g uses an ARM processor\./)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', {name: 'Switch to ARM'}));
+        await waitFor(() => expect(radios('Instance type').map(r => r.value)).toEqual(['r9g.2xlarge']));
     });
 
     it('asks again for sizes that failed to load early, and says nothing until the stack is picked', async () => {

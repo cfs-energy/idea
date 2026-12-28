@@ -1937,6 +1937,7 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   listing?: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
   current?: unknown;
+  denied?: string[];
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;
@@ -1948,6 +1949,7 @@ export interface ListAllowedInstanceTypesResponse {
   date_range?: SocaDateRange;
   listing: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
+  denied?: string[];
 }
 export interface ListApiTokensRequest {
   username?: string;

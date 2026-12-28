@@ -46,14 +46,14 @@ export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel
 
 /**
  * A like-for-like size that reads Available: same architecture, same GPU model with at least as
- * many GPUs, and at least the CPUs and memory of the wanted one — the smallest such. Undefined when
- * none qualifies.
+ * many GPUs, and at least the CPUs and memory of the wanted one: newest generation first, then
+ * smallest. Undefined when none qualifies.
  */
 export function likeForLike(wanted: any, candidates: any[], zone?: string): any | undefined {
     return candidates
         .filter(t => t.InstanceType !== wanted.InstanceType && levelOf(t, zone) === 'available'
             && fits(wanted, t))
-        .sort((a, b) => gpuTotal(a) - gpuTotal(b) || cpus(a) - cpus(b) || mem(a) - mem(b))[0]
+        .sort((a, b) => generation(b) - generation(a) || gpuTotal(a) - gpuTotal(b) || cpus(a) - cpus(b) || mem(a) - mem(b))[0]
 }
 
 const arch = (t: any) => (t?.ProcessorInfo?.SupportedArchitectures ?? []).join(',')
@@ -80,9 +80,12 @@ const gpuFits = (wanted: any, candidate: any): boolean => {
 // as many GPUs (or none), and at least its CPUs and memory
 const fits = (wanted: any, t: any) => arch(t) === arch(wanted) && gpuFits(wanted, t)
     && cpus(t) >= cpus(wanted) && mem(t) >= mem(wanted)
-// the kind of family: m, c, r, g, gr, ... and its generation number
+// the kind of family: m, c, r, g, gr, ... and its numeric generation (10 > 9)
 const kind = (t: any) => /^[a-z]+/.exec(t?.InstanceType ?? '')?.[0] ?? ''
-const generation = (t: any) => Number(/^[a-z]+(\d+)/.exec(t?.InstanceType ?? '')?.[1] ?? 0)
+const generation = (t: any) => {
+    const match = /^[a-z]+(\d+)/i.exec(t?.InstanceType ?? '')
+    return match ? Number.parseInt(match[1], 10) : 0
+}
 
 /** The size this desktop's type should move to: previous generation, or no longer offered. */
 export function needsNewerSize(current: any, listing: any[]): 'previous' | 'withdrawn' | undefined {
