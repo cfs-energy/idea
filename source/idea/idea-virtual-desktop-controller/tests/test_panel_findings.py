@@ -1255,9 +1255,8 @@ def test_a_traced_connection_response_masks_the_broker_token():
 # --- IN-14 / LIN-28, controller half: the broker is verified once its CA is delivered -----
 
 
-def test_the_broker_is_verified_when_the_internal_ca_is_delivered(
-    tmp_path, monkeypatch
-):
+def test_the_broker_is_verified_when_the_internal_certificate_is_delivered(monkeypatch):
+    from ideasdk.auth import idea_service_token
     from ideavirtualdesktopcontroller.app.clients.dcv_broker_client import (
         dcv_broker_client as module,
     )
@@ -1265,15 +1264,16 @@ def test_the_broker_is_verified_when_the_internal_ca_is_delivered(
     client = module.DCVBrokerClient.__new__(module.DCVBrokerClient)
     client._DCVBrokerClient__INTERNAL_ALB_ENDPOINT = 'https://internal.marker'
     client._DCVBrokerClient__BROKER_CLIENT_COMMUNICATION_PORT = 8443
-    monkeypatch.delenv(module.INTERNAL_CA_FILE_ENV, raising=False)
+    monkeypatch.setattr(idea_service_token, '_internal_ca_file', None)
+    name = idea_service_token.INTERNAL_CERTIFICATE_ENV
+    monkeypatch.delenv(name, raising=False)
     assert client._get_client_configuration().verify_ssl is False
 
-    ca = tmp_path / 'ca.pem'
-    ca.write_text('marker')
-    monkeypatch.setenv(module.INTERNAL_CA_FILE_ENV, str(ca))
+    monkeypatch.setenv(name, 'marker')
     configuration = client._get_client_configuration()
     assert configuration.verify_ssl is True
-    assert configuration.ssl_ca_cert == str(ca)
+    with open(configuration.ssl_ca_cert) as file:
+        assert file.read() == 'marker'
 
 
 # --- low items -------------------------------------------------------------------------

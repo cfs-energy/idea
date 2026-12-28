@@ -1171,6 +1171,8 @@ def test_direct_oidc_sso_issues_idea_token_and_reads_settings_without_cognito(id
     idea_env.cfg.put(
         'identity-provider.cognito.sso_oidc_issuer', 'https://idp.example.invalid'
     )
+    # an upgraded cluster still has the user pool's own client here
+    idea_env.cfg.put('identity-provider.cognito.sso_client_id', 'pool-client')
     idea_env.cfg.put('identity-provider.cognito.sso_oidc_client_id', 'oidc-client')
     idea_env.cfg.put('identity-provider.cognito.sso_oidc_client_secret', 'oidc-secret')
     idea_env.cfg.put(
@@ -1198,6 +1200,7 @@ def test_direct_oidc_sso_issues_idea_token_and_reads_settings_without_cognito(id
     provider = oidc.provider()
     assert provider.issuer == 'https://idp.example.invalid'
     assert provider.client_id == 'oidc-client'
+    assert provider.client_secret == 'oidc-secret'
     idea_env.cognito_idp.describe_identity_provider.assert_not_called()
 
     # Finish SSO through WebPortal._finish_sso: issues IDEA token and saves encrypted state

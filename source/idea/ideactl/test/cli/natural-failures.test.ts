@@ -495,6 +495,7 @@ function upgradeReplay(input: {
   };
 
   const deps: UpgradeDeps = {
+    copySsoProvider: async () => {},
     async spawn() {
       return 0;
     },

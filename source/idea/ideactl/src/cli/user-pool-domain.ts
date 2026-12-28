@@ -180,6 +180,12 @@ export function whyUserPoolStays(config: ClusterConfig, options: Pick<UserPoolDo
       "The Cognito user pool cannot be removed while SAML single sign-on is configured. Move single sign-on to OIDC first.",
     ];
   }
+  if (config.getBool("identity-provider.cognito.sso_enabled", false) && isEmpty(config.getString("identity-provider.cognito.sso_oidc_issuer"))) {
+    return [
+      "The Cognito user pool cannot be removed yet: it holds the only copy of the single sign-on provider's settings.",
+      `Copy them first: ./idea-admin.sh sso configure ${args}`,
+    ];
+  }
   return undefined;
 }
 

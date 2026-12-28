@@ -179,6 +179,7 @@ function replay(): Replay {
   const protectionTags = new Map<string, string>();
   const deps: UpgradeDeps = {
     ...base,
+    copySsoProvider: async () => {},
     ecsAccountSettings: { listAccountSettings: async () => [{ name: "awsvpcTrunking", value: "enabled" }] },
     ec2: {
       async describeImages() {
@@ -2685,6 +2686,32 @@ test("two-run upgrade: Run 2 refuses SAML and refuses behind modules before muta
       /scheduler[\s\S]*--migration-mode/,
     );
     assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+});
+
+test("two-run upgrade: Run 2 needs a confirmed redirect URL, and copies the provider before switching the issuer", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.cognito.domain_url", "https://sample.auth.example.invalid"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "OIDC"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [{ ...moduleRow("identity-provider", "identity-provider"), version: ideaVersion() }];
+    const issuer = () => rows[`${clusterName}.cluster-settings`]!.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"];
+    const options = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true };
+    const issuerAtCopy: unknown[] = [];
+    deps.copySsoProvider = async () => { issuerAtCopy.push(issuer()); throw new Error("copy failed"); };
+
+    await assert.rejects(upgradeCluster(deps, options), /sso confirm-callback/);
+    assert.deepEqual(issuerAtCopy, []);
+
+    rows[`${clusterName}.cluster-settings`]!.push(setting("identity-provider.cognito.sso_callback_confirmed", true));
+    await assert.rejects(upgradeCluster(deps, options), /copy failed/);
+    assert.equal(issuerAtCopy.length, 1);
+    assert.notEqual(issuerAtCopy[0], "idea");
+    assert.notEqual(issuer(), "idea");
   });
 });
 

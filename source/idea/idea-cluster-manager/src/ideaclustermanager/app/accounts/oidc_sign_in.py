@@ -279,55 +279,34 @@ class OidcSignIn:
         return provider
 
     def _read_provider_details_from_settings(self) -> Optional[Dict]:
+        """
+        the provider's own client, under sso_oidc_*. sso_client_id beside it is the user
+        pool's client on an upgraded cluster, so it is never read here.
+        """
         config = self.context.config()
-        issuer = config.get_string(
-            'identity-provider.cognito.sso_oidc_issuer'
-        ) or config.get_string('identity-provider.cognito.sso_issuer')
-        if Utils.is_empty(issuer):
+        prefix = 'identity-provider.cognito.sso_oidc_'
+        if Utils.is_empty(config.get_string(f'{prefix}issuer')):
             return None
-        client_id = config.get_string(
-            'identity-provider.cognito.sso_oidc_client_id'
-        ) or config.get_string('identity-provider.cognito.sso_client_id')
-        secret_key = (
-            'identity-provider.cognito.sso_oidc_client_secret'
-            if Utils.is_not_empty(
-                config.get_string('identity-provider.cognito.sso_oidc_client_secret')
-            )
-            else 'identity-provider.cognito.sso_client_secret'
-        )
-        secret_ref = config.get_string(secret_key)
-        client_secret = None
-        if Utils.is_not_empty(secret_ref):
-            if secret_ref.startswith('arn:'):
-                client_secret = config.get_secret(secret_key)
-            else:
-                client_secret = secret_ref
         return {
-            'oidc_issuer': issuer,
-            'client_id': client_id,
-            'client_secret': client_secret,
-            'authorize_scopes': config.get_string(
-                'identity-provider.cognito.sso_oidc_authorize_scopes'
-            )
-            or config.get_string('identity-provider.cognito.sso_authorize_scopes')
+            'oidc_issuer': config.get_string(f'{prefix}issuer'),
+            'client_id': config.get_string(f'{prefix}client_id'),
+            'client_secret': config.get_secret(f'{prefix}client_secret'),
+            'authorize_scopes': config.get_string(f'{prefix}authorize_scopes')
             or 'openid email',
-            'authorize_url': config.get_string(
-                'identity-provider.cognito.sso_oidc_authorize_url'
-            ),
-            'token_url': config.get_string(
-                'identity-provider.cognito.sso_oidc_token_url'
-            ),
-            'jwks_uri': config.get_string(
-                'identity-provider.cognito.sso_oidc_jwks_uri'
-            ),
-            'attributes_url': config.get_string(
-                'identity-provider.cognito.sso_oidc_attributes_url'
-            ),
+            'authorize_url': config.get_string(f'{prefix}authorize_url'),
+            'token_url': config.get_string(f'{prefix}token_url'),
+            'jwks_uri': config.get_string(f'{prefix}jwks_uri'),
+            'attributes_url': config.get_string(f'{prefix}attributes_url'),
         }
 
     def _read_provider(self) -> OidcProvider:
         config = self.context.config()
-        details = self._read_provider_details_from_settings()
+        # while the user pool issues tokens, sso configure keeps the provider up to date there
+        details = (
+            self._read_provider_details_from_settings()
+            if is_idea_token_issuer(config)
+            else None
+        )
         if details is None:
             user_pool_id = config.get_string('identity-provider.cognito.user_pool_id')
             if Utils.is_empty(user_pool_id):

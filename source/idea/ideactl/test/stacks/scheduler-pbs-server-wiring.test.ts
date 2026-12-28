@@ -25,6 +25,8 @@ const SCHEDULER_SETTINGS = {
   'cluster.cluster_endpoints_lambda_arn': 'arn:aws:lambda:us-east-2:123456789012:function:sample-endpoints',
   'cluster.load_balancers.external_alb.https_listener_arn': LISTENER,
   'cluster.load_balancers.internal_alb.https_listener_arn': LISTENER,
+  'cluster.load_balancers.internal_alb.certificates.certificate_secret_arn':
+    'arn:aws:secretsmanager:us-east-2:123456789012:secret:internal-certificate-abcdef',
   'scheduler.endpoints.external.priority': 100,
   'scheduler.endpoints.external.path_patterns': [],
   'scheduler.endpoints.internal.priority': 100,

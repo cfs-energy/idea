@@ -110,7 +110,7 @@ function identityProviderModuleId(config: ClusterConfig): string {
   return config.moduleId("identity-provider");
 }
 
-async function save(deps: SsoDeps, key: string, value: unknown): Promise<void> {
+async function save(deps: Pick<SsoDeps, "config" | "setConfigEntry">, key: string, value: unknown): Promise<void> {
   await deps.setConfigEntry(`${identityProviderModuleId(deps.config)}.${key}`, value);
 }
 
@@ -306,11 +306,12 @@ function isLinked(identities: string | undefined, providerName: string): boolean
 
 /** Store or update the OIDC client secret in Secrets Manager with cluster-manager read tags. */
 async function upsertSsoClientSecret(
-  deps: SsoDeps,
+  deps: Pick<SsoDeps, "config" | "secrets">,
   clusterName: string,
   secretValue: string | undefined,
 ): Promise<string | undefined> {
-  const secretName = `${clusterName}-sso-client-secret`;
+  // not `-sso-client-secret`: that one holds the user pool client's, which going back to Cognito needs
+  const secretName = `${clusterName}-sso-oidc-client-secret`;
   const kmsKeyId = deps.config.getString("cluster.secretsmanager.kms_key_id");
   let existing: { ARN?: string } | undefined;
   try {
@@ -320,13 +321,51 @@ async function upsertSsoClientSecret(
   }
   const secretRequest: Record<string, unknown> = existing === undefined ? {
     Name: secretName,
-    Description: `Single Sign-On OAuth2 Client Secret for Cluster: ${clusterName}`,
+    Description: `Single sign-on client secret at the identity provider for Cluster: ${clusterName}`,
     Tags: [{ Key: "idea:ClusterName", Value: clusterName }, { Key: "idea:ModuleName", Value: "cluster-manager" }],
     SecretString: secretValue,
   } : { SecretId: existing.ARN, SecretString: secretValue };
   if (!isEmpty(kmsKeyId)) secretRequest.KmsKeyId = kmsKeyId;
   const secret = existing === undefined ? await deps.secrets.createSecret(secretRequest) : await deps.secrets.updateSecret(secretRequest);
   return secret.ARN;
+}
+
+type ProviderStore = Pick<SsoDeps, "config" | "secrets" | "setConfigEntry">;
+
+/** The provider's own client and endpoints, where the portal reads them once IDEA issues the tokens. */
+async function saveOidcProvider(deps: ProviderStore, clusterName: string, details: Record<string, string | undefined>): Promise<void> {
+  await save(deps, "cognito.sso_oidc_client_id", details.client_id);
+  await save(deps, "cognito.sso_oidc_client_secret", await upsertSsoClientSecret(deps, clusterName, details.client_secret));
+  await save(deps, "cognito.sso_oidc_authorize_scopes", details.authorize_scopes);
+  for (const name of ["authorize_url", "token_url", "attributes_url", "jwks_uri"]) {
+    // an address the provider no longer names is cleared, so discovery finds the current one
+    if (details[name] !== undefined || !isEmpty(deps.config.getString(`identity-provider.cognito.sso_oidc_${name}`))) {
+      await save(deps, `cognito.sso_oidc_${name}`, details[name] ?? "");
+    }
+  }
+  // last: the portal uses these settings once the issuer is there
+  await save(deps, "cognito.sso_oidc_issuer", details.oidc_issuer);
+}
+
+/**
+ * Copy the OIDC provider out of the user pool before the cluster issues its own tokens. Until then the
+ * pool holds the only copy of the provider's client, and removing the pool would end single sign-on.
+ */
+export async function copySsoProvider(deps: ProviderStore & Pick<SsoDeps, "cognito">, clusterName: string): Promise<void> {
+  const { config } = deps;
+  if (!config.getBool("identity-provider.cognito.sso_enabled", false)) return;
+  const found = await deps.cognito.getIdentityProviderByIdentifier({
+    UserPoolId: config.getString("identity-provider.cognito.user_pool_id", undefined, { required: true }),
+    IdpIdentifier: config.getString("identity-provider.cognito.sso_idp_identifier", "single-sign-on-identity-provider"),
+  });
+  const details = (found.IdentityProvider?.ProviderDetails ?? {}) as Record<string, string | undefined>;
+  const missing = ["oidc_issuer", "client_id", "client_secret"].filter((name) => isEmpty(details[name]));
+  if (missing.length > 0) {
+    throw new ClusterConfigError(
+      `The user pool's single sign-on provider has no ${missing.join(", ")}. Run ideactl sso configure again, then run the upgrade.`,
+    );
+  }
+  await saveOidcProvider(deps, clusterName, details);
 }
 
 /** Verify at least one enabled administrator other than the local cluster admin has an email. */
@@ -369,20 +408,11 @@ export async function configureSso(deps: SsoDeps, options: SsoConfigureOptions):
     await ensureAnotherAdminWithEmail(deps);
 
     const identifier = deps.config.getString("identity-provider.cognito.sso_idp_identifier", "single-sign-on-identity-provider") as string;
-    const secretArn = await upsertSsoClientSecret(deps, options.clusterName, details.client_secret);
-
     await save(deps, "cognito.sso_idp_provider_name", options.providerName);
     await save(deps, "cognito.sso_idp_provider_type", SSO_PROVIDER_OIDC);
     await save(deps, "cognito.sso_idp_identifier", identifier);
     await save(deps, "cognito.sso_idp_provider_email_attribute", options.providerEmailAttribute);
-    await save(deps, "cognito.sso_client_id", details.client_id);
-    if (secretArn !== undefined) await save(deps, "cognito.sso_client_secret", secretArn);
-    await save(deps, "cognito.sso_oidc_issuer", details.oidc_issuer);
-    await save(deps, "cognito.sso_oidc_authorize_scopes", details.authorize_scopes);
-    if (details.authorize_url !== undefined) await save(deps, "cognito.sso_oidc_authorize_url", details.authorize_url);
-    if (details.token_url !== undefined) await save(deps, "cognito.sso_oidc_token_url", details.token_url);
-    if (details.attributes_url !== undefined) await save(deps, "cognito.sso_oidc_attributes_url", details.attributes_url);
-    if (details.jwks_uri !== undefined) await save(deps, "cognito.sso_oidc_jwks_uri", details.jwks_uri);
+    await saveOidcProvider(deps, options.clusterName, details);
     await save(deps, "cognito.sso_enabled", true);
     return;
   }

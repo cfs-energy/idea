@@ -18,6 +18,7 @@ import {
 } from "../../src/cli/commands/local-sign-in.ts";
 import {
   configureSso,
+  copySsoProvider,
   showIdpInfo,
   type ClusterAccountSummary,
   type CognitoApi,
@@ -135,6 +136,7 @@ describe("separate user-pool removal and change-set guard", () => {
       "identity-provider.cognito.user_pool_id": "us-east-2_TESTPOOL1",
       "identity-provider.cognito.sso_enabled": true,
       "identity-provider.cognito.sso_idp_provider_type": "OIDC",
+      "identity-provider.cognito.sso_oidc_issuer": "https://idp.example.invalid",
     };
 
     const makeHarness = (settings: Record<string, unknown>, confirmAnswer: boolean) => {
@@ -179,6 +181,16 @@ describe("separate user-pool removal and change-set guard", () => {
     await removeUserPool(declined.deps, { clusterName: "sample-one", awsRegion: "us-east-2", moduleSet: "default" }, declined.deploy);
     assert.deepEqual(declined.deployed, []);
     assert.ok(declined.lines.some((line) => line.includes("cancelled")));
+
+    // The pool holds the only copy of the provider until it is copied out.
+    const uncopied: Record<string, unknown> = { ...readySettings, "identity-provider.cognito.sso_enabled": true };
+    delete uncopied["identity-provider.cognito.sso_oidc_issuer"];
+    const blocked = makeHarness(uncopied, true);
+    await assert.rejects(
+      removeUserPool(blocked.deps, { clusterName: "sample-one", awsRegion: "us-east-2", moduleSet: "default" }, blocked.deploy),
+      /only copy of the single sign-on provider/,
+    );
+    assert.deepEqual(blocked.deployed, []);
 
     // Confirmed removal deploys client modules before identity-provider and keeps sso_* keys.
     const confirmed = makeHarness(readySettings, true);
@@ -440,9 +452,45 @@ describe("SSO OIDC configuration on IDEA-signed clusters", () => {
     assert.equal(h.savedSettings["identity-provider.cognito.sso_enabled"], true);
     assert.equal(h.savedSettings["identity-provider.cognito.sso_idp_provider_type"], "OIDC");
     assert.equal(h.savedSettings["identity-provider.cognito.sso_idp_provider_name"], "CorpOIDC");
-    assert.equal(h.savedSettings["identity-provider.cognito.sso_client_id"], "client-1");
+    assert.equal(h.savedSettings["identity-provider.cognito.sso_oidc_client_id"], "client-1");
+    assert.equal(h.savedSettings["identity-provider.cognito.sso_client_id"], undefined);
     assert.equal(h.savedSettings["identity-provider.cognito.sso_oidc_issuer"], "https://idp.example.invalid");
-    assert.equal(h.savedSecrets["sample-one-sso-client-secret"], "secret-1");
+    assert.equal(h.savedSecrets["sample-one-sso-oidc-client-secret"], "secret-1");
     assert.equal(h.getCognitoCalls(), 0);
+  });
+
+  test("copies the provider out of the user pool, issuer last, and refuses an incomplete one", async () => {
+    const h = makeSsoHarness([]);
+    const config = makeConfig({
+      "global-settings.module_sets.default.identity-provider.module_id": "identity-provider",
+      "identity-provider.cognito.sso_enabled": true,
+      "identity-provider.cognito.user_pool_id": "us-east-2_TESTPOOL1",
+      "identity-provider.cognito.sso_client_id": "pool-client",
+    });
+    const provider = (details: Record<string, string>) => ({
+      ...h.deps,
+      config,
+      cognito: { ...h.deps.cognito, getIdentityProviderByIdentifier: async () => ({ IdentityProvider: { ProviderDetails: details } }) },
+    });
+
+    await assert.rejects(
+      copySsoProvider(provider({ oidc_issuer: "https://idp.example.invalid", client_id: "client-1" }), "sample-one"),
+      /no client_secret/,
+    );
+    assert.deepEqual(h.savedSettings, {});
+
+    await copySsoProvider(provider({
+      oidc_issuer: "https://idp.example.invalid",
+      client_id: "client-1",
+      client_secret: "secret-1",
+      authorize_scopes: "openid email",
+      token_url: "https://idp.example.invalid/token",
+    }), "sample-one");
+    assert.equal(h.savedSettings["identity-provider.cognito.sso_oidc_client_id"], "client-1");
+    assert.equal(h.savedSettings["identity-provider.cognito.sso_oidc_token_url"], "https://idp.example.invalid/token");
+    assert.match(String(h.savedSettings["identity-provider.cognito.sso_oidc_client_secret"]), /^arn:/);
+    assert.equal("identity-provider.cognito.sso_client_id" in h.savedSettings, false);
+    assert.equal(Object.keys(h.savedSettings).at(-1), "identity-provider.cognito.sso_oidc_issuer");
+    assert.deepEqual(h.savedSecrets, { "sample-one-sso-oidc-client-secret": "secret-1" });
   });
 });

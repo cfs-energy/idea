@@ -7,9 +7,10 @@ import { refuseLustreSharedStorage } from "../../config/values.ts";
 import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
 import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
-import { liveContainerHosts } from "../live-operator-adapters.ts";
+import { createLiveRemainingOperatorDeps, liveContainerHosts } from "../live-operator-adapters.ts";
+import { copySsoProvider } from "./sso.ts";
 import { clusterArguments, removeUserPoolDomain } from "../user-pool-domain.ts";
-import { IDEA_MIGRATION_KEY, TOKEN_ISSUER_KEY } from "../../config/user-pool-access.ts";
+import { IDEA_MIGRATION_KEY, SSO_CALLBACK_CONFIRMED_KEY, TOKEN_ISSUER_KEY } from "../../config/user-pool-access.ts";
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -292,6 +293,8 @@ export interface UpgradeDeps extends ConfigDriftPreviewDeps {
   openSearch: UpgradeOpenSearchApi;
   eolSoftwareStacks: EolSoftwareStackApi;
   deploy(options: UpgradeDeploymentOptions): Promise<void>;
+  /** Copies the single sign-on provider's settings out of the user pool, before migration run 2. */
+  copySsoProvider(options: Pick<UpgradeCommandOptions, "clusterName" | "awsRegion" | "awsProfile">): Promise<void>;
   /** The reads behind the end-of-upgrade verification; without it those lines read "not checked". */
   clusterHealth?: ClusterHealthApi;
   regionAmiConfig?: () => RegionsConfig;
@@ -1918,6 +1921,14 @@ export function checkTokenMigration(
       "Run 2 refuses a cluster on SAML single sign-on. Move single sign-on to OIDC before running upgrade-cluster.",
     );
   }
+  // from run 2 on the portal signs people in with the provider itself, at its own redirect URL
+  const usesDomain = (settingString(settings, "identity-provider.cognito.domain_url") ?? "") !== "";
+  if (ssoEnabled && usesDomain && settings.find((row) => row.key === SSO_CALLBACK_CONFIRMED_KEY)?.value !== true) {
+    throw new ClusterConfigError(
+      "Run 2 needs the identity provider to accept the portal's own redirect URL. Nothing was changed. " +
+        `Print the URL and register it, then confirm it and sign in once:\n  ./idea-admin.sh sso show-idp-info --provider-type OIDC ${args}\n  ./idea-admin.sh sso confirm-callback ${args}`,
+    );
+  }
   const behind = modules.filter((module) => module.status === "deployed" && module.version !== ideaVersion());
   if (behind.length > 0) {
     throw new ClusterConfigError(
@@ -2074,6 +2085,7 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
       if (confirm !== true && confirm !== "Yes") throw new ExitWithCode(0);
     }
     if (migrationPhase === "run2") {
+      await deps.copySsoProvider(options);
       const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
       await writer.setConfigEntry(TOKEN_ISSUER_KEY, "idea");
       deps.out(`Set ${TOKEN_ISSUER_KEY} = idea for migration run 2`);
@@ -2372,6 +2384,10 @@ export function createLiveUpgradeDeps(deps: Deps): UpgradeDeps {
     ecsAccountSettings,
     containerHosts,
     clusterHealth: liveClusterHealth(),
+    async copySsoProvider(options) {
+      const { sso } = createLiveRemainingOperatorDeps(deps);
+      await copySsoProvider(typeof sso === "function" ? await sso(options) : sso, options.clusterName);
+    },
     cloudFormation: {
       async listStackResources(input) {
         const { CloudFormationClient, ListStackResourcesCommand } = await import("@aws-sdk/client-cloudformation");

@@ -784,7 +784,7 @@ export function createLiveRemainingOperatorDeps(deps: Deps): RemainingOperatorCo
             const result = await new CognitoIdentityProviderClient(await clientOptions(options)).send(
               new GetIdentityProviderByIdentifierCommand(input as never),
             );
-            return result.IdentityProvider === undefined ? {} : { IdentityProvider: {} };
+            return result.IdentityProvider === undefined ? {} : { IdentityProvider: { ProviderDetails: result.IdentityProvider.ProviderDetails } };
           },
           async createIdentityProvider(input) {
             const { CognitoIdentityProviderClient, CreateIdentityProviderCommand } =

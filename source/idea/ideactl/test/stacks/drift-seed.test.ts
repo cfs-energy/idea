@@ -252,6 +252,7 @@ function phase3Deps(): UpgradeDeps {
   };
   return {
     ...base,
+    copySsoProvider: async () => {},
     ec2: {
       async describeImages() {
         return [

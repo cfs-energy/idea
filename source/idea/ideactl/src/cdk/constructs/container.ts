@@ -19,6 +19,7 @@ import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 
 import type { IdeaContext } from "./base.ts";
 import { addCommonTags, addNagSuppression } from "./base.ts";
@@ -180,6 +181,21 @@ export function grantInjectedSecret(scope: ContainerScope, role: iam.IRole, secr
       "kms:EncryptionContext:SecretARN": secretArn,
     } },
   }));
+}
+
+/**
+ * The internal load balancer's certificate (the self-signed one the cluster stack issues, or the
+ * operator's), handed to a task as `IDEA_INTERNAL_ALB_CERTIFICATE_PEM` so its clients verify the
+ * load balancer. The public part only; the key stays with the load balancer.
+ */
+export function internalAlbCertificate(scope: ContainerScope, executionRole: iam.IRole, component: string): ecs.Secret {
+  const arn = scope.ctx.config.getString(
+    "cluster.load_balancers.internal_alb.certificates.certificate_secret_arn", undefined, { required: true },
+  ) as string;
+  grantInjectedSecret(scope, executionRole, arn);
+  return ecs.Secret.fromSecretsManager(
+    secretsmanager.Secret.fromSecretCompleteArn(scope.stack, `${component}-internal-alb-certificate-secret`, arn),
+  );
 }
 
 export interface TaskRoleInput {

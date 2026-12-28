@@ -20,7 +20,6 @@ from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import botocore.exceptions
-from cryptography.hazmat.primitives import serialization
 from sanic.response import json as sanic_json
 
 from ideadatamodel import (
@@ -45,7 +44,6 @@ from ideaclustermanager.app.accounts.db.user_dao import UserDAO
 
 
 IDEA_SIGNING_KEY_ARN_KEY = 'identity-provider.idea.signing_key_arn'
-IDEA_SIGNING_KEY_ID_KEY = 'identity-provider.idea.signing_key_id'
 REFRESH_TOKEN_PREFIX = 'idr_'
 ACCESS_TOKEN_TTL_SECONDS = 3600
 KMS_SIGNING_ALGORITHM = 'RSASSA_PKCS1_V1_5_SHA_256'
@@ -55,11 +53,6 @@ PUBLIC_JWK_FIELDS = ('kty', 'kid', 'use', 'alg', 'n', 'e', 'crv', 'x', 'y')
 
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
-
-
-def _int_to_b64url(value: int) -> str:
-    length = max(1, (value.bit_length() + 7) // 8)
-    return _b64url(value.to_bytes(length, 'big'))
 
 
 def extract_public_jwks(config) -> Dict:
@@ -138,7 +131,6 @@ class IdeaTokenIssuer:
         self.user_dao = user_dao
         self.session_dao = session_dao
         self.logger = logger or context.logger('idea-token-issuer')
-        self._kms_kid_cache: Dict[str, str] = {}
 
     def _issuer_url(self) -> str:
         issuer = self.context.config().get_string(IDEA_ISSUER_KEY)
@@ -155,55 +147,17 @@ class IdeaTokenIssuer:
         return key_arn
 
     def _resolve_signing_kid(self, key_arn: str) -> str:
-        config = self.context.config()
-        jwks = extract_public_jwks(config)
-        rsa_keys = [
-            key
-            for key in jwks['keys']
-            if key.get('kty') == 'RSA' and Utils.is_not_empty(key.get('kid'))
-        ]
-        if not rsa_keys:
+        """
+        a key is published under its KMS key id. signing with one that is not published
+        would hand out tokens every service refuses.
+        """
+        kid = key_arn.rsplit('/', 1)[-1]
+        jwks = extract_public_jwks(self.context.config())
+        if not any(key.get('kid') == kid for key in jwks['keys']):
             raise exceptions.general_exception(
-                f'{IDEA_PUBLIC_KEYS_KEY} has no RSA signing key'
+                f'No key in {IDEA_PUBLIC_KEYS_KEY} matches {IDEA_SIGNING_KEY_ARN_KEY}'
             )
-
-        arn_key_id = key_arn.rsplit('/', 1)[-1] if '/' in key_arn else key_arn
-        for key in rsa_keys:
-            if key['kid'] == arn_key_id:
-                return key['kid']
-
-        explicit_kid = config.get_string(IDEA_SIGNING_KEY_ID_KEY)
-        if Utils.is_not_empty(explicit_kid):
-            for key in rsa_keys:
-                if key['kid'] == explicit_kid:
-                    return key['kid']
-
-        if len(rsa_keys) == 1:
-            return rsa_keys[0]['kid']
-
-        cached = self._kms_kid_cache.get(key_arn)
-        if cached and any(key['kid'] == cached for key in rsa_keys):
-            return cached
-
-        try:
-            pub = self.context.aws().kms().get_public_key(KeyId=key_arn)
-            public_key = serialization.load_der_public_key(pub['PublicKey'])
-            numbers = public_key.public_numbers()
-            n_b64 = _int_to_b64url(numbers.n)
-            e_b64 = _int_to_b64url(numbers.e)
-            for key in rsa_keys:
-                if key.get('n') == n_b64 and key.get('e') == e_b64:
-                    self._kms_kid_cache[key_arn] = key['kid']
-                    return key['kid']
-        except Exception as exc:
-            self.logger.error(
-                f'Unable to match KMS signing key to {IDEA_PUBLIC_KEYS_KEY}: '
-                f'{type(exc).__name__}'
-            )
-
-        raise exceptions.general_exception(
-            f'No key in {IDEA_PUBLIC_KEYS_KEY} matches {IDEA_SIGNING_KEY_ARN_KEY}'
-        )
+        return kid
 
     def _sign_jwt(self, claims: Dict) -> str:
         key_arn = self._signing_key_arn()

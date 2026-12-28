@@ -46,6 +46,7 @@ import {
   containerImage,
   dockerLabels,
   grantInjectedSecret,
+  internalAlbCertificate,
   healthCheckGrace,
   roleSizing,
   taskStartAllowance,
@@ -483,6 +484,7 @@ export class SchedulerStack extends IdeaBaseStack {
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}`;
     const container = taskDefinition.addContainer('scheduler-container', {
+      secrets: { IDEA_INTERNAL_ALB_CERTIFICATE_PEM: internalAlbCertificate(scope, executionRole, 'scheduler') },
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'scheduler'),
       environment: {

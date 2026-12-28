@@ -80,6 +80,7 @@ import {
   containerImage,
   dockerLabels,
   grantInjectedSecret,
+  internalAlbCertificate,
   healthCheckGrace,
   requiredInt as requiredEcsInt,
   roleSizing,
@@ -430,7 +431,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       taskRole,
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}/controller`;
-    const internalCertificate = this.internalAlbCertificate(executionRole, 'controller');
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'controller');
     const scratch = scratchLinuxParameters(this.stack, 'controller-linux-parameters', [
       { containerPath: '/tmp', sizeMiB: 256 },
       { containerPath: '/run', sizeMiB: 32 },
@@ -513,7 +514,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       ],
       true,
     );
-    const internalCertificate = this.internalAlbCertificate(executionRole, 'dcv-broker');
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'dcv-broker');
     const cognitoProviderUrl = this.context.config.getString('identity-provider.cognito.provider_url');
     const ideaIssuer = this.context.config.getString(IDEA_ISSUER_KEY);
     const brokerEnvironment: Record<string, string> = {
@@ -1251,20 +1252,6 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   }
 
   /**
-   * The internal load balancer's certificate (the self-signed one the cluster stack issues, or the
-   * operator's), handed to a task as `IDEA_INTERNAL_ALB_CERTIFICATE_PEM` so its clients can verify
-   * the broker endpoint instead of skipping verification (the controller's broker client, the
-   * gateway's resolver). The public part only; the key stays with the load balancer.
-   */
-  private internalAlbCertificate(executionRole: iam.IRole, component: string): ecs.Secret {
-    const arn = this.requiredString('cluster.load_balancers.internal_alb.certificates.certificate_secret_arn');
-    grantInjectedSecret(this.containerScope, executionRole, arn);
-    return ecs.Secret.fromSecretsManager(
-      secretsmanager.Secret.fromSecretCompleteArn(this.stack, `${component}-internal-alb-certificate-secret`, arn),
-    );
-  }
-
-  /**
    * The certificate pair the gateway serves. The rows hold the operator's certificate when one is
    * provided and the pair the deploy tool generated or adopted when not, so both cases read the
    * same two keys.
@@ -1316,7 +1303,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     const certificateSecrets = this.dcvConnectionGatewayCertificateSecretArns();
     grantInjectedSecret(scope, executionRole, certificateSecrets.certificate);
     grantInjectedSecret(scope, executionRole, certificateSecrets.privateKey);
-    const internalCertificate = this.internalAlbCertificate(executionRole, 'dcv-connection-gateway');
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'dcv-connection-gateway');
     const gatewayMemory = requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.memory');
     const scratch = scratchLinuxParameters(
       this.stack,
