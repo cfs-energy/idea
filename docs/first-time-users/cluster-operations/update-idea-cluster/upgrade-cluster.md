@@ -479,7 +479,7 @@ If no modules are specified, all modules will be upgraded automatically.
 * `--module-set`: Name of the module set to use (default: default)
 * `--deployment-id`: UUID to identify the deployment. Without it, a re-run after an interrupted upgrade reuses that run's id; see [Interrupted Upgrades](#interrupted-upgrades)
 * `--disable-eol-stacks-in-use`: Disable, rather than delete, end-of-life virtual desktop software stacks that a live session still uses
-* `--refresh-hosts`: Replace the container hosts when any runs an older launch template (instance refresh of the whole group, new hosts first, managed draining moves the tasks) after the ecs stack deploys. Without it the upgrade stops right after the ecs stack when such a host has not joined the directory, and names the hosts
+* `--refresh-hosts`: Replace the container hosts when any runs an older launch template or an older system image than the current ECS one (instance refresh of the whole group, new hosts first, managed draining moves the tasks) after the ecs stack deploys. Without it the upgrade stops right after the ecs stack when such a host has not joined the directory, and names the hosts
 
 The end-of-life check changes no software stacks before confirmation. It lists stacks it will delete or disable. Changes apply only after confirmation, or when `--force` is supplied.
 

@@ -50,6 +50,14 @@ test("refresh opt-in leaves matching templates alone", async () => {
   assert.equal(calls.some((call) => call.startsWith("refresh:")), false);
 });
 
+for (const refreshHosts of [true, false]) test(`hosts on an older system image are replaced only with the opt-in, refresh=${refreshHosts}`, async () => {
+  const { deps, state, calls } = fixture();
+  Object.assign(state, { old: false, joined: true, oldImage: true });
+  await refreshHostPool(deps, { ...options, refreshHosts });
+  assert.equal(calls.filter((call) => call.startsWith("refresh:")).length, refreshHosts ? 1 : 0);
+  assert.match(deps.stdout.join("\n"), refreshHosts ? /1 container host.*replacing/ : /1 container host.*--refresh-hosts/);
+});
+
 test("fresh hosts must register before an empty inventory can pass", async (t) => {
   const { deps, api, state } = fixture();
   state.old = false;

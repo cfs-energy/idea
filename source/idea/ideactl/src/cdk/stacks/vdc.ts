@@ -630,7 +630,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     this.addCommonTags(this.eventSqsQueueDlq);
 
     const kmsKey = config.getString('cluster.sqs.kms_key_id');
-    const encryptAtRest = kmsKey !== undefined && kmsKey !== '';
+    // without a configured key: SNS cannot send to a queue under the AWS managed SQS key
 
     this.controllerSqsQueueDlq = new SQSQueue(
       this.context,
@@ -638,14 +638,14 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       this.stack,
       {
         queueName: `${this.clusterName}-${this.moduleId}-controller-dlq`,
-        encryptAtRest,
+        encryption: sqs.QueueEncryption.SQS_MANAGED,
         encryptionMasterKey: kmsKey,
         isDeadLetterQueue: true,
       },
     );
     this.controllerSqsQueue = new SQSQueue(this.context, 'virtual-desktop-controller-queue', this.stack, {
       queueName: `${this.clusterName}-${this.moduleId}-controller`,
-      encryptAtRest,
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
       encryptionMasterKey: kmsKey,
       visibilityTimeout: Duration.seconds(SQS_VISIBILITY_TIMEOUT_DEFAULT),
       deadLetterQueue: {

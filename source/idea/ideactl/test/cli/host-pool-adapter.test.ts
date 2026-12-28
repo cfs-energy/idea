@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { AutoScalingClient } from "@aws-sdk/client-auto-scaling";
 import { EC2Client } from "@aws-sdk/client-ec2";
 import { ECSClient } from "@aws-sdk/client-ecs";
+import { SSMClient } from "@aws-sdk/client-ssm";
 import { liveContainerHosts } from "../../src/cli/live-operator-adapters.ts";
 import { fakeContainerHosts } from "../support/host-pool-harness.ts";
 
@@ -40,6 +41,19 @@ test("host adapter resolves the group template version and reads running templat
   assert.deepEqual(await liveContainerHosts().launchTemplateVersions({ ...context, name: "hosts" }), {
     current: { id: "lt-host", version: "2" }, instances: [{ instanceId: "i-host", id: "lt-host", version: "1" }],
   });
+});
+
+test("host adapter names the hosts whose image is not the one the template resolves to", async (t) => {
+  t.mock.method(AutoScalingClient.prototype, "send", async () => ({ AutoScalingGroups: [{ LaunchTemplate: { LaunchTemplateId: "lt-host", Version: "2" }, Instances: [{ InstanceId: "i-old" }, { InstanceId: "i-new" }] }] }));
+  t.mock.method(SSMClient.prototype, "send", async (command: { input: unknown }) => {
+    assert.deepEqual(command.input, { Name: "/aws/service/ecs/image_id" });
+    return { Parameter: { Value: "ami-new" } };
+  });
+  t.mock.method(EC2Client.prototype, "send", async (command: { constructor: { name: string }; input: { InstanceIds?: string[] } }) =>
+    command.constructor.name === "DescribeInstancesCommand"
+      ? { Reservations: command.input.InstanceIds!.map((id) => ({ Instances: [{ InstanceId: id, ImageId: id.replace("i-", "ami-") }] })) }
+      : { LaunchTemplateVersions: [{ LaunchTemplateId: "lt-host", VersionNumber: 2, LaunchTemplateData: { ImageId: "resolve:ssm:/aws/service/ecs/image_id" } }] });
+  assert.deepEqual(await liveContainerHosts().hostsOnOlderImage({ ...context, name: "hosts" }), ["i-old"]);
 });
 
 test("host adapter starts and describes only the requested refresh", async (t) => {

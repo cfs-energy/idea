@@ -260,6 +260,8 @@ export interface ContainerHostsApi {
     current: { id: string; version: string };
     instances: Array<{ instanceId: string; id?: string; version?: string }>;
   }>;
+  /** The hosts whose system image is not the one the group's template resolves to now. */
+  hostsOnOlderImage(input: { awsRegion: string; awsProfile?: string; name: string }): Promise<string[]>;
   /** The fstab lines one launch template version's user data mounts; undefined when it cannot be read. */
   launchTemplateMountLines(input: { awsRegion: string; awsProfile?: string; id: string; version: string }): Promise<string[] | undefined>;
   startInstanceRefresh(input: {

@@ -50,8 +50,14 @@ async function hostPoolState(deps: Deps, options: HostPoolOptions) {
 /** Runs right after the ECS stack: fails fast on hosts that cannot join, replaces them only with --refresh-hosts. */
 export async function refreshHostPool(deps: Deps, options: HostPoolOptions): Promise<void> {
   const state = await hostPoolState(deps, options);
-  if (!state || !options.refreshHosts || !state.stale.length) return;
+  if (!state) return;
   const { api, context, group } = state;
+  // the template names its image through an SSM parameter, so a newer image makes no new template version
+  const olderImage = state.stale.length ? [] : await api.hostsOnOlderImage({ ...context, name: group.name });
+  if (olderImage.length) {
+    deps.out(`${olderImage.length} container host(s) run an older system image than the current one${options.refreshHosts ? "; replacing the host group." : ". Add --refresh-hosts to replace them."}`);
+  }
+  if (!options.refreshHosts || (!state.stale.length && !olderImage.length)) return;
   // Managed termination protection marks every host that runs tasks; the default (Wait) stalls an hour and fails.
   // Refresh replaces them and managed draining moves their tasks first. The template resolves its AMI through an
   // SSM parameter, which rules out SkipMatching, so the refresh replaces every host once a stale one exists.

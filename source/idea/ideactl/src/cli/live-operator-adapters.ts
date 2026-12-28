@@ -1015,6 +1015,24 @@ export function liveContainerHosts(): ContainerHostsApi {
         instances: (group?.Instances ?? []).map((host) => ({ instanceId: host.InstanceId ?? "", id: host.LaunchTemplate?.LaunchTemplateId, version: host.LaunchTemplate?.Version })),
       };
     },
+    async hostsOnOlderImage(input) {
+      const { EC2Client, DescribeInstancesCommand, DescribeLaunchTemplateVersionsCommand } = await import("@aws-sdk/client-ec2");
+      const { SSMClient, GetParameterCommand } = await import("@aws-sdk/client-ssm");
+      const options = await awsClientOptions(input.awsRegion, input.awsProfile);
+      const ec2 = new EC2Client(options);
+      const { current, instances } = await containerHosts.launchTemplateVersions(input);
+      const ids = instances.map((host) => host.instanceId).filter(Boolean);
+      if (!ids.length) return [];
+      const template = await ec2.send(new DescribeLaunchTemplateVersionsCommand({ LaunchTemplateId: current.id, Versions: [current.version] }));
+      let image = template.LaunchTemplateVersions?.[0]?.LaunchTemplateData?.ImageId;
+      if (image?.startsWith("resolve:ssm:")) {
+        image = (await new SSMClient(options).send(new GetParameterCommand({ Name: image.slice("resolve:ssm:".length) }))).Parameter?.Value;
+      }
+      if (!image) throw new GeneralException(`Cannot resolve the system image of host group ${input.name}`);
+      const described = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
+      return (described.Reservations ?? []).flatMap((entry) => entry.Instances ?? [])
+        .filter((host) => host.ImageId !== image).map((host) => host.InstanceId ?? "");
+    },
     async launchTemplateMountLines(input) {
       const { EC2Client, DescribeLaunchTemplateVersionsCommand } = await import("@aws-sdk/client-ec2");
       const described = await new EC2Client(await awsClientOptions(input.awsRegion, input.awsProfile)).send(
