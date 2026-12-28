@@ -988,15 +988,8 @@ def test_cross_fs_move_interrupted_between_copy_and_delete_resumes_cleanly(
     os.utime(f1, (NOW - 1000, NOW - 1000))
     dst_parent = env.scratch
 
-    # Inject EXDEV for rename from alice_home -> scratch
-    real_rename = os.rename
-
-    def exdev_rename(src, dst, *args, **kwargs):
-        if kwargs.get('src_dir_fd') != kwargs.get('dst_dir_fd'):
-            raise OSError(errno.EXDEV, 'Invalid cross-device link')
-        return real_rename(src, dst, *args, **kwargs)
-
-    monkeypatch.setattr(os, 'rename', exdev_rename)
+    # A rename from alice_home to scratch answers EXDEV
+    _patch_cross_fs_exdev(monkeypatch)
 
     # Replica 1 dies immediately after copying the first file, BEFORE unlinking its source!
     copied_in_r1 = []
@@ -1383,8 +1376,17 @@ def _patch_cross_fs_exdev(monkeypatch):
             raise OSError(errno.EXDEV, 'Invalid cross-device link')
         return real_link(s, d, *args, **kwargs)
 
+    # Linux renames through the kernel call, not os.rename
+    real_renameat2 = file_operations._try_renameat2_noreplace
+
+    def exdev_renameat2(src_dir_fd, s, dst_dir_fd, d):
+        if src_dir_fd != dst_dir_fd:
+            raise OSError(errno.EXDEV, 'Invalid cross-device link')
+        return real_renameat2(src_dir_fd, s, dst_dir_fd, d)
+
     monkeypatch.setattr(os, 'rename', exdev_rename)
     monkeypatch.setattr(os, 'link', exdev_link)
+    monkeypatch.setattr(file_operations, '_try_renameat2_noreplace', exdev_renameat2)
 
 
 def test_rename_conflict_resume_does_not_duplicate_and_keeps_existing(env, monkeypatch):
