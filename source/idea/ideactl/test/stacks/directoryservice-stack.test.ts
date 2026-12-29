@@ -421,18 +421,19 @@ describe('directoryservice stack, use_existing managed AD', () => {
     );
   });
 
-  test('the settings drop directory_id and both secret arns', async () => {
+  test('the settings keep naming the existing directory and its secrets', async () => {
+    // the settings resource deletes a row it published before and no longer does
     const { template } = await synth(
       configWith({
         'directoryservice.use_existing': { BOOL: true },
         'directoryservice.directory_id': { S: 'd-1234567890' },
       }),
     );
-    assert.deepEqual(Object.keys(settingsOf(template)).sort(), [
-      'ad_automation.sqs_queue_arn',
-      'ad_automation.sqs_queue_url',
-      'deployment_id',
-    ]);
+    const settings = settingsOf(template);
+    assert.equal(settings.directory_id, 'd-1234567890');
+    for (const key of ['root_username_secret_arn', 'root_password_secret_arn']) {
+      assert.equal(settings[key], fixtureSetting(`directoryservice.${key}`));
+    }
   });
 
   test('an empty directory_id fails the synth', async () => {

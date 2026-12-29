@@ -108,6 +108,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 ### Fixed
 
 * **Directory accounts require a password**: Active Directory marks an account added over a connection without TLS as needing no password. IDEA now clears that mark when it sets the account's password, and on the next change to an account that already has it.
+* **Moving to an existing directory**: a cluster moved from a directory IDEA created to an existing one (`directoryservice.use_existing`) keeps `directory_id` and the administrator secret settings when its `directoryservice` module is next deployed. Before, that deploy deleted them.
 * **sudo settings file on Linux desktops** is written with mode `0440`, which `visudo -c` expects.
 * Settings comments said Cognito has no VPC endpoint. It has one in commercial Regions, and IDEA does not use it.
 * **Image bakes**: a RHEL desktop bake no longer fails when a new base image boots a kernel whose development package the repositories don't carry yet (USB redirection is skipped for that image, as desktops already do at boot), and Ubuntu bakes retry a package the mirror lists before it can serve it.
