@@ -22,7 +22,7 @@ from ideasdk.context import SocaContext
 from ideasdk.utils import Utils
 from ideaclustermanager.app.accounts.ldapclient.ldap_utils import LdapUtils
 
-from typing import Optional, Dict, List, Tuple
+from typing import Callable, Optional, Dict, List, Tuple
 import ast
 import ldap  # noqa
 from ldap.dn import escape_dn_chars  # noqa
@@ -31,7 +31,7 @@ from ldap.ldapobject import LDAPObject  # noqa
 from ldap.controls import SimplePagedResultsControl  # noqa
 from ldap.controls.vlv import VLVRequestControl, VLVResponseControl  # noqa
 from ldap.controls.sss import SSSRequestControl, SSSResponseControl  # noqa
-from ldappool import ConnectionManager  # noqa
+from ldappool import ConnectionManager, StateConnector  # noqa
 from abc import abstractmethod
 from contextlib import contextmanager, nullcontext
 import base64
@@ -162,6 +162,7 @@ class AbstractLDAPClient:
             use_pool=Utils.get_as_bool(
                 options.connection_pool_enabled, DEFAULT_LDAP_ENABLE_CONNECTION_POOL
             ),
+            connector_cls=self.connector_class(),
         )
 
     # ldap wrapper methods
@@ -304,12 +305,8 @@ class AbstractLDAPClient:
         # this comes at a significant performance hit and needs to be assessed based on no. of users and size of directory
         conn = None
         try:
-            conn = ldap.initialize(self.ldap_uri)
-            conn.bind_s(
-                who=self.ldap_root_bind,
-                cred=self.ldap_root_password,
-                method=ldap.AUTH_SIMPLE,
-            )
+            conn = self.connector_class()(self.ldap_uri)
+            conn.simple_bind_s(self.ldap_root_bind, self.ldap_root_password)
 
             page_size = Utils.get_as_int(page_size, DEFAULT_LDAP_PAGE_SIZE)
             page_start = Utils.get_as_int(start, DEFAULT_LDAP_PAGE_START)
@@ -471,6 +468,10 @@ class AbstractLDAPClient:
         except Exception:  # no pending version, or it cannot be read
             return None
         return Utils.get_value_as_string('SecretString', result)
+
+    def connector_class(self) -> Callable[..., StateConnector]:
+        """What opens a connection for the root account, in the pool and outside it."""
+        return StateConnector
 
     def root_password_binds(self, password: str) -> bool:
         """Try a bind as the root user with a candidate password, outside the connection pool."""

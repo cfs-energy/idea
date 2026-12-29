@@ -1402,7 +1402,7 @@ def test_active_directory_without_tls_never_binds_with_the_password(
     monkeypatch, returncode, stderr, expected
 ):
     import ldap
-    from ideaclustermanager.app.accounts.ldapclient import active_directory_client
+    from ideaclustermanager.app.accounts.ldapclient import sealed_connection
 
     seen = {}
 
@@ -1410,7 +1410,7 @@ def test_active_directory_without_tls_never_binds_with_the_password(
         seen.update(command=command, **kwargs)
         return SimpleNamespace(returncode=returncode, stderr=stderr)
 
-    monkeypatch.setattr(active_directory_client.subprocess, 'run', run)
+    monkeypatch.setattr(sealed_connection.subprocess, 'run', run)
     monkeypatch.setattr(
         ldap, 'initialize', MagicMock(side_effect=AssertionError('no bind'))
     )
@@ -1427,10 +1427,10 @@ def test_active_directory_without_tls_never_binds_with_the_password(
 
 @pytest.mark.parametrize('username', ['-V', 'a@OTHER.REALM', 'host/dc1', ''])
 def test_a_username_kerberos_would_read_differently_is_refused(monkeypatch, username):
-    from ideaclustermanager.app.accounts.ldapclient import active_directory_client
+    from ideaclustermanager.app.accounts.ldapclient import sealed_connection
 
     monkeypatch.setattr(
-        active_directory_client.subprocess,
+        sealed_connection.subprocess,
         'run',
         MagicMock(side_effect=AssertionError('no kinit')),
     )

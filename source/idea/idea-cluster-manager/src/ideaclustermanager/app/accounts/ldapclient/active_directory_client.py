@@ -18,29 +18,21 @@ from ideaclustermanager.app.accounts.ldapclient.abstract_ldap_client import (
     DEFAULT_LDAP_CONNECTION_TIMEOUT,
     LdapClientOptions,
 )
+from ideaclustermanager.app.accounts.ldapclient.sealed_connection import (
+    SealedConnector,
+    kinit,
+)
 
+from functools import partial
 from typing import Dict, Optional
 import ldap  # noqa
 import os
 import re
-import subprocess
 import tempfile
 from ldap.filter import escape_filter_chars
 import time
 from typing import List
 
-
-# what kinit says when the directory answered and the answer is no. Anything else means it did not answer.
-KERBEROS_REFUSALS = (
-    'password incorrect',
-    'preauthentication failed',
-    'credentials have been revoked',
-    'not found in kerberos database',
-    'password has expired',
-    'password expired',
-    'must change',
-    'kdc policy rejects',
-)
 
 # userAccountControl bit PASSWD_NOTREQD
 PASSWORD_NOT_REQUIRED = 0x20
@@ -170,47 +162,41 @@ class ActiveDirectoryClient(AbstractLDAPClient):
             or re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', username or '') is None
         ):
             return False
-        timeout = Utils.get_as_float(
+        return self._kerberos_accepts(username, password)
+
+    @property
+    def _bind_timeout(self) -> float:
+        return Utils.get_as_float(
             self.options.connection_timeout, DEFAULT_LDAP_CONNECTION_TIMEOUT
         )
-        realm = self.domain_name.upper()
+
+    def _kerberos_accepts(self, username: str, password: str) -> bool:
         # shortcut: proves the password to whatever answers as the domain controller, as the
         # bind did; checking the controller too needs a keytab, add one if the network is shared
         with tempfile.TemporaryDirectory(prefix='idea-krb5-') as folder:
-            config = os.path.join(folder, 'krb5.conf')
-            with open(config, 'w') as file:
-                file.write(
-                    f'[libdefaults]\n default_realm = {realm}\n dns_lookup_kdc = true\n'
-                    ' dns_lookup_realm = false\n udp_preference_limit = 1\n'
-                    ' forwardable = false\n'
-                )
             try:
-                result = subprocess.run(
-                    ['kinit', '-c', f'FILE:{folder}/tickets', f'{username}@{realm}'],
-                    input=f'{password}\n',
-                    env={
-                        'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-                        'KRB5_CONFIG': config,
-                        'LC_ALL': 'C',
-                    },
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
+                refused = kinit(
+                    f'{username}@{self.domain_name.upper()}',
+                    password,
+                    os.path.join(folder, 'tickets'),
+                    self._bind_timeout,
                 )
-            except subprocess.TimeoutExpired:
-                raise ldap.TIMEOUT({'desc': 'Kerberos check timed out'}) from None
-            except OSError as error:
-                raise ldap.SERVER_DOWN(
-                    {'desc': f'Kerberos check could not run: {type(error).__name__}'}
-                ) from None
-        if result.returncode == 0:
-            return True
-        said = result.stderr.lower()
-        if any(refusal in said for refusal in KERBEROS_REFUSALS):
-            return False
-        # kinit names the principal and the reason here, never the password
-        self.logger.error(f'Kerberos check failed: {result.stderr.strip()[:300]}')
-        raise ldap.SERVER_DOWN({'desc': 'Kerberos check failed'})
+            except ldap.SERVER_DOWN as error:
+                self.logger.error(f'Kerberos check failed: {error}')
+                raise
+        return refused is None
+
+    def connector_class(self):
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().connector_class()
+        return partial(
+            SealedConnector, domain=self.domain_name, bind_timeout=self._bind_timeout
+        )
+
+    def root_password_binds(self, password: str) -> bool:
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().root_password_binds(password)
+        return self._kerberos_accepts(self.ldap_root_username, password)
 
     def resolve_user_bind_dn(self, username: str) -> Optional[str]:
         try:
