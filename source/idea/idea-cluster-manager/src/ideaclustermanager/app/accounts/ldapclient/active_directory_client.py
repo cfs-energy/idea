@@ -42,6 +42,9 @@ KERBEROS_REFUSALS = (
     'kdc policy rejects',
 )
 
+# userAccountControl bit PASSWD_NOTREQD
+PASSWORD_NOT_REQUIRED = 0x20
+
 
 class PasswordRefused(Exception):
     """the directory will not take this password, and asking again gets the same answer."""
@@ -336,11 +339,53 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 )
             except self.context.aws().ds().exceptions.InvalidPasswordException:
                 raise PasswordRefused() from None
+            self._require_password(username, wait_seconds=10)
         else:
             raise exceptions.soca_exception(
                 error_code=errorcodes.VALIDATION_FAILED,
                 message=f'Unable to update password. Active Directory provider is unsupported: {ad_provider}',
             )
+
+    def _require_password(self, username: str, wait_seconds: float = 0):
+        """
+        Clears "password not required", which Active Directory sets on an account added
+        without a password. It refuses until the account has one, and a password set
+        through the directory service reaches the other domain controllers some seconds
+        later. A refusal is only logged: the next password or account change tries again.
+        """
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                user = self.get_user(username, trace=False) or {}
+                control = int(user.get('user_account_control') or 0)
+                if not control & PASSWORD_NOT_REQUIRED:
+                    return
+                self.modify_s(
+                    self.build_user_dn(username),
+                    [
+                        (
+                            ldap.MOD_REPLACE,
+                            'userAccountControl',
+                            [Utils.to_bytes(str(control & ~PASSWORD_NOT_REQUIRED))],
+                        )
+                    ],
+                )
+                return
+            except Exception as error:
+                # the password or account change this follows has already succeeded
+                # only a domain controller that has not seen the password is worth asking again
+                if (
+                    not isinstance(
+                        error, (ldap.UNWILLING_TO_PERFORM, ldap.CONSTRAINT_VIOLATION)
+                    )
+                    or time.monotonic() >= deadline
+                ):
+                    self.logger.warning(
+                        'the directory still allows this account to have no password: '
+                        f'{type(error).__name__}'
+                    )
+                    return
+            time.sleep(2)
 
     def create_service_account(self, username: str, password: str) -> Dict:
         user_principal_name = f'{username}@{self.domain_name}'
@@ -459,6 +504,7 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 modify_user_attr.insert(0, ldap.MOD_REPLACE)
                 modify_user_attrs.append(tuple(modify_user_attr))
             self.modify_s(user_dn, modify_user_attrs)
+            self._require_password(username)
         else:
             self.add_s(user_dn, user_attrs)
 
