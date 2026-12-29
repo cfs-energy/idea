@@ -323,6 +323,17 @@ EOL_BASEOS = {
     OS_AMAZONLINUX2: OS_AMAZONLINUX2023,
 }
 
+# Soft-sunset base_os values mapped to their replacement. existing desktops and queue profiles
+# keep working; new desktops, new stacks, and new or switched queue profiles require an
+# administrator override (allow_sunset_os).
+SUNSET_BASEOS = {
+    OS_RHEL8: OS_RHEL10,
+    OS_ROCKY8: OS_ROCKY10,
+    OS_UBUNTU2204: OS_UBUNTU2404,
+    OS_WINDOWS2019: OS_WINDOWS2025,
+    OS_WINDOWS2022: OS_WINDOWS2025,
+}
+
 # desktop OSes whose DCV server runs on Wayland: virtual sessions only (no console sessions,
 # no Xdcv, no DCV GL). DCV 2026.0 introduced them.
 WAYLAND_DESKTOP_BASEOS = (

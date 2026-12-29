@@ -33,6 +33,36 @@ const FALSE_VALUES = ['false', 'no', 'n']
 
 type localeFormats = "browser" | "server"
 
+/** Soft-sunset base_os values mapped to their replacement; matches ideadatamodel.constants.SUNSET_BASEOS. */
+export const SUNSET_BASE_OS: Readonly<Record<string, string>> = {
+    rhel8: "rhel10",
+    rocky8: "rocky10",
+    ubuntu2204: "ubuntu2404",
+    windows2019: "windows2025",
+    windows2022: "windows2025",
+};
+
+export const SUNSET_BASE_OS_LIST: readonly string[] = Object.keys(SUNSET_BASE_OS);
+
+export function isSunsetBaseOs(baseOs?: string): boolean {
+    return Boolean(baseOs && Object.prototype.hasOwnProperty.call(SUNSET_BASE_OS, baseOs));
+}
+
+export function sunsetReplacement(baseOs?: string): string | undefined {
+    return baseOs ? SUNSET_BASE_OS[baseOs] : undefined;
+}
+
+export function sunsetReplacementTitle(baseOs?: string): string | undefined {
+    const replacement = sunsetReplacement(baseOs);
+    return replacement ? Utils.getOsTitle(replacement) : undefined;
+}
+
+function splitOsFamilyVersion(os: string): [string, number] {
+    const match = /^([a-z]+)(\d*)$/i.exec(os);
+    if (!match) return [os.toLowerCase(), 0];
+    return [match[1].toLowerCase(), match[2] ? Number(match[2]) : 0];
+}
+
 class Utils {
 
     static getUUID(): string {
@@ -469,14 +499,16 @@ class Utils {
     }
 
     static getSupportedOSChoices(osList: string[]): SocaUserInputChoice[] {
-        const options: SocaUserInputChoice[] = []
-        osList.forEach(os => {
-            options.push({
-                title: Utils.getOsTitle(os),
-                value: os
-            })
-        })
-        return options
+        const sorted = [...osList].sort((a, b) => {
+            const [famA, verA] = splitOsFamilyVersion(a);
+            const [famB, verB] = splitOsFamilyVersion(b);
+            if (famA !== famB) return famA.localeCompare(famB);
+            return verB - verA;
+        });
+        return sorted.map(os => ({
+            title: isSunsetBaseOs(os) ? `${Utils.getOsTitle(os)} (being retired)` : Utils.getOsTitle(os),
+            value: os
+        }));
     }
 
     static getTenancyChoices(): SocaUserInputChoice[] {

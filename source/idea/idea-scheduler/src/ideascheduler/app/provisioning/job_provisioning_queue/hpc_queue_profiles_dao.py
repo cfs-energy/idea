@@ -99,6 +99,9 @@ class HpcQueueProfilesDAO:
         queue_profile.image_pinned = Utils.get_value_as_bool(
             'image_pinned', db_queue_profile, False
         )
+        queue_profile.allow_sunset_os = Utils.get_value_as_bool(
+            'allow_sunset_os', db_queue_profile, False
+        )
 
         queue_management_params = SocaQueueManagementParams()
         queue_profile.queue_management_params = queue_management_params
@@ -327,6 +330,8 @@ class HpcQueueProfilesDAO:
             db_queue_profile['stack_uuid'] = queue_profile.stack_uuid
         if queue_profile.image_pinned is not None:
             db_queue_profile['image_pinned'] = queue_profile.image_pinned
+        if queue_profile.allow_sunset_os is not None:
+            db_queue_profile['allow_sunset_os'] = queue_profile.allow_sunset_os
 
         queue_management_params = queue_profile.queue_management_params
         if queue_management_params is not None:

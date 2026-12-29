@@ -1833,6 +1833,8 @@ class HpcQueueProfile(SocaBaseModel):
     # the image pipeline never changes default_job_params.instance_ami of a pinned
     # profile (false when absent)
     image_pinned: Optional[bool] = Field(default=None)
+    # administrator override permitting creating or switching this profile to a sunset OS (false when absent)
+    allow_sunset_os: Optional[bool] = Field(default=None)
     created_on: Optional[datetime] = Field(default=None)
     updated_on: Optional[datetime] = Field(default=None)
     # real time params sourced from JobProvisioningQueue

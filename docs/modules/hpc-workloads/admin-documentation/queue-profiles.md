@@ -194,6 +194,10 @@ When this list is set and Bedrock is enabled for jobs, it must also include the 
 
 #### Compute Node OS
 
+Select the default operating system for compute nodes provisioned by this queue profile.
+
+Red Hat Enterprise Linux 8 (`rhel8`), Rocky Linux 8 (`rocky8`), and Ubuntu 22.04 (`ubuntu2204`) are being retired and are marked **(being retired)**. Creating a new queue profile on one of these systems, or changing an existing profile to one, is refused unless **Allow compute nodes on this older system** (`allow_sunset_os: true`) is turned on. Existing queue profiles already on a retiring OS keep working and remain editable without turning the override on; job submissions are unaffected.
+
 #### Instance AMI
 
 Choose the default AMI to use for the compute nodes.

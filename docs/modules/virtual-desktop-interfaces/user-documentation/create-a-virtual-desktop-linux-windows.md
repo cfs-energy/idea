@@ -15,19 +15,20 @@ To launch your virtual desktop click "**Launch new Virtual Desktop"** button. Yo
 * **Operating System**: The operating system you want to use from:
   * **Linux**:
     * Amazon Linux 2023
-    * Red Hat Enterprise Linux 8
-    * Red Hat Enterprise Linux 9
     * Red Hat Enterprise Linux 10 (virtual sessions only)
-    * Rocky Linux 8
-    * Rocky Linux 9
+    * Red Hat Enterprise Linux 9
+    * Red Hat Enterprise Linux 8 (being retired)
     * Rocky Linux 10 (virtual sessions only)
-    * Ubuntu 22.04
-    * Ubuntu 24.04
+    * Rocky Linux 9
+    * Rocky Linux 8 (being retired)
     * Ubuntu 26.04 (virtual sessions only)
+    * Ubuntu 24.04
+    * Ubuntu 22.04 (being retired)
   * **Windows**:
-    * Windows Server 2019
-    * Windows Server 2022
     * Windows Server 2025
+    * Windows Server 2022 (being retired)
+    * Windows Server 2019 (being retired)
+  * A system marked **being retired** is not offered for a new desktop unless an administrator allows it. Existing desktops on it keep working.
 * **Software Stack**: A software stack is an EC2 AMI with pre-installed and pre-configured applications defined by your cluster administrator. Refer to [virtual-desktop-images-software-stacks.md](../admin-documentation/virtual-desktop-images-software-stacks.md "mention") to learn how to create custom software stack for your team.
 * **Hibernation**: Select whether or not you want to enable hibernation for your session. You must be verify if your EC2 instance supports hibernation first
 * **Virtual Desktop Size:** Instance type to provision. Select of EC2 instance types is based on the list of instances safe-listed by your cluster administrator and the project selected. You can change this value later without having to re-create a new desktop (see [modify-a-virtual-desktop.md](modify-a-virtual-desktop.md "mention"))

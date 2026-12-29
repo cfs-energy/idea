@@ -45,6 +45,15 @@ export const SUPPORTED_OS: readonly string[] = [
 /** `constants.EOL_BASEOS`: base_os values that are gone, mapped to their replacement. */
 export const EOL_BASEOS: Readonly<Record<string, string>> = { amazonlinux2: 'amazonlinux2023' };
 
+/** `constants.SUNSET_BASEOS`: base_os values being retired, mapped to their replacement. */
+export const SUNSET_BASEOS: Readonly<Record<string, string>> = {
+  rhel8: 'rhel10',
+  rocky8: 'rocky10',
+  ubuntu2204: 'ubuntu2404',
+  windows2019: 'windows2025',
+  windows2022: 'windows2025',
+};
+
 const ARCHITECTURE_X86_64 = 'x86_64';
 
 // ---------------------------------------------------------------------------------------------

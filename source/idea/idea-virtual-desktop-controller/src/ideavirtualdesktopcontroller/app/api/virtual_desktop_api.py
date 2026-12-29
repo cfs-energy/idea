@@ -98,7 +98,10 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
 from ideavirtualdesktopcontroller.app.software_stacks.virtual_desktop_software_stack_db import (
     VirtualDesktopSoftwareStackDB,
 )
-from ideavirtualdesktopcontroller.app.software_stacks.stack_expiry import StackExpiry
+from ideavirtualdesktopcontroller.app.software_stacks.stack_expiry import (
+    StackExpiry,
+    sunset_state,
+)
 from ideavirtualdesktopcontroller.app.software_stacks.virtual_desktop_software_stack_utils import (
     VirtualDesktopSoftwareStackUtils,
 )
@@ -1034,6 +1037,13 @@ class VirtualDesktopAPI(BaseAPI):
             )
             return software_stack, False
 
+        if base_os in constants.SUNSET_BASEOS and not software_stack.allow_sunset_os:
+            software_stack.failure_reason = (
+                f'{base_os} is no longer offered for new software stacks. '
+                f'Use {constants.SUNSET_BASEOS[base_os]} instead, or set allow_sunset_os to true to allow new desktops on this stack.'
+            )
+            return software_stack, False
+
         return software_stack, True
 
     @staticmethod
@@ -1490,6 +1500,19 @@ class VirtualDesktopAPI(BaseAPI):
             self._logger.error(new_software_stack.failure_reason)
             return new_software_stack
 
+        if (
+            session_base_os in constants.SUNSET_BASEOS
+            and not new_software_stack.allow_sunset_os
+        ):
+            new_software_stack = VirtualDesktopSoftwareStack(
+                failure_reason=(
+                    f'{session_base_os} is no longer offered for new software stacks. '
+                    f'Use {constants.SUNSET_BASEOS[session_base_os]} instead, or set allow_sunset_os to true to allow new desktops on this stack.'
+                )
+            )
+            self._logger.error(new_software_stack.failure_reason)
+            return new_software_stack
+
         # the person whose desktop it came from answers for it unless told otherwise
         new_software_stack.owner = new_software_stack.owner or session.owner
 
@@ -1638,11 +1661,25 @@ class VirtualDesktopAPI(BaseAPI):
         self, response: ListSoftwareStackResponse
     ) -> ListSoftwareStackResponse:
         """an expiry date is a convenience on a listing: failing to work it out loses only that"""
+        stacks = response.listing or []
+        for stack in stacks:
+            stack.sunset_state = sunset_state(stack)
         try:
-            StackExpiry(self.context).annotate(response.listing or [])
+            StackExpiry(self.context).annotate(stacks)
         except Exception as e:
             self._logger.warning(f'could not annotate stacks: {type(e).__name__}')
         return response
+
+    def _annotate_software_stack(
+        self, stack: Optional[VirtualDesktopSoftwareStack]
+    ) -> Optional[VirtualDesktopSoftwareStack]:
+        if stack is not None and Utils.is_empty(stack.failure_reason):
+            stack.sunset_state = sunset_state(stack)
+            try:
+                StackExpiry(self.context).annotate([stack])
+            except Exception as e:
+                self._logger.warning(f'could not annotate stack: {type(e).__name__}')
+        return stack
 
     def _get_session_connection_info(
         self,

@@ -303,12 +303,14 @@ export interface VirtualDesktopSoftwareStack {
   launch_tenancy?: VirtualDesktopTenancy;
   allowed_instance_types?: string[];
   image_pinned?: boolean;
+  allow_sunset_os?: boolean;
   owner?: string;
   expires_on?: string;
   clear_expires_on?: boolean;
   effective_expires_on?: string;
   expiry_state?: string;
   expiry_warning?: string;
+  sunset_state?: string;
 }
 export interface Project {
   last_task_failure?: {
@@ -824,6 +826,7 @@ export interface HpcQueueProfile {
   queue_management_params?: SocaQueueManagementParams;
   default_job_params?: SocaJobParams;
   image_pinned?: boolean;
+  allow_sunset_os?: boolean;
   created_on?: string;
   updated_on?: string;
   status?: string;

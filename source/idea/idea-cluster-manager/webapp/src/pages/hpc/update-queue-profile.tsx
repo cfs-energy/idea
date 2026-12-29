@@ -15,10 +15,10 @@ import {IdeaFormValidate} from "../../components/form-field/form-field";
 import React, {Component, RefObject} from "react";
 
 import IdeaWizard from '../../components/wizard'
-import Utils from "../../common/utils";
+import Utils, {SUNSET_BASE_OS_LIST} from "../../common/utils";
 import {AppContext} from "../../common";
 import {HpcQueueProfile, Project, SocaUserInputParamMetadata} from "../../client/data-model";
-import {allowNewFsxLustreInitialValue, fsxThroughputFormValues, prepareQueueProfileForSave, SCRATCH_OFF_NOTICE, SCRATCH_PROVIDER_NOTICE, scratchProviderShown, snapshotQueueProfile, SPOT_OFF_NOTICE} from "./hpc-utils";
+import {allowNewFsxLustreInitialValue, fsxThroughputFormValues, prepareQueueProfileForSave, queueProfileSunsetBlockedReason, SCRATCH_OFF_NOTICE, SCRATCH_PROVIDER_NOTICE, scratchProviderShown, snapshotQueueProfile, SPOT_OFF_NOTICE} from "./hpc-utils";
 import {SchedulerAdminClient} from "../../client";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
@@ -469,44 +469,29 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                                                     validate: {
                                                         required: true
                                                     },
-                                                    choices: [
-                                                        {
-                                                            title: 'Amazon Linux 2023',
-                                                            value: 'amazonlinux2023'
-                                                        },
-                                                        {
-                                                            title: 'Red Hat Enterprise Linux 8',
-                                                            value: 'rhel8'
-                                                        },
-                                                        {
-                                                            title: 'Red Hat Enterprise Linux 9',
-                                                            value: 'rhel9'
-                                                        },
-                                                        {
-                                                            title: 'Red Hat Enterprise Linux 10',
-                                                            value: 'rhel10'
-                                                        },
-                                                        {
-                                                            title: 'Rocky Linux 8',
-                                                            value: 'rocky8'
-                                                        },
-                                                        {
-                                                            title: 'Rocky Linux 9',
-                                                            value: 'rocky9'
-                                                        },
-                                                        {
-                                                            title: 'Rocky Linux 10',
-                                                            value: 'rocky10'
-                                                        },
-                                                        {
-                                                            title: 'Ubuntu 22.04',
-                                                            value: 'ubuntu2204'
-                                                        },
-                                                        {
-                                                            title: 'Ubuntu 24.04',
-                                                            value: 'ubuntu2404'
-                                                        }
-                                                    ]
+                                                    choices: Utils.getSupportedOSChoices([
+                                                        'amazonlinux2023',
+                                                        'rhel10',
+                                                        'rhel9',
+                                                        'rhel8',
+                                                        'rocky10',
+                                                        'rocky9',
+                                                        'rocky8',
+                                                        'ubuntu2404',
+                                                        'ubuntu2204',
+                                                    ])
+                                                },
+                                                {
+                                                    name: 'allow_sunset_os',
+                                                    title: 'Allow compute nodes on this older system',
+                                                    description: 'This operating system is being retired; turn this on only if this queue profile must launch compute nodes on it.',
+                                                    param_type: 'confirm',
+                                                    data_type: 'bool',
+                                                    default: false,
+                                                    when: {
+                                                        param: 'default_job_params.base_os',
+                                                        in: [...SUNSET_BASE_OS_LIST]
+                                                    }
                                                 },
                                                 {
                                                     name: 'default_job_params.instance_ami',
@@ -1056,6 +1041,15 @@ export class HpcUpdateQueueProfile extends Component<HpcUpdateQueueProfileProps,
                         onSubmit={() => {
                             const queueProfile = this.getWizard().getValues()
                             prepareQueueProfileForSave(queueProfile, this.state.loaded)
+                            const sunsetError = queueProfileSunsetBlockedReason(
+                                this.isCreate(),
+                                queueProfile,
+                                this.state.loaded
+                            )
+                            if (sunsetError) {
+                                this.getWizard().setError('INVALID_PARAMS', sunsetError)
+                                return Promise.resolve(false)
+                            }
 
                             let invoke
                             if (this.isCreate()) {

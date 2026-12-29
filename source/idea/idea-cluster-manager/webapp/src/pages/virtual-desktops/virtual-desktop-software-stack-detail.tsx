@@ -14,16 +14,16 @@
 import React, {Component, RefObject} from "react";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import {Button, ColumnLayout, Container, Header, Link, StatusIndicator, formatSize} from "../../ui";
+import {Button, ColumnLayout, Container, Header, Link, formatSize} from "../../ui";
 import {clusterDateTime} from "./cluster-time";
 import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import {Project, VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, VirtualDesktopTenancy} from "../../client/data-model";
-import Utils from "../../common/utils";
+import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../common/utils";
 import VirtualDesktopSoftwareStackEditForm from "./forms/virtual-desktop-software-stack-edit-form";
-import {describeExpiry} from "./virtual-desktop-software-stacks";
+import {describeExpiry, describeStackStatus} from "./virtual-desktop-software-stacks";
 import {VirtualDesktopAdminClient} from "../../client";
 import {withRouter} from "../../navigation/navigation-utils";
 import {DetailLoadState, DetailLoadStatus} from "./components/detail-load-state";
@@ -145,6 +145,12 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                         <KeyValue title="Stack ID" value={stack.stack_id} clipboard={true}/>
                         <KeyValue title="Owner" value={stack.owner || '—'}/>
                         <KeyValue title="Expires" value={describeExpiry(stack)}/>
+                        {isSunsetBaseOs(stack.base_os) && (
+                            <KeyValue
+                                title="New desktops on this older system"
+                                value={stack.allow_sunset_os ? 'Allowed' : `Blocked — use ${sunsetReplacementTitle(stack.base_os)}`}
+                            />
+                        )}
                         <KeyValue title="Tenancy" value={tenancy}/>
                         <KeyValue title="Created" value={clusterDateTime(stack.created_on)} mono/>
                     </ColumnLayout>
@@ -195,8 +201,7 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                     <Header
                         variant={"h1"}
                         description={this.state.loadStatus === 'ready' ? <span className="vd-detail__summary">
-                            {this.state.softwareStack.enabled === false
-                                ? <StatusIndicator type="stopped">Disabled</StatusIndicator> : <StatusIndicator type="success">Enabled</StatusIndicator>}
+                            {describeStackStatus(this.state.softwareStack)}
                             <span>{Utils.getOsTitle(this.state.softwareStack.base_os)}</span>
                             {this.state.inUse !== undefined && <Link href={sessionsHref({stack_id: this.getSoftwareStackId()})}>
                                 {this.state.inUse === 1 ? '1 desktop uses it' : `${this.state.inUse} desktops use it`}</Link>}
@@ -217,7 +222,7 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                             <VirtualDesktopSoftwareStackEditForm
                                 ref={this.editStackForm}
                                 softwareStack={this.state.softwareStack}
-                                onSubmit={(stack_id: string, base_os: VirtualDesktopBaseOS, name: string, description: string, projects: Project[], pool_enabled: boolean, pool_asg_name: string, launch_tenancy: VirtualDesktopTenancy, allowed_instance_types?: string[], ami_id?: string, min_ram?: number, min_storage?: number, owner?: string, expiry?: {expires_on?: string, clear_expires_on?: boolean}) => {
+                                onSubmit={(stack_id: string, base_os: VirtualDesktopBaseOS, name: string, description: string, projects: Project[], pool_enabled: boolean, pool_asg_name: string, launch_tenancy: VirtualDesktopTenancy, allowed_instance_types?: string[], ami_id?: string, min_ram?: number, min_storage?: number, owner?: string, expiry?: {expires_on?: string, clear_expires_on?: boolean}, allow_sunset_os?: boolean) => {
                                     return this.getVirtualDesktopAdminClient().updateSoftwareStack({
                                             software_stack: {
                                                 stack_id: stack_id,
@@ -232,6 +237,7 @@ class VirtualDesktopSoftwareStackDetail extends Component<VirtualDesktopSoftware
                                                 ami_id: ami_id,
                                                 owner: owner,
                                                 ...expiry,
+                                                ...(allow_sunset_os !== undefined ? {allow_sunset_os} : {}),
                                                 min_ram: min_ram ? {
                                                     value: min_ram,
                                                     unit: 'gb'

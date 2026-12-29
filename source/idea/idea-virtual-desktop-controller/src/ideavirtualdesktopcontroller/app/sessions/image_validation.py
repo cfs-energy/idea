@@ -553,6 +553,7 @@ class ImageTestLauncher:
         stack.ami_id = record.image_id
         stack.projects = [project]
         stack.enabled = True
+        stack.allow_sunset_os = True
         stack.pool_enabled = False
         stack.pool_asg_name = None
         stack.image_pinned = True

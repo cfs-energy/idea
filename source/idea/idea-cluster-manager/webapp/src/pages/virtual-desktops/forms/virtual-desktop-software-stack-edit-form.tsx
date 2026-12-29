@@ -16,7 +16,7 @@ import {VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, Project, VirtualDeskt
 import IdeaForm from "../../../components/form";
 import {ProjectsClient} from "../../../client";
 import {AppContext} from "../../../common";
-import Utils from "../../../common/utils";
+import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../../common/utils";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
 import {asInstanceTypes, sortSizes} from "../desktop-sizes";
 
@@ -37,7 +37,8 @@ export interface VirtualDesktopSoftwareStackEditFormProps {
         min_ram?: number,
         min_storage?: number,
         owner?: string,
-        expiry?: {expires_on?: string, clear_expires_on?: boolean}
+        expiry?: {expires_on?: string, clear_expires_on?: boolean},
+        allow_sunset_os?: boolean
     ) => Promise<boolean>
 }
 
@@ -240,7 +241,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                         min_ram,
                         min_storage,
                         (values.owner ?? '').trim(),
-                        expiryChange(values.expires_on, this.props.softwareStack?.expires_on)
+                        expiryChange(values.expires_on, this.props.softwareStack?.expires_on),
+                        isSunsetBaseOs(base_os) ? Utils.asBoolean(values.allow_sunset_os, false) : undefined
                     ).then(result => {
                         this.hideForm()
                         return Promise.resolve(result)
@@ -283,6 +285,14 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                             required: true
                         }
                     },
+                    ...(isSunsetBaseOs(this.props.softwareStack?.base_os) ? [{
+                        name: 'allow_sunset_os',
+                        title: 'Allow new desktops on this older system',
+                        description: `${Utils.getOsTitle(this.props.softwareStack.base_os)} is being retired in favor of ${sunsetReplacementTitle(this.props.softwareStack.base_os)}; turning this off stops new desktops without affecting existing ones.`,
+                        data_type: 'bool',
+                        param_type: 'confirm' as const,
+                        default: Boolean(this.props.softwareStack?.allow_sunset_os)
+                    }] : []),
                     {
                         name: 'owner',
                         title: 'Owner',

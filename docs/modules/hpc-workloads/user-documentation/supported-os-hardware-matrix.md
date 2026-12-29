@@ -8,21 +8,21 @@ description: Which base_os values work with which regions, hardware features and
 
 ## Base operating systems
 
-| `base_os` value   | Distribution                | Status                               |
-| ----------------- | --------------------------- | ------------------------------------ |
-| `amazonlinux2023` | Amazon Linux 2023           | Supported. Default for new installs. |
-| `rhel8`           | Red Hat Enterprise Linux 8  | Supported.                           |
-| `rhel9`           | Red Hat Enterprise Linux 9  | Supported.                           |
-| `rhel10`          | Red Hat Enterprise Linux 10 | Supported.                           |
-| `rocky8`          | Rocky Linux 8               | Supported.                           |
-| `rocky9`          | Rocky Linux 9               | Supported.                           |
-| `rocky10`         | Rocky Linux 10              | Supported.                           |
-| `ubuntu2204`      | Ubuntu 22.04                | Accepted; no AMIs published.         |
-| `ubuntu2404`      | Ubuntu 24.04                | Accepted; no AMIs published.         |
+| `base_os` value   | Distribution                | Status                                                                                      |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------- |
+| `amazonlinux2023` | Amazon Linux 2023           | Supported. Default for new installs.                                                        |
+| `rhel8`           | Red Hat Enterprise Linux 8  | Being retired (use `rhel10`). Existing desktops and queues keep working; new ones require an admin override. |
+| `rhel9`           | Red Hat Enterprise Linux 9  | Supported.                                                                                  |
+| `rhel10`          | Red Hat Enterprise Linux 10 | Supported.                                                                                  |
+| `rocky8`          | Rocky Linux 8               | Being retired (use `rocky10`). Existing desktops and queues keep working; new ones require an admin override. |
+| `rocky9`          | Rocky Linux 9               | Supported.                                                                                  |
+| `rocky10`         | Rocky Linux 10              | Supported.                                                                                  |
+| `ubuntu2204`      | Ubuntu 22.04                | Being retired (use `ubuntu2404`); no AMIs published. Existing desktops and queues keep working; new ones require an admin override. |
+| `ubuntu2404`      | Ubuntu 24.04                | Accepted; no AMIs published.                                                                |
 
 `amazonlinux2` is not an accepted value (EOL 2026-06-30). Existing virtual desktop software stacks and sessions on it stay readable and deletable; nothing new can be created on it.
 
-Windows values (`windows2019`, `windows2022`, `windows2025`) are used only by virtual desktops and skip the bootstrap steps below.
+Windows values (`windows2019`, `windows2022`, `windows2025`) are used only by virtual desktops and skip the bootstrap steps below. `windows2019` and `windows2022` are being retired (use `windows2025`): existing desktops keep working, and new desktops are not offered by default without an administrator override.
 
 ### EL 10
 

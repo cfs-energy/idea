@@ -23,7 +23,7 @@ import "./desktops.css";
 import {ListSummary} from "./components/list-summary";
 import IdeaForm from "../../components/form";
 import {Project, SocaUserInputChoice, VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, BaseSoftwareStackAmiRefreshResult, VirtualDesktopTenancy} from '../../client/data-model'
-import Utils from "../../common/utils";
+import Utils, {isSunsetBaseOs, SUNSET_BASE_OS_LIST, sunsetReplacementTitle} from "../../common/utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {Box, Button, Link, Modal, StatusIndicator, Table, SpaceBetween} from "../../ui";
@@ -82,6 +82,64 @@ export function deleteBlockedReason(stacks: VirtualDesktopSoftwareStack[]): stri
         : `Unselect the base stack${base.length > 1 ? 's' : ''} (${base.map(stack => stack.stack_id).join(', ')}), they can't be deleted.`
 }
 
+export function isSunsetBlocked(stack: VirtualDesktopSoftwareStack): boolean {
+    if (stack.sunset_state !== undefined) return stack.sunset_state === 'blocked'
+    return isSunsetBaseOs(stack.base_os) && !stack.allow_sunset_os
+}
+
+export function isSunsetAllowed(stack: VirtualDesktopSoftwareStack): boolean {
+    if (stack.sunset_state !== undefined) return stack.sunset_state === 'allowed'
+    return isSunsetBaseOs(stack.base_os) && Boolean(stack.allow_sunset_os)
+}
+
+export function describeStackStatus(stack: VirtualDesktopSoftwareStack) {
+    if (stack.enabled === false) {
+        return <StatusIndicator type="stopped">Disabled</StatusIndicator>
+    }
+    if (isSunsetBlocked(stack)) {
+        return <StatusIndicator type="warning">No new desktops (being retired)</StatusIndicator>
+    }
+    if (isSunsetAllowed(stack)) {
+        return <StatusIndicator type="success">Enabled (older OS allowed)</StatusIndicator>
+    }
+    return <StatusIndicator type="success">Enabled</StatusIndicator>
+}
+
+export function allowSunsetBlockedReason(stacks: VirtualDesktopSoftwareStack[]): string | undefined {
+    if (stacks.length === 0) return 'Select a stack first.'
+    if (stacks.some(stack => !isSunsetBaseOs(stack.base_os))) {
+        return 'Select only stacks on an operating system being retired.'
+    }
+    if (stacks.every(stack => Boolean(stack.allow_sunset_os))) {
+        return 'New desktops are already allowed on the selected stacks.'
+    }
+    return undefined
+}
+
+export function stopSunsetBlockedReason(stacks: VirtualDesktopSoftwareStack[]): string | undefined {
+    if (stacks.length === 0) return 'Select a stack first.'
+    if (stacks.some(stack => !isSunsetBaseOs(stack.base_os))) {
+        return 'Select only stacks on an operating system being retired.'
+    }
+    if (stacks.every(stack => !stack.allow_sunset_os)) {
+        return 'New desktops are already stopped on the selected stacks.'
+    }
+    return undefined
+}
+
+export function describeSunsetConfirmation(stacks: VirtualDesktopSoftwareStack[]): string {
+    const seen = new Set<string>()
+    const pairs: string[] = []
+    for (const stack of stacks) {
+        const os = stack.base_os
+        if (os && !seen.has(os) && isSunsetBaseOs(os)) {
+            seen.add(os)
+            pairs.push(`${Utils.getOsTitle(os)} is being retired in favor of ${sunsetReplacementTitle(os)}.`)
+        }
+    }
+    return pairs.join(' ')
+}
+
 export function describeExpiry(stack: VirtualDesktopSoftwareStack) {
     if (!stack.effective_expires_on) {
         return 'Never'
@@ -115,10 +173,7 @@ const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.Colum
     {
         id: 'enabled',
         header: 'Status',
-        cell: e => {
-            return (e.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-                <StatusIndicator type="stopped">Disabled</StatusIndicator>
-        },
+        cell: e => describeStackStatus(e),
         sortingComparator: (a, b) => {
             const valueA = a.enabled ? 1 : 0;
             const valueB = b.enabled ? 1 : 0;
@@ -385,6 +440,13 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     return
                 }
                 const values = this.getCreateSoftwareStackForm().getValues()
+                if (isSunsetBaseOs(values.base_os) && !Utils.asBoolean(values.allow_sunset_os, false)) {
+                    this.getCreateSoftwareStackForm().setError(
+                        'INVALID_PARAMS',
+                        `${Utils.getOsTitle(values.base_os)} is being retired. Choose ${sunsetReplacementTitle(values.base_os)}, or turn on "Allow new desktops on this older system" to create this stack.`
+                    )
+                    return
+                }
                 let projects: Project[] = []
                 values.projects.forEach((project_id: string) => {
                     projects.push({
@@ -400,6 +462,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                             description: values.description,
                             ami_id: values.ami_id.toLowerCase().trim(),
                             base_os: values.base_os,
+                            allow_sunset_os: isSunsetBaseOs(values.base_os) ? Utils.asBoolean(values.allow_sunset_os, false) : undefined,
                             gpu: values.gpu,
                             min_storage: {
                                 value: values.root_storage_size,
@@ -484,6 +547,18 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     },
                     default: 'amazonlinux2023',
                     choices: this.state.supportedOsChoices
+                },
+                {
+                    name: 'allow_sunset_os',
+                    title: 'Allow new desktops on this older system',
+                    description: 'This operating system is being retired; turn this on only if new desktops still need to launch from this stack.',
+                    data_type: 'bool',
+                    param_type: 'confirm',
+                    default: false,
+                    when: {
+                        param: 'base_os',
+                        in: [...SUNSET_BASE_OS_LIST]
+                    }
                 },
                 {
                     name: 'root_storage_size',
@@ -836,7 +911,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     min_ram?: number,
                     min_storage?: number,
                     owner?: string,
-                    expiry?: {expires_on?: string, clear_expires_on?: boolean}
+                    expiry?: {expires_on?: string, clear_expires_on?: boolean},
+                    allow_sunset_os?: boolean
                 ) => {
                     return this.getVirtualDesktopAdminClient().updateSoftwareStack({
                             software_stack: {
@@ -852,6 +928,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                                 ami_id: ami_id,
                                 owner: owner,
                                 ...expiry,
+                                ...(allow_sunset_os !== undefined ? {allow_sunset_os} : {}),
                                 min_ram: min_ram ? {
                                     value: min_ram,
                                     unit: 'gb'
@@ -955,6 +1032,20 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                         text: this.getToggleActionText(),
                         disabled: !this.isSelected(),
                         onClick: this.toggleSoftwareStackEnabled
+                    },
+                    {
+                        id: 'allow-sunset-desktops',
+                        text: 'Allow new desktops',
+                        disabled: allowSunsetBlockedReason(this.getSelectedSoftwareStacks()) !== undefined,
+                        disabledReason: allowSunsetBlockedReason(this.getSelectedSoftwareStacks()),
+                        onClick: this.allowSunsetNewDesktops
+                    },
+                    {
+                        id: 'stop-sunset-desktops',
+                        text: 'Stop new desktops',
+                        disabled: stopSunsetBlockedReason(this.getSelectedSoftwareStacks()) !== undefined,
+                        disabledReason: stopSunsetBlockedReason(this.getSelectedSoftwareStacks()),
+                        onClick: this.stopSunsetNewDesktops
                     },
                     {
                         id: 'delete-software-stack',
@@ -1160,6 +1251,74 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
         const plural = selectedStacks.length > 1 ? 's' : '';
 
         return `${action} Stack${plural}`;
+    }
+
+    applySunsetOverride = (selectedSoftwareStacks: VirtualDesktopSoftwareStack[], allow: boolean) => {
+        const plural = selectedSoftwareStacks.length > 1;
+        const promises = selectedSoftwareStacks.map(softwareStack => {
+            return this.getVirtualDesktopAdminClient().updateSoftwareStack({
+                // status only: the controller changes nothing else
+                software_stack: {
+                    stack_id: softwareStack.stack_id,
+                    base_os: softwareStack.base_os,
+                    allow_sunset_os: allow
+                }
+            });
+        });
+
+        Promise.all(promises)
+            .then(() => {
+                this.setFlashMessage(
+                    allow
+                        ? <>Allowed new desktops on {selectedSoftwareStacks.length} software stack{plural ? 's' : ''}</>
+                        : <>Stopped new desktops on {selectedSoftwareStacks.length} software stack{plural ? 's' : ''}</>,
+                    'success'
+                );
+                this.setState({
+                    softwareStackSelected: false
+                }, () => {
+                    this.refreshSoon();
+                });
+            })
+            .catch(error => {
+                this.setFlashMessage(
+                    <>Error updating software stack{plural ? 's' : ''}: {error.message}</>,
+                    'error'
+                );
+            });
+    }
+
+    allowSunsetNewDesktops = () => {
+        const selectedSoftwareStacks = this.getSelectedSoftwareStacks();
+        if (allowSunsetBlockedReason(selectedSoftwareStacks) !== undefined) {
+            return;
+        }
+        const plural = selectedSoftwareStacks.length > 1;
+        const stackNames = selectedSoftwareStacks.map(stack => stack.name).join(', ');
+        const osSummary = describeSunsetConfirmation(selectedSoftwareStacks);
+        this.setState({
+            confirmAction: {
+                actionTitle: 'Allow new desktops',
+                actionText: (
+                    <SpaceBetween size="s">
+                        <Box>{osSummary}</Box>
+                        <Box>Allow new desktops on {plural ? 'these software stacks' : 'this software stack'}: <strong>{stackNames}</strong>?</Box>
+                    </SpaceBetween>
+                ),
+                onConfirm: () => this.applySunsetOverride(selectedSoftwareStacks, true),
+                onCancel: () => {}
+            }
+        }, () => {
+            this.getActionConfirmModal().show();
+        });
+    }
+
+    stopSunsetNewDesktops = () => {
+        const selectedSoftwareStacks = this.getSelectedSoftwareStacks();
+        if (stopSunsetBlockedReason(selectedSoftwareStacks) !== undefined) {
+            return;
+        }
+        this.applySunsetOverride(selectedSoftwareStacks, false);
     }
 
     getDeleteActionText(): string {

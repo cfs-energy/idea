@@ -354,3 +354,30 @@ it("the installer does not offer FSx for Lustre for the apps or data storage", a
     assert.deepEqual(find(params, name).choices.map((choice: any) => choice.value), ["efs"], name);
   }
 });
+
+it("the installer does not offer sunset base OS values, while values files still accept them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { load } = await import("js-yaml");
+  const { EOL_BASEOS, SUNSET_BASEOS, SUPPORTED_OS } = await import("../../src/config/values.ts");
+
+  assert.deepEqual(SUNSET_BASEOS, {
+    rhel8: "rhel10",
+    rocky8: "rocky10",
+    ubuntu2204: "ubuntu2404",
+    windows2019: "windows2025",
+    windows2022: "windows2025",
+  });
+
+  const params = load(readFileSync(new URL("../../resources/input_params/install_params.yml", import.meta.url), "utf8")) as any;
+  const find = (node: any, name: string): any => {
+    if (Array.isArray(node)) { for (const item of node) { const hit = find(item, name); if (hit) return hit; } }
+    else if (node && typeof node === "object") { if (node.name === name && Array.isArray(node.choices)) return node; for (const value of Object.values(node)) { const hit = find(value, name); if (hit) return hit; } }
+    return undefined;
+  };
+  const choices: string[] = find(params, "base_os").choices.map((choice: any) => choice.value);
+  for (const os of Object.keys(SUNSET_BASEOS)) {
+    assert.ok(!choices.includes(os), `installer must not offer ${os}`);
+    assert.equal(EOL_BASEOS[os], undefined, `${os} must not be EOL`);
+    assert.ok(SUPPORTED_OS.includes(os), `values files must still accept ${os}`);
+  }
+});

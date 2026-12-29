@@ -14,7 +14,7 @@
 import {
     HpcQueueProfile, ListProjectsRequest, SocaFSxLustreConfig, ListProjectsResult, Project, SocaJobParams, SocaJob
 } from "../../client/data-model";
-import Utils from "../../common/utils";
+import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../common/utils";
 import dot from "../../common/dot";
 
 export type JobElapsedState = 'not-started' | 'no-walltime' | 'within-limit' | 'near-limit' | 'over-limit'
@@ -105,6 +105,18 @@ const FSX_LUSTRE_CLEARED = {
     deployment_type: null,
     per_unit_throughput: null,
     size: null,
+}
+
+export function queueProfileSunsetBlockedReason(
+    isCreate: boolean,
+    queueProfile: HpcQueueProfile | undefined,
+    loaded: HpcQueueProfile | undefined,
+): string | undefined {
+    const baseOs = queueProfile?.default_job_params?.base_os;
+    if (!isSunsetBaseOs(baseOs)) return undefined;
+    if (!isCreate && loaded?.default_job_params?.base_os === baseOs) return undefined;
+    if (queueProfile?.allow_sunset_os) return undefined;
+    return `${Utils.getOsTitle(baseOs)} is being retired. Choose ${sunsetReplacementTitle(baseOs)}, or turn on "Allow compute nodes on this older system" to use it.`;
 }
 
 /**

@@ -2812,3 +2812,72 @@ test("two-run upgrade: interrupted Run 1 and Run 2 both resume cleanly", async (
     assert.ok(out.some((line) => line.includes("sso remove-user-pool")));
   });
 });
+
+test("preview-upgrade and upgrade-cluster print a non-blocking notice for enabled sunset stacks without override, and nothing when none match", async () => {
+  // With matching and non-matching stacks: only enabled sunset stacks without allow_sunset_os appear
+  await withFixture(async (state) => {
+    await routineReleaseFixture(state);
+    const { deps, rows } = state;
+    rows[`${clusterName}.vdc.controller.software-stacks`] = [
+      { stack_id: "ss-rhel8", base_os: "rhel8", name: "Legacy RHEL 8", enabled: true },
+      { stack_id: "ss-rhel8-allowed", base_os: "rhel8", name: "Allowed RHEL 8", enabled: true, allow_sunset_os: true },
+      { stack_id: "ss-rocky8-disabled", base_os: "rocky8", name: "Disabled Rocky 8", enabled: false },
+      { stack_id: "ss-rhel10", base_os: "rhel10", name: "Current RHEL 10", enabled: true },
+    ];
+
+    const previewOut: string[] = [];
+    const previewDeps = Object.create(deps) as UpgradeDeps;
+    previewDeps.out = (line) => previewOut.push(line);
+    previewDeps.loadUpgradeDriftInput = (options) => prepareUpgradeDriftInput(deps, options, true);
+    const report = await configUpgradePreview(previewDeps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      skipReleaseImageCheck: true,
+    });
+    assert.deepEqual(report.blockingFindings, []);
+    const previewText = previewOut.join("\n");
+    assert.match(previewText, /NOTICE:.*Legacy RHEL 8.*ss-rhel8.*rhel8 -> rhel10/);
+    assert.match(previewText, /Allow new desktops/);
+    assert.ok(!previewText.includes("ss-rhel8-allowed"));
+    assert.ok(!previewText.includes("ss-rocky8-disabled"));
+    assert.ok(!previewText.includes("ss-rhel10"));
+
+    // upgrade-cluster also prints the notice before mutating and does not block
+    const upgradeOut: string[] = [];
+    deps.out = (line) => upgradeOut.push(line);
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      skipReleaseImageCheck: true,
+    });
+    const upgradeText = upgradeOut.join("\n");
+    assert.match(upgradeText, /NOTICE:.*Legacy RHEL 8.*ss-rhel8/);
+  });
+
+  // When no enabled sunset stacks lack the override, nothing is printed
+  await withFixture(async (state) => {
+    await routineReleaseFixture(state);
+    const { deps, rows } = state;
+    rows[`${clusterName}.vdc.controller.software-stacks`] = [
+      { stack_id: "ss-rhel8-allowed", base_os: "rhel8", name: "Allowed RHEL 8", enabled: true, allow_sunset_os: true },
+      { stack_id: "ss-rhel10", base_os: "rhel10", name: "Current RHEL 10", enabled: true },
+    ];
+    const previewOut: string[] = [];
+    const previewDeps = Object.create(deps) as UpgradeDeps;
+    previewDeps.out = (line) => previewOut.push(line);
+    previewDeps.loadUpgradeDriftInput = (options) => prepareUpgradeDriftInput(deps, options, true);
+    const report = await configUpgradePreview(previewDeps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      skipReleaseImageCheck: true,
+    });
+    assert.deepEqual(report.notices, undefined);
+    assert.ok(!previewOut.join("\n").includes("NOTICE:"));
+  });
+});

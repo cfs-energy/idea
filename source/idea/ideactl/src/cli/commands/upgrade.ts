@@ -41,7 +41,7 @@ import {
   type UpgradeDriftInput,
   type UpgradeDriftReport,
 } from "../../config/upgrade-drift.ts";
-import { loadValuesFile } from "../../config/values.ts";
+import { loadValuesFile, SUNSET_BASEOS } from "../../config/values.ts";
 import { vpcEndpointsFor } from "../../config/vpc-endpoints.ts";
 import { ideaVersion } from "../../version.ts";
 import { awsClientOptions, type AwsClientOptions } from "../aws-client-options.ts";
@@ -476,6 +476,41 @@ async function findEolReferences(deps: UpgradeDeps, clusterName: string): Promis
     }
   }
   return findings;
+}
+
+async function findSunsetSoftwareStacks(
+  deps: UpgradeDeps,
+  clusterName: string,
+  modules?: readonly ModuleInfo[],
+): Promise<EolStack[]> {
+  const affected: EolStack[] = [];
+  for (const module of modules ?? await clusterModules(deps, clusterName)) {
+    if (module.name !== "virtual-desktop-controller") continue;
+    const tableName = `${clusterName}.${module.module_id}.controller.software-stacks`;
+    for (const row of await scanModuleTable(deps, tableName)) {
+      const baseOs = valueAsString(row["base_os"]);
+      if (SUNSET_BASEOS[baseOs] === undefined) continue;
+      if (row["enabled"] === false) continue;
+      if (row["allow_sunset_os"] === true) continue;
+      affected.push({
+        stackId: valueAsString(row["stack_id"]),
+        baseOs,
+        name: valueAsString(row["name"], "<unnamed>"),
+        architecture: valueAsString(row["architecture"], "<unknown>"),
+      });
+    }
+  }
+  return affected;
+}
+
+function formatSunsetStacksNotice(stacks: readonly EolStack[]): string[] {
+  if (stacks.length === 0) return [];
+  const list = stacks
+    .map((stack) => `${stack.name} (${stack.stackId}, ${stack.baseOs} -> ${SUNSET_BASEOS[stack.baseOs]})`)
+    .join(", ");
+  return [
+    `${stacks.length} enabled software stack(s) use a Base OS being retired and will stop accepting new desktops: ${list}. Existing desktops are unaffected. To allow new desktops on a stack, open Software stacks in the portal and choose Actions -> Allow new desktops, or edit the stack.`,
+  ];
 }
 
 async function planEolSoftwareStacks(deps: UpgradeDeps, clusterName: string): Promise<EolPlan[]> {
@@ -1475,6 +1510,9 @@ export async function prepareUpgradeDriftInput(
   );
   const generated = await generatedPreviewEntries(deps, options, baseOs, current);
   const blockingFindings: string[] = [];
+  const notices = formatSunsetStacksNotice(
+    await findSunsetSoftwareStacks(deps, options.clusterName, modules),
+  );
   const phase3 = await planUpgradePhase3Entries(
     deps, options, modules, current, amiId, baseOs, ideaVersion(),
     preview ? (message) => blockingFindings.push(message) : undefined,
@@ -1485,6 +1523,7 @@ export async function prepareUpgradeDriftInput(
     generated,
     phase3,
     blockingFindings,
+    ...(notices.length > 0 ? { notices } : {}),
     providerCutover: planMetricsProviderCutover(generated, current),
     stacks: inferredStackPlans(current, modules, options.modules),
     replaceGlobalSettings: options.skipGlobalSettingsUpdate !== true,

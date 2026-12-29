@@ -172,6 +172,8 @@ class VirtualDesktopSoftwareStack(SocaBaseModel):
     allowed_instance_types: Optional[List[str]] = Field(default=None)
     # the image pipeline never repoints a pinned stack (false when absent)
     image_pinned: Optional[bool] = Field(default=None)
+    # administrator override permitting new desktops on a sunset OS (false when absent)
+    allow_sunset_os: Optional[bool] = Field(default=None)
     # who answers for a stack nothing rebuilds, and the date it stops being offered
     owner: Optional[str] = Field(default=None)
     expires_on: Optional[datetime] = Field(default=None)
@@ -181,6 +183,7 @@ class VirtualDesktopSoftwareStack(SocaBaseModel):
     effective_expires_on: Optional[datetime] = Field(default=None)
     expiry_state: Optional[str] = Field(default=None)
     expiry_warning: Optional[str] = Field(default=None)
+    sunset_state: Optional[str] = Field(default=None)
 
 
 class VirtualDesktopOrphanInstance(SocaBaseModel):

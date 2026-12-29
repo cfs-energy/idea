@@ -30,7 +30,7 @@ import {IdeaAppLayoutProps} from "../../components/app-layout";
 import IdeaForm from "../../components/form";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
 import VirtualDesktopSessionStatusIndicator, {desktopStateLabel} from "./components/virtual-desktop-session-status-indicator";
-import Utils from "../../common/utils";
+import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../common/utils";
 import {FlashbarProps} from "../../ui";
 import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-session-form";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -370,6 +370,8 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
     }
 
     buildCreateSoftwareStackFromSessionForm() {
+        const sessionBaseOs = this.state.sessionForSoftwareStack?.base_os ?? this.state.sessionForSoftwareStack?.software_stack?.base_os;
+        const sunsetSession = isSunsetBaseOs(sessionBaseOs);
         return (
             <IdeaForm
                 ref={this.createSoftwareStackForm}
@@ -387,6 +389,13 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                         return
                     }
                     const values = this.getCreateSoftwareStackForm().getValues()
+                    if (sunsetSession && !Utils.asBoolean(values.allow_sunset_os, false)) {
+                        this.getCreateSoftwareStackForm().setError(
+                            'INVALID_PARAMS',
+                            `${Utils.getOsTitle(sessionBaseOs)} is being retired. Choose ${sunsetReplacementTitle(sessionBaseOs)}, or turn on "Allow new desktops on this older system" to create this stack.`
+                        )
+                        return
+                    }
 
                     let projectValues: any[] = [];
                     values.projects.forEach((project: string) => {
@@ -403,6 +412,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                                     unit: 'gb'
                                 },
                             projects: projectValues,
+                            ...(sunsetSession ? {allow_sunset_os: Utils.asBoolean(values.allow_sunset_os, false)} : {})
                         }
                     }).then(() => {
                         this.hideCreateSoftwareStackForm()
@@ -431,6 +441,14 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                             required: true
                         }
                     },
+                    ...(sunsetSession ? [{
+                        name: 'allow_sunset_os',
+                        title: 'Allow new desktops on this older system',
+                        description: `${Utils.getOsTitle(sessionBaseOs)} is being retired in favor of ${sunsetReplacementTitle(sessionBaseOs)}; turn this on only if new desktops still need to launch from this stack.`,
+                        data_type: 'bool',
+                        param_type: 'confirm' as const,
+                        default: false
+                    }] : []),
                     {
                         name: 'root_storage_size',
                         title: 'Storage (GiB)',

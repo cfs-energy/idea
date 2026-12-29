@@ -22,6 +22,7 @@ from ideadatamodel.scheduler import (
     CreateHpcApplicationRequest,
 )
 from ideadatamodel import (
+    constants,
     exceptions,
     errorcodes,
     Project,
@@ -103,6 +104,7 @@ class SchedulerDefaultSettings:
         compute_node_ami = self.context.config().get_string(
             'scheduler.compute_node_ami', required=True
         )
+        allow_sunset_os = True if compute_node_os in constants.SUNSET_BASEOS else None
         project = self.context.projects_client.get_default_project().project
 
         # queue profile: compute
@@ -120,6 +122,7 @@ class SchedulerDefaultSettings:
                     scaling_mode=SocaScalingMode.SINGLE_JOB,
                     terminate_when_idle=0,
                     keep_forever=False,
+                    allow_sunset_os=allow_sunset_os,
                     default_job_params=SocaJobParams(
                         instance_types=['c7i.large'],
                         base_os=compute_node_os,
@@ -156,6 +159,7 @@ class SchedulerDefaultSettings:
                     scaling_mode=SocaScalingMode.BATCH,
                     terminate_when_idle=3,
                     keep_forever=False,
+                    allow_sunset_os=allow_sunset_os,
                     default_job_params=SocaJobParams(
                         instance_types=['t3.large', 't3.xlarge', 't3.2xlarge'],
                         base_os=compute_node_os,
@@ -191,6 +195,7 @@ class SchedulerDefaultSettings:
                     scaling_mode=SocaScalingMode.SINGLE_JOB,
                     terminate_when_idle=0,
                     keep_forever=False,
+                    allow_sunset_os=allow_sunset_os,
                     default_job_params=SocaJobParams(
                         instance_types=['t3.micro'],
                         base_os=compute_node_os,
