@@ -371,6 +371,11 @@ function toModuleInfo(row: Record<string, unknown>): ModuleInfo | undefined {
   return moduleId === "" || name === "" || type === "" ? undefined : { ...row, module_id: moduleId, name, type };
 }
 
+/** Deployed modules not on this release. A config module (global-settings) has no stack, so its row never carries a version. */
+function modulesBehindRelease(modules: readonly ModuleInfo[]): ModuleInfo[] {
+  return modules.filter((module) => module.type !== "config" && module.status === "deployed" && module.version !== ideaVersion());
+}
+
 function settingString(rows: readonly Record<string, unknown>[], key: string): string | undefined {
   const value = rows.find((entry) => entry["key"] === key)?.["value"];
   return typeof value === "string" && value !== "" ? value : undefined;
@@ -1932,7 +1937,7 @@ export function checkTokenMigration(
         `Print the URL and register it, then confirm it and sign in once:\n  ./idea-admin.sh sso show-idp-info --provider-type OIDC ${args}\n  ./idea-admin.sh sso confirm-callback ${args}`,
     );
   }
-  const behind = modules.filter((module) => module.status === "deployed" && module.version !== ideaVersion());
+  const behind = modulesBehindRelease(modules);
   if (behind.length > 0) {
     throw new ClusterConfigError(
       `Run 2 requires every deployed module to have finished run 1 on release ${ideaVersion()}, but ${behind.map((module) => module.module_id).join(", ")} are still behind. Run:\n  ./idea-admin.sh upgrade-cluster --migration-mode ${args}`,
@@ -2192,7 +2197,7 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
       deps.deploy({ ...deployment, allModules: false, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix }));
     if (migrationPhase === "run1") {
       const modulesAfter = await clusterModules(deps, options.clusterName);
-      const remaining = modulesAfter.filter((module) => module.status === "deployed" && module.version !== ideaVersion());
+      const remaining = modulesBehindRelease(modulesAfter);
       if (remaining.length === 0) {
         const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
         await writer.setConfigEntry(IDEA_MIGRATION_KEY, "ready");

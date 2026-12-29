@@ -53,6 +53,9 @@ function moduleRow(moduleId: string, name: string, status = "deployed"): Record<
   return { module_id: moduleId, name, type: "app", status, stack_name: `${clusterName}-${moduleId}`, version: "26.10.0" };
 }
 
+/** As a live table holds it: a config module is deployed but has no stack and no version. */
+const globalSettingsRow = { module_id: "global-settings", name: "global-settings", type: "config", status: "deployed", stack_name: null };
+
 function setting(key: string, value: unknown): Record<string, unknown> {
   return { key, value };
 }
@@ -241,7 +244,7 @@ function replay(): Replay {
       for (const row of rows[`${clusterName}.modules`]!) {
         if (input.moduleIds === undefined || input.moduleIds.includes(String(row["module_id"]))) {
           row["status"] = "deployed";
-          row["version"] = ideaVersion();
+          if (row["type"] !== "config") row["version"] = ideaVersion();
         }
       }
     },
@@ -2633,7 +2636,7 @@ test("two-run upgrade: Run 1 warns on SAML, keeps Cognito as issuer, and writes 
       setting("identity-provider.cognito.sso_enabled", true),
       setting("identity-provider.cognito.sso_idp_provider_type", "SAML"),
     );
-    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"));
+    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"), globalSettingsRow);
     const out: string[] = [];
     deps.out = (line) => out.push(line);
 
@@ -2732,6 +2735,7 @@ test("two-run upgrade: Run 2 switches token_issuer to idea, keeps the user pool,
       { ...moduleRow("identity-provider", "identity-provider"), version: current },
       { ...moduleRow("scheduler", "scheduler"), version: current },
       { ...moduleRow("vdc", "virtual-desktop-controller"), version: current },
+      globalSettingsRow,
     ];
     const out: string[] = [];
     deps.out = (line) => out.push(line);
