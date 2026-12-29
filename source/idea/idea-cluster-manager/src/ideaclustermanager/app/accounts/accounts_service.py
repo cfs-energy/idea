@@ -1020,6 +1020,16 @@ class AccountsService:
             self.logger.debug(f'Additional groups for {username}: {additional_groups}')
             if group_name in additional_groups:
                 additional_groups.remove(group_name)
+            # however the account is made, its person can open the portal
+            portal_group = self.group_name_helper.get_module_users_group(
+                self.context.module_id()
+            )
+            if not sudo and portal_group not in additional_groups:
+                portal_entry = self.group_dao.get_group(portal_group)
+                if portal_entry is not None and Utils.get_value_as_bool(
+                    'enabled', portal_entry, False
+                ):
+                    additional_groups = [*additional_groups, portal_group]
 
             if existing_group is None:
                 self.logger.debug(

@@ -922,3 +922,37 @@ def test_two_enabled_accounts_cannot_hold_one_email_with_single_sign_on(
     # without single sign-on nothing looks an account up by email
     monkeypatch.setattr(accounts, 'is_sso_enabled', lambda: False)
     accounts._check_email_not_shared('mailthief', taken)
+
+
+def test_every_new_account_can_open_the_portal(context: AppContext, monkeypatch):
+    accounts = context.accounts
+    monkeypatch.setattr(
+        accounts.user_pool, 'admin_remove_user_from_group', Mock(), raising=False
+    )
+    portal = GroupNameHelper(context).get_module_users_group(context.module_id())
+    entry = accounts.group_dao.get_group(portal)
+    if entry is None:
+        accounts.group_dao.create_group(
+            {
+                'group_name': portal,
+                'gid': 65001,
+                'group_type': 'module',
+                'enabled': True,
+            }
+        )
+    try:
+        for username, sudo, expected in (
+            ('portalcreate1', False, True),
+            ('portalcreate2', True, False),
+        ):
+            accounts.create_user(
+                User(username=username, email=f'{username}@example.com', sudo=sudo)
+            )
+            stored = accounts.user_dao.get_user(username)
+            assert (portal in stored['additional_groups']) is expected
+            members = accounts.group_members_dao.get_usernames_in_group(portal)
+            assert (username in members) is expected
+            accounts.delete_user(username)
+    finally:
+        if entry is None:
+            accounts.group_dao.delete_group(portal)
