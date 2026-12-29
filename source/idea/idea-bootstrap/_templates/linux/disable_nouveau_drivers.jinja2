@@ -1,23 +1,33 @@
 {% if context.is_nvidia_gpu() %}
 # Begin: Disable NVIDIA Nouveau Drivers - Is GPU Instance Type: {{ context.is_gpu_instance_type() }}, Is NVIDIA GPU: {{ context.is_nvidia_gpu() }}
 {% if context.base_os in ('rhel8', 'rhel9', 'rhel10', 'rocky8', 'rocky9', 'rocky10', 'ubuntu2204', 'ubuntu2404', 'ubuntu2604') %}
-if ! grep -q "rdblacklist=nouveau" /etc/default/grub; then
+if ! grep -qs '^blacklist nouveau$' /etc/modprobe.d/blacklist.conf; then
   log_info "Disabling the nouveau open source driver for NVIDIA graphics cards"
-  cat << EOF | tee --append /etc/modprobe.d/blacklist.conf
+  cat << EOF | tee -a /etc/modprobe.d/blacklist.conf
 blacklist vga16fb
 blacklist nouveau
 blacklist rivafb
 blacklist nvidiafb
 blacklist rivatv
 EOF
+fi
+{% if context.base_os in ('rhel8', 'rhel9', 'rhel10', 'rocky8', 'rocky9', 'rocky10') %}
+# Enterprise Linux boots from per-kernel entries that grub2-mkconfig leaves alone, so the option has to
+# be set on the entries. Without it an initramfs that carries nouveau loads it before /etc is read, and
+# the NVIDIA installer then refuses to finish.
+if ! grep -q 'modprobe.blacklist=nouveau' "${PROC_CMDLINE:-/proc/cmdline}"; then
+  grubby --update-kernel=ALL --args="rd.driver.blacklist=nouveau modprobe.blacklist=nouveau" \
+    || log_error "Unable to disable the nouveau driver at boot; the NVIDIA driver may not install."
+  # an image with the driver already installed runs without it, so it need not restart for this
+  command -v nvidia-smi > /dev/null 2>&1 || set_reboot_required "Disable NVIDIA Nouveau Drivers"
+fi
+{% else %}
+if ! grep -q "rdblacklist=nouveau" /etc/default/grub; then
   echo GRUB_CMDLINE_LINUX="rdblacklist=nouveau" >> /etc/default/grub
-  {% if context.base_os in ('rhel8', 'rhel9', 'rhel10', 'rocky8', 'rocky9', 'rocky10') %}
-  grub2-mkconfig -o /boot/grub2/grub.cfg
-  {% elif context.base_os in ('ubuntu2204', 'ubuntu2404', 'ubuntu2604') %}
   update-grub
-  {% endif %}
   set_reboot_required "Disable NVIDIA Nouveau Drivers"
 fi
+{% endif %}
 {% else %}
 log_info "Not required for amazonlinux2023"
 {% endif %}

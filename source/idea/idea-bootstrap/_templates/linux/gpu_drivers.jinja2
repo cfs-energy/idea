@@ -42,6 +42,15 @@ function stop_root_x_server () {
   esac
 }
 
+function keep_nvidia_out_of_initramfs () {
+  # An initramfs built for any host (Rocky images) takes in every display driver, but not NVIDIA's
+  # firmware. The driver then loads before the disk holding its firmware is mounted, fails, and no GPU
+  # appears for the rest of the boot. The installer rebuilds the initramfs, so this goes in first.
+  local dir="${DRACUT_CONF_DIR:-/etc/dracut.conf.d}"
+  [[ -d "${dir}" ]] || return 0
+  echo 'omit_drivers+=" nvidia nvidia-drm nvidia-modeset nvidia-peermem nvidia-uvm "' > "${dir}/idea-nvidia.conf"
+}
+
 function is_gpu_driver_installed () {
   # same checks the driver installers use for idempotency
   local GPU_VENDOR="${1}"
@@ -298,6 +307,7 @@ function install_nvidia_grid_drivers () {
   fi
 
   stop_root_x_server
+  keep_nvidia_out_of_initramfs
 
   local INSTALLER_RC=0
   if [[ $(uname -a) =~ "amzn2" ]] && [[ $(uname -r) =~ ^5.10 ]]
@@ -369,6 +379,7 @@ function install_nvidia_public_drivers() {
   fi
 
   stop_root_x_server
+  keep_nvidia_out_of_initramfs
 
   local INSTALLER_RC=0
   if [[ $(uname -a) =~ "amzn2" ]] && [[ $(uname -r) =~ ^5.10 ]]
