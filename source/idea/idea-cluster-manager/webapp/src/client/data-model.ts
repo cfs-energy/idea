@@ -522,6 +522,10 @@ export interface CheckHpcLicenseResourceAvailabilityRequest {
 export interface CheckHpcLicenseResourceAvailabilityResult {
   available_count?: number;
 }
+export interface CloseLocalSignInRequest {}
+export interface CloseLocalSignInResult {
+  closed?: boolean;
+}
 export interface ClusterService {
   name: string;
   desired?: number;
@@ -1889,6 +1893,17 @@ export interface InitiateAuthResult {
   };
   auth?: AuthResult;
 }
+export interface IssueServiceTokenRequest {
+  client_id?: string;
+  client_secret?: string;
+  scopes?: string[];
+}
+export interface IssueServiceTokenResult {
+  access_token?: string;
+  expires_in?: number;
+  token_type?: string;
+  scope?: string;
+}
 export interface JobGroupMetrics {
   total?: JobMetrics;
   jobs?: {
@@ -2539,6 +2554,15 @@ export interface Notification {
   };
   subject?: string;
   body?: string;
+}
+export interface OpenLocalSignInRequest {
+  hours?: number;
+}
+export interface OpenLocalSignInResult {
+  username?: string;
+  open_until?: number;
+  password?: string;
+  readonly_directory?: boolean;
 }
 export interface OpenPBSInfo {
   name?: string;
