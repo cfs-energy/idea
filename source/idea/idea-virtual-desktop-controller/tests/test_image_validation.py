@@ -871,3 +871,26 @@ def test_a_capture_that_blows_up_still_deletes_the_test_desktop(monkeypatch):
     )
     assert checks[-1].ok is False
     api.session_utils.terminate_sessions.assert_called_once()
+
+
+@pytest.mark.parametrize('variant', ['nvidia', 'amd', 'cpu'])
+def test_the_candidate_stack_has_the_gpu_its_image_was_built_for(variant):
+    """a GPU row launches from the CPU base stack, whose launches refuse a GPU size"""
+    from ideadatamodel import VirtualDesktopGPU
+
+    base = STACK.model_copy(update={'gpu': VirtualDesktopGPU.NO_GPU})
+    api = FakeApi([VirtualDesktopSessionState.READY])
+    tester, _ = launcher(api, Clock())
+    tester.test_launch(
+        RECORD.model_copy(update={'variant': variant}), base, ImagePipelineSettings()
+    )
+    created = api.software_stack_db.create.call_args.args[0]
+    assert (
+        created.gpu
+        == {
+            'nvidia': VirtualDesktopGPU.NVIDIA,
+            'amd': VirtualDesktopGPU.AMD,
+            'cpu': VirtualDesktopGPU.NO_GPU,
+        }[variant]
+    )
+    assert base.gpu == VirtualDesktopGPU.NO_GPU

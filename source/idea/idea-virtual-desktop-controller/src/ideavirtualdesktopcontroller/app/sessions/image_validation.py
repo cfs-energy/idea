@@ -551,6 +551,8 @@ class ImageTestLauncher:
         stack.name = f'Image validation {record.base_os} {record.architecture}{suffix}'
         stack.description = 'hidden: candidate image under validation'
         stack.ami_id = record.image_id
+        # the base stack is often the CPU one, whose launches refuse a GPU size
+        stack.gpu = VALIDATION_GPU.get(variant, VirtualDesktopGPU.NO_GPU)
         stack.projects = [project]
         stack.enabled = True
         stack.allow_sunset_os = True
