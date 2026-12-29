@@ -918,6 +918,24 @@ test("an EFS share the hosts mount with tls and iam is mounted by tasks the same
   assert.deepEqual(volumes(undefined), { FilesystemId: "fs-syntheticapps", readOnly: false });
   // a share the operator marked read-only is read-only in the tasks as on the hosts
   assert.deepEqual(volumes("efs _netdev,ro,tls,iam 0 0"), { FilesystemId: "fs-syntheticapps", TransitEncryption: "ENABLED", AuthorizationConfig: { IAM: "ENABLED" }, readOnly: true });
+  // every control-plane module task gets TransitEncryption=ENABLED without IAM under the new-cluster EFS default
+  for (const moduleName of ["bastion-host", "cluster-manager", "scheduler", "virtual-desktop-controller"] as const) {
+    const config = settings(false, {
+      "storage.apps.mount_options": "efs _netdev,noresvport,tls 0 0",
+      "storage.data.mount_options": "efs _netdev,noresvport,tls 0 0",
+    });
+    const stack = new Stack();
+    const task = new ecs.Ec2TaskDefinition(stack, `task-${moduleName}`);
+    const container = task.addContainer("app", { image: ecs.ContainerImage.fromRegistry("example.invalid/app"), memoryLimitMiB: 64 });
+    addStorageMounts({ ctx: { config } } as never, task, container, moduleName);
+    const resource = Object.values(Template.fromStack(stack).findResources("AWS::ECS::TaskDefinition"))[0] as any;
+    for (const share of ["apps", "data"] as const) {
+      const volume = (resource.Properties.Volumes as any[]).find((entry) => entry.Name === `storage-${share}`);
+      assert.ok(volume, `${moduleName} mounts storage-${share}`);
+      assert.equal(volume.EFSVolumeConfiguration.TransitEncryption, "ENABLED", `${moduleName} storage-${share} enables TLS`);
+      assert.equal(volume.EFSVolumeConfiguration.AuthorizationConfig, undefined, `${moduleName} storage-${share} omits IAM by default`);
+    }
+  }
 });
 
 for (const [what, overrides] of [

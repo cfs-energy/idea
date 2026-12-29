@@ -620,3 +620,30 @@ it('T-20: fresh settings omit retired host package configuration', () => {
   const keys = Object.keys(flattenConfigDir(directory));
   assert.deepEqual(keys.filter(key => /^global-settings\.package_config\.(nodejs\.|python\.|putty\.|openmpi\.|linux_packages\.putty$)/.test(key)), []);
 });
+
+describe('new-cluster EFS defaults enable TLS without IAM', () => {
+  it('sets apps and data mount_options to the EFS mount helper with tls and noresvport', () => {
+    const outDir = tempDir();
+    generateConfig(sampleValues, outDir);
+    const flat = flattenConfigDir(outDir);
+    assert.equal(flat['shared-storage.apps.mount_options'], 'efs _netdev,noresvport,tls 0 0');
+    assert.equal(flat['shared-storage.data.mount_options'], 'efs _netdev,noresvport,tls 0 0');
+  });
+
+  it('offers EFS mount helper TLS without IAM as the first choice in shared_storage_params.yml', () => {
+    const paramsPath = fileURLToPath(
+      new URL('../../resources/input_params/shared_storage_params.yml', import.meta.url),
+    );
+    const doc = loadYamlFile(paramsPath) as {
+      SocaInputParamSpec?: {
+        params?: Array<{ name?: string; default?: string; choices?: Array<{ value?: string }> }>;
+      };
+    };
+    const efsParam = (doc.SocaInputParamSpec?.params ?? []).find(
+      (param) => param.name === 'efs.mount_options',
+    );
+    assert.ok(efsParam, 'efs.mount_options parameter exists');
+    assert.equal(efsParam.default, '$first');
+    assert.equal(efsParam.choices?.[0]?.value, 'efs _netdev,noresvport,tls 0 0');
+  });
+});

@@ -16,10 +16,12 @@ apps:
   title: "Shared Storage - Apps"
   provider: "{{storage_apps_provider}}"
   mount_dir: "{{apps_mount_dir}}"
-  # Mount options default to using NFSv4.
-  # Adjust mount_options if encryption in transit is needed via the Amazon EFS Mount Helper
-  mount_options: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
+  # Mount options default to the Amazon EFS mount helper with TLS encryption in transit.
+  # IAM authorization (`iam`) is omitted by default so mount eligibility does not change; add
+  # `iam` only after granting `elasticfilesystem:Client*` to every host and task role.
+  mount_options: "{{ 'efs _netdev,noresvport,tls 0 0' if storage_apps_provider == 'efs' else 'nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0' }}"
   #mount_options: "efs _netdev,noresvport,tls,iam 0 0"
+  #mount_options: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
   scope:
     - cluster
 {{ storage_provider_config(provider=storage_apps_provider, kwargs={
@@ -40,10 +42,12 @@ data:
   title: "Shared Storage - Data"
   provider: "{{storage_data_provider}}"
   mount_dir: "{{data_mount_dir}}"
-  # Mount options default to using NFSv4.
-  # Adjust mount_options if encryption in transit is needed via the Amazon EFS Mount Helper
-  mount_options: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
+  # Mount options default to the Amazon EFS mount helper with TLS encryption in transit.
+  # IAM authorization (`iam`) is omitted by default so mount eligibility does not change; add
+  # `iam` only after granting `elasticfilesystem:Client*` to every host and task role.
+  mount_options: "{{ 'efs _netdev,noresvport,tls 0 0' if storage_data_provider == 'efs' else 'nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0' }}"
   #mount_options: "efs _netdev,noresvport,tls,iam 0 0"
+  #mount_options: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
   scope:
     - cluster
 {{ storage_provider_config(provider=storage_data_provider, kwargs={
@@ -72,7 +76,7 @@ data:
 #   scope:
 #     - cluster
 #   mount_dir: /demo
-#   mount_options: nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0
+#   mount_options: efs _netdev,noresvport,tls 0 0
 #   efs:
 #     use_existing_fs: true
 #     file_system_id: fs-05b067d4a78e0fb29

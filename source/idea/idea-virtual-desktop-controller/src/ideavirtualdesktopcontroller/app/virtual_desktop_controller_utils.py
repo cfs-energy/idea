@@ -104,6 +104,7 @@ BOOTSTRAP_STATUS_MESSAGES = {
     'download-failed': 'A package the desktop needs could not be downloaded while it was being set up, so it never became usable. The host has been released. Try again, or ask an administrator (reason code: download-failed).',
     'download-unverified': 'A package the desktop needs did not pass its integrity check while it was being set up, so it was not installed and the desktop never became usable. The host has been released. Ask an administrator (reason code: download-unverified).',
     'efs-utils-build-failed': 'The EFS mount helper could not be built on the host for this desktop, so shared EFS storage could not be mounted. The host has been released. Ask an administrator (reason code: efs-utils-build-failed).',
+    'efs-utils-install-failed': 'The EFS mount helper could not be installed on the host for this desktop, so shared EFS storage could not be mounted. The host has been released. Ask an administrator (reason code: efs-utils-install-failed).',
     'bootstrap-download-failed': "The desktop's setup files could not be downloaded when its host started, so it never became usable. The host has been released. Try again, or ask an administrator (reason code: bootstrap-download-failed).",
     'aws-cli-failed': 'The AWS command line tools could not be installed on the host for this desktop, so its setup could not run. The host has been released. Try again, or ask an administrator (reason code: aws-cli-failed).',
 }

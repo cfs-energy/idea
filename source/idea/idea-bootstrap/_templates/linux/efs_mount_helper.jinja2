@@ -2,9 +2,8 @@
 
 {% include '_templates/linux/stunnel.jinja2' %}
 
-# efs-utils is needed only where an in-scope share is EFS, and required only where one mounts
-# with the helper (mount type efs); the default EFS options mount as nfs4 without it, so there a
-# failed build only warns.
+# efs-utils is needed only where an in-scope share is EFS, and required where one mounts with
+# the helper (mount type efs); clusters that still mount EFS as nfs4 only warn if it fails.
 EFS_UTILS_NEEDED=no
 EFS_UTILS_REQUIRED=no
 {% for name, storage in context.config.get_config('shared-storage').items() %}
@@ -96,22 +95,24 @@ function install_efs_mount_helper () {
     if ! command -v amazon-efs-mount-watchdog > /dev/null 2>&1; then
       log_info "Installing Amazon EFS Mount Helper for {{ context.base_os }}"
       {% if context.base_os in ('amazonlinux2023',) %}
-        package_transaction yum install -y amazon-efs-utils
+        if ! package_transaction yum install -y amazon-efs-utils; then
+          efs_utils_unavailable efs-utils-install-failed "amazon-efs-utils package install failed" || true
+        fi
       {% elif context.base_os in ('rhel8', 'rhel9', 'rhel10', 'rocky8', 'rocky9', 'rocky10') %}
         log_info "Installing Amazon EFS Mount Helper from Github"
-        {% if context.base_os in ('rhel8', 'rhel9', 'rhel10', 'rocky8', 'rocky9', 'rocky10') %}
-        # cmake, a C++ compiler and Go are what the efs-proxy FIPS crypto build needs; the distro
-        # cargo and rust only satisfy the spec's BuildRequires, the rustup toolchain below does the build
-        package_transaction yum -y install git make rpm-build cargo rust openssl-devel cmake gcc gcc-c++ golang
-        {% endif %}
+        # cmake, a C++ compiler, Perl and Go are what the efs-proxy FIPS crypto build needs; the
+        # distro cargo and rust only satisfy the spec's BuildRequires, the rustup toolchain below
+        # does the build.
+        if ! package_transaction yum -y install git make rpm-build cargo rust openssl-devel cmake gcc gcc-c++ golang perl; then
+          efs_utils_unavailable efs-utils-build-failed "efs-utils build dependencies install failed" || true
         # the distro rust lags the MSRV of the AWS SDK crates efs-utils pins (RHEL 10.2 ships
         # 1.92, the crates need 1.94), and the spec sources ~/.cargo/env itself, so build with
         # a current stable toolchain instead of downgrading the crate set.
-        if install_rust_toolchain && source "$HOME/.cargo/env" && clone_efs_utils; then
+        elif install_rust_toolchain && source "$HOME/.cargo/env" && clone_efs_utils; then
           if ! (cd efs-utils && make rpm); then
-            efs_utils_unavailable efs-utils-build-failed "efs-utils rpm build failed"
-          else
-            package_transaction yum -y install efs-utils/build/amazon-efs-utils*rpm
+            efs_utils_unavailable efs-utils-build-failed "efs-utils rpm build failed" || true
+          elif ! package_transaction yum -y install efs-utils/build/amazon-efs-utils*rpm; then
+            efs_utils_unavailable efs-utils-install-failed "efs-utils rpm install failed" || true
           fi
         fi
       {% endif %}
@@ -124,14 +125,17 @@ install_efs_mount_helper
 
 {% if context.base_os in ('ubuntu2204', 'ubuntu2404', 'ubuntu2604') %}
 
-if [[ -z "$(dpkg -l amazon-efs-utils | grep ^ii)" ]]; then
+if [[ -z "$(dpkg -l amazon-efs-utils 2>/dev/null | grep ^ii)" ]]; then
   apt_update || log_warning "APT index refresh failed; continuing with the existing package index."
-  apt install -y build-essential pkg-config libssl-dev cmake golang-go
-  if install_rust_toolchain && source "$HOME/.cargo/env" && clone_efs_utils; then
+  # git clones efs-utils, gettext-base provides envsubst for build-deb.sh, and perl/cmake/golang-go
+  # are required by the efs-proxy AWS-LC FIPS build.
+  if ! DEBIAN_FRONTEND=noninteractive apt install -y build-essential pkg-config libssl-dev cmake golang-go git gettext-base perl; then
+    efs_utils_unavailable efs-utils-build-failed "efs-utils build dependencies install failed" || true
+  elif install_rust_toolchain && source "$HOME/.cargo/env" && clone_efs_utils; then
     if ! (cd efs-utils && ./build-deb.sh); then
-      efs_utils_unavailable efs-utils-build-failed "efs-utils deb build failed"
-    else
-      apt -y install ./efs-utils/build/amazon-efs-utils*.deb
+      efs_utils_unavailable efs-utils-build-failed "efs-utils deb build failed" || true
+    elif ! DEBIAN_FRONTEND=noninteractive apt -y install ./efs-utils/build/amazon-efs-utils*.deb; then
+      efs_utils_unavailable efs-utils-install-failed "efs-utils deb install failed" || true
     fi
   fi
 else

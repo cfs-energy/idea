@@ -102,6 +102,12 @@ echo -n "no" > ${BOOTSTRAP_DIR}/reboot_required.txt
 
 {% include '_templates/linux/aws_ssm.jinja2' %}
 
+{% if context.base_os in ('ubuntu2204', 'ubuntu2404', 'ubuntu2604') %}
+if [[ "$(cat /var/lib/idea/baked-release 2>/dev/null)" != "${IDEA_MODULE_VERSION}" ]]; then
+  {% include '_templates/linux/universe.jinja2' %}
+fi
+{% endif %}
+
 {% include '_templates/linux/nfs_utils.jinja2' %}
 
 {% include '_templates/linux/mount_shared_storage.jinja2' %}
@@ -117,8 +123,6 @@ if [[ "$(cat /var/lib/idea/baked-release 2>/dev/null)" != "${IDEA_MODULE_VERSION
   {% endif %}
 
   {% include '_templates/linux/epel_repo.jinja2' %}
-
-  {% include '_templates/linux/universe.jinja2' %}
 
   {% include '_templates/linux/system_packages.jinja2' %}
 

@@ -69,6 +69,125 @@ def test_efs_helper_build_failure_stops_a_host_that_mounts_with_it(tmp_path):
     )
 
 
+SUPPORTED_LINUX_OS = (
+    'amazonlinux2023',
+    'rhel8',
+    'rhel9',
+    'rhel10',
+    'rocky8',
+    'rocky9',
+    'rocky10',
+    'ubuntu2204',
+    'ubuntu2404',
+    'ubuntu2604',
+)
+
+
+def efs_options_config(mount_options):
+    config = Config()
+    for share in ('apps', 'data'):
+        config.put(f'shared-storage.{share}.mount_options', mount_options)
+    return config
+
+
+@pytest.mark.parametrize('base_os', SUPPORTED_LINUX_OS)
+def test_efs_helper_template_has_valid_syntax_and_build_deps_on_all_supported_os(
+    base_os,
+):
+    text = render(
+        '_templates/linux/efs_mount_helper.jinja2',
+        base_os,
+        config=efs_options_config('efs _netdev,noresvport,tls 0 0'),
+    )
+    syntax = bash(f"bash -n <<'EOF'\n{text}\nEOF\n")
+    assert syntax.returncode == 0, syntax.stderr
+    assert 'EFS_UTILS_REQUIRED=yes' in text
+    if base_os == 'amazonlinux2023':
+        assert 'yum install -y amazon-efs-utils' in text
+    elif base_os.startswith('ubuntu'):
+        for pkg in ('git', 'gettext-base', 'perl', 'cmake', 'golang-go', 'libssl-dev'):
+            assert pkg in text, f'{base_os} missing build dependency {pkg}'
+    else:
+        for pkg in (
+            'git',
+            'make',
+            'rpm-build',
+            'openssl-devel',
+            'cmake',
+            'golang',
+            'perl',
+        ):
+            assert pkg in text, f'{base_os} missing build dependency {pkg}'
+
+
+@pytest.mark.parametrize(
+    'base_os,mode,expect_rc',
+    [
+        ('amazonlinux2023', 'efs _netdev,noresvport,tls 0 0', 1),
+        ('amazonlinux2023', 'nfs4 nfsvers=4.1 0 0', 0),
+        ('rhel9', 'efs _netdev,noresvport,tls 0 0', 1),
+        ('ubuntu2404', 'efs _netdev,noresvport,tls 0 0', 1),
+        ('ubuntu2604', 'nfs4 nfsvers=4.1 0 0', 0),
+    ],
+)
+def test_efs_helper_package_install_failure_respects_required_flag(
+    tmp_path, base_os, mode, expect_rc
+):
+    text = render(
+        '_templates/linux/efs_mount_helper.jinja2',
+        base_os,
+        config=efs_options_config(mode),
+    )
+    body = text[text.index('EFS_UTILS_NEEDED=no') :]
+    stubs = """
+command() { [[ "$*" == '-v amazon-efs-mount-watchdog' ]] && return 1; builtin command "$@"; }
+package_transaction() { return 1; }
+dpkg() { return 1; }
+apt_update() { return 0; }
+apt() { return 1; }
+"""
+    result = bash(
+        f'source {COMMON}\n' + LOG_STUBS + FAILURE + stubs + body, cwd=tmp_path
+    )
+    assert result.returncode == expect_rc, result.stdout + result.stderr
+    if expect_rc == 1:
+        assert 'FAILED efs-utils-' in result.stdout
+    else:
+        assert 'continuing without the EFS mount helper' in result.stdout
+
+
+@pytest.mark.parametrize('base_os', ('ubuntu2204', 'ubuntu2404', 'ubuntu2604'))
+@pytest.mark.parametrize(
+    'template',
+    (
+        'virtual-desktop-host-linux/setup.sh.jinja2',
+        'dcv-host-ami-builder/setup.sh.jinja2',
+        'compute-node-ami-builder/setup.sh.jinja2',
+    ),
+)
+def test_ubuntu_enables_universe_before_installing_stunnel_and_efs_helper(
+    base_os, template
+):
+    text = render(template, base_os)
+    universe_at = text.index('enabling universe and multiverse repository')
+    stunnel_at = text.index('Begin: Install stunnel package')
+    assert universe_at < stunnel_at
+
+
+def test_add_efs_to_fstab_preserves_tls_noresvport_and_adds_nodev(tmp_path):
+    common, fstab = common_with_fstab(tmp_path)
+    result = bash(
+        f'source {common}\n'
+        + LOG_STUBS
+        + 'add_efs_to_fstab fs-0123456789abcdef0.efs.us-east-1.amazonaws.com /apps "efs _netdev,noresvport,tls 0 0"\n'
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        fstab.read_text().strip()
+        == 'fs-0123456789abcdef0.efs.us-east-1.amazonaws.com:/ /apps/ efs _netdev,noresvport,tls,nodev 0 0'
+    )
+
+
 # LIN-06: every in-scope share must be mounted, also one that never got an fstab entry.
 @pytest.mark.parametrize('deferring', [False, True])
 def test_a_share_without_an_fstab_entry_fails_the_mount_check(tmp_path, deferring):
