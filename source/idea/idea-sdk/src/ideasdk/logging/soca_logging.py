@@ -11,6 +11,7 @@
 import sys
 
 from ideasdk.config.soca_config import SocaConfig
+from ideasdk.logging.redaction import RedactingFormatter
 from ideadatamodel import exceptions, errorcodes, constants, CustomFileLoggerParams
 from ideasdk.utils import Utils, EnvironmentUtils
 from ideasdk.protocols import SocaLoggingProtocol
@@ -189,7 +190,7 @@ class SocaLogging(SocaLoggingProtocol):
         log_format = self._config.get_string(
             f'cluster.logging.formatters.{name}.format'
         )
-        return logging.Formatter(fmt=log_format)
+        return RedactingFormatter(fmt=log_format)
 
     def _build_handler(self, handler_name, logger_name: Optional[str]):
         handler_config = self._config.get(f'cluster.logging.handlers.{handler_name}')
@@ -276,7 +277,7 @@ class SocaLogging(SocaLoggingProtocol):
         handler = logging.StreamHandler()
         handler.setLevel(level)
         handler.setFormatter(
-            logging.Formatter(
+            RedactingFormatter(
                 fmt='[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s'
             )
         )
@@ -364,7 +365,7 @@ class SocaLogging(SocaLoggingProtocol):
             self._file_handlers[logfile] = file_handler
 
         file_handler.setLevel(log_level)
-        file_handler.setFormatter(logging.Formatter(fmt=fmt))
+        file_handler.setFormatter(RedactingFormatter(fmt=fmt))
         logger.addHandler(file_handler)
         logger.propagate = False
 

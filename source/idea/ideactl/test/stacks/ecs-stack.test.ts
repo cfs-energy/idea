@@ -741,6 +741,21 @@ for (const logsEnabled of [true, false]) {
     assert.equal(environment["DD_LOGS_CONFIG_DOCKER_CONTAINER_USE_FILE"], logsEnabled ? "false" : undefined);
     assert.equal(environment["DD_CONTAINER_EXCLUDE_LOGS"], logsEnabled ? "name:datadog-container" : undefined);
     assert.equal(environment["DD_CONTAINER_EXCLUDE"], undefined);
+    const rules = environment["DD_LOGS_CONFIG_PROCESSING_RULES"];
+    assert.equal(rules !== undefined, logsEnabled);
+    if (logsEnabled) {
+      const marker = "Marker!".repeat(3);
+      const redact = (line: string) => (JSON.parse(String(rules)) as Array<{ type: string; pattern: string; replace_placeholder: string }>).reduce((text, rule) => {
+        assert.equal(rule.type, "mask_sequences");
+        // RE2 takes the flag inline, JavaScript apart
+        return text.replace(new RegExp(rule.pattern.replace(/^\(\?i\)/, ""), rule.pattern.startsWith("(?i)") ? "gi" : "g"), rule.replace_placeholder);
+      }, line);
+      for (const line of [`password=${marker}`, `{"client_secret": "${marker}"}`, `x?X-Amz-Signature=${marker}&y=1`, `Bearer ${"a".repeat(20)}`, `eyJ${"h".repeat(9)}.${"p".repeat(9)}.${"s".repeat(9)}`]) {
+        assert.match(redact(line), /\*{5}/);
+        assert.doesNotMatch(redact(line), /Marker!|a{20}|p{9}/);
+      }
+      assert.equal(redact("password_last_set=17 user=x"), "password_last_set=17 user=x");
+    }
     assert.equal(environment["DD_DOGSTATSD_ORIGIN_DETECTION"], "true");
     assert.equal(environment["DD_TAGS"], `idea_cluster:${CLUSTER}`);
     const mounts = container["MountPoints"] as Json[];
