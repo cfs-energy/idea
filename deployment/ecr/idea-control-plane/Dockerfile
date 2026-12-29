@@ -102,6 +102,9 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 # the fingerprint is unchanged). The check uses a scratch RPM database holding only that
 # key, and requires "signatures OK": plain rpm -K passes an unsigned package on its digests.
 # The archive itself is unsigned; only the web viewer RPM inside it is installed.
+# The broker's command line starts Java through sudo, which drops JAVA_TOOL_OPTIONS and with it the
+# trust store roles/broker.sh builds, so it could never register the cluster's own key set. The
+# sudoers line keeps that one variable, only for commands run as the broker's account.
 COPY deployment/ecr/idea-control-plane/NICE-GPG-KEY /tmp/NICE-GPG-KEY
 COPY --from=dcv-packages / /tmp/dcv-packages/
 RUN set -eux; \
@@ -125,7 +128,9 @@ RUN set -eux; \
     dnf install -y "/tmp/dcv-packages/nice-dcv-connection-gateway-amzn2023.${A}.rpm"; \
     dnf install -y /tmp/dcv/nice-dcv-web-viewer-*.rpm; \
     rm -rf "$KEYDB" /tmp/dcv-packages /tmp/dcv /tmp/NICE-GPG-KEY; dnf clean all; \
-    sed -i 's|> /dev/null|2>\&1|' /usr/share/dcv-session-manager-broker/bin/dcv-session-manager-broker.sh
+    sed -i 's|> /dev/null|2>\&1|' /usr/share/dcv-session-manager-broker/bin/dcv-session-manager-broker.sh; \
+    printf 'Defaults>dcvsmbroker env_keep += "JAVA_TOOL_OPTIONS"\n' > /etc/sudoers.d/dcv-broker-java; \
+    chmod 440 /etc/sudoers.d/dcv-broker-java; visudo -cf /etc/sudoers.d/dcv-broker-java
 
 FROM dcv-runtime
 
@@ -264,14 +269,20 @@ RUN chmod +x /opt/idea/entrypoint.sh /opt/idea/roles/*.sh /usr/local/bin/ideactl
 # every security update from the latest release. A build passes a new value each run: the
 # layer cache would otherwise keep the first answer. The release workflow then fails an image
 # whose OpenSSH is behind.
-# The same layer then clears every set-id bit except pbs_iff's and sudo's (roles/setid_strip.sh).
-# It comes after the upgrade, which reinstalls packages with their packaged modes.
+# The same layer then clears every set-id bit except pbs_iff's and sudo's (roles/setid_strip.sh)
+# and enables hybrid ML-KEM TLS 1.3 groups in OpenSSL's system crypto policy, because AL2023
+# ships OpenSSL 3.5 with ML-KEM support but pins Groups in opensslcnf.config without it.
+# Both come after the upgrade, which reinstalls packages with their packaged files and modes.
 ARG IDEA_PACKAGE_REFRESH=local
 RUN set -eux; \
     echo "package refresh ${IDEA_PACKAGE_REFRESH}"; \
     dnf upgrade -y --releasever=latest 'openssh*'; \
     dnf upgrade -y --releasever=latest --security; \
     dnf clean all; \
+    if ! grep -Eq '^Groups = .*X25519MLKEM768' /etc/crypto-policies/back-ends/opensslcnf.config; then \
+      sed -i -E 's|^Groups = |Groups = *X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:|' /etc/crypto-policies/back-ends/opensslcnf.config; \
+    fi; \
+    grep -Eq '^Groups = .*X25519MLKEM768' /etc/crypto-policies/back-ends/opensslcnf.config; \
     /opt/idea/roles/setid_strip.sh --build /; \
     test -u /usr/bin/sudo; \
     test -u /opt/pbs/sbin/pbs_iff

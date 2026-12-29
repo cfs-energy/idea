@@ -151,3 +151,18 @@ test('python-ldap is built in its own stage, so the runtime image carries no com
   const wheelInstall = text.indexOf('pip install --no-cache-dir --no-deps --no-index /tmp/wheels/python_ldap-');
   assert.ok(wheelInstall > 0 && wheelInstall < text.indexOf('-r "${PKG}/requirements.txt"'));
 });
+
+test('OpenSSL system crypto policy enables ML-KEM hybrid TLS 1.3 groups after the last package upgrade', () => {
+  const layers = text.split('\nRUN ');
+  const layer = [...layers].reverse().find((each) => /\bdnf (install|upgrade)\b/.test(each));
+  assert.ok(layer, 'no package upgrade layer');
+  const upgrade = layer.lastIndexOf('dnf upgrade');
+  const pqEdit = layer.indexOf('*X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:');
+  assert.ok(pqEdit > upgrade, 'ML-KEM Groups edit must follow the last dnf upgrade');
+  assert.ok(layer.includes('/etc/crypto-policies/back-ends/opensslcnf.config'));
+  const imageCheck = readFileSync(
+    new URL('../../../../../deployment/ecr/idea-control-plane/image_check.sh', import.meta.url),
+    'utf8',
+  );
+  assert.match(imageCheck, /Negotiated TLS1\.3 group: X25519MLKEM768/);
+});

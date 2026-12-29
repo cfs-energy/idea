@@ -349,6 +349,10 @@ test("gateway resolver receives the stack endpoint with its scheme", async () =>
 
   assert.match(
     rendered,
-    /\[resolver\]\nurl = "https:\/\/internal\.example\.invalid:8446"\ntls-strict = false/,
+    /\[gateway\][\s\S]*?minimum-tls-version = "tls13"\n\n\[health-check\]/,
+  );
+  assert.match(
+    rendered,
+    /\[resolver\]\nurl = "https:\/\/internal\.example\.invalid:8446"\ntls-strict = false\nminimum-tls-version = "tls13"/,
   );
 });
