@@ -697,7 +697,7 @@ No command-specific options.
 
 ## `local-sign-in open`
 
-Open the cluster administrator local sign-in window by running `accounts open-local-sign-in --hours <n>` inside the running cluster-manager container through ECS Exec.
+Open the cluster administrator local sign-in window by running `accounts open-local-sign-in` inside the running cluster-manager container through ECS Exec. The new password is encrypted to a key made for this run and shown only here, because sessions in the container are recorded.
 
 **Usage:** `ideactl local-sign-in open [options]`
 

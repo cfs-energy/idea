@@ -159,7 +159,13 @@ def list_users():
 @accounts.command(context_settings=constants.CLICK_SETTINGS)
 @click.option('--username', required=True, help='The Username')
 @click.option('--email', required=True, help='Email Address')
-@click.option('--password', help='Password (Required when setting email-verified)')
+@click.option(
+    '--password',
+    prompt=True,
+    prompt_required=False,
+    hide_input=True,
+    help='Password (Required when setting email-verified). Without a value, asks for it',
+)
 @click.option('--uid', help='UID')
 @click.option('--gid', help='GID')
 @click.option(
@@ -173,12 +179,19 @@ def list_users():
 def create_user(**kwargs):
     """
     create new user account
+
+    Without --sudo, the account can use the portal, desktops and jobs.
     """
+    context = build_cli_context()
+    sudo = Utils.get_value_as_bool('sudo', kwargs, False)
     request = {
         'user': {
             'username': Utils.get_value_as_string('username', kwargs),
             'email': Utils.get_value_as_string('email', kwargs),
-            'sudo': Utils.get_value_as_bool('sudo', kwargs, False),
+            'sudo': sudo,
+            'additional_groups': []
+            if sudo
+            else ClusterManagerUtils.module_users_groups(context),
             'password': Utils.get_value_as_string('password', kwargs),
             'uid': Utils.get_value_as_int('uid', kwargs),
             'gid': Utils.get_value_as_int('gid', kwargs),
@@ -186,7 +199,6 @@ def create_user(**kwargs):
         'email_verified': Utils.get_value_as_bool('email_verified', kwargs, False),
     }
 
-    context = build_cli_context()
     result = context.unix_socket_client.invoke_alt(
         namespace='Accounts.CreateUser',
         payload=CreateUserRequest(**request),
@@ -436,7 +448,11 @@ def _administrator_sign_in_url(context) -> str:
     type=float,
     help='Hours to keep cluster administrator local sign-in open',
 )
-def open_local_sign_in(hours: float):
+@click.option(
+    '--public-key',
+    help='Key that seals the new password. idea-admin.sh local-sign-in open passes it',
+)
+def open_local_sign_in(hours: float, public_key: str):
     """
     Open a temporary local sign-in window for the cluster administrator.
     """
@@ -444,7 +460,7 @@ def open_local_sign_in(hours: float):
     try:
         result = context.unix_socket_client.invoke_alt(
             namespace='Accounts.OpenLocalSignIn',
-            payload=OpenLocalSignInRequest(hours=hours),
+            payload=OpenLocalSignInRequest(hours=hours, public_key=public_key),
             result_as=OpenLocalSignInResult,
         )
     except exceptions.SocaException as e:
@@ -462,8 +478,6 @@ def open_local_sign_in(hours: float):
         context.print(
             'The directory is read-only. Use the directory password for this account.'
         )
-    elif result.password:
-        context.print(f'Temporary password (shown once): {result.password}')
 
 
 @accounts.command(name='close-local-sign-in', context_settings=constants.CLICK_SETTINGS)

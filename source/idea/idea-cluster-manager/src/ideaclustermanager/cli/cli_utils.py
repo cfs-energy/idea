@@ -19,6 +19,9 @@ from ideadatamodel import (
     CreateUserResult,
     GetUserRequest,
     GetUserResult,
+    ListGroupsRequest,
+    ListGroupsResult,
+    constants,
     errorcodes,
     exceptions,
 )
@@ -37,6 +40,25 @@ class ClusterManagerUtils:
     @staticmethod
     def get_soca_cli_context_cluster_manager() -> SocaCliContext:
         return SocaCliContext(api_context_path=API_CONTEXT_PATH_CLUSTER_MANAGER)
+
+    @staticmethod
+    def module_users_groups(context: SocaCliContext) -> List[str]:
+        """
+        The groups that let a person use the portal, desktops and jobs. An account in
+        none of them signs in and can open nothing.
+        """
+        result = context.unix_socket_client.invoke_alt(
+            namespace='Accounts.ListGroups',
+            payload=ListGroupsRequest(),
+            result_as=ListGroupsResult,
+        )
+        return [
+            group.name
+            for group in result.listing or []
+            if group.enabled
+            and group.group_type == constants.GROUP_TYPE_MODULE
+            and group.name.endswith('-users-module-group')
+        ]
 
     @staticmethod
     def check_duplicate_users_in_csv(usernames: List[str]) -> List[str]:
@@ -88,7 +110,10 @@ class ClusterManagerUtils:
         if users is None or len(users) == 0:
             return create_users_response
 
+        users_groups = ClusterManagerUtils.module_users_groups(context)
         for entry in users:
+            if not entry.sudo:
+                entry.additional_groups = users_groups
             try:
                 context.unix_socket_client.invoke_alt(
                     namespace='Accounts.CreateUser',

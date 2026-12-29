@@ -708,6 +708,7 @@ export function createLiveLocalSignInDeps(deps: Deps): LocalSignInDepsFactory {
   return async (options) => ({
     scan: deps.scan,
     now: deps.now,
+    sleep: deps.sleep,
     out: deps.out,
     err: deps.err,
     ecs: {

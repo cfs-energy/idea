@@ -2353,9 +2353,11 @@ class AccountsService:
         return self.idea_auth.sign_in_sso_user(username)
 
     def open_local_sign_in(
-        self, hours: float, actor: str = 'cli'
+        self, hours: float, actor: str = 'cli', public_key: Optional[str] = None
     ) -> OpenLocalSignInResult:
-        return self.idea_auth.open_local_sign_in(hours=hours, actor=actor)
+        return self.idea_auth.open_local_sign_in(
+            hours=hours, actor=actor, public_key=public_key
+        )
 
     def close_local_sign_in(self, actor: str = 'cli') -> CloseLocalSignInResult:
         return self.idea_auth.close_local_sign_in(actor=actor)

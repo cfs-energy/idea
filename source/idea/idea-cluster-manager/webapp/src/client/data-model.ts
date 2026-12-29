@@ -2557,11 +2557,11 @@ export interface Notification {
 }
 export interface OpenLocalSignInRequest {
   hours?: number;
+  public_key?: string;
 }
 export interface OpenLocalSignInResult {
   username?: string;
   open_until?: number;
-  password?: string;
   readonly_directory?: boolean;
 }
 export interface OpenPBSInfo {

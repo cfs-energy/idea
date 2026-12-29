@@ -34,6 +34,11 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Changed
 
+* **Logs hide secrets by default**: every service replaces passwords, tokens, keys, `Authorization` values and signed URL parameters with `*****` before it writes a line, tracebacks included. The Datadog agent does the same for every container before logs leave the cluster.
+* **Stronger token signing key**: IDEA signs its tokens with a 3072-bit RSA key in AWS KMS.
+* **Post-quantum key exchange for OpenSearch**: the domain IDEA creates moves to a TLS policy that offers ML-KEM, as the load balancers already do. The upgrade changes it in place, with no blue/green deployment. A client of your own that connects to the domain needs TLS 1.2 or later.
+* **Commands inside the containers**: `accounts create-user` and `ldap create-service-account` ask for a password without showing it. `ldap show-credentials` is removed: read the directory's secrets in AWS Secrets Manager.
+* **Accounts made on the command line can sign in and work**: `accounts create-user` and `accounts batch-create-users` give a person who is not an administrator the portal, desktops and jobs, as the portal's form does. Before, the account could sign in and open nothing. Someone whose account has no access now reads that, with a way to sign out.
 * **Newest sizes first**: every list of desktop sizes puts what can start now first, then the newest generation, then the lowest price. **All types** is grouped by family.
 * **Rename or resize** opens beside the desktop list with the same size picker as New desktop, starting from the current size, with prices. It says why ARM, GPU or blocked sizes are not offered for that desktop, also when you search for one, and opens New desktop with the project and system filled in. `ListAllowedInstanceTypes` and `ListAllowedInstanceTypesForSession` return the cluster's blocked types as `denied`.
 * **Finish setup**: on a cluster that issues its own tokens and has no single sign-on yet, administrators see a notice on Home that opens a three-step page: create an administrator account with an email address, set up the identity provider (redirect URL and command filled in), and sign in with it. **Set password** in People and access works while single sign-on is off.

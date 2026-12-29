@@ -6,6 +6,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createCipheriv, createPublicKey, encapsulate } from "node:crypto";
 import { describe, test } from "node:test";
 
 import { removableUserPoolResources, type ConfigWriter } from "../../src/cli/cdk-invoker.ts";
@@ -252,6 +253,7 @@ describe("local-sign-in CLI", () => {
         return { exitCode: 0 };
       },
       now: () => Date.parse("2026-12-28T12:00:00.000Z"),
+      sleep: async () => {},
       out: (line) => lines.push(line),
       err: (line) => lines.push(line),
       ...overrides,
@@ -271,13 +273,36 @@ describe("local-sign-in CLI", () => {
   test("open and close invoke accounts commands inside cluster-manager-container", async () => {
     const target = { clusterName: "sample-one", awsRegion: "us-east-2" };
     const opened = makeDeps({ "identity-provider.local_sign_in.open_until": Date.parse("2026-12-28T14:00:00.000Z") / 1000 });
+    // the cluster manager's half: seal a password to the key in the command
+    const marker = "Aa1!".repeat(4);
+    const reads: string[] = [];
+    const settings = (sealed: string) => makeDeps({
+      "identity-provider.local_sign_in.open_until": Date.parse("2026-12-28T14:00:00.000Z") / 1000,
+      "identity-provider.local_sign_in.sealed_password": sealed,
+    }).deps.scan;
+    opened.deps.scan = async (...input) => {
+      const key = opened.executed[0]?.split("--public-key ")[1];
+      if (key === undefined) return settings("")(...input);
+      const { sharedKey, ciphertext } = encapsulate(createPublicKey({ key: Buffer.from(key, "base64url"), format: "der", type: "spki" }));
+      const nonce = Buffer.alloc(12, 1);
+      const cipher = createCipheriv("aes-256-gcm", sharedKey, nonce);
+      const sealed = Buffer.concat([ciphertext, nonce, cipher.update(marker), cipher.final(), cipher.getAuthTag()]).toString("base64");
+      // the first reads still see an earlier run's
+      return settings(reads.length > 0 ? sealed : Buffer.alloc(1132, 7).toString("base64"))(...input);
+    };
+    opened.deps.sleep = async () => { reads.push("again"); };
     await openLocalSignIn(opened.deps, { ...target, hours: 2 });
     const closed = makeDeps();
     await closeLocalSignIn(closed.deps, target);
-    assert.deepEqual([...opened.executed, ...closed.executed], [
-      "ideactl accounts open-local-sign-in --hours 2",
-      "ideactl accounts close-local-sign-in",
-    ]);
+    assert.match(opened.executed[0]!, /^ideactl accounts open-local-sign-in --hours 2 --public-key [\w-]+$/);
+    assert.deepEqual(closed.executed, ["ideactl accounts close-local-sign-in"]);
+    assert.deepEqual(reads, ["again"]);
+    assert.ok(opened.lines.at(-1)?.endsWith(marker));
+    // a directory IDEA cannot write to keeps its own password: nothing to show
+    const readonly = makeDeps();
+    readonly.deps.scan = settings("directory");
+    await openLocalSignIn(readonly.deps, { ...target, hours: 2 });
+    assert.doesNotMatch(readonly.lines.join("\n"), /Password/);
     // ECS Exec exits 0 when the command inside failed; the setting is what says it worked
     await assert.rejects(openLocalSignIn(closed.deps, { ...target, hours: 2 }), /was not opened/);
     await assert.rejects(closeLocalSignIn(opened.deps, target), /still open/);

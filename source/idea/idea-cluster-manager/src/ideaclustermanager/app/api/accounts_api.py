@@ -346,7 +346,7 @@ class AccountsAPI(BaseAPI):
         request = context.get_request_payload_as(OpenLocalSignInRequest)
         actor = context.get_username() or context.invocation_source or 'cli'
         result = self.context.accounts.open_local_sign_in(
-            hours=request.hours, actor=actor
+            hours=request.hours, actor=actor, public_key=request.public_key
         )
         context.success(result)
 

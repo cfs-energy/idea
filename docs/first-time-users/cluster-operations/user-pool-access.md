@@ -31,36 +31,7 @@ When single sign-on is on, password sign-in is refused for every account, includ
 
 On a writable directory this sets a new random password for `clusteradmin` and prints it once, with the address to sign in at (`https://<portal address>/#/auth/administrator`). The normal sign-in page does not link there. On a directory IDEA cannot write to, it opens the window and the directory's own password applies. Sessions created this way end when the window closes.
 
-### Manual ECS Exec steps
-
-If you need to run the command directly through ECS Exec (requires `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:ExecuteCommand`, and `ssm:StartSession`):
-
-1. Find the cluster-manager service and a running task:
-
-```bash
-aws ecs list-tasks --cluster <cluster-name>-ecs --service-name <cluster-name>-cluster-manager \
-  --desired-status RUNNING --region <aws-region>
-```
-
-2. Open a shell in the container:
-
-```bash
-aws ecs execute-command --cluster <cluster-name>-ecs --task <task-arn> \
-  --container cluster-manager-container --command /bin/bash --interactive --region <aws-region>
-```
-
-3. Run the sign-in window command inside the container:
-
-```bash
-ideactl accounts open-local-sign-in --hours 2
-```
-
-4. Close the window as soon as you finish, then exit the shell:
-
-```bash
-ideactl accounts close-local-sign-in
-exit
-```
+The command needs `ecs:ListTasks`, `ecs:DescribeTasks`, `ecs:ExecuteCommand` and `ssm:StartSession`. Sessions in the containers are recorded, so the password is not printed inside one: it is encrypted to a key this command makes, and shown only on the computer you run it from.
 
 ## Two-run upgrade from Cognito
 

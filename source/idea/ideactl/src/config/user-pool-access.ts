@@ -34,6 +34,8 @@ export const IDEA_SIGNING_KEY_ARN_KEY = 'identity-provider.idea.signing_key_arn'
 export const IDEA_MIGRATION_KEY = 'identity-provider.idea.migration';
 /** Epoch seconds until which the cluster administrator may sign in with a directory password while SSO is on. */
 export const LOCAL_SIGN_IN_OPEN_UNTIL_KEY = 'identity-provider.local_sign_in.open_until';
+/** The administrator's new password, encrypted to the key `local-sign-in open` passed; `directory` when IDEA cannot set one. */
+export const LOCAL_SIGN_IN_SEALED_PASSWORD_KEY = 'identity-provider.local_sign_in.sealed_password';
 
 export type TokenIssuer = 'cognito' | 'idea';
 

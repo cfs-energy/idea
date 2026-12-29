@@ -133,6 +133,11 @@ class IdeaAuthenticatedRoute extends Component<IdeaAuthRouteProps, {sessionExpir
             } else {
                 if (!loading && !mayOpen(this.props.location.pathname, this.props.location.search)) {
                     this.authorizedPath = undefined
+                    // no page would open, Home included: a way home would only come back here
+                    if (!hasAccess(AppContext.get(), 'cluster')) return <PortalMessage type="warning" header="Your account is not set up yet" action={<Button onClick={() => {
+                        AppContext.get().auth().logout()
+                        AppContext.get().routeTo('/auth/login')
+                    }}>Sign out</Button>}>You are signed in, but your account has no access to the portal. Ask your administrator to give it access, then sign in again.</PortalMessage>
                     return <PortalMessage type="warning" header="You do not have access to this page" action={<Button href="#/">Go to home</Button>}>Ask your administrator if you need it.</PortalMessage>
                 }
                 if (!loading) this.authorizedPath = path

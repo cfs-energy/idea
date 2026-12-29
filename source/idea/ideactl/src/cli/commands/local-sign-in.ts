@@ -5,12 +5,17 @@
  * inside the running cluster-manager container through ECS Exec, then reads
  * `identity-provider.local_sign_in.open_until` back: `aws ecs execute-command` exits 0 whatever the
  * command inside the container did.
+ *
+ * ECS Exec sessions are recorded, so the new password never crosses one: `open` makes a key pair in
+ * memory, passes the public half, and decrypts what the cluster manager stored for it.
  */
+
+import { createDecipheriv, decapsulate, generateKeyPairSync, type KeyObject } from "node:crypto";
 
 import type { Command } from "commander";
 
 import { ClusterConfig, ClusterConfigError, isEmpty, type TableScanner } from "../../config/cluster-config.ts";
-import { LOCAL_SIGN_IN_OPEN_UNTIL_KEY } from "../../config/user-pool-access.ts";
+import { LOCAL_SIGN_IN_OPEN_UNTIL_KEY, LOCAL_SIGN_IN_SEALED_PASSWORD_KEY } from "../../config/user-pool-access.ts";
 import { ExitWithCode } from "../cdk-invoker.ts";
 import { clusterArguments } from "../user-pool-domain.ts";
 
@@ -50,6 +55,7 @@ export interface LocalSignInDeps {
   ecs: LocalSignInEcsApi;
   execCommand(input: LocalSignInExecInput): Promise<LocalSignInExecResult>;
   now(): number;
+  sleep(milliseconds: number): Promise<void>;
   out(line: string): void;
   err(line: string): void;
 }
@@ -196,10 +202,44 @@ export async function openLocalSignIn(deps: LocalSignInDeps, options: OpenLocalS
   if (!Number.isFinite(options.hours) || options.hours <= 0) {
     throw new ClusterConfigError("--hours is required and must be more than 0.");
   }
-  await runInClusterManager(deps, options, `ideactl accounts open-local-sign-in --hours ${options.hours}`);
+  const { publicKey, privateKey } = generateKeyPairSync("ml-kem-768");
+  const sealingKey = publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+  await runInClusterManager(deps, options, `ideactl accounts open-local-sign-in --hours ${options.hours} --public-key ${sealingKey}`);
   if (!(await localSignInStatus(deps, options)).open) {
     throw new ClusterConfigError("Local sign-in was not opened. The output above says why.");
   }
+  await printSealedPassword(deps, options, privateKey);
+}
+
+/** ML-KEM-768 ciphertext, 12-byte nonce, AES-256-GCM output with its 16-byte tag last. Throws when it is not for this key. */
+function unseal(privateKey: KeyObject, sealed: Buffer): string {
+  const [kemEnd, nonceEnd] = [1088, 1100];
+  const decipher = createDecipheriv("aes-256-gcm", decapsulate(privateKey, sealed.subarray(0, kemEnd)), sealed.subarray(kemEnd, nonceEnd), { authTagLength: 16 });
+  decipher.setAuthTag(sealed.subarray(-16));
+  return Buffer.concat([decipher.update(sealed.subarray(nonceEnd, -16)), decipher.final()]).toString("utf8");
+}
+
+/** Decrypt the new password here, on the operator's computer. A settings read can trail the write, so it is tried again. */
+async function printSealedPassword(deps: LocalSignInDeps, options: LocalSignInTargetOptions, privateKey: KeyObject): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) await deps.sleep(2_000);
+    const config = await ClusterConfig.fromDynamoDb(options.clusterName, options.awsRegion, {
+      moduleSet: options.moduleSet ?? "default",
+      scan: deps.scan,
+    });
+    const sealed = config.getString(LOCAL_SIGN_IN_SEALED_PASSWORD_KEY);
+    if (sealed === "directory") return;
+    if (!sealed) continue;
+    let password: string;
+    try {
+      password = unseal(privateKey, Buffer.from(sealed, "base64"));
+    } catch {
+      continue; // sealed for an earlier run
+    }
+    deps.out(`Password (shown once, on this computer only): ${password}`);
+    return;
+  }
+  throw new ClusterConfigError("Local sign-in is open, but its password could not be read. Another run may have replaced it. Run this command again.");
 }
 
 /** Close the administrator local sign-in window immediately. */

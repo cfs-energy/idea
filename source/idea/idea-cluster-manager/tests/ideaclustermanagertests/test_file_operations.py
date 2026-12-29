@@ -930,7 +930,10 @@ def test_cancel_mid_delete_stops_and_keeps_remaining_files(env):
     os.unlink = slow_unlink
     try:
         worker_thread.start()
-        time.sleep(0.12)
+        # the files are deleted in another process: the folder is what shows it
+        deadline = time.monotonic() + 10
+        while len(os.listdir(big)) == 40 and time.monotonic() < deadline:
+            time.sleep(0.01)
         cancelled = svc.cancel_operation('alice', op_id)
         assert cancelled['operation']['state'] in ('cancelling', 'cancelled')
         worker_thread.join(timeout=10)

@@ -10,6 +10,7 @@
 #  and limitations under the License.
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -19,12 +20,14 @@ from unittest.mock import MagicMock, patch
 
 import botocore.exceptions
 from click.testing import CliRunner
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import (
+    mlkem,
     padding,
     rsa,
     utils as crypto_utils,
 )
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import jwt
 from jwt.algorithms import RSAAlgorithm
 import ldap
@@ -83,7 +86,6 @@ SIGNING_KEY_ARN = f'arn:aws:kms:us-east-1:111122223333:key/{SIGNING_KEY_ID}'
 STRONG_PASSWORD = 'Aa1!' * 4
 NEW_PASSWORD = 'Bb2!' * 4
 RESET_PASSWORD = 'Cc3!' * 4
-GENERATED_PASSWORD = 'Dd4!' * 4
 
 
 def _make_rsa_key(kid: str):
@@ -766,24 +768,24 @@ def test_api_invoker_masks_service_token_and_break_glass_secrets(idea_env):
     assert logged_req['payload']['client_secret'] == '*****'
     assert 'top-secret' not in json.dumps(logged_req)
 
-    from ideadatamodel import OpenLocalSignInResult
 
-    resp_ctx = MagicMock(spec=ApiInvocationContext)
-    resp_ctx.namespace = 'Accounts.OpenLocalSignIn'
-    resp_ctx.is_success.return_value = True
-    resp_ctx.get_response.return_value = {
-        'success': True,
-        'payload': {'password': 'secret-pw'},
-    }
-    resp_ctx.get_response_payload_as.return_value = OpenLocalSignInResult(
-        username='clusteradmin',
-        open_until=12345,
-        password='secret-pw',
-        readonly_directory=False,
+def _public_key(private_key) -> str:
+    der = private_key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     )
-    logged_resp = invoker.get_response_logging_payload(resp_ctx)
-    assert logged_resp['payload']['password'] == '*****'
-    assert 'secret-pw' not in json.dumps(logged_resp)
+    return base64.urlsafe_b64encode(der).decode().rstrip('=')
+
+
+def _sealed(idea_env) -> str:
+    return idea_env.cfg.get_string('identity-provider.local_sign_in.sealed_password')
+
+
+def _unseal(idea_env, private_key) -> str:
+    sealed = base64.b64decode(_sealed(idea_env))
+    shared_secret = private_key.decapsulate(sealed[:1088])
+    return (
+        AESGCM(shared_secret).decrypt(sealed[1088:1100], sealed[1100:], None).decode()
+    )
 
 
 # --- 5. Directory password bind across OpenLDAP, AWS Managed AD, and self-managed AD ---
@@ -1009,26 +1011,37 @@ def test_break_glass_writable_and_readonly_while_idp_unreachable(idea_env, caplo
     idea_env.cognito_idp.side_effect = RuntimeError('identity provider unreachable')
     idea_env.user_pool.side_effect = RuntimeError('identity provider unreachable')
 
-    # Writable directory: generates password, writes to directory, logs once without password
+    # Without a usable key to seal the password with, nothing changes
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    for key in (None, '', 'not-a-key', _public_key(other)):
+        with pytest.raises(exceptions.SocaException):
+            idea_env.accounts.open_local_sign_in(hours=2, public_key=key)
+    assert idea_env.accounts.idea_auth.get_local_sign_in_open_until() == 0
+
+    # Writable directory: seals the password, writes it to the directory, never logs or returns it
+    private_key = mlkem.MLKEM768PrivateKey.generate()
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger='idea-auth'):
-        opened = idea_env.accounts.open_local_sign_in(hours=2, actor='ops-user')
+        opened = idea_env.accounts.open_local_sign_in(
+            hours=2, actor='ops-user', public_key=_public_key(private_key)
+        )
+    password = _unseal(idea_env, private_key)
     assert opened.username == 'clusteradmin'
     assert opened.readonly_directory is False
-    assert opened.password is not None
-    assert len(opened.password) >= 14
-    assert idea_env.directory_passwords['clusteradmin'] == opened.password
+    assert len(password) >= 14
+    assert idea_env.directory_passwords['clusteradmin'] == password
+    assert password not in opened.model_dump_json()
     assert len(caplog.records) == 1
     assert 'ops-user' in caplog.records[0].message
     assert '2 hours' in caplog.records[0].message
-    assert opened.password not in caplog.records[0].message
+    assert password not in caplog.records[0].message
 
     # Admin can sign in with the generated password while IdP is unreachable
     res = idea_env.accounts.initiate_auth(
         InitiateAuthRequest(
             auth_flow='USER_PASSWORD_AUTH',
             username='clusteradmin',
-            password=opened.password,
+            password=password,
         )
     )
     assert res.auth.access_token
@@ -1051,11 +1064,11 @@ def test_break_glass_writable_and_readonly_while_idp_unreachable(idea_env, caplo
     idea_env.ldap_client.change_password.reset_mock()
     opened_ro = idea_env.accounts.open_local_sign_in(hours=1, actor='ops-user')
     assert opened_ro.readonly_directory is True
-    assert opened_ro.password is None
+    assert _sealed(idea_env) == 'directory'
     idea_env.ldap_client.change_password.assert_not_called()
 
 
-def test_break_glass_cli_commands_print_password_once_or_readonly_notice(monkeypatch):
+def test_break_glass_cli_commands_never_print_a_password(monkeypatch):
     runner = CliRunner()
     fake_cli_ctx = MagicMock()
     printed = []
@@ -1067,16 +1080,20 @@ def test_break_glass_cli_commands_print_password_once_or_readonly_notice(monkeyp
     fake_cli_ctx.unix_socket_client.invoke_alt.return_value = SimpleNamespace(
         username='clusteradmin',
         open_until=1800000000,
-        password=GENERATED_PASSWORD,
         readonly_directory=False,
     )
     monkeypatch.setattr(
         accounts_cli, 'build_cli_context', lambda **kwargs: fake_cli_ctx
     )
 
-    res = runner.invoke(accounts_cli.accounts, ['open-local-sign-in', '--hours', '2'])
+    res = runner.invoke(
+        accounts_cli.accounts,
+        ['open-local-sign-in', '--hours', '2', '--public-key', 'marker'],
+    )
     assert res.exit_code == 0
-    assert any(GENERATED_PASSWORD in line for line in printed)
+    sent = fake_cli_ctx.unix_socket_client.invoke_alt.call_args.kwargs['payload']
+    assert sent.public_key == 'marker'
+    assert not any('password' in line.lower() for line in printed)
     assert any(
         'https://portal.example.invalid/#/auth/administrator' in line
         for line in printed
@@ -1088,7 +1105,6 @@ def test_break_glass_cli_commands_print_password_once_or_readonly_notice(monkeyp
     fake_cli_ctx.unix_socket_client.invoke_alt.return_value = SimpleNamespace(
         username='clusteradmin',
         open_until=1800000000,
-        password=None,
         readonly_directory=True,
     )
     res_ro = runner.invoke(

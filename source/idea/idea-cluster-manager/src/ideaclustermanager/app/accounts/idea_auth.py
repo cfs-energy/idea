@@ -9,6 +9,7 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
+import base64
 from datetime import datetime, timezone
 import math
 import re
@@ -17,6 +18,9 @@ import string
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import mlkem
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import ldap  # noqa
 
 from ideadatamodel import (
@@ -37,6 +41,10 @@ from ideaclustermanager.app.accounts.idea_token_issuer import IdeaTokenIssuer
 
 
 LOCAL_SIGN_IN_OPEN_UNTIL_KEY = 'identity-provider.local_sign_in.open_until'
+# the administrator's new password, readable only by the key of the command that asked for it
+LOCAL_SIGN_IN_SEALED_PASSWORD_KEY = 'identity-provider.local_sign_in.sealed_password'
+# in its place when the directory is not IDEA's to write to
+DIRECTORY_PASSWORD_APPLIES = 'directory'
 IDEA_PASSWORD_MIN_LENGTH = 14
 IDEA_PASSWORD_MAX_LENGTH = 256
 BREAK_GLASS_PASSWORD_SYMBOLS = '!@#%&*+-=?^_'
@@ -87,15 +95,44 @@ class IdeaAuthService:
             config.get_int(LOCAL_SIGN_IN_OPEN_UNTIL_KEY, default=0), default=0
         )
 
-    def _set_local_sign_in_open_until(self, value: int) -> None:
+    def _set_local_sign_in_open_until(self, value: int, sealed_password: str) -> None:
         config = self.context.config()
         db = getattr(config, 'db', None)
-        if db is not None:
-            db.set_config_entry(
-                LOCAL_SIGN_IN_OPEN_UNTIL_KEY, int(value), source='break-glass'
+        # the password first: a reader that sees the window open must find it
+        for key, entry in (
+            (LOCAL_SIGN_IN_SEALED_PASSWORD_KEY, sealed_password),
+            (LOCAL_SIGN_IN_OPEN_UNTIL_KEY, int(value)),
+        ):
+            if db is not None:
+                db.set_config_entry(key, entry, source='break-glass')
+            if hasattr(config, 'put'):
+                config.put(key, entry)
+
+    @staticmethod
+    def _sealing_key(public_key: Optional[str]) -> mlkem.MLKEM768PublicKey:
+        if Utils.is_empty(public_key):
+            raise exceptions.invalid_params(
+                'public_key is required: sessions in this container are recorded, so the '
+                'password is not printed here. Run: idea-admin.sh local-sign-in open'
             )
-        if hasattr(config, 'put'):
-            config.put(LOCAL_SIGN_IN_OPEN_UNTIL_KEY, int(value))
+        try:
+            padded = public_key + '=' * (-len(public_key) % 4)
+            key = serialization.load_der_public_key(
+                base64.b64decode(padded, altchars=b'-_', validate=True)
+            )
+        except Exception:
+            key = None
+        if not isinstance(key, mlkem.MLKEM768PublicKey):
+            raise exceptions.invalid_params('public_key must be an ML-KEM-768 key')
+        return key
+
+    @staticmethod
+    def _seal(key: mlkem.MLKEM768PublicKey, password: str) -> str:
+        """ML-KEM-768 ciphertext, 12-byte nonce, then AES-256-GCM output, in base64"""
+        shared_secret, ciphertext = key.encapsulate()
+        nonce = secrets.token_bytes(12)
+        box = AESGCM(shared_secret).encrypt(nonce, password.encode('utf-8'), None)
+        return base64.b64encode(ciphertext + nonce + box).decode('ascii')
 
     def password_policy_rules(self) -> Tuple[int, str, List[Tuple[bool, str, str]]]:
         needs = [
@@ -322,7 +359,7 @@ class IdeaAuthService:
             self.accounts.ldap_client.add_sudo_user(username)
 
     def open_local_sign_in(
-        self, hours: float, actor: str = 'cli'
+        self, hours: float, actor: str = 'cli', public_key: Optional[str] = None
     ) -> OpenLocalSignInResult:
         if (
             isinstance(hours, bool)
@@ -343,9 +380,10 @@ class IdeaAuthService:
         )
         sanitized_admin = AuthUtils.sanitize_username(admin_username)
         readonly = self.accounts.ldap_client.is_readonly()
-        password: Optional[str] = None
+        sealed_password = DIRECTORY_PASSWORD_APPLIES
 
         if not readonly:
+            sealing_key = self._sealing_key(public_key)
             db_admin = self.accounts.user_dao.get_user(sanitized_admin)
             if db_admin is None:
                 raise exceptions.general_exception(
@@ -354,6 +392,7 @@ class IdeaAuthService:
             if not self.accounts.ldap_client.is_existing_user(sanitized_admin):
                 self._sync_user_to_directory_now(db_admin)
             password = self.generate_break_glass_password()
+            sealed_password = self._seal(sealing_key, password)
             self.accounts.ldap_client.change_password(sanitized_admin, password)
             self.accounts.user_dao.update_user(
                 {
@@ -362,7 +401,7 @@ class IdeaAuthService:
                 }
             )
 
-        self._set_local_sign_in_open_until(open_until)
+        self._set_local_sign_in_open_until(open_until, sealed_password)
         self.accounts._clear_password_refusals(sanitized_admin)
 
         when_iso = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
@@ -374,7 +413,6 @@ class IdeaAuthService:
         return OpenLocalSignInResult(
             username=sanitized_admin,
             open_until=open_until,
-            password=password,
             readonly_directory=readonly,
         )
 
@@ -385,7 +423,7 @@ class IdeaAuthService:
         )
         sanitized_admin = AuthUtils.sanitize_username(admin_username)
 
-        self._set_local_sign_in_open_until(0)
+        self._set_local_sign_in_open_until(0, '')
         self.accounts._end_sessions(sanitized_admin)
 
         when_iso = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()

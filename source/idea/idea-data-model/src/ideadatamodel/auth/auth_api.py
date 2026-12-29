@@ -368,12 +368,12 @@ class IssueServiceTokenResult(SocaPayload):
 
 class OpenLocalSignInRequest(SocaPayload):
     hours: Optional[float] = Field(default=None)
+    public_key: Optional[str] = Field(default=None)
 
 
 class OpenLocalSignInResult(SocaPayload):
     username: Optional[str] = Field(default=None)
     open_until: Optional[int] = Field(default=None)
-    password: Optional[str] = Field(default=None)
     readonly_directory: Optional[bool] = Field(default=None)
 
 
