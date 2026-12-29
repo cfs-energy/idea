@@ -12,6 +12,7 @@ import * as opensearch from 'aws-cdk-lib/aws-opensearchservice';
 
 import { ArnBuilder } from '../../config/arn-builder.ts';
 import { isEmpty, type ClusterConfig } from '../../config/cluster-config.ts';
+import { OPENSEARCH_TLS_POLICY } from '../tls-policy.ts';
 import type { IdeaContext } from './base.ts';
 import { addCommonTags, addNagSuppression, resourceName } from './base.ts';
 import type { ExistingSocaCluster } from './existing-resources.ts';
@@ -129,7 +130,7 @@ function domainProps(ctx: IdeaContext, name: string, props: OpenSearchProps): op
     nodeToNodeEncryption: props.nodeToNodeEncryption,
     removalPolicy: props.removalPolicy ?? RemovalPolicy.DESTROY,
     securityGroups: props.securityGroups,
-    tlsSecurityPolicy: props.tlsSecurityPolicy,
+    tlsSecurityPolicy: props.tlsSecurityPolicy ?? (OPENSEARCH_TLS_POLICY as opensearch.TLSSecurityPolicy),
     useUnsignedBasicAuth: props.useUnsignedBasicAuth,
     vpc: props.cluster.vpc,
     vpcSubnets: props.vpcSubnets ?? [{ subnets: props.cluster.privateSubnets.slice(0, dataNodes) }],

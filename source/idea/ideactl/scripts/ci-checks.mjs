@@ -53,12 +53,15 @@ const EXCLUDED_RELATIVE_DIRECTORIES = [
   "tools/e2e/reference",
 ];
 const ALLOWED_TICKET_LIKE_PREFIXES = new Set([
+  "AES",
   "BSD",
   "FS",
   "GPL",
+  "KEM",
   "PQ",
   "PSF",
   "SHA",
+  "TLS",
   "UTF",
 ]);
 /**

@@ -9,3 +9,9 @@
  */
 export const TLS_POLICY = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09";
 export const RETIRED_TLS_POLICIES: readonly string[] = ["ELBSecurityPolicy-FS-1-2-Res-2020-10"];
+
+/**
+ * The OpenSearch endpoint's policy: TLS 1.2 and later, offering ML-KEM hybrid key exchange. The CDK
+ * enum does not list it yet. Moving an existing domain to it needs no blue/green deployment.
+ */
+export const OPENSEARCH_TLS_POLICY = "Policy-Min-TLS-1-2-FIPS-PQ-2026-10";

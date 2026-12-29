@@ -105,6 +105,13 @@ describe('OpenSearch domain', () => {
     }
   });
 
+  test('the endpoint takes HTTPS only, under the policy that offers post-quantum key exchange', () => {
+    assert.deepEqual(buildAnalytics()[DOMAIN].Properties.DomainEndpointOptions, {
+      EnforceHTTPS: true,
+      TLSSecurityPolicy: 'Policy-Min-TLS-1-2-FIPS-PQ-2026-10',
+    });
+  });
+
   test('SnapshotOptions is dropped, because automated_snapshot_start_hour is 0', () => {
     assert.equal(buildAnalytics()[DOMAIN].Properties.SnapshotOptions, undefined);
   });

@@ -1,7 +1,7 @@
 /**
  * Identity provider stack.
  *
- * Every cluster gets an asymmetric KMS signing key (`RSA_2048`, `SIGN_VERIFY`) and a custom
+ * Every cluster gets an asymmetric KMS signing key (`RSA_3072`, `SIGN_VERIFY`) and a custom
  * resource that publishes its public key as a JSON Web Key Set (`identity-provider.idea.*`).
  * Only the cluster manager's task role may call `kms:Sign` on that key, with
  * `RSASSA_PKCS1_V1_5_SHA_256`.
@@ -187,7 +187,7 @@ export class IdentityProviderStack extends IdeaBaseStack {
 
     const signingKey = new kms.CfnKey(this.stack, 'idea-token-signing-key', {
       description: `IDEA token signing key for Cluster: ${this.clusterName}`,
-      keySpec: 'RSA_2048',
+      keySpec: 'RSA_3072',
       keyUsage: 'SIGN_VERIFY',
       enabled: true,
       pendingWindowInDays: 30,

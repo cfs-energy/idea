@@ -407,7 +407,7 @@ describe('identity-provider stack, cognito-idp provider', () => {
 
     // KMS key policy grants kms:Sign strictly to cluster-manager-task-role with RS256.
     const kmsKey = resources.ideatokensigningkey;
-    assert.equal(kmsKey.Properties.KeySpec, 'RSA_2048');
+    assert.equal(kmsKey.Properties.KeySpec, 'RSA_3072');
     assert.equal(kmsKey.Properties.KeyUsage, 'SIGN_VERIFY');
     const statements = kmsKey.Properties.KeyPolicy.Statement as Array<Record<string, unknown>>;
     const signStatements = statements.filter((statement) => {
