@@ -44,7 +44,7 @@ import {
   SNSTopic,
 } from '../constructs/common.ts';
 import { PrivateHostedZone } from '../constructs/dns.ts';
-import { TLS_POLICY } from '../tls-policy.ts';
+import { EXTERNAL_TLS_POLICY, TLS_POLICY } from '../tls-policy.ts';
 import { ExistingVpc, lookupClusterS3Bucket } from '../constructs/existing-resources.ts';
 import {
   BastionHostSecurityGroup,
@@ -897,7 +897,7 @@ export class ClusterStack extends IdeaBaseStack {
 
     this.externalAlbHttpsListener = new elbv2.CfnListener(this.externalAlb, 'https-listener', {
       port: 443,
-      sslPolicy: this.config.getString('cluster.load_balancers.external_alb.ssl_policy', DEFAULT_SSL_POLICY),
+      sslPolicy: this.config.getString('cluster.load_balancers.external_alb.ssl_policy', EXTERNAL_TLS_POLICY),
       loadBalancerArn: this.externalAlb.loadBalancerArn,
       protocol: 'HTTPS',
       certificates: [{ certificateArn: externalAcmCertificateArn }],

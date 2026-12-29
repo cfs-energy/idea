@@ -439,13 +439,19 @@ test("load balancer TLS policy rows move to the post-quantum policy only from a 
     return { entries: planTlsPolicyDefault(rows, (line) => lines.push(line)), lines };
   };
   const keys = ["cluster.load_balancers.external_alb.ssl_policy", "cluster.load_balancers.internal_alb.ssl_policy", "vdc.dcv_broker.ssl_policy"];
+  // browsers reach the external listener, so it alone is TLS 1.3 only
+  const moved = keys.map((key, index) => ({ key, value: index === 0 ? "ELBSecurityPolicy-TLS13-1-3-PQ-2025-09" : "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }));
   for (const source of ["template", "cli", undefined]) {
     const result = plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-FS-1-2-Res-2020-10", source })));
-    assert.deepEqual(result.entries, keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" })), String(source));
+    assert.deepEqual(result.entries, moved, String(source));
     assert.deepEqual(result.lines, []);
   }
   // a second upgrade plans nothing
-  assert.deepEqual(plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }))), { entries: [], lines: [] });
+  assert.deepEqual(plan(moved), { entries: [], lines: [] });
+  // the policy the last release set moves on the external listener only
+  assert.deepEqual(plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }))), { entries: [moved[0]], lines: [] });
+  // the documented way back to TLS 1.2 is kept
+  assert.deepEqual(plan([{ key: keys[0], value: "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09" }]).entries, []);
   // an operator's policy stays and is named
   const custom = plan([{ key: keys[0], value: "ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07", source: "api" }]);
   assert.deepEqual(custom.entries, []);
