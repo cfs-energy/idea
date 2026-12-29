@@ -408,6 +408,46 @@ describe('a listing that failed', () => {
     });
 });
 
+describe('what a new desktop costs', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    async function renderOne(session: any, summary: () => Promise<any>) {
+        const context = initTestAppContext();
+        vi.spyOn(context.getClusterSettingsService(), 'getDirectoryServiceSettings').mockResolvedValue({ provider: 'openldap' });
+        vi.spyOn(context.getClusterSettingsService(), 'getVirtualDesktopSettings').mockResolvedValue({ dcv_session: { idle_autostop_delay_max: 0, max_root_volume_memory: { value: 500, unit: 'gb' }, working_hours: {} } } as any);
+        vi.spyOn(context.client().projects(), 'getUserProjects').mockResolvedValue({ projects: [] } as any);
+        vi.spyOn(context.client().virtualDesktop(), 'listSessions').mockResolvedValue({ listing: [{ ...STOPPED_SESSION, base_os: 'rhel10', server: { instance_type: 'g7e.2xlarge' }, ...session }] } as any);
+        vi.spyOn(context.client().myCosts(), 'getSummary').mockImplementation(summary);
+        vi.spyOn(context.client().myCosts(), 'getInstanceTypeRates').mockResolvedValue({ currency: 'USD', rates: { 'g7e.2xlarge': 3.36 } });
+        render(<MemoryRouter><MyVirtualDesktopSessions ideaPageId="my-virtual-desktop-sessions" onPageChange={() => {}} sideNavHeader={{ text: 'IDEA', href: '#/' }}
+            sideNavItems={[]} onSideNavChange={() => {}} onFlashbarChange={() => {}} flashbarItems={[]}/></MemoryRouter>);
+        await screen.findByText('my-desktop', {}, { timeout: 10000 });
+    }
+
+    it('shows the list price and a running estimate before anything is recorded', async () => {
+        await renderOne({ state: 'PROVISIONING', created_on: new Date(Date.now() - 30 * 60e3).toISOString() }, async () => ({ currency: 'USD', window: 'last_30_days' }));
+        expect(await screen.findByText(/^\$3\.36\/h/)).toBeInTheDocument();
+        expect(screen.getByText('\u2248 $1.68')).toBeInTheDocument();
+        expect(screen.getByText(/so far/)).toBeInTheDocument();
+        expect(screen.queryByText(/No price|No cost recorded/)).not.toBeInTheDocument();
+    });
+
+    it('still shows the list price when the cost summary cannot be read', async () => {
+        await renderOne({ state: 'READY', created_on: '2026-01-01T00:00:00Z' }, () => Promise.reject(new Error('down')));
+        expect(await screen.findByText(/^\$3\.36\/h/)).toBeInTheDocument();
+        expect(screen.queryByText(/No cost recorded/)).not.toBeInTheDocument();
+    });
+
+    it('opens the launch panel from a desktop whose host was released', async () => {
+        await renderOne({ state: 'ERROR', dcv_session_id: undefined, failure_reason: 'The GPU driver failed to install. The host has been released.' }, async () => ({}));
+        expect(screen.queryByRole('button', { name: 'Reboot' })).not.toBeInTheDocument();
+        await userEvent.setup().click(await screen.findByRole('button', { name: 'Launch again' }));
+        expect(await screen.findByRole('complementary', { name: 'New desktop' })).toBeInTheDocument();
+    });
+});
+
 describe('the operating system filter', () => {
     afterEach(() => vi.restoreAllMocks());
 
@@ -681,7 +721,7 @@ describe('opening rename or resize', () => {
         const launch = await screen.findByRole('complementary', { name: 'New desktop' });
         await waitFor(() => expect(within(launch).getByRole('radio', { name: /r9g\.2xlarge/ })).toBeInTheDocument());
         expect(within(launch).getByText('CFD Lab')).toBeInTheDocument();
-        expect(within(launch).getByText('ARM')).toBeInTheDocument();
+        expect(within(launch).getByRole('heading', {level: 3, name: /Work.*Can run on ARM/})).toBeInTheDocument();
         expect(within(launch).getByText('Rocky 9')).toBeInTheDocument();
     });
 });

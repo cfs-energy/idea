@@ -47,7 +47,6 @@ export interface NeedPrice {
     vcpus: number
     gib: number
     instanceType: string
-    gpuLabel?: string
 }
 
 export interface NeedComparison {
@@ -367,6 +366,7 @@ export function compareNeedPrices(
     buckets: Partial<Record<WorkNeed, { offered: InstanceTypeRecord[], rateOf: (type: string) => number | undefined }>>
 ): NeedComparison {
     interface PricedItem { type: InstanceTypeRecord, rate: number }
+    const allPriced: Partial<Record<WorkNeed, PricedItem[]>> = {}
     const pools: Partial<Record<WorkNeed, PricedItem[]>> = {}
     for (const key of ["arm", "x64", "gpu"] as WorkNeed[]) {
         const entry = buckets[key]
@@ -377,6 +377,7 @@ export function compareNeedPrices(
             if (rate !== undefined && rate > 0) priced.push({type, rate})
         }
         if (!priced.length) continue
+        allPriced[key] = priced
         const startable = priced.filter(item => levelOf(item.type) !== "unavailable")
         const alive = startable.length ? startable : priced
         const shaped = alive.filter(item => desktopShaped(item.type))
@@ -390,8 +391,17 @@ export function compareNeedPrices(
         vcpus: vcpus(item.type),
         gib: Utils.asNumber(mib(item.type) / 1024),
         instanceType: item.type.InstanceType,
-        gpuLabel: hasGpu(item.type) ? gpuLead(item.type) : undefined,
     })
+
+    const cheapestOf = (list: PricedItem[]): PricedItem =>
+        [...list].sort((a, b) =>
+            a.rate - b.rate
+            || startRank(a.type) - startRank(b.type)
+            || vcpus(a.type) - vcpus(b.type)
+            || mib(a.type) - mib(b.type)
+            || instanceGeneration(b.type) - instanceGeneration(a.type)
+            || a.type.InstanceType.localeCompare(b.type.InstanceType, "en", {numeric: true})
+        )[0]
 
     const bestAtSize = (list: PricedItem[], targetVcpu: number, targetMiB: number): PricedItem | undefined =>
         list.filter(item => vcpus(item.type) === targetVcpu && mib(item.type) >= targetMiB)
@@ -464,6 +474,15 @@ export function compareNeedPrices(
         for (const k of pricedKeys) {
             const pool = pools[k]
             if (pool?.length) prices[k] = toPrice(smallestOf(pool))
+        }
+    }
+
+    // GPU displays "from $X/h", so it always reflects the cheapest GPU size offered.
+    if (allPriced.gpu?.length) {
+        prices.gpu = toPrice(cheapestOf(allPriced.gpu))
+        if (sharedSize && !(prices.arm && prices.x64)
+            && (prices.gpu.vcpus !== sharedSize.vcpus || prices.gpu.gib !== sharedSize.gib)) {
+            sharedSize = undefined
         }
     }
 

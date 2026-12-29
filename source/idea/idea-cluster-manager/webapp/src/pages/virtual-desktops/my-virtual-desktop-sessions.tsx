@@ -33,7 +33,8 @@ import UpdateSessionPermissionModal from "./forms/virtual-desktop-update-session
 import VirtualDesktopCreateSessionForm, {LaunchPreset} from "./forms/virtual-desktop-create-session-form";
 import VirtualDesktopResizeForm from "./forms/virtual-desktop-resize-form";
 import VirtualDesktopUtilsClient from "../../client/virtual-desktop-utils-client";
-import {DesktopCosts, formatMoney, rateKey, readDesktopCosts, windowLabel} from "./desktop-costs";
+import {RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
+import {DesktopCosts, desktopRate, desktopSpend, formatMoney, rateKey, readDesktopCosts, sizeOf, unreadCosts, windowLabel, withListRates} from "./desktop-costs";
 import "./desktops.css";
 import {downloadDcvFile, getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
 
@@ -288,9 +289,9 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
 
         const projectsLoaded = this.loadUserProjects()
         // costs are extra on this page: no figure is shown when they don't load, never a zero
-        AppContext.get().client().myCosts().getSummary({}).then(summary => {
-            if (this.componentMounted) this.setState({costs: readDesktopCosts(summary)})
-        }).catch(() => undefined)
+        AppContext.get().client().myCosts().getSummary({}).then(readDesktopCosts).catch(unreadCosts).then(costs => {
+            if (this.componentMounted) this.setState({costs}, this.fillRates)
+        })
 
         const refresh = () => {
             if (!this.componentMounted) {
@@ -421,7 +422,9 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                 return false
             }
             this.setState({listError: false})
-            return this.setSessions(listing, true)
+            const shown = this.setSessions(listing, true)
+            this.fillRates()
+            return shown
         }).catch(() => {
             if (request === this.listRequest) {
                 this.setState({listError: true})
@@ -1148,6 +1151,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                     onStartSession={this.onStartSession}
                     onStopSession={this.onStopSession}
                     onRebootSession={this.onRebootSession}
+                    onLaunchAgain={session => this.showCreateSessionForm({projectId: session.project?.project_id})}
                     onDownloadDcvSessionFile={this.onDownloadDcvSessionFile}
                     onLaunchSession={this.onLaunchSession}
                     onShowSchedule={this.onShowSchedule}
@@ -1189,16 +1193,27 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
         </section>
     }
 
-    // what this desktop costs, from My costs; undefined until (unless) the summary loads
+    // a size with no recorded rate takes its list price; asked again as new desktops appear
+    fillRates = () => {
+        const costs = this.state.costs
+        if (!costs) return
+        withListRates([[costs, [...this.state.sessions.values()].map(sizeOf)]]).then(([priced]) => {
+            if (this.componentMounted && priced !== costs) this.setState(state => state.costs === costs ? {costs: priced} : null)
+        }).catch(() => undefined)
+    }
+
+    // what this desktop costs, from My costs; undefined until the summary answers
     cardCost(session: VirtualDesktopSession) {
         const costs = this.state.costs
         if (!costs) return undefined
-        const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
-        const spent = costs.bySession.get(session.idea_session_id ?? '')
+        const rate = desktopRate(costs, sizeOf(session))
+        const spent = desktopSpend(session, costs, RUNNING_STATES.includes(session.state ?? ''))
         return {
             rate: rate !== undefined ? formatMoney(rate, costs.currency) : undefined,
-            window: spent ? `${spent.partial ? 'at least ' : ''}${formatMoney(spent.cost, costs.currency)}` : undefined,
-            windowLabel: windowLabel(costs.window)
+            window: spent ? `${spent.estimate ? '\u2248 ' : spent.partial ? 'at least ' : ''}${formatMoney(spent.cost, costs.currency)}` : undefined,
+            windowLabel: spent?.estimate ? 'so far' : windowLabel(costs.window),
+            noPrice: !!costs.listed?.has(rateKey(session.server?.instance_type, session.base_os)) && rate === undefined,
+            unread: costs.unread
         }
     }
 

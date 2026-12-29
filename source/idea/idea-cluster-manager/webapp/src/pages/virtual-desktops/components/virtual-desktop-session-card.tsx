@@ -17,7 +17,7 @@ import React, {Component} from "react";
 import Utils from "../../../common/utils";
 import {AppContext} from "../../../common";
 import {Button, ButtonDropdown, ButtonDropdownProps, CopyToClipboard, ExpandableSection, Icon, KeyValuePairs, Popover, SpaceBetween, Spinner, StatusIndicator} from "../../../ui";
-import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
+import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, elapsedText, hostReleased, RUNNING_STATES} from "./virtual-desktop-session-status-indicator";
 import ScarceSizeNotice from "./scarce-size-notice";
 import {desktopTerminalReason, SHELL_LABEL, shellStore} from "../../home/terminal/shell-store";
 import {DesktopShellButton, isWaiting, offersShell, openDesktopShell, waitingText} from "./desktop-shell-button";
@@ -28,8 +28,12 @@ import "./desktop-card.css";
 /** What the desktop costs, already formatted; absent when not known (never shown as zero). */
 export interface DesktopCardCost {
     rate?: string
+    // the price list was asked and has no price for this size; until then a missing rate says nothing
+    noPrice?: boolean
     window?: string
     windowLabel: string
+    // the cost summary could not be read
+    unread?: boolean
 }
 
 export interface VirtualDesktopSessionCardProps {
@@ -54,6 +58,8 @@ export interface VirtualDesktopSessionCardProps {
     onRebootSession?: (session: VirtualDesktopSession) => Promise<boolean>
     onDownloadDcvSessionFile?: (session: VirtualDesktopSession) => Promise<boolean>
     onLaunchSession: (session: VirtualDesktopSession) => Promise<boolean>
+    /** Opens the launch panel, for a failed desktop whose host is gone. */
+    onLaunchAgain?: (session: VirtualDesktopSession) => void
     onUpdateSession?: (session: VirtualDesktopSession) => Promise<boolean>
     onUpdateSessionPermission?: (session: VirtualDesktopSession) => Promise<boolean>
     onConnectHelp?: (session: VirtualDesktopSession) => Promise<boolean>
@@ -164,14 +170,14 @@ export function stoppedAgo(stoppedOn?: string, now = Date.now()): string | undef
 
 export interface PrimaryAction {
     label: string
-    action?: 'connect' | 'start' | 'reboot' | 'info'
+    action?: 'connect' | 'start' | 'reboot' | 'launch' | 'info'
 }
 
 /**
  * The one button a card leads with: the next thing the user can do. While a desktop is on its way
  * there it has no action, and the card says what it waits for in place of the button.
  */
-export function primaryAction(session: VirtualDesktopSession, canStart: boolean, infoShown: boolean, canReboot = false): PrimaryAction {
+export function primaryAction(session: VirtualDesktopSession, canStart: boolean, infoShown: boolean, canReboot = false, canLaunch = false): PrimaryAction {
     if (session.recovering) return {label: 'Connect'}
     switch (session.state) {
         case 'READY':
@@ -181,6 +187,7 @@ export function primaryAction(session: VirtualDesktopSession, canStart: boolean,
         case 'STOPPING':
             return {label: canStart ? 'Start' : 'Connect'}
         case 'ERROR':
+            if (canLaunch && hostReleased(session)) return {label: 'Launch again', action: 'launch'}
             return canReboot ? {label: 'Reboot', action: 'reboot'} : {label: infoShown ? 'Show preview' : 'Show info', action: 'info'}
     }
     return {label: 'Connect'}
@@ -245,7 +252,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         ? 'This desktop is being terminated.'
         : 'Stop the desktop to rename or resize it.'
 
-    canReboot = () => this.getSession().state === 'READY' || this.getSession().state === 'ERROR'
+    canReboot = () => this.getSession().state === 'READY' || (this.getSession().state === 'ERROR' && !hostReleased(this.getSession()))
 
     canStop = () => this.getSession().state === 'READY' || this.getSession().state === 'STOPPING' || this.getSession().state === 'RESUMING'
 
@@ -313,6 +320,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         if (action === 'connect') this.connect()
         else if (action === 'start') this.start()
         else if (action === 'reboot') this.props.onRebootSession?.(this.getSession()).finally()
+        else if (action === 'launch') this.props.onLaunchAgain?.(this.getSession())
         else if (action === 'info') this.toggleInfo()
     }
 
@@ -348,8 +356,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <div className="vd-card__head">
             <div className="vd-card__title-row">
                 <h3 className="vd-card__name">{session.name}</h3>
-                {!this.props.compact && this.props.cost && running && <span className="vd-card__rate mono" title="Hourly rate from this size's recorded cost">
-                    {this.props.cost.rate ? `${this.props.cost.rate}/h` : <span className="vd-card__muted">No rate yet</span>}
+                {!this.props.compact && running && (this.props.cost?.rate || this.props.cost?.noPrice) && <span className="vd-card__rate mono" title="On-demand price for this size while it runs">
+                    {this.props.cost.rate ? `${this.props.cost.rate}/h` : <span className="vd-card__muted">No price for this size</span>}
                     {this.props.cost.rate && <span className="ui-sr-only"> per hour</span>}
                 </span>}
             </div>
@@ -392,10 +400,11 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
     buildStrip() {
         if (this.props.compact) return null
         const conn = this.buildConnection()
-        const cost = this.props.cost
+        // a summary that could not be read says nothing about this desktop
+        const cost = this.props.cost && (this.props.cost.window || !this.props.cost.unread)
             ? <div className="vd-card__month">{this.props.cost.window
                 ? <><span className="vd-card__money mono">{this.props.cost.window}</span> {this.props.cost.windowLabel}</>
-                : <span className="vd-card__muted">No cost recorded, {this.props.cost.windowLabel}</span>}</div>
+                : <span className="vd-card__muted">No cost recorded {this.props.cost.windowLabel}</span>}</div>
             : this.props.note ? <div className="vd-card__month">{this.props.note}</div> : null
         if (!conn && !cost) return null
         return <div className="vd-card__strip">{conn}{cost}</div>
@@ -433,7 +442,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
                 const reason = reasonForOwner(session.failure_reason)
                 const summary = this.props.compact
                     ? 'Desktop failed'
-                    : `This desktop failed. ${this.props.isSharedSession ? `Ask ${session.owner} to reboot it.` : 'Your shared storage is not affected.'}`
+                    : `This desktop failed. ${this.props.isSharedSession ? `Ask ${session.owner} to ${hostReleased(session) ? 'launch another' : 'reboot it'}.` : 'Your shared storage is not affected.'}`
                 return <div className="vd-card__failure">
                     <StatusIndicator type="error">{summary}</StatusIndicator>
                     {Utils.isNotEmpty(reason) && <p className="vd-card__reason" title={reason}>{reason}</p>}
@@ -514,6 +523,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
     stopLabel = () => this.getSession().state === 'STOPPING' ? 'Force stop' : this.getSession().hibernation_enabled ? 'Hibernate' : 'Stop'
 
     buildActionDropDownItems(): ButtonDropdownProps.ItemOrGroup[] {
+        const session = this.getSession()
         const dropDownItems: ButtonDropdownProps.ItemOrGroup[] = [{
             id: 'connect', text: 'Connect', disabled: !this.canConnect(), disabledReason: this.connectDisabledReason(), iconName: 'desktop'
         }]
@@ -535,7 +545,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
                 id: 'states', text: 'Desktop state', items: [
                     {id: 'start', text: 'Start', disabled: !this.canStart(), iconName: 'play'},
                     {id: 'stop', text: this.stopLabel(), disabled: !this.canStop(), iconName: this.getSession().hibernation_enabled ? 'stop-circle' : 'stop'},
-                    {id: 'reboot', text: 'Reboot', disabled: !this.canReboot(), iconName: 'power'},
+                    {id: 'reboot', text: 'Reboot', disabled: !this.canReboot(), disabledReason: hostReleased(session) ? 'Its host is gone. Terminate this desktop and launch another.' : undefined, iconName: 'power'},
                     {id: 'terminate', text: 'Terminate', disabled: !this.canDelete(), iconName: 'trash'}
                 ]
             })
@@ -585,7 +595,8 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
             </div>
         }
         const primary = primaryAction(session, !this.props.isSharedSession && !!this.props.onStartSession, this.state.view === 'info',
-            !this.props.isSharedSession && !!this.props.onRebootSession && this.canReboot())
+            !this.props.isSharedSession && !!this.props.onRebootSession && this.canReboot(),
+            !this.props.isSharedSession && !!this.props.onLaunchAgain)
         const secondary = this.buildSecondary()
         const dcv = this.canDownloadDcvSessionFile()
         // a shared desktop is the owner's to manage: no menu
@@ -596,7 +607,7 @@ class VirtualDesktopSessionCard extends Component<VirtualDesktopSessionCardProps
         return <div className="vd-card__actions">
             <div className="vd-card__pair">
                 {waiting ? <p className="vd-card__waiting">{waitingText(session, !this.props.isSharedSession)}</p> : <Button
-                    variant={primary.action === 'connect' || primary.action === 'start' ? 'primary' : 'normal'}
+                    variant={primary.action === 'connect' || primary.action === 'start' || primary.action === 'launch' ? 'primary' : 'normal'}
                     className="vd-card__key"
                     disabled={primary.action === undefined}
                     disabledReason={primary.action === undefined ? this.connectDisabledReason() : undefined}

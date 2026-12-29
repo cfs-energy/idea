@@ -180,6 +180,31 @@ describe("shared desktop size ordering", () => {
         expect(result.prices.x64?.instanceType).toBe("m8i.xlarge")
         expect(result.x64DiffPct).toBe(25)
     })
+
+    it("always picks the cheapest offered GPU size for the from price, even when a newer generation exists", () => {
+        const arm = [mkSize("m8g.xlarge", 4, 16, {arch: "arm64"})]
+        const x64 = [mkSize("m8i.xlarge", 4, 16)]
+        const gpu = [
+            mkSize("g6.xlarge", 4, 16, {gpu: {name: "L4", maker: "NVIDIA"}}),
+            mkSize("g4dn.xlarge", 4, 16, {gpu: {name: "T4", maker: "NVIDIA"}}),
+            mkSize("g6.2xlarge", 8, 32, {gpu: {name: "L4", maker: "NVIDIA"}}),
+        ]
+        const rates: Record<string, number> = {
+            "m8g.xlarge": 0.16,
+            "m8i.xlarge": 0.24,
+            "g6.xlarge": 0.80,
+            "g4dn.xlarge": 0.53,
+            "g6.2xlarge": 0.98,
+        }
+        const result = compareNeedPrices({
+            arm: {offered: arm, rateOf: t => rates[t]},
+            x64: {offered: x64, rateOf: t => rates[t]},
+            gpu: {offered: gpu, rateOf: t => rates[t]},
+        })
+        expect(result.prices.gpu).toMatchObject({instanceType: "g4dn.xlarge", rate: 0.53})
+        expect(result.prices.arm).toMatchObject({instanceType: "m8g.xlarge", rate: 0.16})
+        expect(result.prices.x64).toMatchObject({instanceType: "m8i.xlarge", rate: 0.24})
+    })
 })
 
 describe("non-silent gap explanations", () => {

@@ -36,7 +36,7 @@ import VirtualDesktopCreateSessionForm from "./forms/virtual-desktop-create-sess
 import {withRouter} from "../../navigation/navigation-utils";
 import VirtualDesktopDCVClient from "../../client/virtual-desktop-dcv-client";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
-import {DesktopCosts, formatMoney, rateKey, readRatesForOwners, windowLabel} from "./desktop-costs";
+import {DesktopCosts, desktopRate, desktopSpend, formatMoney, readRatesForOwners, sizeOf, windowLabel} from "./desktop-costs";
 import {RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
 
 export interface VirtualDesktopSessionsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -74,23 +74,24 @@ export interface VirtualDesktopSessionsState {
 }
 
 export async function ownerCosts(sessions: VirtualDesktopSession[]): Promise<Map<string, DesktopCosts>> {
-    return readRatesForOwners(sessions.map(session => session.owner).filter((owner): owner is string => !!owner))
+    return readRatesForOwners(sessions.map(session => ({owner: session.owner, ...sizeOf(session)})))
 }
 
 /** "$0.98/h · $28.75" on one line: the rate while it runs, then this desktop's cost in the window the column
  *  head names; nothing known is a dash, never $0. */
 export function DesktopCostCell({session, costs}: {session: VirtualDesktopSession, costs?: DesktopCosts}) {
     if (!costs) return <span className="vd-quiet">—</span>
-    const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
-    const own = costs.bySession.get(session.idea_session_id ?? '')
+    const rate = desktopRate(costs, sizeOf(session))
     const running = RUNNING_STATES.includes(session.state ?? '')
+    const own = desktopSpend(session, costs, running)
     const showRate = running && rate !== undefined
-    const showOwn = !!own && own.hours > 0
-    if (!showRate && !showOwn) return <span className="vd-quiet">—</span>
-    return <span className="vd-cost mono" title={showOwn ? `${formatMoney(own!.cost, costs.currency)}${own!.partial ? '+' : ''} ${windowLabel(costs.window)}` : undefined}>
+    const label = own?.estimate ? 'so far, estimated' : windowLabel(costs.window)
+    const amount = own && `${own.estimate ? '\u2248 ' : ''}${formatMoney(own.cost, costs.currency)}${own.partial ? '+' : ''}`
+    if (!showRate && !own) return <span className="vd-quiet">—</span>
+    return <span className="vd-cost mono" title={own ? `${amount} ${label}` : undefined}>
         {showRate && <span className="vd-cost__rate">{formatMoney(rate!, costs.currency)}/h</span>}
-        {showRate && showOwn && <span className="vd-cost__sep" aria-hidden="true"> · </span>}
-        {showOwn && <span className="vd-cost__window">{formatMoney(own!.cost, costs.currency)}{own!.partial ? '+' : ''}<span className="ui-sr-only"> {windowLabel(costs.window)}</span></span>}
+        {showRate && own && <span className="vd-cost__sep" aria-hidden="true"> · </span>}
+        {own && <span className="vd-cost__window">{amount}<span className="ui-sr-only"> {label}</span></span>}
     </span>
 }
 
@@ -495,7 +496,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
 
     costOf = (session: VirtualDesktopSession) => this.state.costs?.get(session.owner ?? '')
 
-    rateOf = (session: VirtualDesktopSession) => RUNNING_STATES.includes(session.state ?? '') ? this.costOf(session)?.rates.get(rateKey(session.server?.instance_type, session.base_os)) ?? -1 : -1
+    rateOf = (session: VirtualDesktopSession) => RUNNING_STATES.includes(session.state ?? '') ? desktopRate(this.costOf(session), sizeOf(session)) ?? -1 : -1
 
     // Cost is the last column, pinned at the table's right edge when the table scrolls (PRODUCT.md: cost is always in view)
     costColumn = (header: string): TableProps.ColumnDefinition<VirtualDesktopSession> => ({
@@ -538,7 +539,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
     private columnsFor?: {header: string, columns: TableProps.ColumnDefinition<VirtualDesktopSession>[]}
 
     get columnDefinitions(): TableProps.ColumnDefinition<VirtualDesktopSession>[] {
-        const header = costHeader(this.state.costs?.values().next().value?.window)
+        const header = costHeader([...(this.state.costs?.values() ?? [])].find(costs => costs.window)?.window)
         if (this.columnsFor?.header !== header) this.columnsFor = {header, columns: [...this.baseColumns, this.costColumn(header)]}
         return this.columnsFor.columns
     }

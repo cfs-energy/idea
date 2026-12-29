@@ -22,7 +22,7 @@ import Utils from "../../common/utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
-import {displayJobId, formatDurationMinutes, JobRates, readJobRates} from "./hpc-utils";
+import {displayJobId, formatDurationMinutes, JobRates, noCostHint, readJobRates, withListJobRates} from "./hpc-utils";
 import {DateCell, formatColumnMoney} from "./hpc-cells";
 
 export interface HpcNodesProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -58,14 +58,14 @@ export function nodeUptimeSeconds(node: SocaComputeNode, now: Date = new Date())
     return Number.isFinite(start) && Number.isFinite(end) && end >= start ? (end - start) / 1000 : null
 }
 
-/** What a node has cost since it launched: its uptime x its type's hourly rate from finished jobs. Null without a rate. */
+/** What a node has cost since it launched: its uptime x its type's hourly rate. Null without a rate. */
 export function nodeCostSoFar(node: SocaComputeNode, rates?: JobRates, now: Date = new Date()): number | null {
     const seconds = nodeUptimeSeconds(node, now)
     const rate = node.instance_type ? rates?.get(`${node.instance_type}|${nodeSpot(node) ? 'spot' : 'default'}`) : undefined
     return seconds == null || rate == null ? null : rate * seconds / 3600
 }
 
-const NODE_COST_HINT = 'Estimate: time since launch \u00d7 the hourly rate of this instance type from recent finished jobs'
+const NODE_COST_HINT = 'Estimate: time since launch \u00d7 the hourly rate of this instance type'
 
 export function nodeColumns(rates?: JobRates): TableProps.ColumnDefinition<SocaComputeNode>[] {
     return [
@@ -90,7 +90,7 @@ export function nodeColumns(rates?: JobRates): TableProps.ColumnDefinition<SocaC
         }},
         {id: 'cost', header: 'Cost so far', align: 'end', cell: node => {
             const cost = nodeCostSoFar(node, rates)
-            return cost == null ? <span className="mono hpc-cost-none" title="No finished job of this instance type to price it from yet">{'\u2013'}</span>
+            return cost == null ? <span className="mono hpc-cost-none" title={noCostHint(nodeSpot(node))}>{'\u2013'}</span>
                 : <span className="mono hpc-money" title={NODE_COST_HINT}>{cost < 0.005 ? '< $0.01' : `\u2248 ${formatColumnMoney(cost)}`}</span>
         }}
     ]
@@ -114,13 +114,23 @@ class HpcNodes extends Component<HpcNodesProps, HpcNodesState> {
     }
 
     componentDidMount() {
-        // rates from the last month of finished jobs, as on Active jobs; a failure leaves the cost a dash
+        // rates from the last month of finished jobs, as on Active jobs; a type with none takes its list price
         this.schedulerAdmin().listCompletedJobs({
             filters: [],
             paginator: {start: 0, page_size: 200},
             sort_by: {key: 'queue_time', order: 'desc'},
             date_range: {key: 'queue_time', start: new Date(Date.now() - 31 * 86400e3).toISOString(), end: new Date().toISOString()}
-        }).then(result => this.setState({rates: readJobRates(result.listing ?? [])})).catch(() => undefined)
+        }).then(result => readJobRates(result.listing ?? [])).catch(() => new Map() as JobRates).then(rates => this.setState({rates}, this.fillRates))
+    }
+
+    private listedNodes: SocaComputeNode[] = []
+
+    fillRates = () => {
+        const rates = this.state.rates
+        if (!rates) return
+        withListJobRates(rates, this.listedNodes.map(node => ({instance_type: node.instance_type, spot: !!nodeSpot(node)}))).then(filled => {
+            if (filled !== rates) this.setState(state => state.rates === rates ? {rates: filled} : null)
+        }).catch(() => undefined)
     }
 
     schedulerAdmin(): SchedulerAdminClient {
@@ -219,6 +229,10 @@ class HpcNodes extends Component<HpcNodesProps, HpcNodesState> {
                         filters: this.getListing().getFilters(),
                         paginator: this.getListing().getPaginator(),
                         date_range: this.getListing().getDateRange()
+                    }).then(result => {
+                        this.listedNodes = result.listing ?? []
+                        this.fillRates()
+                        return result
                     })
                 }}
                 columnDefinitions={nodeColumns(this.state.rates)}

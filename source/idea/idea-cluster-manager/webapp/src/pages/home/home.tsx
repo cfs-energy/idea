@@ -15,7 +15,7 @@ import {desktopStatus} from "./desktop-status";
 import {isWaiting} from "../virtual-desktops/components/desktop-shell-button";
 import VirtualDesktopSessionCard from "../virtual-desktops/components/virtual-desktop-session-card";
 import {COST_SO_FAR_MIN_WIDTH, JobCostSoFar, jobStatusLabel} from "../hpc/jobs";
-import {JobRates, readJobRates} from "../hpc/hpc-utils";
+import {JobRates, jobRun, readJobRates, withListJobRates} from "../hpc/hpc-utils";
 import "./home.css";
 
 // the page props App hands every page, without the router ones: the layout reads those itself
@@ -220,8 +220,14 @@ export function HomeCockpit(props: HomeCockpitProps) {
             paginator: {start: 0, page_size: 200},
             sort_by: {key: 'queue_time', order: 'desc'},
             date_range: {key: 'queue_time', start: new Date(Date.now() - 31 * 86400e3).toISOString(), end: new Date().toISOString()}
-        }).then(result => mounted.current && setRates(readJobRates(result.listing ?? []))).catch(() => undefined)
+        }).then(result => readJobRates(result.listing ?? [])).catch(() => new Map() as JobRates).then(read => mounted.current && setRates(read))
     }
+    // a type no finished job has priced takes its list price
+    useEffect(() => {
+        if (!rates || !jobs) return
+        withListJobRates(rates, jobs.map(jobRun))
+            .then(filled => mounted.current && setRates(current => current === rates ? filled : current)).catch(() => undefined)
+    }, [rates, jobs])
 
     useEffect(() => {
         mounted.current = true

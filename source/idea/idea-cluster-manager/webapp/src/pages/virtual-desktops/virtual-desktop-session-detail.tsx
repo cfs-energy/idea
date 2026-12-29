@@ -18,14 +18,14 @@ import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {Alert, Button, ButtonDropdown, ColumnLayout, Container, Header, Link, Mono, SpaceBetween, StatusIndicator, Table, Tabs, formatMoney} from "../../ui";
 import {clusterDateTime} from "./cluster-time";
-import {DesktopCost, rateKey, readDesktopCosts, windowLabel} from "./desktop-costs";
+import {DesktopSpend, desktopRate, desktopSpend, readRatesForOwners, sizeOf, windowLabel} from "./desktop-costs";
 import {getConnectionInfo, openInNewTab, POPUP_BLOCKED_MESSAGE} from "./desktop-connection";
 import "./desktops.css";
 import IdeaAppLayout from "../../components/app-layout/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import {VirtualDesktopSession, VirtualDesktopSessionPermission} from "../../client/data-model";
-import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
+import VirtualDesktopSessionStatusIndicator, {desktopStateLabel, hostReleased, RUNNING_STATES} from "./components/virtual-desktop-session-status-indicator";
 import Utils from "../../common/utils";
 import dot from "../../common/dot";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -50,7 +50,7 @@ interface VirtualDesktopSessionDetailState {
     permissionsFailed: boolean
     // profile id -> title, for the Permissions tab; empty until read (or when it can't be), and ids show instead
     profileTitles: Record<string, string>
-    cost?: DesktopCost & {rate?: number, currency: string, window?: string}
+    cost?: {rate?: number, spend?: DesktopSpend, currency: string, window?: string, unread?: boolean}
     connectError?: string
     lifecycle?: Lifecycle
     actionResult?: {type: 'success' | 'error', text: string}
@@ -153,13 +153,13 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
     // what this desktop cost its owner, from the same per-session figures My costs shows
     loadCost = (session: VirtualDesktopSession) => {
         if (!session.owner) return
-        AppContext.get().client().myCosts().getUserSummary({username: session.owner}).then(summary => {
-            const costs = readDesktopCosts(summary)
-            const own = costs.bySession.get(session.idea_session_id ?? '')
-            const rate = costs.rates.get(rateKey(session.server?.instance_type, session.base_os))
-            if (own || rate !== undefined) {
-                this.setState({cost: {cost: own?.cost ?? 0, hours: own?.hours ?? 0, partial: own?.partial ?? false, rate, currency: costs.currency, window: costs.window}})
-            }
+        readRatesForOwners([{owner: session.owner, ...sizeOf(session)}]).then(owners => {
+            const costs = owners.get(session.owner!)!
+            this.setState({cost: {
+                rate: desktopRate(costs, sizeOf(session)),
+                spend: desktopSpend(session, costs, RUNNING_STATES.includes(session.state ?? '')),
+                currency: costs.currency, window: costs.window, unread: costs.unread
+            }})
         }).catch(() => undefined)
     }
 
@@ -203,7 +203,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
         const state = this.state.session.state
         const items = [
             ...(state === 'READY' ? [{id: 'stop', text: this.state.session.hibernation_enabled ? 'Hibernate' : 'Stop'}] : []),
-            ...(state === 'READY' || state === 'ERROR' ? [{id: 'reboot', text: 'Reboot'}] : []),
+            ...(state === 'READY' || (state === 'ERROR' && !hostReleased(this.state.session)) ? [{id: 'reboot', text: 'Reboot'}] : []),
             {id: 'terminate', text: 'Terminate'}
         ]
         return <span className="vd-detail__actions">
@@ -265,6 +265,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
     buildStrip() {
         const session = this.state.session
         const cost = this.state.cost
+        const spend = cost?.spend
         const running = RUNNING_STATES.includes(session.state ?? '')
         const health = this.state.sessionHealth
         const connections = session.state !== 'READY' ? <span className="vd-quiet">Not running</span>
@@ -275,10 +276,10 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
             <div><dt>{desktopStateLabel(session.state)} since</dt><dd><Mono>{clusterDateTime(session.updated_on)}</Mono></dd></div>
             <div><dt>Rate</dt><dd>{cost?.rate !== undefined
                 ? <><Mono className="vd-detail__rate">{formatMoney(cost.rate, cost.currency)}/h</Mono>{running ? '' : <span className="vd-quiet"> when running</span>}</>
-                : <span className="vd-quiet">No recorded rate for this size</span>}</dd></div>
-            <div><dt>Cost {cost ? windowLabel(cost.window) : 'this month'}</dt><dd>{cost && cost.hours > 0
-                ? <><Mono className="vd-detail__rate">{formatMoney(cost.cost, cost.currency)}{cost.partial ? '+' : ''}</Mono> <span className="vd-quiet">over <Mono>{Math.round(cost.hours)}</Mono> h</span></>
-                : <span className="vd-quiet">None recorded</span>}</dd></div>
+                : <span className="vd-quiet">{cost ? 'No price for this size' : 'Checking'}</span>}</dd></div>
+            <div><dt>Cost {spend?.estimate ? 'so far' : cost ? windowLabel(cost.window) : 'this month'}</dt><dd>{cost && spend
+                ? <><Mono className="vd-detail__rate">{spend.estimate ? '\u2248 ' : ''}{formatMoney(spend.cost, cost.currency)}{spend.partial ? '+' : ''}</Mono> <span className="vd-quiet">over <Mono>{spend.hours < 1 ? '< 1' : Math.round(spend.hours)}</Mono> h</span></>
+                : <span className="vd-quiet">{!cost ? 'Checking' : cost.unread ? 'Not available' : 'None recorded'}</span>}</dd></div>
             <div><dt>Connections</dt><dd>{connections}</dd></div>
         </dl>
     }
@@ -396,7 +397,7 @@ class VirtualDesktopSessionDetail extends Component<VirtualDesktopSessionDetailP
                         {Utils.isNotEmpty(this.state.session.failure_reason) && <Alert type="error" header="This desktop failed"
                             action={this.state.session.state === 'ERROR' ? <SpaceBetween direction="horizontal" size="xs">
                                 <Button onClick={() => this.confirmLifecycle('terminate')}>Terminate</Button>
-                                <Button variant="primary" onClick={() => this.confirmLifecycle('reboot')}>Reboot</Button>
+                                {!hostReleased(this.state.session) && <Button variant="primary" onClick={() => this.confirmLifecycle('reboot')}>Reboot</Button>}
                             </SpaceBetween> : undefined}>
                             {this.state.session.failure_reason}{' '}
                             {this.state.session.state === 'ERROR' && <Link href="#/virtual-desktop/debug">See it in Diagnostics</Link>}

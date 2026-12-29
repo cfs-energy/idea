@@ -20,7 +20,7 @@ import Utils from "../../common/utils";
 import {withRouter} from "../../navigation/navigation-utils";
 import {BarList, BarListItem} from "../../components/bar-list";
 import {StackedStatusBar, StatusSegment} from "../../components/stacked-status-bar";
-import {DesktopCosts, rateKey, readRatesForOwners} from "./desktop-costs";
+import {DesktopCosts, desktopRate, rateKey, readRatesForOwners} from "./desktop-costs";
 import {ReportingInsights} from "../../client/reporting-model";
 import {RUNNING_STATES, STATE_GROUPS} from "./components/virtual-desktop-session-status-indicator";
 import "./virtual-desktop-dashboard.css";
@@ -80,7 +80,7 @@ export interface RunningRate {
     count: number
     // null when no running desktop has a rate to price it with
     rate: number | null
-    // desktops priced at the month's average desktop rate because their size has no recorded rate
+    // desktops priced at the month's average desktop rate because their size has no recorded rate or list price
     averaged: number
     // desktops with no rate at all
     unpriced: number
@@ -90,7 +90,7 @@ export interface RunningRate {
 const toCents = (rate: number) => Math.round(rate * 100) / 100
 
 /**
- * What the running desktops cost per hour: each size at its recorded rate (the rates My desktops and the
+ * What the running desktops cost per hour: each size at its recorded rate or list price (the rates My desktops and the
  * launch panel show), a size with none at this month's average desktop rate, and a size with neither is
  * counted as unpriced, never as zero.
  */
@@ -118,7 +118,12 @@ export function runningRateByOwner(owners: Bucket[], costs: Map<string, DesktopC
     for (const owner of owners) {
         // Windows and Linux desktops of one size have their own rates
         const sizes = (owner.types?.buckets ?? []).flatMap(type => (type.os?.buckets ?? []).map(os => ({key: rateKey(type.key, os.key), doc_count: os.doc_count})))
-        const part = runningRate(sizes, costs.get(owner.key)?.rates ?? new Map(), average)
+        const own = costs.get(owner.key)
+        const rates = new Map((owner.types?.buckets ?? []).flatMap(type => (type.os?.buckets ?? []).flatMap(os => {
+            const rate = desktopRate(own, {instance_type: type.key, base_os: os.key})
+            return rate === undefined ? [] : [[rateKey(type.key, os.key), rate] as const]
+        })))
+        const part = runningRate(sizes, rates, average)
         total.count += part.count
         total.averaged += part.averaged
         total.unpriced += part.unpriced
@@ -182,7 +187,7 @@ function MoneyFigures({money, running, rates}: {money: Money | 'loading' | 'unav
     }
     const now = runningRateByOwner(running, rates, money.average)
     const rateNote = now.count === 0 ? 'No desktop running'
-        : now.rate === null ? `${now.count} running, no recorded rate`
+        : now.rate === null ? `${now.count} running, no price`
         : `${now.count} running${now.averaged ? ` · ${now.averaged} at the month's average rate` : ''}${now.unpriced ? ` · ${now.unpriced} unpriced` : ''}`
     const monthNote = money.estimate ? 'Estimate: no bill for this month yet'
         : money.billedThrough ? `Billed through ${shortDate(money.billedThrough)}, then estimated` : 'This month so far'
@@ -228,17 +233,19 @@ export function DesktopOverview({indexName, reloadKey, onRefresh}: {indexName: s
     }, [indexName, reloadKey, retries])
 
     const runningOwners = aggs?.running?.owners?.buckets ?? []
-    const ownerKey = runningOwners.map(owner => owner.key).join('\n')
+    // a string, so the prices are read again only when who runs what changes
+    const desktopsKey = JSON.stringify(runningOwners.flatMap(owner => (owner.types?.buckets ?? []).flatMap(type =>
+        (type.os?.buckets ?? []).map(os => ({owner: owner.key, instance_type: type.key, base_os: os.key})))))
     useEffect(() => {
         if (status !== 'finished') return
         let current = true
-        readRatesForOwners(ownerKey ? ownerKey.split('\n') : []).then(costs => {
+        readRatesForOwners(JSON.parse(desktopsKey)).then(costs => {
             if (current) setOwnerRates(costs)
         })
         return () => {
             current = false
         }
-    }, [status, ownerKey])
+    }, [status, desktopsKey])
 
     const refresh = <Button variant="icon" iconName="refresh" ariaLabel="Refresh" onClick={onRefresh}/>
     if (status === 'error') {

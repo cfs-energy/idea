@@ -17,8 +17,13 @@ import {
     parseWalltimeSeconds,
     formatShortDateTime,
     diagnoseJobFailure,
-    displaySavedScriptPath
+    displaySavedScriptPath,
+    jobCostSoFar,
+    jobRun,
+    withListJobRates
 } from './hpc-utils';
+import {AppContext} from '../../common';
+import {initTestAppContext} from '../../test-support';
 import {SocaJob} from '../../client/data-model';
 
 const NOW = new Date('2026-08-19T12:00:00Z');
@@ -566,5 +571,21 @@ describe('diagnoseJobFailure', () => {
         const aborted = diagnoseJobFailure({job_id: '15', disposition: 'failed', exit_status: 134});
         expect(aborted?.headline).toMatch(/aborted.*signal 6/i);
         expect(aborted?.recoveryAction).toBeUndefined();
+    });
+});
+
+describe('withListJobRates', () => {
+    it('prices a running job nobody has finished one like, except on Spot', async () => {
+        initTestAppContext();
+        const ask = vi.spyOn(AppContext.get().client().myCosts(), 'getInstanceTypeRates').mockResolvedValue({rates: {'c8i.4xlarge': 0.75, 'g6.xlarge': 0.8}});
+        const job = (type: string, spot = false) => ({state: 'running', start_time: '2026-12-29T10:00:00Z', params: {instance_types: [type], nodes: 2, spot}}) as any;
+        const jobs = [job('c8i.4xlarge'), job('g6.xlarge', true), job('m5.large')];
+        const recorded = new Map([['m5.large|default', 0.1]]);
+        const rates = await withListJobRates(recorded, jobs.map(jobRun));
+        expect(ask).toHaveBeenCalledWith({instance_types: ['c8i.4xlarge'], base_os: undefined});
+        const now = new Date('2026-12-29T12:00:00Z');
+        expect(jobs.map(each => jobCostSoFar(each, rates, now))).toEqual([3, null, 0.4]);
+        expect(await withListJobRates(rates, jobs.map(jobRun))).toBe(rates);
+        ask.mockRestore();
     });
 });

@@ -13,7 +13,7 @@
 
 import {StatusIndicator} from "../../../ui";
 import React from "react";
-import {VirtualDesktopSessionState} from "../../../client/data-model";
+import {VirtualDesktopSession, VirtualDesktopSessionState} from "../../../client/data-model";
 import {StatusTone} from "../../../components/stacked-status-bar";
 
 export interface VirtualDesktopSessionStatusIndicatorProps {
@@ -99,6 +99,12 @@ export const STATE_GROUPS: {label: string, tone: StatusTone, hatch?: boolean, st
 
 // the states whose instance is running, so billed by the hour
 export const RUNNING_STATES = ['READY', 'PROVISIONING', 'CREATING', 'INITIALIZING', 'RESUMING', 'STOPPING']
+
+/** A desktop whose start failed: IDEA released its host, so it can be terminated but never rebooted. A failed
+ *  desktop that did get a remote session, or whose host still runs, can be. */
+// shortcut: reads the controller's wording, use a host-released flag if sessions gain one
+export const hostReleased = (session: VirtualDesktopSession) => session.state === 'ERROR' && !session.dcv_session_id
+    && /\bhas been released\b/.test(session.failure_reason ?? '')
 
 const hibernation = (props: VirtualDesktopSessionStatusIndicatorProps) => !props.hibernation_enabled ? ''
     : props.state === 'STOPPED' ? ' · hibernated' : props.state === 'STOPPING' ? ' · hibernating' : ''

@@ -11,10 +11,10 @@
  * and limitations under the License.
  */
 
-// Docked launch panel ("New desktop"): progressive questionnaire (User in admin view, Project,
-// What does your work need?, Software, Machine) where settled answers collapse into a top ledger.
-// Single-option steps settle automatically; nothing is preselected in Needs or Machine unless the
-// person types a minimum.
+// Docked launch panel ("New desktop"): one complete vertical outline that fills in
+// (User in admin view, Project, Work, Software, Machine, Name and storage).
+// One step is open at a time in its own place; finished rows reopen on click, single-option
+// steps settle themselves as non-interactive rows, and nothing is preselected in Work or Machine.
 import React, {Component, createRef} from 'react'
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE} from '../../../common/form-patterns'
 import {Project, SocaMemory, SocaUserInputChoice, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from '../../../client/data-model'
@@ -22,12 +22,12 @@ import Utils from '../../../common/utils'
 import {AppContext} from '../../../common'
 import {Constants} from '../../../common/constants'
 import {listAllUsersInGroups} from '../../../common/paging'
-import {AvailabilityBars, availabilityColor, levelOf} from '../../../components/availability/availability'
-import {Button, Form, FormField, Input, Mono, Select, Toggle} from '../../../ui'
+import {AvailabilityBars, availabilityColor, AvailabilityLevel, levelOf} from '../../../components/availability/availability'
+import {Button, Form, FormField, Input, InputProps, Mono, Select, Toggle} from '../../../ui'
 import {DesktopCosts, formatMoney, rateKey} from '../desktop-costs'
 import {
-    asInstanceTypes, availableNeeds, compareNeedPrices, DesktopConstraints,
-    findMatchingStack, gpuNames, hasStackGpu, InstanceTypeRecord, isDenied, NeedComparison,
+    asInstanceTypes, availableNeeds, compareNeedPrices, cpuMemFacts, DesktopConstraints,
+    findMatchingStack, gpuLead, gpuNames, hasGpu, hasStackGpu, InstanceTypeRecord, isDenied, NeedComparison,
     offeredSizes, SizeFamily, sizeFacts, SizeNeed, sizesFor,
     SoftwareChoice, softwareChoicesForNeed, stackNeed, stripTrailingArch, WorkNeed
 } from '../desktop-sizes'
@@ -54,21 +54,30 @@ export interface VirtualDesktopCreateSessionFormProps {
     onDismiss: () => void
 }
 
-type Step = 'user' | 'project' | 'needs' | 'software' | 'machine'
-type EditableStep = 'user' | 'project' | 'needs' | 'software'
+type OutlineStep = 'user' | 'project' | 'needs' | 'software' | 'machine' | 'details'
+type MarkerState = 'waiting' | 'open' | 'done' | 'error'
 
-const NEED_COPY: Record<WorkNeed, {title: string, short: string, help: string}> = {
-    arm: {title: 'Runs on ARM', short: 'ARM', help: 'Open-source tools, Python, browsers, code you build yourself (AWS Graviton).'},
-    x64: {title: 'Needs x64', short: 'x64', help: 'Windows, and engineering software built for Intel or AMD.'},
-    gpu: {title: 'Needs a GPU', short: 'GPU', help: '3D, visualization, machine learning.'},
+const STEP_COPY: Record<OutlineStep, {title: string, prompt: string, region: string}> = {
+    user: {title: 'User', prompt: 'Who is this desktop for?', region: 'User'},
+    project: {title: 'Project', prompt: 'Which project pays for it?', region: 'Project'},
+    needs: {title: 'Work', prompt: 'What does your work need?', region: 'What does your work need?'},
+    software: {title: 'Software', prompt: 'Which system?', region: 'Software'},
+    machine: {title: 'Machine', prompt: 'How big?', region: 'Machine'},
+    details: {title: 'Name and storage', prompt: 'Name and storage', region: 'Name and storage'},
+}
+
+const NEED_COPY: Record<WorkNeed, {title: string, help: string}> = {
+    arm: {title: 'Can run on ARM', help: 'Open-source tools, Python, browsers, code you build yourself (AWS Graviton).'},
+    x64: {title: 'Needs x64', help: 'Windows, and engineering software built for Intel or AMD.'},
+    gpu: {title: 'Needs a GPU', help: '3D, visualization, machine learning.'},
 }
 
 const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
-const WORKDAY_HOURS = 8, MAX_NAME = 64, RATES_PER_CALL = 200
+const WORKDAY_HOURS = 8, MAX_NAME = 64, RATES_PER_CALL = 200, CLOSE_TRANSITION_FALLBACK_MS = 220
 const isWindows = (baseOs: string) => baseOs.startsWith('windows')
-const AVAILABILITY_TEXT = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
-const warning = (level?: string) => level === 'limited' || level === 'unavailable'
+const AVAILABILITY_TEXT: Record<AvailabilityLevel, string> = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
+const warning = (level?: AvailabilityLevel): level is 'limited' | 'unavailable' => level === 'limited' || level === 'unavailable'
 const blockEnter = (event: React.KeyboardEvent) => { if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') event.preventDefault() }
 
 interface Values {
@@ -79,13 +88,44 @@ interface Values {
 
 export interface VirtualDesktopCreateSessionFormState {
     open: boolean; submitting: boolean; error: string; values: Values; nameEdited: boolean; storageEdited: boolean; errors: {[k: string]: string}
-    users: User[]; userDraft: string; userProjects?: Project[]; userProjectsLoading: boolean; budgetProject?: Project
+    users: User[]; userDraft: string; userProjects?: Project[]; userProjectsLoading: boolean; budgetProject?: Project; budgetLoading: boolean
     stacks: VirtualDesktopSoftwareStack[]; stacksLoaded: boolean; workNeed: WorkNeed | ''; needComparison: NeedComparison
     keepFiltersOnNextStack: boolean; sizes: InstanceTypeRecord[]; sizesLoading: boolean; apiDenied: string[]
-    family: SizeFamily | ''; rates: Map<string, number | undefined>; editing: EditableStep | null
+    family: SizeFamily | ''; rates: Map<string, number | undefined>; openStep: OutlineStep | null; closingStep: OutlineStep | null
     projectQuery: string; osFilter: 'all' | 'linux' | 'windows'; stackQuery: string
     minVcpus: string; minGib: string; gpu: string; allMatches: boolean; showAll: boolean; typeQuery: string
-    showOptions: boolean; announcement: string
+    announcement: string
+}
+
+function allowsMotion(): boolean {
+    return typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: no-preference)').matches
+}
+
+function StepMarker({state}: {state: MarkerState}) {
+    return <span className="vd-outline__marker" aria-hidden="true">
+        <svg viewBox="0 0 22 22" width="22" height="22" fill="none" focusable="false">
+            {state === 'done' ? <>
+                <circle cx="11" cy="11" r="10" fill="var(--ok)"/>
+                <path d="M6.5 11.2L9.6 14.3L15.6 8.1" stroke="var(--on-accent)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/>
+            </> : state === 'open' ? <>
+                <circle cx="11" cy="11" r="9" fill="var(--surface)" stroke="var(--text)" strokeWidth="1.75"/>
+                <circle cx="11" cy="11" r="3.25" fill="var(--text)"/>
+            </> : state === 'error' ? <>
+                <circle cx="11" cy="11" r="9" fill="var(--surface)" stroke="var(--danger-line)" strokeWidth="1.75"/>
+                <path d="M11 7v4.5M11 14.4v.1" stroke="var(--danger)" strokeWidth="1.9" strokeLinecap="round"/>
+            </> : <circle cx="11" cy="11" r="8.5" fill="var(--surface)" stroke="var(--line-strong)" strokeWidth="1.5"/>}
+        </svg>
+    </span>
+}
+
+function StepChevron({expanded}: {expanded: boolean}) {
+    return <svg className={`vd-outline__chev${expanded ? ' vd-outline__chev--open' : ''}`}
+        viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M4 6l4 4 4-4"/>
+    </svg>
 }
 
 class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSessionFormProps, VirtualDesktopCreateSessionFormState> {
@@ -93,6 +133,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     knownClusterSizes = new Map<string, InstanceTypeRecord>()
     pendingPreset?: LaunchPreset
     pendingTypeQuery?: string
+    pendingFieldFocus?: 'session_name' | 'root_storage_size'
     userRequest = 0
     stackRequest = 0
     sizeRequest = 0
@@ -100,17 +141,23 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     prices: {[family: string]: Promise<Map<string, number | undefined>>} = {}
     mounted = false
     loadedUser?: string
-    stepRef = createRef<HTMLDivElement>()
+    closeTimer?: ReturnType<typeof setTimeout>
+    scrollRaf?: number
+    bodyRef = createRef<HTMLDivElement>()
+    nameInputRef = createRef<InputProps.Ref>()
+    storageInputRef = createRef<InputProps.Ref>()
+    stepRefs: Partial<Record<OutlineStep, HTMLLIElement | null>> = {}
+    headRefs: Partial<Record<OutlineStep, HTMLElement | null>> = {}
 
     constructor(props: VirtualDesktopCreateSessionFormProps) {
         super(props)
         this.state = {
             open: false, submitting: false, error: '', values: this.initialValues(), nameEdited: false, storageEdited: false, errors: {},
-            users: [], userDraft: '', userProjectsLoading: false, stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
+            users: [], userDraft: '', userProjectsLoading: false, budgetLoading: false, stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
             keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, apiDenied: [],
-            family: '', rates: new Map(), editing: null, projectQuery: '', osFilter: 'all',
+            family: '', rates: new Map(), openStep: props.isAdminView ? 'user' : 'project', closingStep: null, projectQuery: '', osFilter: 'all',
             stackQuery: '', minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, typeQuery: '',
-            showOptions: false, announcement: ''
+            announcement: ''
         }
     }
 
@@ -133,30 +180,110 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             .catch(() => { if (this.mounted) this.setState({error: 'The list of users could not be loaded. Close this form and try again.'}) })
     }
 
-    componentWillUnmount() { this.mounted = false }
+    componentWillUnmount() {
+        this.mounted = false
+        if (this.closeTimer !== undefined) clearTimeout(this.closeTimer)
+        if (this.scrollRaf !== undefined) cancelAnimationFrame(this.scrollRaf)
+    }
 
     componentDidUpdate(_prevProps: VirtualDesktopCreateSessionFormProps, prevState: VirtualDesktopCreateSessionFormState) {
         if (!this.state.open) return
-        const prevStep = this.activeStep(prevState), nextStep = this.activeStep(this.state)
-        if (!prevState.open || prevStep !== nextStep || prevState.showAll !== this.state.showAll) this.focusStep(nextStep)
+        const justOpened = !prevState.open, stepChanged = prevState.openStep !== this.state.openStep
+
+        // Keep closing body mounted only during the CSS collapse transition when motion is enabled.
+        if (!justOpened && stepChanged && prevState.openStep && allowsMotion()) {
+            if (this.closeTimer !== undefined) clearTimeout(this.closeTimer)
+            this.setState({closingStep: prevState.openStep})
+            this.closeTimer = setTimeout(() => {
+                this.closeTimer = undefined
+                if (this.mounted) this.setState({closingStep: null}, () => {
+                    if (this.state.openStep) this.keepStepInView(this.state.openStep)
+                })
+            }, CLOSE_TRANSITION_FALLBACK_MS)
+        }
+
+        if (this.pendingFieldFocus && this.state.openStep === 'details') {
+            const target = this.pendingFieldFocus === 'session_name' ? this.nameInputRef.current : this.storageInputRef.current
+            this.pendingFieldFocus = undefined
+            target?.focus()
+            this.keepStepInView('details')
+            return
+        }
+
+        if ((justOpened || stepChanged) && this.state.openStep) {
+            const nextStep = this.state.openStep, item = this.stepRefs[nextStep]
+            if (!item || !item.contains(document.activeElement)) this.headRefs[nextStep]?.focus({preventScroll: true})
+            this.keepStepInView(nextStep)
+        }
     }
 
-    focusStep(step: Step) {
-        const root = this.stepRef.current
-        if (!root || root.contains(document.activeElement)) return
-        const target = root.querySelector<HTMLElement>(step === 'user' ? 'input:not([disabled])' : '[data-step-heading]')
-        target?.focus()
+    /** Settles the panel scroller on a whole outline row so no earlier step is cut under the header. */
+    keepStepInView(step: OutlineStep) {
+        if (typeof requestAnimationFrame !== 'function') return
+        if (this.scrollRaf !== undefined) cancelAnimationFrame(this.scrollRaf)
+        this.scrollRaf = requestAnimationFrame(() => {
+            this.scrollRaf = undefined
+            const body = this.bodyRef.current, item = this.stepRefs[step]
+            if (!body || !item) return
+            const bodyRect = body.getBoundingClientRect()
+            if (bodyRect.height <= 0) return
+
+            body.style.paddingBottom = ''
+            const style = typeof getComputedStyle === 'function' ? getComputedStyle(body) : null
+            const basePadBottom = style ? (parseFloat(style.paddingBottom) || 24) : 24
+            const baseMaxScroll = Math.max(0, body.scrollHeight - body.clientHeight)
+            if (baseMaxScroll <= 1) { body.scrollTop = 0; return }
+
+            const margin = 12, current = body.scrollTop
+            const topInBody = (el: HTMLElement) => el.getBoundingClientRect().top - bodyRect.top + current
+            const itemRect = item.getBoundingClientRect()
+            const itemTop = itemRect.top - bodyRect.top + current
+            const itemBottom = itemRect.bottom - bodyRect.top + current
+
+            const steps = this.steps()
+            const snaps = steps.map((s, i) => {
+                const el = this.stepRefs[s]
+                if (!el) return null
+                return i === 0 ? 0 : Math.max(0, Math.ceil(topInBody(el)))
+            }).filter((v): v is number => v !== null)
+            const stepSnap = snaps[steps.indexOf(step)] ?? Math.max(0, Math.ceil(itemTop))
+
+            let target: number
+            if (itemBottom <= body.clientHeight - margin) {
+                target = 0
+            } else if (itemTop < current + margin) {
+                target = stepSnap
+            } else if (itemBottom > current + body.clientHeight - margin) {
+                const minScroll = Math.ceil(itemBottom - (body.clientHeight - margin))
+                target = snaps.find(s => s >= minScroll && s <= stepSnap) ?? stepSnap
+            } else {
+                if (snaps.some(s => Math.abs(s - current) <= 1)) return
+                const minScroll = Math.ceil(itemBottom - (body.clientHeight - margin))
+                target = snaps.find(s => s >= minScroll && s <= stepSnap) ?? stepSnap
+            }
+
+            if (target > baseMaxScroll) {
+                body.style.paddingBottom = `${basePadBottom + Math.ceil(target - baseMaxScroll)}px`
+            }
+            body.scrollTop = target
+        })
     }
 
-    activeStep(state = this.state): Step {
-        if (state.editing) return state.editing
+    steps(): OutlineStep[] {
+        return this.props.isAdminView
+            ? ['user', 'project', 'needs', 'software', 'machine', 'details']
+            : ['project', 'needs', 'software', 'machine', 'details']
+    }
+
+    firstMissingStep(state = this.state): OutlineStep | null {
         if (this.props.isAdminView && !this.loadedUser) return 'user'
         if (!state.values.project_id) return 'project'
         if (!state.stacksLoaded) return 'needs'
         if (state.stacks.length === 0) return 'software'
         if (!state.workNeed) return 'needs'
         if (!state.values.software_stack) return 'software'
-        return 'machine'
+        if (!state.values.instance_type.trim()) return 'machine'
+        return null
     }
 
     availableProjects(state = this.state): Project[] {
@@ -166,19 +293,19 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     showModal(preset?: LaunchPreset) {
         this.pendingPreset = preset
         this.pendingTypeQuery = preset?.typeQuery
-        this.setState({open: true, error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
-            if (this.props.isAdminView) return
-            const presetProject = preset?.projectId && this.props.projects?.some(p => p.project_id === preset.projectId)
-                ? preset.projectId
-                : undefined
-            if (presetProject) this.setProject(presetProject)
-            else if (this.props.projects?.length === 1 && this.props.projects[0].project_id) {
-                this.setProject(this.props.projects[0].project_id)
-            }
+        const presetProject = !this.props.isAdminView && preset?.projectId && this.props.projects?.some(p => p.project_id === preset.projectId)
+            ? preset.projectId : undefined
+        const soleProject = !this.props.isAdminView && this.props.projects?.length === 1 ? this.props.projects[0]?.project_id : undefined
+        const autoProject = presetProject ?? soleProject
+        const initialStep: OutlineStep = this.props.isAdminView
+            ? (this.loadedUser ? (this.firstMissingStep(this.state) ?? 'details') : 'user')
+            : autoProject ? 'needs' : 'project'
+        this.setState({open: true, openStep: initialStep, closingStep: null, error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
+            if (autoProject) this.setProject(autoProject)
         })
     }
 
-    hideForm() { this.setState({open: false}, () => this.props.onDismiss()) }
+    hideForm() { this.setState({open: false, closingStep: null}, () => this.props.onDismiss()) }
     setError(_errorCode: string, message: string) { this.setState({error: message}) }
 
     projectsEmptyLabel(): string {
@@ -218,7 +345,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     getInstanceGPU(instance_type: string): VirtualDesktopGPU {
-        const makers = (this.instanceTypesInfo[instance_type]?.GpuInfo?.Gpus ?? []).map((g: any) => g.Manufacturer)
+        const makers = (this.instanceTypesInfo[instance_type]?.GpuInfo?.Gpus ?? []).map(g => g.Manufacturer)
         return makers.includes('AMD') ? 'AMD' : makers.includes('NVIDIA') ? 'NVIDIA' : 'NO_GPU'
     }
 
@@ -280,27 +407,54 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         }, after)
     }
 
-    reopen(step: EditableStep) {
-        this.setState({editing: step, error: '', userDraft: step === 'user' ? (this.loadedUser ?? '') : ''})
+    isStepAnswered(step: OutlineStep, state = this.state): boolean {
+        switch (step) {
+            case 'user': return !!this.loadedUser
+            case 'project': return !!state.values.project_id
+            case 'needs': return !!state.workNeed
+            case 'software': return !!state.values.software_stack
+            case 'machine': return !!state.values.instance_type.trim()
+            case 'details': return !!state.values.software_stack && (!!state.values.instance_type.trim() || state.values.allow_custom_instance_type)
+        }
+    }
+
+    toggleStep(step: OutlineStep) {
+        if (this.state.openStep === step) {
+            if (!this.isStepAnswered(step)) return
+            const missing = this.firstMissingStep(this.state)
+            if (step !== 'details' && !missing) {
+                const detailErrors = this.detailsErrors(this.state.values)
+                if (detailErrors.session_name || detailErrors.root_storage_size) {
+                    this.openDetailsForError(detailErrors)
+                    return
+                }
+            }
+            this.setState({openStep: missing, userDraft: step === 'user' ? '' : this.state.userDraft})
+            return
+        }
+        this.setState({openStep: step, error: '', userDraft: step === 'user' ? (this.loadedUser ?? '') : this.state.userDraft})
     }
 
     setUser(raw: string) {
         const user_name = raw.trim()
         if (!user_name) return
-        if (user_name === this.loadedUser) { this.setState({editing: null, userDraft: ''}); return }
+        if (user_name === this.loadedUser) { this.setState({openStep: this.firstMissingStep(this.state), userDraft: ''}); return }
         this.loadedUser = user_name
         const request = ++this.userRequest
         ++this.stackRequest
         ++this.sizeRequest
         this.update({user_name, project_id: '', base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
-            {userDraft: '', storageEdited: false, error: '', userProjects: [], userProjectsLoading: true, budgetProject: undefined,
+            {userDraft: '', storageEdited: false, error: '', userProjects: [], userProjectsLoading: true, budgetProject: undefined, budgetLoading: false,
                 stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}}, keepFiltersOnNextStack: false,
-                sizes: [], sizesLoading: false, editing: null,
-                minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `User ${user_name} selected.`})
+                sizes: [], sizesLoading: false, openStep: 'project',
+                minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `User ${user_name} selected. Which project pays for it?`})
         this.clients().projects().getUserProjects({username: user_name}).then(result => {
             if (!this.mounted || request !== this.userRequest) return
             const projects = result.projects ?? []
-            this.setState({userProjects: projects, userProjectsLoading: false}, () => { if (projects.length === 1) this.setProject(projects[0].project_id!) })
+            this.setState({userProjects: projects, userProjectsLoading: false}, () => {
+                const onlyId = projects[0]?.project_id
+                if (projects.length === 1 && onlyId) this.setProject(onlyId)
+            })
         }).catch(() => {
             if (!this.mounted || request !== this.userRequest) return
             this.setState({error: "This person's projects could not be loaded. Close this form and try again.", userProjectsLoading: false})
@@ -308,42 +462,43 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     setProject(project_id: string) {
-        if (project_id === this.state.values.project_id && this.state.stacksLoaded) { this.setState({editing: null}); return }
+        if (project_id === this.state.values.project_id && this.state.stacksLoaded) { this.setState({openStep: this.firstMissingStep(this.state)}); return }
         const project = this.availableProjects().find(p => p.project_id === project_id)
         const request = ++this.stackRequest
         ++this.sizeRequest
+        const needsBudgetFetch = Boolean(project?.enable_budgets && !project?.budget?.budget_limit)
         this.update({project_id, base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
             {storageEdited: false, error: '', stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
-                keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, budgetProject: undefined,
-                editing: null, osFilter: 'all', stackQuery: '',
-                minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `Project ${project?.title ?? project_id} selected.`})
+                keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, budgetProject: undefined, budgetLoading: needsBudgetFetch,
+                openStep: 'needs', osFilter: 'all', stackQuery: '',
+                minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `Project ${project?.title ?? project_id} selected. What does your work need?`})
         this.loadStacks(project_id, request)
         this.clients().projects().getProject({project_id})
-            .then(result => this.mounted && request === this.stackRequest && this.setState({budgetProject: result.project}))
-            .catch(() => undefined)
+            .then(result => this.mounted && request === this.stackRequest && this.setState({budgetProject: result.project, budgetLoading: false}))
+            .catch(() => { if (this.mounted && request === this.stackRequest) this.setState({budgetLoading: false}) })
     }
 
     setNeed(nextNeed: WorkNeed, carryQuery?: string) {
-        if (nextNeed === this.state.workNeed && this.state.editing === 'needs') {
-            this.setState({editing: null})
+        const trimmedQuery = carryQuery?.trim() ?? ''
+        if (nextNeed === this.state.workNeed && !trimmedQuery) {
+            this.setState({openStep: this.firstMissingStep(this.state)})
             return
         }
         const choices = softwareChoicesForNeed(this.state.stacks, nextNeed)
         const current = this.getSoftwareStack(this.state.values.software_stack)
         const match = this.state.workNeed ? findMatchingStack(current, this.state.stacks, nextNeed) : undefined
         const target = match ?? (choices.length === 1 ? choices[0].stack : undefined)
-        const trimmedQuery = carryQuery?.trim() ?? ''
 
         if (target) {
             const targetChoice = choices.find(c => c.stack.stack_id === target.stack_id)
             const stackId = target.stack_id ?? '', baseOs = target.base_os ?? ''
             const keepHibernate = HIBERNATION_OS.includes(baseOs) ? this.state.values.hibernate_instance : false
             const note = match
-                ? `Switched to ${NEED_COPY[nextNeed].title}. Kept ${targetChoice?.title ?? target.name}.`
-                : `${NEED_COPY[nextNeed].title} selected. ${targetChoice?.title ?? target.name} selected.`
+                ? `Switched to ${NEED_COPY[nextNeed].title}. Kept ${targetChoice?.title ?? target.name}. How big?`
+                : `${NEED_COPY[nextNeed].title} selected. ${targetChoice?.title ?? target.name} selected. How big?`
             this.pendingTypeQuery = undefined
             this.update({base_os: baseOs, software_stack: stackId, instance_type: '', hibernate_instance: keepHibernate},
-                {workNeed: nextNeed, editing: null, error: '', sizes: [], allMatches: false,
+                {workNeed: nextNeed, openStep: 'machine', error: '', sizes: [], allMatches: false,
                     showAll: trimmedQuery.length > 0, family: '', typeQuery: trimmedQuery,
                     osFilter: 'all', stackQuery: '', keepFiltersOnNextStack: false, announcement: note},
                 () => this.loadSizes())
@@ -354,23 +509,43 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         const changing = !!this.state.workNeed
         if (trimmedQuery) this.pendingTypeQuery = trimmedQuery
         this.update({base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
-            {workNeed: nextNeed, editing: null, error: '', sizes: [], sizesLoading: false, allMatches: false, showAll: false,
+            {workNeed: nextNeed, openStep: 'software', error: '', sizes: [], sizesLoading: false, allMatches: false, showAll: false,
                 family: '', typeQuery: '', osFilter: 'all', stackQuery: '', keepFiltersOnNextStack: changing,
-                announcement: changing ? `Switched to ${NEED_COPY[nextNeed].title}. Choose software.` : `${NEED_COPY[nextNeed].title} selected.`})
+                announcement: changing ? `Switched to ${NEED_COPY[nextNeed].title}. Which system?` : `${NEED_COPY[nextNeed].title} selected. Which system?`})
     }
 
     setStack(stack: VirtualDesktopSoftwareStack, label?: string, carryQuery?: string) {
         const stackId = stack.stack_id ?? '', baseOs = stack.base_os ?? ''
-        if (stackId === this.state.values.software_stack && this.state.sizes.length > 0) { this.setState({editing: null}); return }
+        const query = (carryQuery ?? this.pendingTypeQuery ?? '').trim()
+        if (stackId === this.state.values.software_stack && this.state.sizes.length > 0 && !query) {
+            this.setState({openStep: this.firstMissingStep(this.state)})
+            return
+        }
         const keepFilters = this.state.keepFiltersOnNextStack
         const resetFilters = keepFilters ? {} : {minVcpus: '', minGib: '', gpu: ''}
-        const query = (carryQuery ?? this.pendingTypeQuery ?? '').trim()
         this.pendingTypeQuery = undefined
         this.update({base_os: baseOs, software_stack: stackId, instance_type: '', hibernate_instance: false},
-            {error: '', sizes: [], editing: null, allMatches: false, showAll: query.length > 0, family: '', typeQuery: query,
+            {error: '', sizes: [], openStep: 'machine', allMatches: false, showAll: query.length > 0, family: '', typeQuery: query,
                 keepFiltersOnNextStack: false, ...resetFilters,
-                announcement: `${label || stripTrailingArch(stack.name || stack.description || '')} selected.`},
+                announcement: `${label || stripTrailingArch(stack.name || stack.description || '')} selected. How big?`},
             () => this.loadSizes())
+    }
+
+    selectSize = (instance_type: string) => {
+        if (this.state.values.allow_custom_instance_type) { this.update({instance_type}); return }
+        const record = this.instanceTypesInfo[instance_type]
+        if (record && levelOf(record) === 'unavailable') {
+            this.update({instance_type}, {openStep: 'machine', announcement: `${instance_type} selected, unavailable right now.`})
+            return
+        }
+        this.update({instance_type}, {openStep: 'details', announcement: `${instance_type} selected. Name and storage.`}, () => {
+            const detailErrors = this.detailsErrors(this.state.values)
+            if (detailErrors.session_name || detailErrors.root_storage_size) this.openDetailsForError(detailErrors)
+        })
+    }
+
+    swapSize = (instance_type: string) => {
+        this.update({instance_type}, {openStep: 'machine', announcement: `Switched to ${instance_type}.`})
     }
 
     setHibernate(hibernate_instance: boolean) { this.update({hibernate_instance}, {error: ''}, () => this.loadSizes(true)) }
@@ -390,29 +565,23 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 this.pendingPreset = undefined
                 const presetNeed = preset?.workNeed && needs.includes(preset.workNeed) ? preset.workNeed : undefined
                 const initialNeed: WorkNeed | '' = presetNeed ?? (needs.length === 1 ? needs[0] : '')
-                this.setState({stacks, stacksLoaded: true, workNeed: initialNeed, needComparison: {prices: {}}}, () => {
+                const initialChoices = initialNeed ? softwareChoicesForNeed(stacks, initialNeed) : []
+                const presetMatched = presetNeed ? findMatchingStack(preset?.sourceStack, stacks, presetNeed) : undefined
+                const autoTarget = presetNeed
+                    ? (presetMatched ?? (initialChoices.length === 1 ? initialChoices[0].stack : undefined))
+                    : (initialNeed && initialChoices.length === 1 && !this.state.values.software_stack ? initialChoices[0].stack : undefined)
+                const autoTargetChoice = autoTarget ? initialChoices.find(c => c.stack.stack_id === autoTarget.stack_id) : undefined
+                const nextOpen: OutlineStep | null = this.state.openStep === 'user' || this.state.openStep === 'project'
+                    ? this.state.openStep
+                    : stacks.length === 0 ? 'software' : autoTarget ? 'machine' : initialNeed ? 'software' : 'needs'
+                this.setState({stacks, stacksLoaded: true, workNeed: initialNeed, needComparison: {prices: {}}, openStep: nextOpen}, () => {
                     if (needs.length > 1) {
                         this.prefetchNeedComparisons(stacks, request)
                     }
-                    if (presetNeed) {
-                        const choices = softwareChoicesForNeed(stacks, presetNeed)
-                        const matched = findMatchingStack(preset?.sourceStack, stacks, presetNeed)
-                        const target = matched ?? (choices.length === 1 ? choices[0].stack : undefined)
-                        if (target) {
-                            const targetChoice = choices.find(c => c.stack.stack_id === target.stack_id)
-                            this.setStack(target, targetChoice?.title, preset?.typeQuery)
-                        } else if (choices.length > 1) {
-                            this.prefetchStack(choices[0].stack)
-                        }
-                        return
-                    }
-                    if (initialNeed) {
-                        const choices = softwareChoicesForNeed(stacks, initialNeed)
-                        if (choices.length === 1 && !this.state.values.software_stack) {
-                            this.setStack(choices[0].stack, choices[0].title)
-                        } else if (choices.length > 1) {
-                            this.prefetchStack(choices[0].stack)
-                        }
+                    if (autoTarget) {
+                        this.setStack(autoTarget, autoTargetChoice?.title, presetNeed ? preset?.typeQuery : undefined)
+                    } else if (initialChoices.length > 1) {
+                        this.prefetchStack(initialChoices[0].stack)
                     }
                 })
             })
@@ -462,13 +631,13 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     }
 
     prefetchStack(stack: VirtualDesktopSoftwareStack) {
-        const clean = this.getSoftwareStack(stack.stack_id!) ?? stack
+        const clean = (stack.stack_id ? this.getSoftwareStack(stack.stack_id) : undefined) ?? stack
         this.listSizes(clean, false)
             .then(listing => this.mounted && stack.base_os ? this.readPrices(stack.base_os, listing.map(t => t.InstanceType)) : undefined)
             .catch(() => undefined)
     }
 
-    /** Loads one representative stack per available work need so live same-size prices appear on the Needs step. */
+    /** Loads one representative stack per available work need so live same-size prices appear on the Work step. */
     prefetchNeedComparisons(stacks: VirtualDesktopSoftwareStack[], request: number) {
         const needs = availableNeeds(stacks)
         if (needs.length <= 1) return
@@ -480,9 +649,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             )[0]
             return [need, rep] as const
         })
-        const buckets: Partial<Record<WorkNeed, {offered: any[], rateOf: (type: string) => number | undefined}>> = {}
+        const buckets: Partial<Record<WorkNeed, {offered: InstanceTypeRecord[], rateOf: (type: string) => number | undefined}>> = {}
         Promise.allSettled(reps.map(([need, stack]) => {
-            const clean = this.getSoftwareStack(stack.stack_id!) ?? stack
+            const clean = (stack.stack_id ? this.getSoftwareStack(stack.stack_id) : undefined) ?? stack
             const baseOs = stack.base_os ?? ''
             return this.listSizes(clean, false).then(listing => {
                 if (!this.mounted || request !== this.stackRequest) return
@@ -527,7 +696,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                         } else {
                             const need = this.need(offered)
                             const picked = need ? this.selectSuggested(offered) : ''
-                            if (!need) this.update({instance_type: ''})
+                            if (!need) this.update({instance_type: ''}, {openStep: 'machine'})
                             const reason = this.state.values.hibernate_instance ? 'with hibernation' : 'for this stack'
                             this.setState({announcement: picked
                                 ? `${prev} is not available ${reason}; switched to ${picked}.`
@@ -543,6 +712,27 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             })
     }
 
+    detailsErrors(values: Values): {session_name?: string, root_storage_size?: string} {
+        const out: {session_name?: string, root_storage_size?: string} = {}
+        if (Utils.isEmpty(values.session_name.trim())) out.session_name = 'Desktop name is required.'
+        else if (!new RegExp(DESKTOP_NAME_PATTERN).test(values.session_name)) out.session_name = DESKTOP_NAME_RULE
+        const storage = this.storageError(values)
+        if (storage) out.root_storage_size = storage
+        return out
+    }
+
+    openDetailsForError(detailErrors: {session_name?: string, root_storage_size?: string}) {
+        this.pendingFieldFocus = detailErrors.session_name ? 'session_name' : 'root_storage_size'
+        this.setState(state => ({openStep: 'details', errors: {...state.errors, ...detailErrors}}), () => {
+            if (this.pendingFieldFocus) {
+                const target = this.pendingFieldFocus === 'session_name' ? this.nameInputRef.current : this.storageInputRef.current
+                this.pendingFieldFocus = undefined
+                target?.focus()
+                this.keepStepInView('details')
+            }
+        })
+    }
+
     validate(values: Values): {[k: string]: string} {
         const errors: {[k: string]: string} = {}
         const required = (key: keyof Values, title: string) => { if (Utils.isEmpty(String(values[key] ?? '').trim())) errors[key] = `${title} is required.` }
@@ -556,21 +746,17 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return errors
     }
 
-    blocker(values: Values): string | undefined {
-        if (this.state.editing === 'user') return 'Choose a user'
-        if (this.state.editing === 'project') return this.state.userProjectsLoading ? 'Loading projects' : 'Choose a project'
-        if (this.state.editing === 'needs') return !this.state.stacksLoaded ? 'Loading software' : 'Choose what your work needs'
-        if (this.state.editing === 'software') return !this.state.stacksLoaded ? 'Loading software' : 'Choose software'
-        if (this.state.userProjectsLoading) return 'Loading projects'
-        if (values.project_id && !this.state.stacksLoaded) return 'Loading software'
-        if (values.project_id && this.state.stacks.length > 0 && !this.state.workNeed) return 'Choose what your work needs'
-        if (this.state.sizesLoading) return 'Loading sizes'
+    blocker(values: Values): {text: string, detailsError?: boolean} | undefined {
+        if (this.state.userProjectsLoading) return {text: 'Loading projects'}
+        if (values.project_id && !this.state.stacksLoaded) return {text: 'Loading software'}
+        if (values.project_id && this.state.stacks.length > 0 && !this.state.workNeed) return {text: 'Choose what your work needs'}
+        if (this.state.sizesLoading) return {text: 'Loading sizes'}
         const errors = this.validate(values)
-        const ask: [keyof Values, string][] = [['user_name', 'Choose a user'], ['project_id', 'Choose a project'],
-            ['software_stack', 'Choose software'], ['instance_type', 'Choose a size'], ['session_name', 'Name the desktop'], ['root_storage_size', '']]
-        for (const [key, missing] of ask) {
+        const ask: [keyof Values, string, boolean][] = [['user_name', 'Choose a user', false], ['project_id', 'Choose a project', false],
+            ['software_stack', 'Choose software', false], ['instance_type', 'Choose a size', false], ['session_name', 'Name the desktop', true], ['root_storage_size', '', true]]
+        for (const [key, missing, isDetails] of ask) {
             const error = errors[key]
-            if (error) return error.endsWith(' is required.') && missing ? missing : error
+            if (error) return {text: error.endsWith(' is required.') && missing ? missing : error, detailsError: isDetails}
         }
         return undefined
     }
@@ -587,36 +773,43 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
 
     handleSubmit = (event?: React.FormEvent) => {
         event?.preventDefault()
-        if (this.state.submitting || this.state.editing) return
+        if (this.state.submitting) return
         const userName = this.props.isAdminView ? (this.loadedUser ?? '') : this.state.values.user_name
         const values = {...this.state.values, user_name: userName}, errors = this.validate(values)
-        this.setState(state => ({errors, error: '', showOptions: state.showOptions || !!errors.root_storage_size}))
-        if (Object.keys(errors).length > 0) return
-        this.setState({submitting: true})
+        if (Object.keys(errors).length > 0) {
+            const missingEarlier = !!(errors.user_name || errors.project_id || errors.software_stack || errors.instance_type)
+            if (!missingEarlier && (errors.session_name || errors.root_storage_size)) {
+                this.openDetailsForError({session_name: errors.session_name, root_storage_size: errors.root_storage_size})
+                return
+            }
+            this.setState({errors, error: ''})
+            return
+        }
+        this.setState({submitting: true, error: '', errors: {}})
         const custom = !!this.props.isAdminView && values.allow_custom_instance_type
         return Promise.resolve()
             .then(() => this.props.onSubmit(values.session_name, userName, values.project_id, values.base_os as VirtualDesktopBaseOS, values.software_stack,
                 values.dcv_session_type, values.instance_type.trim(), Utils.asNumber(values.root_storage_size, 10), values.hibernate_instance, values.vpc_subnet_id, custom))
-            .catch(error => { this.setError(error?.errorCode, error?.message ?? 'The desktop could not be launched.'); return false })
+            .catch((error: {errorCode?: string, message?: string}) => { this.setError(error?.errorCode ?? '', error?.message ?? 'The desktop could not be launched.'); return false })
             .finally(() => this.mounted && this.setState({submitting: false}))
     }
 
-    rateOf(type: string): number | undefined {
+    rateOf = (type: string): number | undefined => {
         const os = this.state.values.base_os
         return this.state.rates.get(type) ?? (os ? this.props.costs?.rates.get(rateKey(type, os)) : undefined)
     }
 
     wantsGpu(): boolean { return hasStackGpu(this.getSoftwareStack(this.state.values.software_stack)) }
 
-    need(offered: any[]): SizeNeed | undefined {
+    need(offered: InstanceTypeRecord[]): SizeNeed | undefined {
         const atLeast = (typed: string) => Math.max(0, Number(typed) || 0)
         const need = {vcpus: atLeast(this.state.minVcpus), gib: atLeast(this.state.minGib), gpu: gpuNames(offered).some(({name}) => name === this.state.gpu) ? this.state.gpu : ''}
         return need.vcpus > 0 || need.gib > 0 || need.gpu ? need : undefined
     }
 
-    matches(offered: any[], need: SizeNeed): any[] { return sizesFor(offered, need, type => this.rateOf(type)) }
+    matches(offered: InstanceTypeRecord[], need: SizeNeed): InstanceTypeRecord[] { return sizesFor(offered, need, this.rateOf) }
 
-    selectSuggested(offered: any[]): string {
+    selectSuggested(offered: InstanceTypeRecord[]): string {
         const need = this.need(offered)
         const type = need ? this.matches(offered, need).find(t => levelOf(t) !== 'unavailable') : undefined
         const picked = type?.InstanceType ?? ''
@@ -628,7 +821,14 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         this.setState(state => ({...state, ...change, allMatches: false}), () => this.selectSuggested(offered))
     }
 
-    money(amount: number): string { return formatMoney(amount, this.props.costs?.currency ?? 'USD') }
+    money = (amount: number): string => formatMoney(amount, this.props.costs?.currency ?? 'USD')
+    handleToggleShowAll = () => { this.setState(s => ({showAll: !s.showAll, typeQuery: '', family: ''})) }
+    handleFamilyChange = (family: SizeFamily | '') => { this.setState({family}) }
+    handleTypeQueryChange = (typeQuery: string) => { this.setState({typeQuery}) }
+    handleShowAllMatches = () => { this.setState({allMatches: true}) }
+    handleEnterCustomMode = () => { this.update({allow_custom_instance_type: true, instance_type: ''}, {openStep: 'machine'}) }
+    handleExitCustomMode = () => { this.update({allow_custom_instance_type: false, instance_type: ''}, {}, () => this.loadSizes()) }
+    handleOpenNeed = (nextNeed: WorkNeed, query?: string) => { this.setNeed(nextNeed, query) }
 
     budgetTag(project?: Project): {text: string, warn?: boolean} | undefined {
         const budget = project?.budget
@@ -638,67 +838,35 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return left < 0 ? {text: `Over by ${fmt(-left)}`, warn: true} : {text: `${fmt(left)} left`}
     }
 
-    renderBudget() {
-        const project = this.state.budgetProject, budget = project?.budget
-        if (!project?.enable_budgets || !budget?.budget_limit || budget.is_missing) return null
+    renderBudget(project?: Project, prefix?: string) {
+        const source = this.state.budgetProject ?? project, budget = source?.budget
+        if (!source?.enable_budgets || !budget?.budget_limit || budget.is_missing) {
+            if (prefix) return <span className="vd-outline__sub">{prefix}</span>
+            if (project?.enable_budgets && this.state.budgetLoading) return <span className="vd-outline__sub vd-outline__sub--reserve" aria-hidden="true"/>
+            return null
+        }
         const limit = budget.budget_limit.amount, left = limit - (budget.actual_spend?.amount ?? 0)
         const amount = (value: number) => Utils.getFormattedAmount({amount: value, unit: budget.budget_limit?.unit})
-        return <span className="vd-ledger__sub" data-testid="launch-budget">
-            {left < 0 ? <span style={{color: 'var(--warn)'}}>Over budget by <Mono>{amount(-left)}</Mono> of <Mono>{amount(limit)}</Mono></span>
+        return <span className="vd-outline__sub" data-testid="launch-budget">
+            {prefix && <>{prefix} · </>}
+            {left < 0 ? <span className="vd-outline__warn-inline">Over budget by <Mono>{amount(-left)}</Mono> of <Mono>{amount(limit)}</Mono></span>
                 : <><Mono>{amount(left)}</Mono> of <Mono>{amount(limit)}</Mono> left</>}
         </span>
     }
 
-    renderLedger(step: Step, projects: Project[]) {
-        const {values, stacks, workNeed} = this.state
-        const needs = availableNeeds(stacks), choices = this.softwareChoices()
-        const choice = this.activeChoice(values.software_stack)
-        const project = projects.find(p => p.project_id === values.project_id), stack = this.getSoftwareStack(values.software_stack)
-        const showUser = !!this.props.isAdminView && !!this.loadedUser && step !== 'user'
-        const showProject = !!values.project_id && step !== 'project'
-        const showNeed = !!workNeed && step !== 'needs'
-        const showSoftware = !!values.software_stack && step !== 'software'
-        if (!showUser && !showProject && !showNeed && !showSoftware) return null
-        return <dl className="vd-ledger" aria-label="Selected options">
-            {showUser && <div className="vd-ledger__row">
-                <dt>User</dt><dd><Mono>{this.loadedUser}</Mono></dd>
-                <dd className="vd-ledger__act"><Button variant="inline-link" ariaLabel="Change user" onClick={() => this.reopen('user')}>Change</Button></dd>
-            </div>}
-            {showProject && <div className="vd-ledger__row">
-                <dt>Project</dt><dd><span className="vd-ledger__val">{project?.title ?? values.project_id}</span>{this.renderBudget()}</dd>
-                <dd className="vd-ledger__act">{projects.length > 1 && <Button variant="inline-link" ariaLabel="Change project" onClick={() => this.reopen('project')}>Change</Button>}</dd>
-            </div>}
-            {showNeed && <div className="vd-ledger__row">
-                <dt>Need</dt>
-                <dd>
-                    <span className="vd-ledger__val">{NEED_COPY[workNeed].short}</span>
-                    {needs.length === 1 && <span className="vd-ledger__sub">Only option for this project</span>}
-                </dd>
-                <dd className="vd-ledger__act">{needs.length > 1 && <Button variant="inline-link" ariaLabel="Change work need" onClick={() => this.reopen('needs')}>Change</Button>}</dd>
-            </div>}
-            {showSoftware && <div className="vd-ledger__row">
-                <dt>Software</dt>
-                <dd>
-                    <span className="vd-ledger__val">{choice?.title || stack?.name || stack?.description || values.software_stack}</span>
-                    {choice?.tag && <span className="vd-ledger__sub">{choice.tag}</span>}
-                    {stack?.expiry_warning && <span className="vd-ledger__sub" style={{color: 'var(--warn)'}}>{stack.expiry_warning}</span>}
-                </dd>
-                <dd className="vd-ledger__act">{choices.length > 1 && <Button variant="inline-link" ariaLabel="Change software" onClick={() => this.reopen('software')}>Change</Button>}</dd>
-            </div>}
-        </dl>
-    }
-
     renderSkeleton(rows = 3, label = 'Loading') {
         return <div className="vd-skel-list" role="status" aria-busy="true" aria-label={label}>
-            {Array.from({length: rows}, (_, i) => <div key={i} className="vd-skel"><span className="vd-skel__bar vd-skel__bar--lg"/><span className="vd-skel__bar vd-skel__bar--sm"/></div>)}
+            {Array.from({length: rows}, (_, i) => <div key={i} className="vd-skel">
+                <span className="vd-skel__row"><span className="vd-skel__bar vd-skel__bar--lg"/><span className="vd-skel__bar vd-skel__bar--rate"/></span>
+                <span className="vd-skel__bar vd-skel__bar--sm"/>
+            </div>)}
         </div>
     }
 
-    renderUserStep() {
+    renderUserBody() {
         const {userDraft, errors, users} = this.state, q = userDraft.trim().toLowerCase(), ready = !!q
         const suggestions = q ? users.filter(u => `${u.username ?? ''} ${u.email ?? ''}`.toLowerCase().includes(q)).slice(0, 6) : []
-        return <section className="vd-step" ref={this.stepRef} aria-label="User">
-            <div className="vd-step__head"><h3 tabIndex={-1} data-step-heading="true">User</h3></div>
+        return <div className="vd-outline__stack">
             <FormField controlId="vd-user-input" description="Launch this desktop for another person" errorText={errors.user_name}>
                 <input id="vd-user-input" type="text" role="combobox" className="ui-control"
                     aria-label="User" aria-autocomplete="list" aria-expanded={suggestions.length > 0}
@@ -713,7 +881,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 {suggestions.map(u => <li key={u.username} role="presentation">
                     <button type="button" role="option" aria-selected={u.username === this.loadedUser}
                         className={`vd-choice${u.username === this.loadedUser ? ' vd-choice--active' : ''}`}
-                        onClick={() => this.setUser(u.username!)}>
+                        onClick={() => { if (u.username) this.setUser(u.username) }}>
                         <span className="vd-choice__row"><span className="vd-choice__title"><Mono>{u.username}</Mono></span></span>
                         {u.email && <span className="vd-choice__desc">{u.email}</span>}
                     </button>
@@ -721,41 +889,35 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             </ul>}
             <div className="vd-step__actions">
                 <Button variant="normal" disabled={!ready} onClick={() => this.setUser(this.state.userDraft)}>Continue</Button>
-                {this.loadedUser && <Button variant="inline-link" onClick={() => this.setState({editing: null, userDraft: ''})}>Keep {this.loadedUser}</Button>}
             </div>
-        </section>
+        </div>
     }
 
-    renderProjectStep(projects: Project[]) {
+    renderProjectBody(projects: Project[]) {
         const {values, userProjectsLoading, projectQuery} = this.state, q = projectQuery.trim().toLowerCase()
         const shown = q ? projects.filter(p => `${p.title ?? ''} ${p.description ?? ''}`.toLowerCase().includes(q)) : projects
-        return <section className="vd-step" ref={this.stepRef} aria-label="Project">
-            <div className="vd-step__head">
-                <h3 tabIndex={-1} data-step-heading="true">Project</h3>
-                {values.project_id && <Button variant="inline-link" onClick={() => this.setState({editing: null})}>Keep current</Button>}
-            </div>
-            {userProjectsLoading ? this.renderSkeleton(3, 'Loading projects')
-                : projects.length === 0 ? (!this.props.projectsLoadFailed && <div className="vd-launch__note">{this.projectsEmptyLabel()}</div>)
-                : <>
-                    {projects.length > 8 && <div onKeyDown={blockEnter}><Input type="search" value={projectQuery} ariaLabel="Find project" placeholder="Find project" onChange={({detail}) => this.setState({projectQuery: detail.value})}/></div>}
-                    <ul className="vd-choice-list">
-                        {shown.map(p => {
-                            const tag = this.budgetTag(p)
-                            return <li key={p.project_id}><button type="button" className={`vd-choice${p.project_id === values.project_id ? ' vd-choice--active' : ''}`}
-                                aria-current={p.project_id === values.project_id ? 'true' : undefined} onClick={() => this.setProject(p.project_id!)}>
-                                <span className="vd-choice__row">
-                                    <span className="vd-choice__title">{p.title}</span>
-                                    {tag && <>{' '}<span className="vd-choice__tag" style={tag.warn ? {color: 'var(--warn)'} : undefined}>{tag.text}</span></>}
-                                </span>
-                                {p.description && <>{' '}<span className="vd-choice__desc">{p.description}</span></>}
-                            </button></li>
-                        })}
-                    </ul>
-                </>}
-        </section>
+        if (userProjectsLoading) return this.renderSkeleton(3, 'Loading projects')
+        if (projects.length === 0) return !this.props.projectsLoadFailed ? <div className="vd-launch__note">{this.projectsEmptyLabel()}</div> : <></>
+        return <div className="vd-outline__stack">
+            {projects.length > 8 && <div onKeyDown={blockEnter}><Input type="search" value={projectQuery} ariaLabel="Find project" placeholder="Find project" onChange={({detail}) => this.setState({projectQuery: detail.value})}/></div>}
+            <ul className="vd-choice-list">
+                {shown.map(p => {
+                    const tag = this.budgetTag(p), active = p.project_id === values.project_id
+                    return <li key={p.project_id}><button type="button" className={`vd-choice${active ? ' vd-choice--active' : ''}`}
+                        aria-current={active ? 'true' : undefined} onClick={() => { if (p.project_id) this.setProject(p.project_id) }}>
+                        <span className="vd-choice__row">
+                            <span className="vd-choice__title">{p.title}</span>
+                            {tag && <>{' '}<span className={`vd-choice__tag${tag.warn ? ' vd-choice__tag--warn' : ''}`}>{tag.text}</span></>}
+                        </span>
+                        {p.description && <>{' '}<span className="vd-choice__desc">{p.description}</span></>}
+                    </button></li>
+                })}
+            </ul>
+        </div>
     }
 
     needMeta(need: WorkNeed): string {
+        if (need === 'gpu') return 'Choose the card in the Machine step'
         const {prices, sharedSize, x64DiffPct, x64DiffRate} = this.state.needComparison
         const p = prices[need]
         if (!p) return ''
@@ -765,59 +927,60 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             const cheapest = otherRates.length > 0 && otherRates.every(r => p.rate <= r)
             return [cheapest ? 'Lowest price' : '', sizeNote].filter(Boolean).join(' · ')
         }
-        if (need === 'x64') {
-            let diff = ''
-            if (x64DiffPct !== undefined && x64DiffRate !== undefined) {
-                if (x64DiffPct > 0) diff = `${x64DiffPct}% more than ARM (+${this.money(x64DiffRate)}/h)`
-                else if (x64DiffPct < 0) diff = `${-x64DiffPct}% less than ARM`
-                else diff = 'Same price as ARM'
-            }
-            return [diff, sizeNote].filter(Boolean).join(' · ')
+        let diff = ''
+        if (x64DiffPct !== undefined && x64DiffRate !== undefined) {
+            if (x64DiffPct > 0) diff = `${x64DiffPct}% more than ARM (+${this.money(x64DiffRate)}/h)`
+            else if (x64DiffPct < 0) diff = `${-x64DiffPct}% less than ARM`
+            else diff = 'Same price as ARM'
         }
-        return [p.gpuLabel ?? '', sizeNote].filter(Boolean).join(' · ')
+        return [diff, sizeNote].filter(Boolean).join(' · ')
     }
 
-    renderNeedsStep() {
+    renderNeedsBody() {
         const {stacks, stacksLoaded, workNeed, needComparison} = this.state
+        if (!stacksLoaded) return this.renderSkeleton(3, 'Loading software')
         const needs = availableNeeds(stacks)
         const {prices, sharedSize} = needComparison
         // the comparison reads a Linux stack for every answer that has one
         const linuxPrices = stacks.some(s => isWindows(s.base_os ?? '')) && needs.every(need => stacks.some(s => stackNeed(s) === need && !isWindows(s.base_os ?? '')))
-        return <section className="vd-step" ref={this.stepRef} aria-label="What does your work need?">
-            <div className="vd-step__head">
-                <h3 tabIndex={-1} data-step-heading="true">What does your work need?</h3>
-                {workNeed && <Button variant="inline-link" onClick={() => this.setState({editing: null})}>Keep current</Button>}
+        const cpuOnlyNote = Boolean(sharedSize && prices.gpu && (prices.gpu.vcpus !== sharedSize.vcpus || prices.gpu.gib !== sharedSize.gib))
+        return <div className="vd-outline__stack">
+            <ul className="vd-choice-list">
+                {needs.map(need => {
+                    const copy = NEED_COPY[need]
+                    const price = prices[need]
+                    const meta = this.needMeta(need)
+                    const active = workNeed === need
+                    return <li key={need}>
+                        <button type="button" className={`vd-choice vd-choice--work${active ? ' vd-choice--active' : ''}`}
+                            aria-current={active ? 'true' : undefined} onClick={() => this.setNeed(need)}>
+                            <span className="vd-choice__row">
+                                <span className="vd-choice__title">{copy.title}</span>
+                                {price !== undefined && <>{' '}<span className="vd-choice__price">
+                                    {need === 'gpu' && <><span className="vd-choice__from">from</span>{' '}</>}
+                                    <Mono className="vd-size__rate">{this.money(price.rate)}/h</Mono>
+                                </span></>}
+                            </span>
+                            <span className="vd-choice__desc">{copy.help}</span>
+                            <span className="vd-choice__meta">{meta}</span>
+                        </button>
+                    </li>
+                })}
+            </ul>
+            <div className="vd-work-notes">
+                {needs.includes('arm') && needs.includes('x64') && <div className="vd-launch__note">Not sure? Pick x64. Software built for Intel or AMD will not run on ARM.</div>}
+                <div className="vd-launch__note vd-launch__note--reserve">
+                    {sharedSize ? `${linuxPrices ? (cpuOnlyNote ? 'Linux CPU prices for' : 'Linux prices for') : (cpuOnlyNote ? 'CPU prices compare' : 'Prices compare')} ${sharedSize.vcpus} vCPU · ${sharedSize.gib} GiB.${linuxPrices ? ' Windows costs more.' : ''}` : ''}
+                </div>
             </div>
-            {!stacksLoaded ? this.renderSkeleton(3, 'Loading software')
-                : <>
-                    <ul className="vd-choice-list">
-                        {needs.map(need => {
-                            const copy = NEED_COPY[need]
-                            const price = prices[need]
-                            const meta = this.needMeta(need)
-                            const active = workNeed === need
-                            return <li key={need}>
-                                <button type="button" className={`vd-choice${active ? ' vd-choice--active' : ''}`}
-                                    aria-current={active ? 'true' : undefined} onClick={() => this.setNeed(need)}>
-                                    <span className="vd-choice__row">
-                                        <span className="vd-choice__title">{copy.title}</span>
-                                        {price !== undefined && <>{' '}<Mono className="vd-size__rate">{this.money(price.rate)}/h</Mono></>}
-                                    </span>
-                                    <span className="vd-choice__desc">{copy.help}</span>
-                                    {meta && <span className="vd-choice__meta">{meta}</span>}
-                                </button>
-                            </li>
-                        })}
-                    </ul>
-                    {sharedSize && <div className="vd-launch__note">{linuxPrices ? 'Linux prices for' : 'Prices compare'} {sharedSize.vcpus} vCPU · {sharedSize.gib} GiB.{linuxPrices ? ' Windows costs more.' : ''}</div>}
-                    {needs.includes('arm') && needs.includes('x64') && <div className="vd-launch__note">Not sure? Pick x64. Software built for Intel or AMD will not run on ARM.</div>}
-                </>}
-        </section>
+        </div>
     }
 
-    renderSoftwareStep() {
+    renderSoftwareBody() {
         const {values, stacksLoaded, osFilter, stackQuery} = this.state
+        if (!stacksLoaded) return this.renderSkeleton(4, 'Loading software')
         const choices = this.softwareChoices()
+        if (choices.length === 0) return <div className="vd-launch__note">No software is set up for this project. Ask your administrator.</div>
         const hasLinux = choices.some(c => !isWindows(c.stack.base_os ?? '')), hasWin = choices.some(c => isWindows(c.stack.base_os ?? ''))
         const activeOs = (osFilter === 'linux' && !hasLinux) || (osFilter === 'windows' && !hasWin) ? 'all' : osFilter
         const q = stackQuery.trim().toLowerCase()
@@ -829,46 +992,34 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             const hay = [c.title, s.name ?? '', s.description ?? '', s.architecture ?? '', Utils.getOsTitle(s.base_os)].join(' ').toLowerCase()
             return hay.includes(q)
         })
-        return <section className="vd-step" ref={this.stepRef} aria-label="Software">
-            <div className="vd-step__head">
-                <h3 tabIndex={-1} data-step-heading="true">Software</h3>
-                {values.software_stack && <Button variant="inline-link" onClick={() => this.setState({editing: null})}>Keep current</Button>}
-            </div>
-            {!stacksLoaded ? this.renderSkeleton(4, 'Loading software')
-                : choices.length === 0 ? <div className="vd-launch__note">No software is set up for this project. Ask your administrator.</div>
-                : <>
-                    {hasLinux && hasWin && <div className="vd-filter-bar" role="group" aria-label="Filter software">
-                        <div className="vd-filter-group">
-                            {(['all', 'linux', 'windows'] as const).map(id => <button key={id} type="button" className="vd-chip-btn"
-                                aria-pressed={activeOs === id} onClick={() => this.setState({osFilter: id})}>{id === 'all' ? 'All' : id === 'linux' ? 'Linux' : 'Windows'}</button>)}
-                        </div>
-                    </div>}
-                    {choices.length > 8 && <div onKeyDown={blockEnter}><Input type="search" value={stackQuery} ariaLabel="Find software" placeholder="Find software" onChange={({detail}) => this.setState({stackQuery: detail.value})}/></div>}
-                    <ul className="vd-choice-list">
-                        {shown.map(c => {
-                            const active = c.stack.stack_id === values.software_stack
-                            return <li key={c.stack.stack_id ?? c.title}><button type="button" className={`vd-choice${active ? ' vd-choice--active' : ''}`}
-                                aria-current={active ? 'true' : undefined} onClick={() => this.setStack(c.stack, c.title)}>
-                                <span className="vd-choice__row">
-                                    <span className="vd-choice__title">{c.title}</span>
-                                    {c.tag && <>{' '}<span className="vd-choice__tag">{c.tag}</span></>}
-                                </span>
-                                {c.description && <>{' '}<span className="vd-choice__desc">{c.description}</span></>}
-                                {c.expiry && <>{' '}<span className="vd-choice__warn">{c.expiry}</span></>}
-                            </button></li>
-                        })}
-                    </ul>
-                </>}
-        </section>
+        return <div className="vd-outline__stack">
+            {hasLinux && hasWin && <div className="vd-filter-bar" role="group" aria-label="Filter software">
+                <div className="vd-filter-group">
+                    {(['all', 'linux', 'windows'] as const).map(id => <button key={id} type="button" className="vd-chip-btn"
+                        aria-pressed={activeOs === id} onClick={() => this.setState({osFilter: id})}>{id === 'all' ? 'All' : id === 'linux' ? 'Linux' : 'Windows'}</button>)}
+                </div>
+            </div>}
+            {choices.length > 8 && <div onKeyDown={blockEnter}><Input type="search" value={stackQuery} ariaLabel="Find software" placeholder="Find software" onChange={({detail}) => this.setState({stackQuery: detail.value})}/></div>}
+            <ul className="vd-choice-list">
+                {shown.map(c => {
+                    const active = c.stack.stack_id === values.software_stack
+                    return <li key={c.stack.stack_id ?? c.title}><button type="button" className={`vd-choice${active ? ' vd-choice--active' : ''}`}
+                        aria-current={active ? 'true' : undefined} onClick={() => this.setStack(c.stack, c.title)}>
+                        <span className="vd-choice__row">
+                            <span className="vd-choice__title">{c.title}</span>
+                            {c.tag && <>{' '}<span className="vd-choice__tag">{c.tag}</span></>}
+                        </span>
+                        {c.description && <>{' '}<span className="vd-choice__desc">{c.description}</span></>}
+                        {c.expiry && <>{' '}<span className="vd-choice__warn">{c.expiry}</span></>}
+                    </button></li>
+                })}
+            </ul>
+        </div>
     }
 
-    renderMachineStep(offered: InstanceTypeRecord[]) {
-        const {values, sizesLoading, showAll, family, typeQuery, minVcpus, minGib, gpu, allMatches, errors, showOptions, stacks} = this.state
+    renderMachineBody(offered: InstanceTypeRecord[]) {
+        const {values, sizesLoading, showAll, family, typeQuery, minVcpus, minGib, gpu, allMatches, errors, stacks} = this.state
         const stack = this.getSoftwareStack(values.software_stack)
-        const hibernationAllowed = !!values.software_stack && HIBERNATION_OS.includes(values.base_os)
-        const minStorage = this.getMinRootVolumeSizeInGB(stack, values.hibernate_instance, values.instance_type).value
-        const sessionRule = this.sessionTypeRule(values)
-        const set = (key: keyof Values) => ({detail}: {detail: {value: string}}) => this.update({[key]: detail.value} as Partial<Values>)
         const minRamGb = stack?.min_ram?.value
         const constraints: DesktopConstraints | undefined = stack ? {
             architecture: stack.architecture === 'arm64' ? 'arm64' : 'x86_64',
@@ -879,9 +1030,10 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             stackAllowedTypes: stack.allowed_instance_types,
         } : undefined
 
-        return <section className="vd-step" ref={this.stepRef} aria-label="Machine">
+        return <div className="vd-outline__stack">
             <DesktopSizePicker
                 mode="launch"
+                hideHeading
                 offered={offered}
                 clusterSizes={[...this.knownClusterSizes.values()]}
                 denied={this.allDenied()}
@@ -900,74 +1052,206 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 allMatches={allMatches}
                 customMode={values.allow_custom_instance_type}
                 errorText={errors.instance_type}
-                rateOf={type => this.rateOf(type)}
-                formatMoney={amount => this.money(amount)}
-                onSelect={instance_type => this.update({instance_type})}
-                onToggleShowAll={() => this.setState(s => ({showAll: !s.showAll, typeQuery: '', family: ''}))}
-                onFamilyChange={nextFamily => this.setState({family: nextFamily})}
-                onTypeQueryChange={nextQuery => this.setState({typeQuery: nextQuery})}
+                rateOf={this.rateOf}
+                formatMoney={this.money}
+                onSelect={this.selectSize}
+                onSwap={this.swapSize}
+                onToggleShowAll={this.handleToggleShowAll}
+                onFamilyChange={this.handleFamilyChange}
+                onTypeQueryChange={this.handleTypeQueryChange}
                 onFilterChange={patch => this.ask(offered, patch)}
-                onShowAllMatches={() => this.setState({allMatches: true})}
-                onExitCustomMode={() => this.update({allow_custom_instance_type: false, instance_type: ''}, {}, () => this.loadSizes())}
-                onOpenNeed={(nextNeed, query) => this.setNeed(nextNeed, query)}
+                onShowAllMatches={this.handleShowAllMatches}
+                onEnterCustomMode={this.props.isAdminView ? this.handleEnterCustomMode : undefined}
+                onExitCustomMode={this.handleExitCustomMode}
+                onOpenNeed={this.handleOpenNeed}
             />
-            <div className="vd-launch__section">
-                <FormField label="Desktop name" errorText={errors.session_name}
-                    description={this.state.nameEdited ? DESKTOP_NAME_RULE : `Auto-filled from ${this.props.isAdminView ? 'username' : 'your name'}, system and size. Type to replace.`}>
-                    <Input value={values.session_name} placeholder="username-system-size" onChange={({detail}) => this.update({session_name: detail.value}, {nameEdited: true})}/>
-                </FormField>
-            </div>
-            <div className="vd-launch__section">
-                <div className="vd-opt-summary">
-                    <span className="vd-opt-summary__text">
-                        Storage <Mono>{values.root_storage_size || '0'} GiB</Mono> <span className="vd-quiet">(min {minStorage} GiB)</span>
-                        {hibernationAllowed && <span className="vd-quiet">{values.hibernate_instance ? ' · Hibernate on' : ' · Hibernate off'}</span>}
-                    </span>
-                    <Button variant="inline-link" ariaExpanded={showOptions} onClick={() => this.setState(s => ({showOptions: !s.showOptions}))}>{showOptions ? 'Hide' : 'Adjust'}</Button>
-                </div>
-                {showOptions && <div className="vd-opt-body">
-                    <div onKeyDown={blockEnter}><FormField label="Storage (GiB)" description={`At least ${minStorage} GiB${values.hibernate_instance ? ' with hibernation' : ' for this stack'}.`} errorText={errors.root_storage_size}>
-                        <Input value={values.root_storage_size} inputMode="numeric" onChange={({detail}) => this.update({root_storage_size: detail.value}, {storageEdited: true}, () => {
-                            const error = this.storageError(this.state.values)
-                            if (error) this.setState(s => ({errors: {...s.errors, root_storage_size: error}}))
-                        })}/>
-                    </FormField></div>
-                    {hibernationAllowed && <Toggle checked={values.hibernate_instance} onChange={({detail}) => this.setHibernate(detail.checked)}
-                        description="Save your open work when the desktop stops. The size can't be changed later.">Hibernate</Toggle>}
-                    <div className="vd-opt-adv">
-                        <Button variant="inline-link" ariaExpanded={values.advanced_options} onClick={() => this.update({advanced_options: !values.advanced_options})}>
-                            {values.advanced_options ? 'Hide network and session' : 'Network and session'}
-                        </Button>
-                        {values.advanced_options && <div className="vd-opt-body">
-                            {this.props.isAdminView && <Toggle checked={values.allow_custom_instance_type} description="Enter any valid EC2 instance type"
-                                onChange={({detail}) => this.update({allow_custom_instance_type: detail.checked, instance_type: ''}, {}, () => this.loadSizes())}>Use any EC2 instance type</Toggle>}
-                            {sessionRule.locked
-                                ? <div className="vd-launch__note">Session type: <strong>{values.dcv_session_type === 'CONSOLE' ? 'Console' : 'Virtual'}</strong> ({sessionRule.reason})</div>
-                                : <FormField label="Session type" description="Leave as Virtual unless your administrator says otherwise.">
-                                    <Select selectedOption={{value: values.dcv_session_type, label: values.dcv_session_type === 'CONSOLE' ? 'Console' : 'Virtual'}}
-                                        options={sessionRule.choices.map(c => ({value: c, label: c === 'CONSOLE' ? 'Console' : 'Virtual'}))}
-                                        onChange={({detail}) => this.update({dcv_session_type: detail.selectedOption.value as VirtualDesktopSessionType})}/>
-                                </FormField>}
-                            <FormField label="Network subnet" description="Leave empty unless your administrator gave you a subnet ID.">
-                                <Input value={values.vpc_subnet_id} placeholder="Default subnet" onChange={set('vpc_subnet_id')}/>
-                            </FormField>
-                        </div>}
-                    </div>
+        </div>
+    }
+
+    renderDetailsBody() {
+        const {values, errors} = this.state
+        const stack = this.getSoftwareStack(values.software_stack)
+        const hibernationAllowed = !!values.software_stack && HIBERNATION_OS.includes(values.base_os)
+        const minStorage = this.getMinRootVolumeSizeInGB(stack, values.hibernate_instance, values.instance_type).value
+        const sessionRule = this.sessionTypeRule(values)
+        const set = (key: keyof Values) => ({detail}: {detail: {value: string}}) => this.update({[key]: detail.value} as Partial<Values>)
+        const nameDescription = errors.session_name === DESKTOP_NAME_RULE
+            ? undefined
+            : (this.state.nameEdited ? DESKTOP_NAME_RULE : `Auto-filled from ${this.props.isAdminView ? 'username' : 'your name'}, system and size. Type to replace.`)
+
+        return <div className="vd-outline__stack vd-details-body">
+            <FormField label="Desktop name" errorText={errors.session_name} description={nameDescription}>
+                <Input ref={this.nameInputRef} value={values.session_name} placeholder="username-system-size" onChange={({detail}) => this.update({session_name: detail.value}, {nameEdited: true})}/>
+            </FormField>
+            <div onKeyDown={blockEnter}><FormField label="Storage (GiB)" description={`At least ${minStorage} GiB${values.hibernate_instance ? ' with hibernation' : ' for this stack'}.`} errorText={errors.root_storage_size}>
+                <Input ref={this.storageInputRef} value={values.root_storage_size} inputMode="numeric" onChange={({detail}) => this.update({root_storage_size: detail.value}, {storageEdited: true}, () => {
+                    const error = this.storageError(this.state.values)
+                    if (error) this.setState(s => ({errors: {...s.errors, root_storage_size: error}}))
+                })}/>
+            </FormField></div>
+            {hibernationAllowed && <Toggle checked={values.hibernate_instance} onChange={({detail}) => this.setHibernate(detail.checked)}
+                description="Save your open work when the desktop stops. The size can't be changed later.">Hibernate</Toggle>}
+            <div className="vd-opt-adv">
+                <Button variant="inline-link" ariaExpanded={values.advanced_options} onClick={() => this.update({advanced_options: !values.advanced_options})}>
+                    {values.advanced_options ? 'Hide network and session' : 'Network and session'}
+                </Button>
+                {values.advanced_options && <div className="vd-opt-body">
+                    {this.props.isAdminView && <Toggle checked={values.allow_custom_instance_type} description="Enter any valid EC2 instance type"
+                        onChange={({detail}) => this.update({allow_custom_instance_type: detail.checked, instance_type: ''}, {openStep: detail.checked ? 'machine' : this.state.openStep}, () => this.loadSizes())}>Use any EC2 instance type</Toggle>}
+                    {sessionRule.locked
+                        ? <div className="vd-launch__note">Session type: <span className="vd-strong">{values.dcv_session_type === 'CONSOLE' ? 'Console' : 'Virtual'}</span> ({sessionRule.reason})</div>
+                        : <FormField label="Session type" description="Leave as Virtual unless your administrator says otherwise.">
+                            <Select selectedOption={{value: values.dcv_session_type, label: values.dcv_session_type === 'CONSOLE' ? 'Console' : 'Virtual'}}
+                                options={sessionRule.choices.map(c => ({value: c, label: c === 'CONSOLE' ? 'Console' : 'Virtual'}))}
+                                onChange={({detail}) => this.update({dcv_session_type: detail.selectedOption.value as VirtualDesktopSessionType})}/>
+                        </FormField>}
+                    <FormField label="Network subnet" description="Leave empty unless your administrator gave you a subnet ID.">
+                        <Input value={values.vpc_subnet_id} placeholder="Default subnet" onChange={set('vpc_subnet_id')}/>
+                    </FormField>
                 </div>}
             </div>
-        </section>
+        </div>
+    }
+
+    renderClosedSummary(step: OutlineStep, projects: Project[], isSingleOption: boolean): {value: React.ReactNode, sub?: React.ReactNode, trailing?: React.ReactNode} {
+        const {values, workNeed} = this.state
+        switch (step) {
+            case 'user':
+                return {value: <Mono>{this.loadedUser}</Mono>}
+            case 'project': {
+                const project = projects.find(p => p.project_id === values.project_id)
+                return {value: project?.title ?? values.project_id, sub: this.renderBudget(project, isSingleOption ? 'Only option' : undefined) ?? undefined}
+            }
+            case 'needs':
+                return {
+                    value: workNeed ? NEED_COPY[workNeed].title : '',
+                    sub: isSingleOption ? <span className="vd-outline__sub">Only option for this project</span> : undefined,
+                }
+            case 'software': {
+                const choice = this.activeChoice(values.software_stack), stack = this.getSoftwareStack(values.software_stack)
+                return {
+                    value: choice?.title || stack?.name || stack?.description || values.software_stack,
+                    sub: (isSingleOption || choice?.tag || stack?.expiry_warning) ? <>
+                        {isSingleOption && <span className="vd-outline__sub">Only option</span>}
+                        {choice?.tag && <span className="vd-outline__sub">{choice.tag}</span>}
+                        {stack?.expiry_warning && <span className="vd-outline__warn">{stack.expiry_warning}</span>}
+                    </> : undefined,
+                }
+            }
+            case 'machine': {
+                const typeName = values.instance_type.trim(), selected = this.instanceTypesInfo[typeName]
+                const rate = typeName ? this.rateOf(typeName) : undefined, level = selected ? levelOf(selected) : undefined
+                const gpuRow = !!(selected && hasGpu(selected))
+                return {
+                    value: gpuRow && selected ? gpuLead(selected) : <Mono>{typeName}</Mono>,
+                    sub: <>
+                        {gpuRow && selected ? <span className="vd-outline__sub">{cpuMemFacts(selected)} · <Mono>{typeName}</Mono></span>
+                            : selected ? <span className="vd-outline__sub">{sizeFacts(selected, false)}</span>
+                            : values.allow_custom_instance_type ? <span className="vd-outline__sub">Custom EC2 type</span> : null}
+                        {warning(level) && <span className="vd-inline vd-outline__sub" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
+                    </>,
+                    trailing: rate !== undefined ? <Mono className="vd-outline__rate">{this.money(rate)}/h</Mono> : undefined,
+                }
+            }
+            case 'details': {
+                const hibernationAllowed = !!values.software_stack && HIBERNATION_OS.includes(values.base_os)
+                const sessionRule = this.sessionTypeRule(values)
+                const parts = [
+                    `${values.root_storage_size || '0'} GiB`,
+                    hibernationAllowed ? (values.hibernate_instance ? 'Hibernate on' : 'Hibernate off') : '',
+                    values.vpc_subnet_id.trim() ? 'Custom subnet' : '',
+                    values.dcv_session_type === 'CONSOLE' && !sessionRule.locked ? 'Console' : '',
+                ].filter(Boolean)
+                const detailErr = this.detailsErrors(values), errMsg = detailErr.session_name || detailErr.root_storage_size
+                return {
+                    value: values.session_name || 'Not named',
+                    sub: <><span className="vd-outline__sub">{parts.join(' · ')}</span>{errMsg && <span className="vd-outline__err">{errMsg}</span>}</>,
+                }
+            }
+        }
+    }
+
+    renderStepBody(step: OutlineStep, projects: Project[], offered: InstanceTypeRecord[]) {
+        switch (step) {
+            case 'user': return this.renderUserBody()
+            case 'project': return this.renderProjectBody(projects)
+            case 'needs': return this.renderNeedsBody()
+            case 'software': return this.renderSoftwareBody()
+            case 'machine': return this.renderMachineBody(offered)
+            case 'details': return this.renderDetailsBody()
+        }
+    }
+
+    renderOutline(projects: Project[], offered: InstanceTypeRecord[]) {
+        const {values, stacks, stacksLoaded, workNeed, userProjectsLoading, openStep, closingStep} = this.state
+        const needs = availableNeeds(stacks), choices = this.softwareChoices(), allSteps = this.steps()
+        return <ol className="vd-outline">
+            {allSteps.map((step, index) => {
+                const copy = STEP_COPY[step], isLast = index === allSteps.length - 1, isOpen = openStep === step
+                const isAnswered = this.isStepAnswered(step)
+                const detailErr = step === 'details' && values.software_stack ? this.detailsErrors(values) : {}
+                const hasError = !!(detailErr.session_name || detailErr.root_storage_size)
+                const isDone = step === 'details' ? !!values.instance_type.trim() && !hasError : isAnswered
+                const isSingleOption = (step === 'project' && !userProjectsLoading && projects.length === 1 && isAnswered)
+                    || (step === 'needs' && stacksLoaded && needs.length === 1 && isAnswered)
+                    || (step === 'software' && stacksLoaded && !!workNeed && choices.length === 1 && isAnswered)
+                const isInteractive = !isSingleOption && isAnswered
+                const markerState: MarkerState = hasError ? 'error' : isOpen ? 'open' : isDone ? 'done' : 'waiting'
+                const panelId = `vd-outline-panel-${step}`, shouldMountBody = isOpen || closingStep === step
+                const summary = !isOpen && isAnswered ? this.renderClosedSummary(step, projects, isSingleOption) : null
+                const headContent = isOpen ? <span className="vd-outline__prompt">{copy.prompt}</span>
+                    : summary ? <span className="vd-outline__text">
+                        <span className="vd-outline__label">{copy.title}</span>
+                        <span className="vd-outline__value">{summary.value}</span>
+                        {summary.sub}
+                    </span>
+                    : <span className="vd-outline__waiting">{copy.title}</span>
+                const itemClass = ['vd-outline__item', isDone ? 'vd-outline__item--done' : '', isOpen ? 'vd-outline__item--open' : '', isLast ? 'vd-outline__item--last' : ''].filter(Boolean).join(' ')
+                return <li key={step} ref={el => { this.stepRefs[step] = el }} className={itemClass}>
+                    <StepMarker state={markerState}/>
+                    <h3 className="vd-outline__heading">
+                        {isInteractive ? <button ref={el => { this.headRefs[step] = el }} type="button"
+                            className="vd-outline__head vd-outline__head--btn" aria-expanded={isOpen} aria-controls={panelId}
+                            onClick={() => this.toggleStep(step)}>
+                            {headContent}
+                            <span className="vd-outline__aside">{summary?.trailing}<StepChevron expanded={isOpen}/></span>
+                        </button> : <div ref={el => { this.headRefs[step] = el }} tabIndex={isOpen ? -1 : undefined}
+                            className="vd-outline__head vd-outline__head--static">
+                            {headContent}
+                            {summary?.trailing && <span className="vd-outline__aside">{summary.trailing}</span>}
+                        </div>}
+                    </h3>
+                    <div id={panelId} role="region" aria-label={copy.region}
+                        className={`vd-outline__wrap${isOpen ? ' vd-outline__wrap--open' : ''}`}
+                        aria-hidden={!isOpen || undefined} inert={!isOpen ? true : undefined}
+                        onTransitionEnd={event => {
+                            if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
+                                if (closingStep === step) {
+                                    if (this.closeTimer !== undefined) { clearTimeout(this.closeTimer); this.closeTimer = undefined }
+                                    this.setState({closingStep: null})
+                                }
+                                if (this.state.openStep) this.keepStepInView(this.state.openStep)
+                            }
+                        }}>
+                        <div className="vd-outline__inner">
+                            {shouldMountBody && <div className="vd-outline__body">{this.renderStepBody(step, projects, offered)}</div>}
+                        </div>
+                    </div>
+                </li>
+            })}
+        </ol>
     }
 
     renderFooter() {
-        const {values, submitting, editing} = this.state, blocker = this.blocker(values)
-        const typeName = !editing ? values.instance_type.trim() : '', selected = typeName ? this.instanceTypesInfo[typeName] : undefined
+        const {values, submitting, openStep} = this.state, blocker = this.blocker(values)
+        const typeName = values.instance_type.trim(), selected = typeName ? this.instanceTypesInfo[typeName] : undefined
         const level = selected ? levelOf(selected) : undefined, rate = typeName ? this.rateOf(typeName) : undefined
         return <div className="vd-launch__foot">
             {typeName && <div className="vd-launch__receipt">
                 <div className="vd-launch__machine">
                     <Mono className="vd-launch__machine-type">{typeName}</Mono>
                     {selected && <span className="vd-quiet vd-launch__machine-specs">{sizeFacts(selected, false)}</span>}
-                    {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level!)}}><AvailabilityBars level={level!}/>{AVAILABILITY_TEXT[level!]}</span>}
+                    {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
                     {!warning(level) && values.hibernate_instance && <span className="vd-quiet">Hibernation on · size can't change later</span>}
                 </div>
                 {rate !== undefined && <div className="vd-launch__cost">
@@ -978,7 +1262,11 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     <span className="vd-launch__cost-sub"><Mono>{this.money(rate)}/h</Mono></span>
                 </div>}
             </div>}
-            {blocker && !submitting && <div className="vd-launch__missing" id="vd-launch-missing" role="status">{blocker}</div>}
+            {blocker && !submitting && <div className="vd-launch__missing" id="vd-launch-missing" role="status">
+                {blocker.detailsError && openStep !== 'details'
+                    ? <button type="button" className="vd-launch__missing-link" onClick={() => this.openDetailsForError(this.detailsErrors(values))}>{blocker.text}</button>
+                    : blocker.text}
+            </div>}
             <Button variant="primary" formAction="submit" fullWidth disabled={!!blocker && !submitting} loading={submitting}
                 loadingText="Requesting your desktop. This can take up to a minute.">Launch desktop</Button>
         </div>
@@ -987,7 +1275,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     render() {
         if (!this.state.open) return null
         const {values, submitting, announcement} = this.state, projects = this.availableProjects()
-        const offered = offeredSizes(this.state.sizes, values.base_os, this.allDenied()), step = this.activeStep()
+        const offered = offeredSizes(this.state.sizes, values.base_os, this.allDenied())
         return <>
             <div className="vd-launch__scrim" aria-hidden="true" onClick={() => !submitting && this.hideForm()}/>
             <aside className="vd-launch" aria-label="New desktop" onKeyDown={event => { if (event.key === 'Escape' && !submitting) this.hideForm() }}>
@@ -995,13 +1283,8 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     <Form errorText={this.state.error || undefined}
                         header={<div className="vd-launch__head"><h2>New desktop</h2><Button variant="icon" iconName="close" ariaLabel="Close new desktop" onClick={() => this.hideForm()}/></div>}
                         actions={this.renderFooter()}>
-                        <div className="vd-launch__body">
-                            {this.renderLedger(step, projects)}
-                            {step === 'user' && this.renderUserStep()}
-                            {step === 'project' && this.renderProjectStep(projects)}
-                            {step === 'needs' && this.renderNeedsStep()}
-                            {step === 'software' && this.renderSoftwareStep()}
-                            {step === 'machine' && this.renderMachineStep(offered)}
+                        <div className="vd-launch__body" ref={this.bodyRef}>
+                            {this.renderOutline(projects, offered)}
                             <div className="ui-sr-only" role="status" aria-live="polite">{announcement}</div>
                         </div>
                     </Form>

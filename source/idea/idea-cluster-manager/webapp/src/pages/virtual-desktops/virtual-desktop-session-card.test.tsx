@@ -56,6 +56,13 @@ describe('primaryAction', () => {
     it('leads a failed desktop with Reboot when the owner can reboot it', () => {
         expect(primaryAction({ state: 'ERROR' } as any, true, false, true)).toEqual({ label: 'Reboot', action: 'reboot' });
     });
+
+    it('offers another launch, not a reboot, once a failed start has released the host', () => {
+        const failed = { state: 'ERROR', failure_reason: 'The GPU driver failed to install. The host has been released.' } as any;
+        expect(primaryAction(failed, true, false, false, true)).toEqual({ label: 'Launch again', action: 'launch' });
+        // it had a remote session, so its host is its own and can be rebooted
+        expect(primaryAction({ ...failed, dcv_session_id: 'd1' }, true, false, true, true)).toEqual({ label: 'Reboot', action: 'reboot' });
+    });
 });
 
 describe('describeSchedule', () => {

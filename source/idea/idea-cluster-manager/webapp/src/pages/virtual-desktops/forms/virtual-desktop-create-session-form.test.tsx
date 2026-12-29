@@ -72,7 +72,7 @@ async function open(projects: any[], props: any = {}, sizes: any[] = [], rates: 
     return rendered;
 }
 
-async function pickNeed(name: 'Runs on ARM' | 'Needs x64' | 'Needs a GPU') {
+async function pickNeed(name: 'Can run on ARM' | 'Needs x64' | 'Needs a GPU') {
     await userEvent.click(await screen.findByRole('button', {name: new RegExp(name)}));
 }
 
@@ -100,6 +100,12 @@ async function rename(name: string) {
     await userEvent.type(field, name);
 }
 
+async function openStep(label: RegExp) {
+    const heading = screen.getAllByRole('heading', {level: 3}).find(h => label.test(h.textContent ?? ''));
+    if (!heading) throw new Error(`No outline heading matching ${label}`);
+    await userEvent.click(within(heading).getByRole('button'));
+}
+
 async function openAllTypes(): Promise<string[]> {
     await userEvent.click(await screen.findByRole('button', {name: /^All \d+ types$/}));
     return radios('Instance type').map(r => r.value);
@@ -119,8 +125,11 @@ describe('launch panel questionnaire', () => {
         expect(getProject).not.toHaveBeenCalled();
     });
 
-    it('asks only for Project first when there are multiple, hiding needs, software and machine until chosen', async () => {
+    it('renders the complete vertical outline from the start with later steps closed until earlier ones are answered', async () => {
         await open(TWO);
+        expect(screen.getAllByRole('heading', {level: 3}).map(h => h.textContent)).toEqual([
+            'Which project pays for it?', 'Work', 'Software', 'Machine', 'Name and storage'
+        ]);
         expect(screen.getByRole('button', {name: /One/})).toBeInTheDocument();
         expect(screen.queryByRole('region', {name: 'What does your work need?'})).not.toBeInTheDocument();
         expect(screen.queryByRole('region', {name: 'Software'})).not.toBeInTheDocument();
@@ -129,32 +138,39 @@ describe('launch panel questionnaire', () => {
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
     });
 
-    it('auto-selects the only project without a Change button and opens straight to What does your work need?', async () => {
+    it('auto-selects the only project as a non-button row saying Only option and opens straight to What does your work need?', async () => {
         const {listSoftwareStacks} = await open(ONE);
         await waitFor(() => expect(listSoftwareStacks).toHaveBeenCalledWith(expect.objectContaining({project_id: 'p1'})));
-        expect(screen.getByText('One')).toBeInTheDocument();
-        expect(screen.queryByRole('button', {name: 'Change project'})).not.toBeInTheDocument();
+        const projectHeading = screen.getAllByRole('heading', {level: 3})[0];
+        expect(projectHeading).toHaveTextContent('Project');
+        expect(projectHeading).toHaveTextContent('One');
+        expect(projectHeading).toHaveTextContent('Only option');
+        expect(within(projectHeading).queryByRole('button')).not.toBeInTheDocument();
         expect(await screen.findByRole('region', {name: 'What does your work need?'})).toBeInTheDocument();
         expect(screen.getByText('Choose what your work needs')).toBeInTheDocument();
     });
 
-    it('auto-settles Needs when only one architecture exists and says so in the ledger', async () => {
+    it('auto-settles Work when only one architecture exists as a non-button row saying Only option for this project', async () => {
         const SIZES = [size('m7i.2xlarge', 8, 32)];
         const x64Only = [STACKS[1], STACKS[2]]; // Rocky 9 + Windows 2022 (only x64)
         await open(ONE, {}, SIZES, {'m7i.2xlarge': 0.42}, x64Only);
         expect(await screen.findByRole('region', {name: 'Software'})).toBeInTheDocument();
-        expect(screen.getByText('x64')).toBeInTheDocument();
-        expect(screen.getByText('Only option for this project')).toBeInTheDocument();
-        expect(screen.queryByRole('button', {name: 'Change work need'})).not.toBeInTheDocument();
+        const workHeading = screen.getAllByRole('heading', {level: 3})[1];
+        expect(workHeading).toHaveTextContent('Needs x64');
+        expect(workHeading).toHaveTextContent('Only option for this project');
+        expect(within(workHeading).queryByRole('button')).not.toBeInTheDocument();
     });
 
-    it('auto-settles sole need and sole software stack, landing on Machine with no preselected size', async () => {
+    it('auto-settles sole need and sole software stack as non-button rows, landing on Machine with no preselected size', async () => {
         const SIZES = [size('m7i.2xlarge', 8, 32)];
         await open(ONE, {}, SIZES, {'m7i.2xlarge': 0.42}, [STACKS[1]]);
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.2xlarge']));
-        expect(screen.queryByRole('button', {name: 'Change work need'})).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', {name: 'Change software'})).not.toBeInTheDocument();
-        expect(screen.getByText('Only option for this project')).toBeInTheDocument();
+        const headings = screen.getAllByRole('heading', {level: 3});
+        expect(within(headings[0]).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(headings[1]).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(headings[2]).queryByRole('button')).not.toBeInTheDocument();
+        expect(headings[1]).toHaveTextContent('Only option for this project');
+        expect(headings[2]).toHaveTextContent('Only option');
         expect(chosen()).toBeUndefined();
         expect(screen.getByText('Choose a size')).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
@@ -163,28 +179,37 @@ describe('launch panel questionnaire', () => {
         expect(screen.getByText('$3.36')).toBeInTheDocument();
     });
 
-    it('collapses answered questions into the ledger and lets the user reopen and keep or change them', async () => {
-        await open(TWO, {}, [size('m7i.2xlarge', 8, 32)]);
+    it('reopens finished rows via their heading buttons without invalidating answers, and closes again with nothing changed', async () => {
+        await open(TWO, {}, [size('m7i.2xlarge', 8, 32)], {'m7i.2xlarge': 0.42});
         await userEvent.click(screen.getByRole('button', {name: /One/}));
         await pickNeed('Needs x64');
         await pickStack(/^Rocky 9\b.*General/);
         await pickSize(/m7i\.2xlarge/);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled());
-        // reopen Needs and keep current
-        await userEvent.click(screen.getByRole('button', {name: 'Change work need'}));
-        expect(screen.getByText('Choose what your work needs')).toBeInTheDocument();
-        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
-        await userEvent.click(screen.getByRole('button', {name: 'Keep current'}));
+        expect(screen.queryByRole('button', {name: /Change/i})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: /Keep current/i})).not.toBeInTheDocument();
+        // reopen Work: Launch desktop and receipt stay available
+        await openStep(/^Work/);
+        const workBtn = within(screen.getAllByRole('heading', {level: 3})[1]).getByRole('button');
+        expect(workBtn).toHaveAttribute('aria-expanded', 'true');
+        expect(workBtn).toHaveAttribute('aria-controls', 'vd-outline-panel-needs');
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
-        // reopen Software and keep current
-        await userEvent.click(screen.getByRole('button', {name: 'Change software'}));
-        expect(screen.getByRole('button', {name: 'Keep current'})).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', {name: 'Keep current'}));
+        expect(screen.getByText('$3.36')).toBeInTheDocument();
+        // pressing Work heading again closes it with nothing changed
+        await userEvent.click(workBtn);
+        expect(workBtn).toHaveAttribute('aria-expanded', 'false');
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
-        // reopen Project and switch
-        await userEvent.click(screen.getByRole('button', {name: 'Change project'}));
+        // reopen Software and close again
+        await openStep(/^Software/);
+        const swBtn = within(screen.getAllByRole('heading', {level: 3})[2]).getByRole('button');
+        expect(swBtn).toHaveAttribute('aria-expanded', 'true');
+        await userEvent.click(swBtn);
+        expect(swBtn).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+        // reopen Project and switch -> clears later answers
+        await openStep(/^Project/);
         await userEvent.click(screen.getByRole('button', {name: /Two/}));
-        expect(screen.getByText('Two')).toBeInTheDocument();
+        expect(screen.getAllByRole('heading', {level: 3})[0]).toHaveTextContent('Two');
         expect(screen.getByText('Choose what your work needs')).toBeInTheDocument();
     });
 
@@ -212,8 +237,7 @@ describe('launch panel questionnaire', () => {
         await pickSize(/m7i\.xlarge/);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled());
         expect(screen.queryByRole('textbox', {name: 'Network subnet'})).not.toBeInTheDocument();
-        expect(screen.getByText(/min 100 GiB/)).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
+        expect(screen.getByText(/At least 100 GiB/)).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', {name: 'Network and session'}));
         expect(screen.getByRole('textbox', {name: 'Network subnet'})).toBeInTheDocument();
         expect(screen.getByText(/required for Windows/)).toBeInTheDocument();
@@ -225,7 +249,7 @@ describe('launch panel questionnaire', () => {
 describe('What does your work need? step', () => {
     afterEach(() => vi.restoreAllMocks());
 
-    it('shows three answers in ARM-first order with nothing preselected, live computed same-size comparison, and honest Not sure help', async () => {
+    it('shows three answers in ARM-first order with nothing preselected, live computed same-size comparison, honest GPU from-price, and Not sure help', async () => {
         const sizes = [
             size('t3.large', 2, 8, {burstable: true}),
             size('m8g.large', 2, 8, {arch: 'arm64'}),
@@ -233,13 +257,14 @@ describe('What does your work need? step', () => {
             size('m8i.large', 2, 8),
             size('m8i.xlarge', 4, 16),
             size('g4dn.xlarge', 4, 16, {gpu: 'T4', gpuMem: 16384}),
+            size('g6.xlarge', 4, 16, {gpu: 'L4', gpuMem: 23034}),
         ];
-        const rates = {'t3.large': 0.08, 'm8g.large': 0.09, 'm8g.xlarge': 0.16, 'm8i.large': 0.11, 'm8i.xlarge': 0.24, 'g4dn.xlarge': 0.53};
+        const rates = {'t3.large': 0.08, 'm8g.large': 0.09, 'm8g.xlarge': 0.16, 'm8i.large': 0.11, 'm8i.xlarge': 0.24, 'g4dn.xlarge': 0.53, 'g6.xlarge': 0.80};
         await open(ONE, {}, sizes, rates, STACKS);
         const step = await screen.findByRole('region', {name: 'What does your work need?'});
         const buttons = within(step).getAllByRole('button');
         expect(buttons.map(b => b.textContent)).toEqual([
-            expect.stringMatching(/^Runs on ARM/),
+            expect.stringMatching(/^Can run on ARM/),
             expect.stringMatching(/^Needs x64/),
             expect.stringMatching(/^Needs a GPU/),
         ]);
@@ -253,8 +278,14 @@ describe('What does your work need? step', () => {
         expect(within(buttons[0]).getByText('Lowest price')).toBeInTheDocument();
         expect(within(buttons[1]).getByText('$0.24/h')).toBeInTheDocument();
         expect(within(buttons[1]).getByText('50% more than ARM (+$0.08/h)')).toBeInTheDocument();
-        expect(within(buttons[2]).getByText('$0.53/h')).toBeInTheDocument();
+        // GPU shows cheapest offered price as "from $0.53/h" and names no card or memory here
+        expect(buttons[2]).toHaveTextContent('from $0.53/h');
+        expect(within(buttons[2]).getByText('Choose the card in the Machine step')).toBeInTheDocument();
+        expect(buttons[2]).not.toHaveTextContent(/T4|L4|16 GB|22 GB/);
         expect(within(step).getByText('Not sure? Pick x64. Software built for Intel or AMD will not run on ARM.')).toBeInTheDocument();
+        // Finished row keeps the same words
+        await userEvent.click(buttons[2]);
+        expect(screen.getAllByRole('heading', {level: 3})[1]).toHaveTextContent('Needs a GPU');
     });
 
     it('hides unavailable answers (two-answer project) and omits ARM warning when ARM is absent', async () => {
@@ -264,7 +295,7 @@ describe('What does your work need? step', () => {
         const step = await screen.findByRole('region', {name: 'What does your work need?'});
         const buttons = within(step).getAllByRole('button');
         expect(buttons).toHaveLength(2);
-        expect(within(step).queryByRole('button', {name: /Runs on ARM/})).not.toBeInTheDocument();
+        expect(within(step).queryByRole('button', {name: /Can run on ARM/})).not.toBeInTheDocument();
         expect(within(step).queryByText(/will not run on ARM/)).not.toBeInTheDocument();
         await waitFor(() => expect(within(step).getByText('Prices compare 4 vCPU · 16 GiB.')).toBeInTheDocument());
         expect(within(step).queryByText(/more than ARM/)).not.toBeInTheDocument();
@@ -327,7 +358,7 @@ describe('software filtering, oddly named stacks, and changing work need', () =>
         // 2 answers: ARM + x64 (no GPU)
         const needsStep = await screen.findByRole('region', {name: 'What does your work need?'});
         expect(within(needsStep).getAllByRole('button')).toHaveLength(2);
-        await pickNeed('Runs on ARM');
+        await pickNeed('Can run on ARM');
         // 10 ARM Linux stacks: no Linux/Windows chips (all Linux), search shown (> 8), no "Needs a GPU" chip
         const swStep = await screen.findByRole('region', {name: 'Software'});
         expect(within(swStep).queryByRole('group', {name: 'Filter software'})).not.toBeInTheDocument();
@@ -378,21 +409,22 @@ describe('software filtering, oddly named stacks, and changing work need', () =>
         await userEvent.type(screen.getByRole('textbox', {name: 'Min vCPU'}), '8');
         await userEvent.type(screen.getByRole('textbox', {name: /^Min memory/}), '32');
         expect(chosen()).toBe('m8i.2xlarge');
+        await openStep(/^Name and storage/);
         await rename('cfd-arm-box');
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
         const storage = screen.getByRole('textbox', {name: 'Storage (GiB)'});
         await userEvent.clear(storage);
         await userEvent.type(storage, '150');
         // Change work need to ARM -> keeps Ubuntu 24.04, typed minimums, custom name, and storage 150
-        await userEvent.click(screen.getByRole('button', {name: 'Change work need'}));
-        await pickNeed('Runs on ARM');
+        await openStep(/^Work/);
+        await pickNeed('Can run on ARM');
         await waitFor(() => expect(chosen()).toBe('m8g.2xlarge'));
         expect(screen.getByRole('region', {name: 'Machine'})).toBeInTheDocument();
-        expect(screen.getByText('Ubuntu 24.04')).toBeInTheDocument();
+        expect(screen.getAllByRole('heading', {level: 3})[2]).toHaveTextContent('Ubuntu 24.04');
         expect(screen.getByRole('textbox', {name: 'Min vCPU'})).toHaveValue('8');
         expect(screen.getByRole('textbox', {name: /^Min memory/})).toHaveValue('32');
-        expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('cfd-arm-box');
-        expect(screen.getByRole('textbox', {name: 'Storage (GiB)'})).toHaveValue('150');
+        const detailsHeading = screen.getAllByRole('heading', {level: 3})[4];
+        expect(detailsHeading).toHaveTextContent('cfd-arm-box');
+        expect(detailsHeading).toHaveTextContent('150 GiB');
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
         expect(onSubmit).toHaveBeenCalledWith('cfd-arm-box', '', 'p1', 'ubuntu2404', 'ss-u24-arm64', 'VIRTUAL', 'm8g.2xlarge', 150, false, '', false);
     });
@@ -407,18 +439,20 @@ describe('software filtering, oddly named stacks, and changing work need', () =>
         await pickStack(/^Windows 2022$/);
         await waitFor(() => expect(sizeNames()).toEqual(['m8i.xlarge', 'm8i.2xlarge']));
         await userEvent.type(screen.getByRole('textbox', {name: 'Min vCPU'}), '8');
+        await openStep(/^Name and storage/);
         await rename('kept-name');
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
         const storage = screen.getByRole('textbox', {name: 'Storage (GiB)'});
         await userEvent.clear(storage);
         await userEvent.type(storage, '180');
-        // Windows doesn't exist on ARM -> opens Software, then picking Rocky Linux 9 keeps all edits
-        await userEvent.click(screen.getByRole('button', {name: 'Change work need'}));
-        await pickNeed('Runs on ARM');
+        // Windows doesn't exist on ARM -> visibly clears Software & Machine, opens Software, then picking Rocky Linux 9 keeps all edits
+        await openStep(/^Work/);
+        await pickNeed('Can run on ARM');
         expect(await screen.findByRole('region', {name: 'Software'})).toBeInTheDocument();
+        expect(screen.getAllByRole('heading', {level: 3})[3]).toHaveTextContent(/^Machine$/);
         await pickStack(/^Rocky Linux 9$/);
         await waitFor(() => expect(chosen()).toBe('m8g.2xlarge'));
         expect(screen.getByRole('textbox', {name: 'Min vCPU'})).toHaveValue('8');
+        await openStep(/^Name and storage/);
         expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('kept-name');
         expect(screen.getByRole('textbox', {name: 'Storage (GiB)'})).toHaveValue('180');
     });
@@ -438,8 +472,8 @@ describe('click count journeys', () => {
         const {clients, form} = renderForm(ONE, {onSubmit}, armSizes, {'m8g.xlarge': 0.18, 'm8g.2xlarge': 0.36, 'm8g.4xlarge': 0.72, 'c8g.8xlarge': 1.28}, REAL_CLUSTER_STACKS as any);
         vi.spyOn(clients.virtualDesktopUtils(), 'listSupportedOS').mockResolvedValue({listing: REAL_CLUSTER_OSES} as any);
         await act(async () => form.current!.showModal());
-        // Click 1: Runs on ARM
-        await pickNeed('Runs on ARM');
+        // Click 1: Can run on ARM
+        await pickNeed('Can run on ARM');
         // Click 2: Ubuntu 24.04
         await pickStack(/^Ubuntu 24\.04$/);
         // Click 3: Everyday size
@@ -483,17 +517,16 @@ describe('administrator view', () => {
         await userEvent.click(await screen.findByRole('button', {name: /One/}));
         await pickNeed('Needs x64');
         await pickStack(/^Rocky 9\b.*General/);
-        // before picking a size, auto-name shows without size
-        await waitFor(() => expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('alex-rocky9'));
+        // before picking a size, Name and storage is a waiting row showing only its title
+        await waitFor(() => expect(screen.getAllByRole('heading', {level: 3})[5]).toHaveTextContent(/^Name and storage$/));
         await pickSize(/m7i\.xlarge/);
         expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('alex-rocky9-m7i.xlarge');
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
         await userEvent.click(screen.getByRole('button', {name: 'Network and session'}));
         await userEvent.click(screen.getByRole('switch', {name: /Use any EC2 instance type/}));
         expect(screen.getByRole('textbox', {name: 'EC2 instance type'})).toBeInTheDocument();
     });
 
-    it('uses a separate draft for User, never commits on blur, discards draft on Keep, and submits the loaded person', async () => {
+    it('uses a separate draft for User, never commits on blur, discards draft on re-close, and submits the loaded person', async () => {
         const onSubmit = vi.fn().mockResolvedValue(true);
         const {getUserProjects} = await open(ONE, {isAdminView: true, onSubmit}, [size('m7i.xlarge', 4, 16)], {}, [STACKS[1]]);
         const input = screen.getByRole('combobox', {name: 'User'});
@@ -504,15 +537,34 @@ describe('administrator view', () => {
         await waitFor(() => expect(getUserProjects).toHaveBeenCalledWith({username: 'alex'}));
         await pickSize(/m7i\.xlarge/);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled());
-        await userEvent.click(screen.getByRole('button', {name: 'Change user'}));
+        await openStep(/^User/);
         const reopenInput = screen.getByRole('combobox', {name: 'User'});
         await userEvent.clear(reopenInput);
         await userEvent.type(reopenInput, 'smi');
-        await userEvent.click(screen.getByRole('button', {name: 'Keep alex'}));
+        // Pressing the open User heading again closes it without changing the loaded user
+        await openStep(/Who is this desktop for/);
         expect(getUserProjects).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled());
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
         expect(onSubmit).toHaveBeenCalledWith(expect.any(String), 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.xlarge', 40, false, '', false);
+    });
+
+    it('offers Use any EC2 instance type in the Machine empty state when a stack has zero allowed sizes (admin only)', async () => {
+        const onSubmit = vi.fn().mockResolvedValue(true);
+        await open(ONE, {isAdminView: true, onSubmit}, [], {}, [STACKS[1]]);
+        await userEvent.type(screen.getByRole('combobox', {name: 'User'}), 'alex{Enter}');
+        const trigger = await screen.findByRole('button', {name: 'Use any EC2 instance type'});
+        await userEvent.click(trigger);
+        const typeInput = screen.getByRole('textbox', {name: 'EC2 instance type'});
+        await userEvent.type(typeInput, 'm8i.4xlarge');
+        await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
+        expect(onSubmit).toHaveBeenCalledWith('alex-rocky9-m8i.4xlarge', 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm8i.4xlarge', 40, false, '', true);
+
+        // Regular users never see the custom EC2 trigger in the empty state
+        cleanup();
+        await open(ONE, {isAdminView: false}, [], {}, [STACKS[1]]);
+        expect(await screen.findByText(/No sizes are allowed for this stack/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Use any EC2 instance type'})).not.toBeInTheDocument();
     });
 });
 
@@ -529,14 +581,15 @@ describe('desktop name', () => {
         await pickNeed('Needs x64');
         await pickStack(/^Rocky 9\b.*General/);
         await waitFor(() => expect(sizeNames()).toHaveLength(2));
-        expect(nameField()).toHaveValue('demo-rocky9');
+        expect(screen.getAllByRole('heading', {level: 3})[4]).toHaveTextContent(/^Name and storage$/);
         expect(screen.getByText('Choose a size')).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
         await pickSize(/m7i\.xlarge/);
         expect(nameField()).toHaveValue('demo-rocky9-m7i.xlarge');
         expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+        await openStep(/^Machine/);
         await userEvent.type(screen.getByRole('textbox', {name: 'Min vCPU'}), '8');
-        expect(nameField()).toHaveValue('demo-rocky9-m7i.2xlarge');
+        expect(screen.getAllByRole('heading', {level: 3})[4]).toHaveTextContent('demo-rocky9-m7i.2xlarge');
     });
 
     it('is never changed once the person has typed in it, even when they clear it', async () => {
@@ -547,9 +600,11 @@ describe('desktop name', () => {
         await rename('wing$');
         expect(screen.getAllByText('Use 1 to 64 letters, digits, spaces, dots, underscores or hyphens.')).toHaveLength(2);
         await rename('wing');
+        await openStep(/^Machine/);
         await pickSize(/m7i\.xlarge/);
         expect(nameField()).toHaveValue('wing');
         await userEvent.clear(nameField());
+        await openStep(/^Machine/);
         await pickSize(/m7i\.2xlarge/);
         expect(nameField()).toHaveValue('');
         expect(screen.getByText('Name the desktop')).toBeInTheDocument();
@@ -777,16 +832,16 @@ describe('GPU replacement and state resilience', () => {
         await pickNeed('Needs x64');
         await pickStack(/^Rocky 9\b.*General/);
         await pickSize(/m7i\.2xlarge/);
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
         const hib = screen.getByRole('switch', {name: /^Hibernate/});
         await userEvent.click(hib);
         await waitFor(() => expect(listAllowed).toHaveBeenCalledWith(expect.objectContaining({hibernation_support: true})));
-        expect(chosen()).toBe('m7i.2xlarge');
-        // turn off, pick m7i.xlarge (not offered with hibernation), turn on -> clears & announces
+        expect(screen.getAllByRole('heading', {level: 3})[3]).toHaveTextContent('m7i.2xlarge');
+        // turn off, pick m7i.xlarge (not offered with hibernation), turn on -> clears, opens Machine & announces
         await userEvent.click(hib);
+        await openStep(/^Machine/);
         await waitFor(() => expect(chosen()).toBe('m7i.2xlarge'));
         await pickSize(/m7i\.xlarge/);
-        await userEvent.click(hib);
+        await userEvent.click(screen.getByRole('switch', {name: /^Hibernate/}));
         await waitFor(() => expect(chosen()).toBeUndefined());
         expect(screen.getByText(/m7i\.xlarge is not available with hibernation; choose another size\./)).toBeInTheDocument();
     });
@@ -797,25 +852,27 @@ describe('GPU replacement and state resilience', () => {
         await pickNeed('Needs x64');
         await pickStack(/^Rocky 9\b.*General/);
         await pickSize(/m7i\.4xlarge/);
-        await userEvent.click(screen.getByRole('button', {name: 'Adjust'}));
-        const storage = screen.getByRole('textbox', {name: 'Storage (GiB)'});
-        const hib = screen.getByRole('switch', {name: /^Hibernate/});
-        expect(storage).toHaveValue('40');
-        await userEvent.click(hib);
-        await waitFor(() => expect(storage).toHaveValue('124'));
+        const storage = () => screen.getByRole('textbox', {name: 'Storage (GiB)'});
+        const hib = () => screen.getByRole('switch', {name: /^Hibernate/});
+        expect(storage()).toHaveValue('40');
+        await userEvent.click(hib());
+        await waitFor(() => expect(storage()).toHaveValue('124'));
+        await openStep(/^Machine/);
         await pickSize(/m7i\.xlarge/);
-        expect(storage).toHaveValue('61');
-        await userEvent.click(hib);
-        await waitFor(() => expect(storage).toHaveValue('40'));
-        await userEvent.clear(storage);
-        await userEvent.type(storage, '150');
+        expect(storage()).toHaveValue('61');
+        await userEvent.click(hib());
+        await waitFor(() => expect(storage()).toHaveValue('40'));
+        await userEvent.clear(storage());
+        await userEvent.type(storage(), '150');
+        await openStep(/^Machine/);
         await pickSize(/m7i\.4xlarge/);
-        await userEvent.click(hib);
-        await waitFor(() => expect(storage).toHaveValue('150'));
+        await userEvent.click(hib());
+        await waitFor(() => expect(storage()).toHaveValue('150'));
+        await openStep(/^Machine/);
         await pickSize(/m7i\.8xlarge/);
-        expect(storage).toHaveValue('207');
-        await userEvent.click(hib);
-        await waitFor(() => expect(storage).toHaveValue('207'));
+        expect(storage()).toHaveValue('207');
+        await userEvent.click(hib());
+        await waitFor(() => expect(storage()).toHaveValue('207'));
     });
 
     it('retires in-flight stack, comparison prefetch, and size loads when project changes mid-load', async () => {
@@ -842,7 +899,7 @@ describe('GPU replacement and state resilience', () => {
         await userEvent.click(screen.getByRole('button', {name: /One/}));
         await screen.findByRole('region', {name: 'What does your work need?'});
         // Switch to Project 2 mid-load (only x64 -> auto-settles straight to Machine)
-        await userEvent.click(screen.getByRole('button', {name: 'Change project'}));
+        await openStep(/^Project/);
         await userEvent.click(screen.getByRole('button', {name: /Two/}));
         await waitFor(() => expect(sizeNames()).toEqual(['m7i.xlarge']));
         // Resolve/reject stale Project 1 prefetches -> must NOT leak errors or corrupt Project 2 state
@@ -851,14 +908,14 @@ describe('GPU replacement and state resilience', () => {
             p1PrefetchX64.reject(new Error('stale failure'));
         });
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-        expect(screen.getByText('Two')).toBeInTheDocument();
+        expect(screen.getAllByRole('heading', {level: 3})[0]).toHaveTextContent('Two');
         // Also verify retired size load error on project change (Needs x64 was evicted when its prefetch rejected)
         vi.spyOn(clients.virtualDesktopUtils(), 'listAllowedInstanceTypes').mockReturnValue(p1Sizes.promise as any);
-        await userEvent.click(screen.getByRole('button', {name: 'Change project'}));
+        await openStep(/^Project/);
         await userEvent.click(screen.getByRole('button', {name: /One/}));
         await pickNeed('Needs x64');
         expect(screen.getByRole('status', {name: 'Loading desktop sizes'})).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', {name: 'Change project'}));
+        await openStep(/^Project/);
         await userEvent.click(screen.getByRole('button', {name: /Two/}));
         await act(async () => { p1Sizes.reject(new Error('retired size failure')); });
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -926,5 +983,175 @@ describe('software choices', () => {
             expiry_warning: 'Past its expiry date, 2026-01-01. Use Rocky 9 instead.'
         }]);
         expect(choice.description).toBe('Rocky 9 pinned · Past its expiry date, 2026-01-01. Use Rocky 9 instead.');
+    });
+});
+
+describe('outline rules 2 to 8 and accessibility', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('rule 2: opens one step at a time in place, moves focus to the opened heading, announces answer and next question, and marks closed panels inert', async () => {
+        await open(TWO, {}, [size('m8i.2xlarge', 8, 32)], {'m8i.2xlarge': 0.42});
+        const regions = () => Array.from(document.querySelectorAll('.vd-outline__wrap'));
+        // Only Project is open initially; every other panel is inert and aria-hidden
+        expect(regions().filter(el => !el.hasAttribute('inert'))).toHaveLength(1);
+        expect(document.activeElement).toBe(screen.getAllByRole('heading', {level: 3})[0].firstElementChild);
+        expect(within(screen.getAllByRole('heading', {level: 3})[0]).queryByRole('button')).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', {name: /One/}));
+        await screen.findByRole('region', {name: 'What does your work need?'});
+        expect(regions().filter(el => !el.hasAttribute('inert'))).toHaveLength(1);
+        expect(document.activeElement).toBe(screen.getAllByRole('heading', {level: 3})[1].firstElementChild);
+        expect(screen.getByText('Project One selected. What does your work need?')).toBeInTheDocument();
+
+        await pickNeed('Needs x64');
+        await screen.findByRole('region', {name: 'Software'});
+        expect(regions().filter(el => !el.hasAttribute('inert'))).toHaveLength(1);
+        expect(document.activeElement).toBe(screen.getAllByRole('heading', {level: 3})[2].firstElementChild);
+        expect(screen.getByText('Needs x64 selected. Which system?')).toBeInTheDocument();
+
+        // Reopening an answered step moves focus to its toggle button
+        await openStep(/^Project/);
+        expect(document.activeElement).toBe(within(screen.getAllByRole('heading', {level: 3})[0]).getByRole('button'));
+    });
+
+    it('rule 3 and 4: reopening a finished step with a missing later answer still names the first missing answer, and with all answers keeps Launch and receipt ready', async () => {
+        await open(TWO, {}, [size('m8i.2xlarge', 8, 32)], {'m8i.2xlarge': 0.42});
+        await userEvent.click(screen.getByRole('button', {name: /One/}));
+        await pickNeed('Needs x64');
+        // Software is still missing -> reopen Project, footer still names Choose software
+        await openStep(/^Project/);
+        expect(screen.getByText('Choose software')).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeDisabled();
+        // Close Project without changing -> returns to first missing step (Software)
+        await openStep(/Which project pays for it/);
+        expect(screen.getByRole('region', {name: 'Software'})).toBeInTheDocument();
+
+        // Finish Software and Machine
+        await pickStack(/^Rocky 9\b.*General/);
+        await pickSize(/m8i\.2xlarge/);
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+        // Reopen Software: Launch desktop stays enabled and receipt stays visible
+        await openStep(/^Software/);
+        expect(screen.getByRole('region', {name: 'Software'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+        expect(screen.getByText('$3.36')).toBeInTheDocument();
+        // Pressing Software heading again closes all steps with nothing changed
+        await openStep(/Which system/);
+        expect(Array.from(document.querySelectorAll('.vd-outline__wrap')).filter(el => !el.hasAttribute('inert'))).toHaveLength(0);
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+    });
+
+    it('rule 5: changing an earlier answer keeps compatible later answers and visibly clears incompatible ones', async () => {
+        const stacksWithExpiry = [
+            STACKS[0],
+            {...STACKS[1], expiry_warning: 'Past its expiry date, 2026-01-01. Use Rocky 10 instead.'},
+            STACKS[2],
+        ];
+        const sizes = [size('m8i.2xlarge', 8, 32), size('m8g.2xlarge', 8, 32, {arch: 'arm64'})];
+        await open(ONE, {}, sizes, {'m8i.2xlarge': 0.42, 'm8g.2xlarge': 0.36}, stacksWithExpiry);
+        await pickNeed('Needs x64');
+        await pickStack(/Windows 2022/);
+        await pickSize(/m8i\.2xlarge/);
+        // Reopen Work and switch to ARM (only 1 ARM stack: Ubuntu 24.04) -> Software updates to Ubuntu 24.04, Machine clears
+        await openStep(/^Work/);
+        await pickNeed('Can run on ARM');
+        await waitFor(() => expect(sizeNames()).toEqual(['m8g.2xlarge']));
+        const headings = screen.getAllByRole('heading', {level: 3});
+        expect(headings[1]).toHaveTextContent('Can run on ARM');
+        expect(headings[2]).toHaveTextContent('Ubuntu 24.04');
+        expect(headings[3]).toHaveTextContent('How big?');
+        expect(screen.getByText('Choose a size')).toBeInTheDocument();
+    });
+
+    it('rule 6: single-option Project, Work, and Software settle themselves with Only option copy and no button element', async () => {
+        await open(ONE, {}, [size('m8i.2xlarge', 8, 32)], {'m8i.2xlarge': 0.42}, [STACKS[1]]);
+        await waitFor(() => expect(sizeNames()).toEqual(['m8i.2xlarge']));
+        const [proj, work, sw, machine] = screen.getAllByRole('heading', {level: 3});
+        for (const row of [proj, work, sw]) {
+            expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+            expect(row).toHaveTextContent(/Only option/);
+        }
+        await pickSize(/m8i\.2xlarge/);
+        expect(within(machine).getByRole('button')).toBeInTheDocument();
+    });
+
+    it('rule 7 and 8: Name and storage shows values closed, opens after size pick without hiding Machine (with size and hourly price), shows Software expiry warning, and errors open and focus the field', async () => {
+        const stacksWithExpiry = [
+            {...STACKS[1], expiry_warning: 'Retires 2026-06-01. Use Rocky 10 instead.'},
+            STACKS[2],
+        ];
+        const {form} = await open(ONE, {}, [size('m8i.2xlarge', 8, 32)], {'m8i.2xlarge': 0.42}, stacksWithExpiry);
+        await pickStack(/^Rocky 9\b.*General/);
+        await waitFor(() => expect(sizeNames()).toEqual(['m8i.2xlarge']));
+        // Before picking a size, Software row carries its expiry warning and Name and storage is a quiet waiting row
+        expect(screen.getAllByRole('heading', {level: 3})[2]).toHaveTextContent('Retires 2026-06-01. Use Rocky 10 instead.');
+        expect(screen.getAllByRole('heading', {level: 3})[4]).toHaveTextContent(/^Name and storage$/);
+
+        // Picking a size closes Machine to its size + copper hourly price and opens Name and storage below it
+        await pickSize(/m8i\.2xlarge/);
+        const machineRow = screen.getAllByRole('heading', {level: 3})[3];
+        expect(machineRow).toHaveTextContent('m8i.2xlarge');
+        expect(machineRow).toHaveTextContent('$0.42/h');
+        expect(screen.getByRole('region', {name: 'Name and storage'})).toBeInTheDocument();
+        await openStep(/^Name and storage/);
+        expect(screen.getAllByRole('heading', {level: 3})[4]).toHaveTextContent('40 GiB · Hibernate off');
+        await openStep(/^Name and storage/);
+
+        // Enter an invalid storage value, close Name and storage, then submit -> opens Name and storage and focuses Storage (GiB)
+        const storage = screen.getByRole('textbox', {name: 'Storage (GiB)'});
+        await userEvent.clear(storage);
+        await userEvent.type(storage, '5');
+        await openStep(/^Name and storage/);
+        expect(screen.queryByRole('region', {name: 'Name and storage'})).not.toBeInTheDocument();
+        await act(async () => { form.current!.handleSubmit(); });
+        expect(screen.getByRole('region', {name: 'Name and storage'})).toBeInTheDocument();
+        expect(document.activeElement).toBe(screen.getByRole('textbox', {name: 'Storage (GiB)'}));
+
+        // Fix storage, enter invalid name, close Name and storage, then submit -> opens Name and storage and focuses Desktop name
+        await userEvent.clear(screen.getByRole('textbox', {name: 'Storage (GiB)'}));
+        await userEvent.type(screen.getByRole('textbox', {name: 'Storage (GiB)'}), '60');
+        await rename('bad$name');
+        await openStep(/^Name and storage/);
+        expect(screen.queryByRole('region', {name: 'Name and storage'})).not.toBeInTheDocument();
+        await act(async () => { form.current!.handleSubmit(); });
+        expect(screen.getByRole('region', {name: 'Name and storage'})).toBeInTheDocument();
+        expect(document.activeElement).toBe(screen.getByRole('textbox', {name: 'Desktop name'}));
+    });
+
+    it('settles panel scroll on a whole step row so no earlier row is cut in half under the header', async () => {
+        const {form} = await open(TWO, {}, [size('m8i.2xlarge', 8, 32)], {'m8i.2xlarge': 0.42});
+        await userEvent.click(screen.getByRole('button', {name: /One/}));
+        await pickNeed('Needs x64');
+        await pickStack(/^Rocky 9\b.*General/);
+        await pickSize(/m8i\.2xlarge/);
+
+        const inst = form.current!;
+        const body = inst.bodyRef.current!;
+        // Simulate a 675px scroller where Project (16..82), Work (82..130), Software (130..196),
+        // Machine (196..262) and Name and storage (262..700) overflow by 25px.
+        Object.defineProperty(body, 'clientHeight', {configurable: true, value: 675});
+        Object.defineProperty(body, 'scrollHeight', {configurable: true, value: 700});
+        body.scrollTop = 0;
+        vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({top: 100, bottom: 775, height: 675} as DOMRect);
+        const rects: Record<string, [number, number]> = {
+            project: [16, 82],
+            needs: [82, 130],
+            software: [130, 196],
+            machine: [196, 262],
+            details: [262, 700],
+        };
+        for (const [k, [top, bottom]] of Object.entries(rects)) {
+            const el = inst.stepRefs[k as keyof typeof inst.stepRefs]!;
+            vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => ({
+                top: 100 + top - body.scrollTop,
+                bottom: 100 + bottom - body.scrollTop,
+                height: bottom - top,
+            } as DOMRect));
+        }
+        const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { cb(0); return 1; });
+        inst.keepStepInView('details');
+        rafSpy.mockRestore();
+        // Should snap cleanly to Work's top edge (82px), not mid-Project (37px).
+        expect(body.scrollTop).toBe(82);
     });
 });

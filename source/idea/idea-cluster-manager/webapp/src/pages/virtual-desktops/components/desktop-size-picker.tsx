@@ -2,7 +2,7 @@
 // Renders guided suggestions (newest startable generation first), vCPU/memory/GPU filters,
 // searchable All types grouped by family, unavailable-size swap hints, and non-silent explanations
 // when sizes (ARM, GPU, blocked) are excluded.
-import React, {useId} from "react"
+import React, {memo, useId} from "react"
 import {Button, FormField, Input, Mono, Select, SelectProps, Tiles} from "../../../ui"
 import {AvailabilityBars, availabilityColor, AvailabilityLevel, levelOf, likeForLike} from "../../../components/availability/availability"
 import {
@@ -69,17 +69,20 @@ export interface DesktopSizePickerProps {
     gpuFilter: string
     allMatches: boolean
     customMode?: boolean
+    hideHeading?: boolean
     errorText?: string
     scopeNote?: string
     emptyMessage?: string
     rateOf: (instanceType: string) => number | undefined
     formatMoney: (amount: number) => string
     onSelect: (instanceType: string) => void
+    onSwap?: (instanceType: string) => void
     onToggleShowAll: () => void
     onFamilyChange: (family: SizeFamily | "") => void
     onTypeQueryChange: (query: string) => void
     onFilterChange: (patch: { minVcpus?: string, minGib?: string, gpu?: string }) => void
     onShowAllMatches: () => void
+    onEnterCustomMode?: () => void
     onExitCustomMode?: () => void
     onOpenNeed?: (need: WorkNeed, query?: string) => void
 }
@@ -93,7 +96,7 @@ export function parseSizeNeed(minVcpus: string, minGib: string, gpuFilter: strin
 }
 
 /** Renders the Machine size picker shared by New desktop and Rename or resize. */
-export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactElement {
+export const DesktopSizePicker = memo(function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactElement {
     const {
         mode,
         offered,
@@ -116,17 +119,20 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
         gpuFilter,
         allMatches,
         customMode = false,
+        hideHeading = false,
         errorText,
         scopeNote,
         emptyMessage,
         rateOf,
         formatMoney,
         onSelect,
+        onSwap,
         onToggleShowAll,
         onFamilyChange,
         onTypeQueryChange,
         onFilterChange,
         onShowAllMatches,
+        onEnterCustomMode,
         onExitCustomMode,
         onOpenNeed,
     } = props
@@ -157,14 +163,15 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
         const rate = rateOf(type.InstanceType)
         const level = levelOf(type, zone)
         const isCurrent = !!currentType && type.InstanceType === currentType
+        const isGpu = hasGpu(type)
         const lead = detail
             ? <Mono>{type.InstanceType}</Mono>
-            : (label || (hasGpu(type) ? gpuLead(type) : cpuMemFacts(type)))
-        const showSpecs = !detail && (!!label || hasGpu(type))
+            : (label || (isGpu ? gpuLead(type) : cpuMemFacts(type)))
+        const showSpecs = !detail && (!!label || isGpu)
         return {
             value: type.InstanceType,
             label: <span className="vd-size__head">
-                <span className="vd-size__name">
+                <span className={`vd-size__name${!detail && isGpu ? " vd-size__name--gpu" : ""}`}>
                     {lead}
                     {isCurrent && <span className="vd-size__current">Current</span>}
                 </span>
@@ -174,6 +181,7 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
                 {detail ? <span className="vd-size__facts">{sizeFacts(type)}</span>
                     : <>
                         {showSpecs && <span className="vd-size__facts">{cpuMemFacts(type)}</span>}
+                        {showSpecs && <span className="vd-size__sep" aria-hidden="true">·</span>}
                         <Mono className="vd-size__type">{type.InstanceType}</Mono>
                     </>}
                 {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level)}}>
@@ -227,29 +235,52 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
         : []
     const hasActionableGap = gapReasons.some(r => !!r.need)
 
+    const headerAction = customMode && onExitCustomMode
+        ? <Button variant="inline-link" onClick={onExitCustomMode}>Use stack sizes</Button>
+        : !loading && offered.length > 1 ? <Button variant="inline-link" onClick={onToggleShowAll}>
+            {showAll ? "Back to suggestions" : `All ${offered.length} types`}
+        </Button> : null
+
     return <>
-        <div className="vd-step__head">
+        {!hideHeading ? <div className="vd-step__head">
             <h3 tabIndex={-1} data-step-heading="true">
                 {customMode ? "Custom machine" : showAll ? `All ${offered.length} types` : "Machine"}
             </h3>
-            {customMode && onExitCustomMode
-                ? <Button variant="inline-link" onClick={onExitCustomMode}>Use stack sizes</Button>
-                : !loading && offered.length > 1 && <Button variant="inline-link" onClick={onToggleShowAll}>
-                    {showAll ? "Back to suggestions" : `All ${offered.length} types`}
-                </Button>}
-        </div>
+            {headerAction}
+        </div> : (headerAction || customMode || showAll) && <div className="vd-size-bar">
+            <span className="vd-size-bar__label">
+                {customMode ? "Custom EC2 type" : showAll ? `All ${offered.length} types` : "Suggested sizes"}
+            </span>
+            {headerAction}
+        </div>}
         {scopeNote && !customMode && <div className="vd-launch__note">{scopeNote}</div>}
         {customMode ? <FormField label="EC2 instance type" description="Enter any valid EC2 instance type" errorText={errorText}>
             <Input value={selectedType} placeholder="e.g. m8i.4xlarge" onChange={({detail}) => onSelect(detail.value)}/>
         </FormField>
-            : loading ? <div className="vd-skel-list" role="status" aria-label="Loading desktop sizes">
-                {[0, 1, 2].map(i => <div key={i} className="vd-skel">
-                    <span className="vd-skel__bar vd-skel__bar--lg"/>
-                    <span className="vd-skel__bar vd-skel__bar--sm"/>
-                </div>)}
+            : loading ? <div className="vd-machine-stage" role="status" aria-busy="true" aria-label="Loading desktop sizes">
+                <div className="vd-skel-filters" aria-hidden="true">
+                    <span className="vd-skel__field"/>
+                    <span className="vd-skel__field"/>
+                </div>
+                <div className="vd-skel-list">
+                    {[0, 1, 2, 3].map(i => <div key={i} className="vd-skel">
+                        <span className="vd-skel__row">
+                            <span className="vd-skel__bar vd-skel__bar--lg"/>
+                            <span className="vd-skel__bar vd-skel__bar--rate"/>
+                        </span>
+                        <span className="vd-skel__bar vd-skel__bar--sm"/>
+                    </div>)}
+                </div>
             </div>
-            : offered.length === 0 ? <div className="vd-launch__note">
-                {emptyMessage ?? "No sizes are allowed for this stack. Choose another software stack, or ask your administrator."}
+            : offered.length === 0 ? <div className="vd-size-empty">
+                <div className="vd-launch__note">
+                    {emptyMessage ?? (onEnterCustomMode
+                        ? "No sizes are allowed for this stack. Choose another software stack, or enter an EC2 instance type."
+                        : "No sizes are allowed for this stack. Choose another software stack, or ask your administrator.")}
+                </div>
+                {onEnterCustomMode && <div className="vd-step__actions">
+                    <Button variant="normal" onClick={onEnterCustomMode}>Use any EC2 instance type</Button>
+                </div>}
             </div>
             : showAll ? <div className="vd-launch__all">
                 <div onKeyDown={blockEnter}>
@@ -305,7 +336,7 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
                     {mode === "launch" && isWindows(baseOs) ? " · ARM types are hidden on Windows" : ""}
                 </div>
             </div>
-            : <>
+            : <div className="vd-machine-stage">
                 {offered.length > 1 && <div className="vd-launch__need" onKeyDown={blockEnter}>
                     <FormField label="Min vCPU">
                         <Input value={minVcpus} inputMode="numeric" autoComplete={false} placeholder="Any"
@@ -337,13 +368,13 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
                     {`Show ${matches.length - few.length} more`}
                 </Button>}
                 {!priced && <div className="vd-launch__note">Hourly prices aren't available on this cluster yet.</div>}
-            </>}
+            </div>}
         {errorText && !customMode && <div className="ui-field__error" role="alert">{errorText}</div>}
         {selected && levelOf(selected, zone) === "unavailable" && <div className="vd-launch__warn" role="status">
             {selected.InstanceType} is unavailable right now and will probably not start.
             {swap && <> <Button variant="inline-link" onClick={() => {
                 onFamilyChange("")
-                onSelect(swap.InstanceType)
+                ;(onSwap ?? onSelect)(swap.InstanceType)
             }}>Switch to {swap.InstanceType}</Button>, same CPU and memory or more, available now.</>}
         </div>}
         {gapReasons.length > 0 && !missingExplanation && <div className="vd-size-gaps" aria-label="Other size options">
@@ -360,4 +391,4 @@ export function DesktopSizePicker(props: DesktopSizePickerProps): React.ReactEle
             {hasActionableGap && <div className="vd-launch__note">{newDesktopDiskNote(baseOs)}</div>}
         </div>}
     </>
-}
+})

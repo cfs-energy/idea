@@ -27,8 +27,8 @@ import IdeaConfirm from "../../components/modals";
 import Utils from "../../common/utils";
 import {formatDateTime} from "../../common/dates";
 import {
-    diagnoseJobFailure, displayJobId, formatDurationMinutes, formatProvisioningAttempt, getJobWaitingSignals, isArrayJobId, jobCostSoFar,
-    JobElapsedState, jobFailureNextStep, JobRates, JobUtils, readJobRates
+    diagnoseJobFailure, displayJobId, formatDurationMinutes, formatProvisioningAttempt, getJobWaitingSignals, isArrayJobId, jobCostSoFar, jobRun, noCostHint,
+    JobElapsedState, jobFailureNextStep, JobRates, JobUtils, readJobRates, withListJobRates
 } from "./hpc-utils";
 import {JobSelectionBar} from "./job-selection-bar";
 import {DateCell, formatColumnMoney} from "./hpc-cells";
@@ -250,14 +250,14 @@ const runtimeSeconds = (job: SocaJob, now: Date = new Date()) => new JobUtils(jo
 // spend is the line items. total subtracts a hypothetical reserved-instance discount on older records.
 const costOf = (job: SocaJob) => job.estimated_bom_cost && !job.estimated_bom_cost.price_unavailable ? job.estimated_bom_cost.line_items_total : undefined
 
-const COST_SO_FAR_HINT = 'Estimate: time running \u00d7 nodes \u00d7 the hourly rate of this instance type from recent finished jobs'
+const COST_SO_FAR_HINT = 'Estimate: time running \u00d7 nodes \u00d7 the hourly rate of this instance type'
 
 /** A running job's cost so far, as an estimate. A dash before it starts or when nothing prices its type. */
 export function JobCostSoFar({job, rates, now}: {job: SocaJob, rates?: JobRates, now?: Date}) {
     const cost = rates ? jobCostSoFar(job, rates, now) : null
     if (cost == null) {
         const running = new JobUtils(job).isRunning()
-        return <span className="mono hpc-cost-none" title={running ? 'No finished job of this instance type to price it from yet' : 'Not started'}>{'\u2013'}</span>
+        return <span className="mono hpc-cost-none" title={running ? noCostHint(job.params?.spot) : 'Not started'}>{'\u2013'}</span>
     }
     return <span className="mono hpc-money" title={COST_SO_FAR_HINT}>{cost < 0.005 ? '< $0.01' : `\u2248 ${formatColumnMoney(cost)}`}</span>
 }
@@ -713,7 +713,7 @@ class Jobs extends Component<JobsProps, JobsState> {
     }
 
     /** Rates for the cost-so-far estimate, read back from the last month of finished jobs: the same
-     * listing the completed view reads. A failure leaves the estimate as a dash. */
+     * listing the completed view reads. A type with none takes its list price. */
     loadRates() {
         const request = {
             filters: [],
@@ -722,7 +722,24 @@ class Jobs extends Component<JobsProps, JobsState> {
             date_range: {key: 'queue_time', start: new Date(Date.now() - 31 * 86400e3).toISOString(), end: new Date().toISOString()}
         }
         const list = this.props.scope === 'admin' ? this.schedulerAdmin().listCompletedJobs(request) : this.scheduler().listCompletedJobs(request)
-        list.then(result => this.setState({rates: readJobRates(result.listing ?? [])})).catch(() => undefined)
+        list.then(result => readJobRates(result.listing ?? [])).catch(() => new Map() as JobRates).then(rates => this.setState({rates}, this.fillRates))
+    }
+
+    private listedJobs: SocaJob[] = []
+
+    fillRates = () => {
+        const rates = this.state.rates
+        if (!rates) return
+        withListJobRates(rates, this.listedJobs.map(jobRun)).then(filled => {
+            if (filled !== rates) this.setState(state => state.rates === rates ? {rates: filled} : null)
+        }).catch(() => undefined)
+    }
+
+    /** Active jobs as listed, with each type's rate looked up as it appears. */
+    private priced = <R extends {listing?: SocaJob[]}>(result: R): R => {
+        this.listedJobs = result.listing ?? []
+        this.fillRates()
+        return result
     }
 
     getDeleteJobConfirmModal(): IdeaConfirm {
@@ -1022,7 +1039,7 @@ class Jobs extends Component<JobsProps, JobsState> {
                                 filters: this.linkedJobId ? [{key: 'job_id', value: this.linkedJobId}] : this.getListing().getFilters(),
                                 paginator: this.getListing().getPaginator(),
                                 sort_by: this.getListing().getSortBy()
-                            })
+                            }).then(this.priced)
                         } else {
                             return this.scheduler().listCompletedJobs({
                                 filters: this.linkedJobId ? [{key: 'job_id', value: this.linkedJobId}] : this.getListing().getFilters(),
@@ -1037,7 +1054,7 @@ class Jobs extends Component<JobsProps, JobsState> {
                                 filters: this.linkedJobId ? [{key: 'job_id', value: this.linkedJobId}] : this.getListing().getFilters(),
                                 paginator: this.getListing().getPaginator(),
                                 sort_by: this.getListing().getSortBy()
-                            })
+                            }).then(this.priced)
                         } else {
                             return this.schedulerAdmin().listCompletedJobs({
                                 filters: this.linkedJobId ? [{key: 'job_id', value: this.linkedJobId}] : this.getListing().getFilters(),

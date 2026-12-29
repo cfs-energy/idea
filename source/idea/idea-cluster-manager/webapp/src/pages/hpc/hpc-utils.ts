@@ -14,6 +14,7 @@
 import {
     HpcQueueProfile, ListProjectsRequest, SocaFSxLustreConfig, ListProjectsResult, Project, SocaJobParams, SocaJob
 } from "../../client/data-model";
+import {AppContext} from "../../common";
 import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../common/utils";
 import dot from "../../common/dot";
 
@@ -568,10 +569,9 @@ export type JobRates = Map<string, number>
 
 const rateKey = (instanceType: string, spot: boolean) => `${instanceType}|${spot ? 'spot' : 'default'}`
 
-/** The hourly rate of one instance of each type, read back from finished jobs' cost estimates. There is
- * no price list for the browser: a compute line item gives its unit price, and a job without line items
+/** The hourly rate of one instance of each type, read back from finished jobs' cost estimates: a compute line item gives its unit price, and a job without line items
  * gives its total over node-hours (storage included, so a little high). A type nobody has finished a
- * job on has no rate, and is never priced at zero. */
+ * job on is not here (withListJobRates adds its list price), and is never priced at zero. */
 export function readJobRates(jobs: SocaJob[]): JobRates {
     const parts = new Map<string, {cost: number, hours: number}>()
     const add = (key: string, cost: number, hours: number) => {
@@ -609,8 +609,28 @@ export function readJobRates(jobs: SocaJob[]): JobRates {
     return rates
 }
 
+/** The same rates with the on-demand list price added for types no finished job has priced. Spot types are
+ * left out: the list price would overstate them. The same map comes back when there is nothing to add. */
+export async function withListJobRates(rates: JobRates, runs: {instance_type?: string, spot?: boolean}[]): Promise<JobRates> {
+    const missing = runs.flatMap(({instance_type: type, spot}) => type && !spot && !rates.has(rateKey(type, false)) ? [type] : [])
+    if (missing.length === 0) {
+        return rates
+    }
+    const listed = [...await AppContext.get().client().myCosts().listRates(missing)]
+        .flatMap(([type, rate]) => rate === undefined ? [] : [[rateKey(type, false), rate] as const])
+    return listed.length === 0 ? rates : new Map([...rates, ...listed])
+}
+
+/** What a job runs on, for withListJobRates. */
+export const jobRun = (job: SocaJob) => ({instance_type: job.params?.instance_types?.[0], spot: !!job.params?.spot})
+
+/** Why a running job or node shows no cost. */
+export const noCostHint = (spot?: boolean) => spot
+    ? 'Spot prices vary: this shows once a Spot job of this instance type has finished'
+    : 'No price is known for this instance type'
+
 /** What a running job has cost so far: its run time x its nodes x its instance type's hourly rate.
- * Null before it starts, and when no finished job gives its type a rate. */
+ * Null before it starts, and when its type has no rate. */
 export function jobCostSoFar(job: SocaJob, rates: JobRates, now: Date = new Date()): number | null {
     const utils = new JobUtils(job)
     if (!utils.isRunning()) {
