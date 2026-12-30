@@ -1412,6 +1412,16 @@ export interface SocaJobNotifications {
   job_started_email_template?: string;
   job_completed_email_template?: string;
 }
+export interface GetLaunchProgressRequest {
+  launch_id?: string;
+}
+export interface GetLaunchProgressResponse {
+  zones?: LaunchZoneProgress[];
+}
+export interface LaunchZoneProgress {
+  zone?: string;
+  status?: string;
+}
 export interface GetModuleInfoRequest {}
 export interface GetModuleInfoResult {
   module?: ModuleInfo;
@@ -1958,16 +1968,6 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   filters?: SocaFilter[];
   current?: unknown;
   denied?: string[];
-}
-export interface GetLaunchProgressRequest {
-  launch_id?: string;
-}
-export interface GetLaunchProgressResponse {
-  zones?: LaunchZoneProgress[];
-}
-export interface LaunchZoneProgress {
-  zone?: string;
-  status?: string;
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;
