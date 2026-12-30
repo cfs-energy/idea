@@ -50,7 +50,7 @@ import {updateJobScriptSelect} from "./pbs-select";
 import {ncpusExceedsCoresMessage} from "./hpc-utils";
 
 import {renderJobTemplate, replacePlaceholders} from "./job-template"
-import {availabilityLabel, levelFromReadings} from "../../components/availability/availability"
+import {availabilityLabel, readingFromReadings} from "../../components/availability/availability"
 import {formatInstanceSizeLabel, formatQueueSizesSummary} from "./instance-size"
 import {JobResultSummary} from "./job-result-summary"
 import {NoSchedulerState} from "./no-scheduler-state"
@@ -896,7 +896,7 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
                 return {...choice, options: choice.options.map(withLevel)}
             }
             const name = typeof choice.value === 'string' ? choice.value : undefined
-            const level = name ? levelFromReadings(readings, name) : undefined
+            const reading = name ? readingFromReadings(readings, name) : undefined
             const opt = name ? optionMap.get(name) : undefined
             const rate = name ? rates[name] : undefined
             const formattedTitle = name && (opt || rate != null)
@@ -905,13 +905,13 @@ class SubmitJob extends Component<SubmitJobProps, SubmitJobState> {
             return {
                 ...choice,
                 title: formattedTitle,
-                ...(level ? {availability: level} : {})
+                ...(reading ? {availability: reading.level, availability_confirmed: reading.confirmed} : {})
             }
         }
         const defaultsNow = (queue?.instance_types ?? [])
-            .map(type => [type, levelFromReadings(readings, type)] as const)
-            .filter(([, level]) => level)
-            .map(([type, level]) => `${type} ${availabilityLabel(level!).toLowerCase()}`)
+            .map(type => [type, readingFromReadings(readings, type)] as const)
+            .filter(([, reading]) => reading)
+            .map(([type, reading]) => `${type} ${availabilityLabel(reading!).toLowerCase()}`)
         return params.map(param => param.name !== 'instance_type' ? param : {
             ...param,
             choices: param.choices?.map(withLevel),

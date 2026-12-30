@@ -970,7 +970,7 @@ def creates_across_processes(monkeypatch, distributed):
     monkeypatch.setattr(module, '_CREATE_LOCKS', EachRequestItsOwnProcess())
     rows = []
 
-    def launch(session):
+    def launch(session, progress=None):
         time.sleep(0.05)
         rows.append(session)
         return session

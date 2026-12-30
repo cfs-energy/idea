@@ -136,7 +136,6 @@
 .vd-choice__desc { font-size: 12.5px; color: var(--text-2); line-height: 1.4; overflow-wrap: break-word; }
 .vd-choice__meta { font-size: 12px; color: var(--text-3); line-height: 1.35; font-variant-numeric: tabular-nums; }
 .vd-choice--work .vd-choice__meta { min-height: 17px; margin-top: 2px; }
-.vd-work-notes { display: flex; flex-direction: column; gap: 6px; }
 .vd-size-empty { display: flex; flex-direction: column; gap: var(--space-3); }
 .vd-choice__warn { font-size: 12px; color: var(--warn); }
 .vd-skel-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
@@ -205,6 +204,46 @@
 .vd-launch__cost-sub { font-size: 11.5px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .vd-launch__missing-link { padding: 0; border: 0; background: none; color: var(--danger); font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .vd-launch__missing-link:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 2px; }
+
+/* Live AWS zone progress inside the launch footer: compact while submitting, settled with recovery when every zone refuses. */
+.vd-launch-progress { display: flex; flex-direction: column; gap: var(--space-2); padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-2); min-width: 0; box-sizing: border-box; }
+.vd-launch-progress--pending { min-height: var(--control-h); justify-content: center; padding-block: 6px; }
+.vd-launch-progress__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.vd-launch-progress__title { font-size: 13px; font-weight: 500; line-height: 1.35; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.vd-launch-progress__title .mono { margin-inline-start: 2px; }
+.vd-launch-progress__hint { margin: -2px 0 0; font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.vd-launch-progress__zones { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.vd-zone { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; line-height: 1.35; min-width: 0; }
+.vd-zone:last-child { border-bottom: 0; padding-bottom: 0; }
+.vd-zone__mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
+.vd-zone__mark--waiting { color: var(--line-strong); }
+.vd-zone__mark--trying { color: var(--info); }
+.vd-zone__mark--ok { color: var(--ok); }
+.vd-zone__mark--no { color: var(--danger); }
+.vd-zone__mark--muted { color: var(--text-3); }
+.vd-zone__spin { display: inline-flex; }
+.vd-zone__static { display: none; }
+@media (prefers-reduced-motion: reduce) {
+    .vd-zone__spin { display: none; }
+    .vd-zone__static { display: inline-flex; }
+}
+.vd-zone__name { color: var(--text); min-width: 0; overflow-wrap: break-word; }
+.vd-zone--waiting .vd-zone__name { color: var(--text-2); }
+.vd-zone__az { font-size: 11.5px; color: var(--text-3); }
+.vd-zone__status { font-size: 12px; color: var(--text-2); white-space: nowrap; text-align: end; }
+.vd-zone--waiting .vd-zone__status { color: var(--text-3); }
+.vd-zone--trying .vd-zone__status { color: var(--text); font-weight: 500; }
+.vd-zone--started .vd-zone__status { color: var(--ok); font-weight: 500; }
+.vd-zone--failed .vd-zone__status { color: var(--danger); }
+.vd-launch-progress__error { margin: 2px 0 0; padding-top: var(--space-2); border-top: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; color: var(--danger); overflow-wrap: break-word; }
+.vd-launch-progress__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: 2px; }
+.vd-launch-progress__actions > :first-child { flex: 1 1 160px; }
+.vd-launch-progress__actions > :last-child { flex: 0 0 auto; }
+@media (max-width: 400px) {
+    .vd-launch-progress__actions { flex-direction: column; }
+    .vd-launch-progress__actions > :first-child,
+    .vd-launch-progress__actions > :last-child { flex: 1 1 auto; width: 100%; }
+}
 @media (pointer: coarse), (max-width: 640px) {
     .vd-step__head .ui-btn--inline-link,
     .vd-size-bar .ui-btn--inline-link,

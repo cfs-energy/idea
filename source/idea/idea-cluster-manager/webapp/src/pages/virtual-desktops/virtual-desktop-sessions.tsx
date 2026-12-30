@@ -880,7 +880,7 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                     title: choice.title,
                     description: choice.description
                 }))}
-                onSubmit={(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id, admin_custom_instance_type) => {
+                onSubmit={(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id, admin_custom_instance_type, launch_id) => {
                     return this.getVirtualDesktopAdminClient().createSession({
                         session: {
                             name: session_name,
@@ -903,7 +903,8 @@ class VirtualDesktopSessions extends Component<VirtualDesktopSessionsProps, Virt
                             },
                             type: session_type
                         },
-                        admin_custom_instance_type: admin_custom_instance_type
+                        admin_custom_instance_type: admin_custom_instance_type,
+                        launch_id
                     }).then(_ => {
                         this.getCreateSessionForm().hideForm()
                         this.getListing().fetchRecords()

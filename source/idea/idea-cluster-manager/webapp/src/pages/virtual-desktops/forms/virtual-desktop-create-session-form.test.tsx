@@ -7,14 +7,14 @@ import {initTestAppContext} from '../../../test-support';
 import {AppContext} from '../../../common';
 import {compareNeedPrices, cpuSizeLabel, softwareChoicesForNeed, stripTrailingArch} from '../desktop-sizes';
 
-const size = (name: string, cpus: number, gib: number, opts: {arch?: string, gpu?: string, gpuMem?: number, level?: string, burstable?: boolean} = {}) => ({
+const size = (name: string, cpus: number, gib: number, opts: {arch?: string, gpu?: string, gpuMem?: number, level?: string, confirmed?: boolean, burstable?: boolean} = {}) => ({
     InstanceType: name,
     VCpuInfo: {DefaultVCpus: cpus},
     MemoryInfo: {SizeInMiB: gib * 1024},
     ProcessorInfo: {SupportedArchitectures: [opts.arch ?? 'x86_64']},
     BurstablePerformanceSupported: opts.burstable ?? false,
     GpuInfo: opts.gpu ? {Gpus: [{Manufacturer: 'NVIDIA', Name: opts.gpu, Count: 1, MemoryInfo: {SizeInMiB: opts.gpuMem ?? 24576}}]} : undefined,
-    IdeaAvailability: opts.level ? {level: opts.level} : undefined,
+    IdeaAvailability: opts.level ? {level: opts.level, ...(opts.confirmed !== undefined ? {confirmed: opts.confirmed} : {})} : undefined,
 });
 
 const STACKS = [
@@ -57,10 +57,11 @@ function renderForm(projects: any[], props: any = {}, sizes: any[] = [], rates: 
     const getProject = vi.spyOn(clients.projects(), 'getProject').mockRejectedValue({errorCode: 'UNAUTHORIZED_ACCESS'});
     const getUserProjects = vi.spyOn(clients.projects(), 'getUserProjects').mockResolvedValue({projects} as any);
     const getRates = vi.spyOn(clients.myCosts(), 'getInstanceTypeRates').mockResolvedValue({currency: 'USD', rates});
+    const getLaunchProgress = vi.spyOn(clients.virtualDesktopUtils(), 'getLaunchProgress').mockResolvedValue({zones: []});
     const form = React.createRef<VirtualDesktopCreateSessionForm>();
     render(<VirtualDesktopCreateSessionForm ref={form} projects={projects} maxRootVolumeMemory={500}
                                             onSubmit={() => Promise.resolve(true)} onDismiss={() => {}} {...props}/>);
-    return {form, listSoftwareStacks, listAllowed, getProject, getUserProjects, getRates, clients};
+    return {form, listSoftwareStacks, listAllowed, getProject, getUserProjects, getRates, getLaunchProgress, clients};
 }
 
 const ONE = [{project_id: 'p1', title: 'One', description: 'First project'}];
@@ -249,7 +250,7 @@ describe('launch panel questionnaire', () => {
 describe('What does your work need? step', () => {
     afterEach(() => vi.restoreAllMocks());
 
-    it('shows three answers in ARM-first order with nothing preselected, live computed same-size comparison, honest GPU from-price, and Not sure help', async () => {
+    it('shows three answers in ARM-first order with nothing preselected, live computed same-size comparison, and honest GPU from-price', async () => {
         const sizes = [
             size('t3.large', 2, 8, {burstable: true}),
             size('m8g.large', 2, 8, {arch: 'arm64'}),
@@ -282,7 +283,8 @@ describe('What does your work need? step', () => {
         expect(buttons[2]).toHaveTextContent('from $0.53/h');
         expect(within(buttons[2]).getByText('Choose the card in the Machine step')).toBeInTheDocument();
         expect(buttons[2]).not.toHaveTextContent(/T4|L4|16 GB|22 GB/);
-        expect(within(step).getByText('Not sure? Pick x64. Software built for Intel or AMD will not run on ARM.')).toBeInTheDocument();
+        expect(within(step).queryByText(/Not sure\? Pick x64/i)).not.toBeInTheDocument();
+        expect(within(step).queryByText(/will not run on ARM/i)).not.toBeInTheDocument();
         // Finished row keeps the same words
         await userEvent.click(buttons[2]);
         expect(screen.getAllByRole('heading', {level: 3})[1]).toHaveTextContent('Needs a GPU');
@@ -426,7 +428,7 @@ describe('software filtering, oddly named stacks, and changing work need', () =>
         expect(detailsHeading).toHaveTextContent('cfd-arm-box');
         expect(detailsHeading).toHaveTextContent('150 GiB');
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith('cfd-arm-box', '', 'p1', 'ubuntu2404', 'ss-u24-arm64', 'VIRTUAL', 'm8g.2xlarge', 150, false, '', false);
+        expect(onSubmit).toHaveBeenCalledWith('cfd-arm-box', '', 'p1', 'ubuntu2404', 'ss-u24-arm64', 'VIRTUAL', 'm8g.2xlarge', 150, false, '', false, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
     });
 
     it('changing work need when system is unavailable in new need opens Software while still preserving minimums, name, and storage', async () => {
@@ -480,7 +482,7 @@ describe('click count journeys', () => {
         await pickSize(/Everyday/);
         // Click 4: Launch desktop
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), '', 'p1', 'ubuntu2404', 'ss-u24-arm64', 'VIRTUAL', 'm8g.2xlarge', 30, false, '', false);
+        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), '', 'p1', 'ubuntu2404', 'ss-u24-arm64', 'VIRTUAL', 'm8g.2xlarge', 30, false, '', false, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
     });
 
     it('launches one project -> GPU in 4 clicks or fewer', async () => {
@@ -501,7 +503,7 @@ describe('click count journeys', () => {
         await pickSize(/NVIDIA L4 · 22 GB/);
         // Click 4: Launch desktop
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), '', 'p1', 'rocky9', 's-gpu', 'VIRTUAL', 'g6.2xlarge', 60, false, '', false);
+        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), '', 'p1', 'rocky9', 's-gpu', 'VIRTUAL', 'g6.2xlarge', 60, false, '', false, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
     });
 });
 
@@ -546,7 +548,7 @@ describe('administrator view', () => {
         expect(getUserProjects).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled());
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.xlarge', 40, false, '', false);
+        expect(onSubmit).toHaveBeenCalledWith(expect.any(String), 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.xlarge', 40, false, '', false, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
     });
 
     it('offers Use any EC2 instance type in the Machine empty state when a stack has zero allowed sizes (admin only)', async () => {
@@ -558,7 +560,7 @@ describe('administrator view', () => {
         const typeInput = screen.getByRole('textbox', {name: 'EC2 instance type'});
         await userEvent.type(typeInput, 'm8i.4xlarge');
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith('alex-rocky9-m8i.4xlarge', 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm8i.4xlarge', 40, false, '', true);
+        expect(onSubmit).toHaveBeenCalledWith('alex-rocky9-m8i.4xlarge', 'alex', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm8i.4xlarge', 40, false, '', true, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
 
         // Regular users never see the custom EC2 trigger in the empty state
         cleanup();
@@ -943,7 +945,7 @@ describe('launch panel submit', () => {
         await pickSize(/m7i\.large/);
         await rename('wing-viz');
         await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
-        expect(onSubmit).toHaveBeenCalledWith('wing-viz', '', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.large', 40, false, '', false);
+        expect(onSubmit).toHaveBeenCalledWith('wing-viz', '', 'p1', 'rocky9', 's-lin', 'VIRTUAL', 'm7i.large', 40, false, '', false, expect.stringMatching(/^[0-9a-f-]{8,}$/i));
         const panel = screen.getByRole('complementary', {name: 'New desktop'});
         expect(within(panel).getByRole('alert')).toHaveTextContent('The project budget is used up.');
     });
@@ -954,11 +956,11 @@ describe('launch panel submit', () => {
         const {form} = await open(ONE, {onSubmit});
         vi.spyOn(form.current!, 'validate').mockReturnValue({});
         await act(async () => {form.current!.handleSubmit();});
-        expect(screen.getByText('Requesting your desktop. This can take up to a minute.')).toBeInTheDocument();
+        expect(screen.getByText('Asking AWS for your desktop')).toBeInTheDocument();
         await act(async () => {form.current!.handleSubmit();});
         expect(onSubmit).toHaveBeenCalledTimes(1);
         await act(async () => answer(true));
-        expect(screen.queryByText('Requesting your desktop. This can take up to a minute.')).not.toBeInTheDocument();
+        expect(screen.queryByText('Asking AWS for your desktop')).not.toBeInTheDocument();
     });
 });
 
@@ -1153,5 +1155,374 @@ describe('outline rules 2 to 8 and accessibility', () => {
         rafSpy.mockRestore();
         // Should snap cleanly to Work's top edge (82px), not mid-Project (37px).
         expect(body.scrollTop).toBe(82);
+    });
+});
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return {promise, resolve, reject};
+}
+
+describe('live launch zones', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    async function readyGpuForm(
+        sizes = [
+            size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'available'}),
+            size('g6e.4xlarge', 16, 128, {gpu: 'L40S', gpuMem: 46068, level: 'available'}),
+        ],
+        onSubmit: (...args: any[]) => Promise<boolean> = () => Promise.resolve(true),
+    ) {
+        const rendered = await open(ONE, {onSubmit}, sizes, {'g6e.2xlarge': 2.24, 'g6e.4xlarge': 4.48}, [STACKS[3]]);
+        await pickSize(/g6e\.2xlarge/);
+        await rename('cfd-gpu');
+        return rendered;
+    }
+
+    it('renders zones in server order with plain names, empty-zone fallback, all statuses, and explains zone once', async () => {
+        const submit = deferred<boolean>();
+        const onSubmit = vi.fn((..._args: any[]) => submit.promise);
+        const {getLaunchProgress} = await readyGpuForm(undefined, onSubmit);
+        vi.useFakeTimers();
+
+        getLaunchProgress.mockResolvedValueOnce({
+            zones: [
+                {zone: 'us-east-2a', status: 'no-capacity'},
+                {zone: '', status: 'not-offered'},
+                {zone: 'us-east-2c', status: 'trying'},
+                {zone: 'us-east-2d', status: 'waiting'},
+                {zone: 'us-east-2e', status: 'started'},
+                {zone: 'us-east-2f', status: 'failed'},
+            ],
+        });
+
+        await act(async () => {
+            screen.getByRole('button', {name: 'Launch desktop'}).click();
+        });
+        // No zones yet: compact live block shows what is being asked for
+        expect(screen.getByText((_, el) => el?.className === 'vd-launch-progress__title' && el.textContent === 'Asking AWS for g6e.2xlarge')).toBeInTheDocument();
+        expect(screen.queryByText(/AWS's separate sites/i)).not.toBeInTheDocument();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+
+        const launchId = onSubmit.mock.calls[0][11];
+        expect(getLaunchProgress).toHaveBeenCalledWith({launch_id: launchId});
+        expect(screen.getAllByText("A zone is one of AWS's separate sites in this region.")).toHaveLength(1);
+
+        const rows = Array.from(document.querySelectorAll('.vd-launch-progress__zones li')).map(li => li.textContent?.replace(/\s+/g, ' ').trim());
+        expect(rows).toEqual([
+            'Zone A (us-east-2a)No capacity',
+            'Zone 2Not offered',
+            'Zone C (us-east-2c)Asking…',
+            'Zone D (us-east-2d)Not needed',
+            'Zone E (us-east-2e)Started',
+            'Zone F (us-east-2f)Failed',
+        ]);
+
+        await act(async () => {
+            submit.resolve(true);
+            await Promise.resolve();
+        });
+    });
+
+    it('never overlaps polls while an earlier poll is still in flight', async () => {
+        const submit = deferred<boolean>();
+        const poll1 = deferred<{zones: {zone: string, status: string}[]}>();
+        const {getLaunchProgress} = await readyGpuForm(undefined, () => submit.promise);
+        vi.useFakeTimers();
+        getLaunchProgress.mockReturnValueOnce(poll1.promise).mockResolvedValue({zones: [{zone: 'us-east-2a', status: 'trying'}]});
+
+        await act(async () => { screen.getByRole('button', {name: 'Launch desktop'}).click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+
+        // 5 more seconds pass while poll 1 is still pending: no second poll starts
+        await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+
+        // Once poll 1 settles, poll 2 waits 1 full second
+        await act(async () => { poll1.resolve({zones: [{zone: 'us-east-2a', status: 'trying'}]}); await Promise.resolve(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(2);
+
+        await act(async () => { submit.resolve(true); await Promise.resolve(); });
+    });
+
+    it('stops polling on settle and on unmount', async () => {
+        const submit = deferred<boolean>();
+        const {getLaunchProgress} = await readyGpuForm(undefined, () => submit.promise);
+        vi.useFakeTimers();
+        getLaunchProgress.mockResolvedValue({zones: [{zone: 'us-east-2a', status: 'trying'}]});
+
+        await act(async () => { screen.getByRole('button', {name: 'Launch desktop'}).click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+
+        await act(async () => { submit.resolve(true); await Promise.resolve(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+
+        // Unmount during active submit stops polling too
+        vi.useRealTimers();
+        cleanup();
+        const submit2 = deferred<boolean>();
+        const rendered2 = await readyGpuForm(undefined, () => submit2.promise);
+        vi.useFakeTimers();
+        rendered2.getLaunchProgress.mockResolvedValue({zones: [{zone: 'us-east-2a', status: 'trying'}]});
+        await act(async () => { screen.getByRole('button', {name: 'Launch desktop'}).click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(rendered2.getLaunchProgress).toHaveBeenCalledTimes(1);
+        cleanup();
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+        expect(rendered2.getLaunchProgress).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores late poll responses from a stale launch id', async () => {
+        const submit1 = deferred<boolean>();
+        const submit2 = deferred<boolean>();
+        const poll1 = deferred<{zones: {zone: string, status: string}[]}>();
+        let calls = 0;
+        const {form, getLaunchProgress} = await readyGpuForm(undefined, () => (++calls === 1 ? submit1.promise : submit2.promise));
+        vi.useFakeTimers();
+        getLaunchProgress.mockReturnValueOnce(poll1.promise).mockResolvedValue({zones: [{zone: 'us-east-2c', status: 'trying'}]});
+
+        // Start launch 1 and trigger its first poll (left in flight)
+        await act(async () => { screen.getByRole('button', {name: 'Launch desktop'}).click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(getLaunchProgress).toHaveBeenCalledTimes(1);
+
+        // Launch 2 starts before launch 1's poll settles
+        await act(async () => { form.current!.setState({submitting: false}); });
+        await act(async () => { void form.current!.handleSubmit(); });
+
+        // Now stale poll 1 resolves with Zone A: must be ignored
+        await act(async () => {
+            poll1.resolve({zones: [{zone: 'us-east-2a', status: 'no-capacity'}]});
+            await Promise.resolve();
+        });
+        expect(screen.queryByText(/us-east-2a/)).not.toBeInTheDocument();
+
+        // Launch 2's own poll shows Zone C
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(screen.getByText(/us-east-2c/)).toBeInTheDocument();
+
+        await act(async () => { submit1.resolve(false); submit2.resolve(true); await Promise.resolve(); });
+    });
+
+    it('keeps the last zone state without alarming when a poll fails and announces each settled zone once', async () => {
+        const submit = deferred<boolean>();
+        const {getLaunchProgress} = await readyGpuForm(undefined, () => submit.promise);
+        vi.useFakeTimers();
+        getLaunchProgress
+            .mockResolvedValueOnce({zones: [{zone: 'us-east-2a', status: 'trying'}, {zone: 'us-east-2b', status: 'waiting'}]})
+            .mockResolvedValueOnce({zones: [{zone: 'us-east-2a', status: 'no-capacity'}, {zone: 'us-east-2b', status: 'trying'}]})
+            .mockRejectedValueOnce(new Error('network blip'))
+            .mockResolvedValueOnce({zones: [{zone: 'us-east-2a', status: 'no-capacity'}, {zone: 'us-east-2b', status: 'trying'}]})
+            .mockResolvedValueOnce({zones: [{zone: 'us-east-2a', status: 'no-capacity'}, {zone: 'us-east-2b', status: 'started'}]});
+
+        await act(async () => { screen.getByRole('button', {name: 'Launch desktop'}).click(); });
+        const live = document.querySelector('.ui-sr-only[aria-live="polite"]') as HTMLElement;
+        const initialText = live.textContent;
+
+        // Poll 1: trying/waiting -> no zone announcement
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(live.textContent).toBe(initialText);
+
+        // Poll 2: Zone A settles -> announced once
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(live.textContent).toBe('Zone A (us-east-2a): no capacity.');
+
+        // Poll 3 fails -> keeps Zone A & Zone B on screen, no alert shown
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        const zoneList = document.querySelector('.vd-launch-progress__zones') as HTMLElement;
+        expect(within(zoneList).getByText(/us-east-2a/)).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+        // Poll 4 repeats same settled state -> does not re-announce Zone A
+        live.textContent = '';
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(live.textContent).toBe('');
+
+        // Poll 5: Zone B settles as started -> announces Zone B only
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(live.textContent).toBe('Zone B (us-east-2b): started.');
+
+        await act(async () => { submit.resolve(true); await Promise.resolve(); });
+    });
+
+    it('keeps settled zones on all-refused with a like-for-like swap, refreshes sizes, picks swap while keeping answers, and clears the block', async () => {
+        const submit = deferred<boolean>();
+        let formRef: VirtualDesktopCreateSessionForm | null = null;
+        const serverMsg = 'AWS has no g6e.2xlarge available right now. We tried all 3 zones this cluster uses. This is a shortage at AWS, so an administrator cannot fix it. Choose another size, or try again later.';
+        const onSubmit = vi.fn(() => submit.promise.then(ok => {
+            if (!ok) formRef?.setError('CREATE_SESSION_FAILED', serverMsg);
+            return ok;
+        }));
+        const initialSizes = [
+            size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'available'}),
+            size('g6e.4xlarge', 16, 128, {gpu: 'L40S', gpuMem: 46068, level: 'available', confirmed: true}),
+        ];
+        const refreshedSizes = [
+            size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'unavailable'}),
+            size('g6e.4xlarge', 16, 128, {gpu: 'L40S', gpuMem: 46068, level: 'available', confirmed: true}),
+        ];
+        const {form, getLaunchProgress, listAllowed} = await readyGpuForm(initialSizes, onSubmit);
+        formRef = form.current;
+        const callsBefore = listAllowed.mock.calls.length;
+        listAllowed.mockResolvedValue({listing: refreshedSizes} as any);
+        getLaunchProgress.mockResolvedValue({
+            zones: [
+                {zone: 'us-east-2a', status: 'no-capacity'},
+                {zone: 'us-east-2b', status: 'no-capacity'},
+                {zone: 'us-east-2c', status: 'no-capacity'},
+            ],
+        });
+
+        await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
+        await act(async () => { submit.resolve(false); await Promise.resolve(); });
+
+        // Settled zones + server message shown once (not duplicated) + swap button
+        await waitFor(() => expect(screen.getByRole('button', {name: /^Switch to g6e\.4xlarge/})).toBeInTheDocument());
+        expect(screen.getAllByText(serverMsg)).toHaveLength(1);
+        const zoneList = document.querySelector('.vd-launch-progress__zones') as HTMLElement;
+        expect(within(zoneList).getByText(/us-east-2a/)).toBeInTheDocument();
+        expect(within(zoneList).getByText(/us-east-2c/)).toBeInTheDocument();
+
+        // Size listing was refreshed so g6e.2xlarge now shows Unavailable
+        await waitFor(() => expect(listAllowed.mock.calls.length).toBeGreaterThan(callsBefore));
+        await waitFor(() => expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(0));
+
+        // Picking the swap selects g6e.4xlarge, clears refusal block, and keeps custom name & project
+        await userEvent.click(screen.getByRole('button', {name: /^Switch to g6e\.4xlarge/}));
+        expect(screen.queryByText(serverMsg)).not.toBeInTheDocument();
+        expect(document.querySelector('.vd-launch-progress__zones')).toBeNull();
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+        expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('cfd-gpu');
+        expect(screen.getAllByText('g6e.4xlarge').length).toBeGreaterThan(0);
+    });
+
+    it('offers Choose another size when all zones refuse and no like-for-like size exists, opening Machine and keeping other answers', async () => {
+        const submit = deferred<boolean>();
+        let formRef: VirtualDesktopCreateSessionForm | null = null;
+        const serverMsg = 'AWS has no g6e.2xlarge available right now. We tried all 2 zones this cluster uses. This is a shortage at AWS, so an administrator cannot fix it. Choose another size, or try again later.';
+        const onSubmit = vi.fn(() => submit.promise.then(ok => {
+            if (!ok) formRef?.setError('CREATE_SESSION_FAILED', serverMsg);
+            return ok;
+        }));
+        const sizes = [
+            size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'available'}),
+            size('g6.2xlarge', 8, 32, {gpu: 'L4', gpuMem: 23034, level: 'available'}),
+        ];
+        const {form, getLaunchProgress} = await readyGpuForm(sizes, onSubmit);
+        formRef = form.current;
+        getLaunchProgress.mockResolvedValue({
+            zones: [
+                {zone: 'us-east-2a', status: 'no-capacity'},
+                {zone: 'us-east-2b', status: 'not-offered'},
+            ],
+        });
+
+        await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
+        await act(async () => { submit.resolve(false); await Promise.resolve(); });
+
+        await waitFor(() => expect(screen.getByRole('button', {name: 'Choose another size'})).toBeInTheDocument());
+        expect(screen.queryByRole('button', {name: /^Switch to /})).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', {name: 'Choose another size'}));
+        expect(screen.getByRole('region', {name: 'Machine'})).not.toHaveAttribute('inert');
+
+        // Picking another size clears the refusal block and preserves custom name
+        await pickSize(/g6\.2xlarge/);
+        expect(screen.queryByText(serverMsg)).not.toBeInTheDocument();
+        expect(screen.getByRole('textbox', {name: 'Desktop name'})).toHaveValue('cfd-gpu');
+    });
+
+    it('keeps non-capacity errors unchanged with the standard form alert', async () => {
+        const submit = deferred<boolean>();
+        let formRef: VirtualDesktopCreateSessionForm | null = null;
+        const limitMsg = 'This cluster has reached its limit for g6e.2xlarge. Choose a smaller size, or ask an administrator to raise the limit.';
+        const onSubmit = vi.fn(() => submit.promise.then(ok => {
+            if (!ok) formRef?.setError('CREATE_SESSION_FAILED', limitMsg);
+            return ok;
+        }));
+        const {form, getLaunchProgress} = await readyGpuForm(undefined, onSubmit);
+        formRef = form.current;
+        getLaunchProgress.mockResolvedValue({
+            zones: [
+                {zone: 'us-east-2a', status: 'failed'},
+                {zone: 'us-east-2b', status: 'waiting'},
+            ],
+        });
+
+        await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
+        await act(async () => { submit.resolve(false); await Promise.resolve(); });
+
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(limitMsg));
+        expect(screen.queryByText(/us-east-2a/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Launch desktop'})).toBeEnabled();
+    });
+
+    it('prints Likely available vs Available on GPU sizes while keeping available CPU sizes quiet', async () => {
+        const sizes = [
+            size('m8i.2xlarge', 8, 32, {level: 'available', confirmed: false}),
+            size('m8i.4xlarge', 16, 64, {level: 'available', confirmed: true}),
+            size('g6.2xlarge', 8, 32, {gpu: 'L4', gpuMem: 23034, level: 'available', confirmed: false}),
+            size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'available', confirmed: true}),
+        ];
+        await open(ONE, {}, sizes, {'m8i.2xlarge': 0.42, 'm8i.4xlarge': 0.84, 'g6.2xlarge': 0.98, 'g6e.2xlarge': 2.24}, STACKS);
+
+        // CPU sizes stay quiet when available
+        await pickNeed('Needs x64');
+        await pickStack(/^Rocky 9\b/);
+        const cpuRegion = screen.getByRole('region', {name: 'Machine'});
+        await waitFor(() => expect(within(cpuRegion).getByText('m8i.2xlarge')).toBeInTheDocument());
+        expect(within(cpuRegion).queryByText(/Likely available/i)).not.toBeInTheDocument();
+        expect(within(cpuRegion).queryByText(/^Available$/)).not.toBeInTheDocument();
+
+        // GPU sizes show Likely available when unconfirmed and Available when confirmed
+        await openStep(/^Work/);
+        await pickNeed('Needs a GPU');
+        const gpuRegion = screen.getByRole('region', {name: 'Machine'});
+        await waitFor(() => expect(within(gpuRegion).getByText('g6.2xlarge')).toBeInTheDocument());
+        expect(within(gpuRegion).getByText('Likely available')).toBeInTheDocument();
+        expect(within(gpuRegion).getByText('Available')).toBeInTheDocument();
+    });
+
+    it('clears the refusal block when launching again via Try again with a new launch id', async () => {
+        const submit1 = deferred<boolean>();
+        const submit2 = deferred<boolean>();
+        let formRef: VirtualDesktopCreateSessionForm | null = null;
+        const serverMsg = 'AWS has no g6e.2xlarge available right now. We tried all 2 zones this cluster uses. This is a shortage at AWS, so an administrator cannot fix it. Choose another size, or try again later.';
+        let count = 0;
+        const onSubmit = vi.fn((..._args: any[]) => (++count === 1 ? submit1.promise : submit2.promise).then(ok => {
+            if (!ok) formRef?.setError('CREATE_SESSION_FAILED', serverMsg);
+            return ok;
+        }));
+        const {form, getLaunchProgress} = await readyGpuForm([size('g6e.2xlarge', 8, 64, {gpu: 'L40S', gpuMem: 46068, level: 'available'})], onSubmit);
+        formRef = form.current;
+        getLaunchProgress.mockResolvedValueOnce({
+            zones: [{zone: 'us-east-2a', status: 'no-capacity'}, {zone: 'us-east-2b', status: 'no-capacity'}],
+        });
+
+        await userEvent.click(screen.getByRole('button', {name: 'Launch desktop'}));
+        await act(async () => { submit1.resolve(false); await Promise.resolve(); });
+        await waitFor(() => expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument());
+
+        await userEvent.click(screen.getByRole('button', {name: 'Try again'}));
+        expect(onSubmit).toHaveBeenCalledTimes(2);
+        expect(onSubmit.mock.calls[0][11]).not.toBe(onSubmit.mock.calls[1][11]);
+        expect(screen.queryByText(serverMsg)).not.toBeInTheDocument();
+        expect(document.querySelector('.vd-launch-progress__zones')).toBeNull();
+
+        await act(async () => { submit2.resolve(true); await Promise.resolve(); });
     });
 });

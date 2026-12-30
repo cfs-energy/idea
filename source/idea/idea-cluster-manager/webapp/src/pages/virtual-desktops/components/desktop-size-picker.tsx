@@ -4,7 +4,7 @@
 // when sizes (ARM, GPU, blocked) are excluded.
 import React, {memo, useId} from "react"
 import {Button, FormField, Input, Mono, Select, SelectProps, Tiles} from "../../../ui"
-import {AvailabilityBars, availabilityColor, AvailabilityLevel, levelOf, likeForLike} from "../../../components/availability/availability"
+import {AvailabilityBars, availabilityColor, availabilityLabel, AvailabilityLevel, AvailabilityReading, levelOf, likeForLike, readingOf} from "../../../components/availability/availability"
 import {
     cpuMemFacts,
     cpuSizeLabel,
@@ -27,10 +27,10 @@ import {
 } from "../desktop-sizes"
 
 const MATCHES_SHOWN = 4
-const AVAILABILITY_TEXT: Record<AvailabilityLevel, string> = {
-    available: "Available",
-    limited: "Limited capacity",
-    unavailable: "Unavailable right now",
+const availabilityText = (reading: AvailabilityReading): string => {
+    if (reading.level === "limited") return "Limited capacity"
+    if (reading.level === "unavailable") return "Unavailable right now"
+    return availabilityLabel(reading)
 }
 const FAMILIES: { id: SizeFamily, text: string }[] = [
     {id: "gpu", text: "GPU"},
@@ -161,9 +161,10 @@ export const DesktopSizePicker = memo(function DesktopSizePicker(props: DesktopS
     const renderTile = (type: InstanceTypeRecord, opts: { detail?: boolean, label?: string } = {}) => {
         const {detail = false, label} = opts
         const rate = rateOf(type.InstanceType)
-        const level = levelOf(type, zone)
+        const reading = readingOf(type, zone)
         const isCurrent = !!currentType && type.InstanceType === currentType
         const isGpu = hasGpu(type)
+        const showReading = !!(reading && (warning(reading.level) || isGpu))
         const lead = detail
             ? <Mono>{type.InstanceType}</Mono>
             : (label || (isGpu ? gpuLead(type) : cpuMemFacts(type)))
@@ -184,8 +185,8 @@ export const DesktopSizePicker = memo(function DesktopSizePicker(props: DesktopS
                         {showSpecs && <span className="vd-size__sep" aria-hidden="true">·</span>}
                         <Mono className="vd-size__type">{type.InstanceType}</Mono>
                     </>}
-                {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level)}}>
-                    <AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}
+                {showReading && reading && <span className="vd-inline vd-size__level" style={{color: availabilityColor(reading.level)}}>
+                    <AvailabilityBars reading={reading}/>{availabilityText(reading)}
                 </span>}
             </span>,
         }
@@ -375,7 +376,7 @@ export const DesktopSizePicker = memo(function DesktopSizePicker(props: DesktopS
             {swap && <> <Button variant="inline-link" onClick={() => {
                 onFamilyChange("")
                 ;(onSwap ?? onSelect)(swap.InstanceType)
-            }}>Switch to {swap.InstanceType}</Button>, same CPU and memory or more, available now.</>}
+            }}>Switch to {swap.InstanceType}</Button>, same CPU and memory or more, {readingOf(swap, zone)?.confirmed ? "available now" : "likely available"}.</>}
         </div>}
         {gapReasons.length > 0 && !missingExplanation && <div className="vd-size-gaps" aria-label="Other size options">
             <ul className="vd-size-gaps__list">

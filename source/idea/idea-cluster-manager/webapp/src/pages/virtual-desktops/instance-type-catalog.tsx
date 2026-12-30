@@ -22,6 +22,7 @@ export interface CatalogRow {
     in_use: number
     gpu: boolean
     level?: string | null
+    confirmed?: boolean
     days: { day: string, level: string }[]
 }
 
@@ -94,7 +95,7 @@ function Week({row}: { row: CatalogRow }) {
     if (n === 0) return null
     return <span className="admin-inline">
         <span role="img" aria-label={`Unavailable on ${n} of the last ${row.days.length} days`} className="admin-week">
-            {row.days.map(d => <span key={d.day} title={`${d.day}: ${isAvailabilityLevel(d.level) ? availabilityLabel(d.level) : 'no reading'}`}
+            {row.days.map(d => <span key={d.day} title={`${d.day}: ${isAvailabilityLevel(d.level) ? availabilityLabel({level: d.level}) : 'no reading'}`}
                 className={`admin-week__day${!row.disabled && isAvailabilityLevel(d.level) ? ` admin-week__day--${d.level}` : ''}`}/>)}
         </span>
         <span className={mostlyUnavailable(row) ? 'vd-types__bad' : 'vd-types__warn'}>{weekLabel(row)}</span>
@@ -190,8 +191,9 @@ export default function InstanceTypeCatalog({values, moduleId, onSaved}: {
     </>
     // the live reading only when it is not plain Available, and the week only when it had a bad day
     const health = (row: CatalogRow) => {
-        const now = isAvailabilityLevel(row.level) && row.level !== 'available'
-            ? <span className="admin-inline vd-types__quiet"><AvailabilityBars level={row.level}/>{availabilityLabel(row.level)} now</span> : null
+        const reading = isAvailabilityLevel(row.level) ? {level: row.level, confirmed: row.confirmed === true} : undefined
+        const now = reading && reading.level !== 'available'
+            ? <span className="admin-inline vd-types__quiet"><AvailabilityBars reading={reading}/>{availabilityLabel(reading)} now</span> : null
         const week = <Week row={row}/>
         return <span className="vd-types__health">{week}{now}</span>
     }

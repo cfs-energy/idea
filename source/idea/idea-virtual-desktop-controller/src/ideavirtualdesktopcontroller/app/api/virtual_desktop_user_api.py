@@ -504,7 +504,9 @@ class VirtualDesktopUserAPI(VirtualDesktopAPI):
 
         session = self.complete_create_session_request(session, context)
         session.is_launched_by_admin = False
-        session = self.session_utils.create_session(session)
+        session = self.session_utils.create_session(
+            session, progress=self.launch_progress(context)
+        )
 
         if Utils.is_empty(session.failure_reason):
             self._logger.debug(

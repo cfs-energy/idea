@@ -6,7 +6,7 @@ import React, {Component} from "react"
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE, patternOrUnchanged} from "../../../common/form-patterns"
 import {VirtualDesktopSession} from "../../../client/data-model"
 import {AppContext} from "../../../common"
-import {AvailabilityBars, availabilityColor, AvailabilityLevel, levelOf} from "../../../components/availability/availability"
+import {AvailabilityBars, availabilityColor, availabilityLabel, AvailabilityLevel, AvailabilityReading, levelOf, readingOf} from "../../../components/availability/availability"
 import {Button, Form, FormField, Input, Mono} from "../../../ui"
 import {DesktopCosts, formatMoney, rateKey} from "../desktop-costs"
 import {
@@ -16,6 +16,7 @@ import {
     excludedSizeReasons,
     GpuMaker,
     gpuManufacturerOf,
+    hasGpu,
     InstanceTypeRecord,
     newDesktopDiskNote,
     offeredSizes,
@@ -29,11 +30,7 @@ import {LaunchPreset} from "./virtual-desktop-create-session-form"
 
 const WORKDAY_HOURS = 8
 const RATES_PER_CALL = 200
-const AVAILABILITY_TEXT: Record<AvailabilityLevel, string> = {
-    available: "available",
-    limited: "scarce, may wait",
-    unavailable: "unavailable",
-}
+const availabilityText = (reading: AvailabilityReading): string => availabilityLabel(reading)
 const warning = (level?: AvailabilityLevel): level is "limited" | "unavailable" =>
     level === "limited" || level === "unavailable"
 
@@ -293,7 +290,8 @@ class VirtualDesktopResizeForm extends Component<VirtualDesktopResizeFormProps, 
         const byName = new Map<string, InstanceTypeRecord>(offered.map(t => [t.InstanceType, t]))
         if (current) byName.set(current.InstanceType, current)
         const selected = instanceType ? byName.get(instanceType) : undefined
-        const level = selected ? levelOf(selected, zone) : undefined
+        const reading = selected ? readingOf(selected, zone) : undefined
+        const showReading = !!(reading && (warning(reading.level) || hasGpu(selected)))
         const rate = instanceType ? this.rateOf(instanceType) : undefined
         const currentName = this.props.session.server?.instance_type ?? ""
         const changedSize = Boolean(instanceType && currentName && instanceType !== currentName)
@@ -305,8 +303,8 @@ class VirtualDesktopResizeForm extends Component<VirtualDesktopResizeFormProps, 
                         {changedSize ? `${currentName} -> ${instanceType}` : instanceType}
                     </Mono>
                     {selected && <span className="vd-quiet vd-launch__machine-specs">{sizeFacts(selected, false)}</span>}
-                    {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level)}}>
-                        <AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}
+                    {showReading && reading && <span className="vd-inline vd-size__level" style={{color: availabilityColor(reading.level)}}>
+                        <AvailabilityBars reading={reading}/>{availabilityText(reading)}
                     </span>}
                 </div>
                 {rate !== undefined && <div className="vd-launch__cost">

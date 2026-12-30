@@ -49,6 +49,7 @@ from ideavirtualdesktopcontroller.app.clients.events_client.events_client import
     VirtualDesktopEventType,
 )
 from ideavirtualdesktopcontroller.app.events.events_utils import EventsUtils
+from ideavirtualdesktopcontroller.app.sessions import launch_progress
 
 # launch errors worth trying in another subnet/AZ before giving up on the request.
 RETRYABLE_LAUNCH_ERROR_CODES = {
@@ -64,7 +65,7 @@ AZ_SCOPED_LAUNCH_ERROR = re.compile(r'availability zone|subnet', re.IGNORECASE)
 # what the requesting user is told when a desktop cannot be launched. the AWS error code and
 # message stay in the controller log; the user gets a sentence they can act on.
 LAUNCH_FAILURE_MESSAGES = {
-    'InsufficientInstanceCapacity': 'AWS has no {instance_type} capacity available right now. Try a smaller size, or try again in a few minutes.',
+    'InsufficientInstanceCapacity': 'AWS has no {instance_type} capacity available right now. Choose another size, or try again later.',
     'Unsupported': '{instance_type} is not offered in the networks this cluster uses. Choose a different size.',
     'InstanceLimitExceeded': 'This cluster has reached its limit for {instance_type}. Choose a smaller size, or ask an administrator to raise the limit.',
     'VcpuLimitExceeded': 'This cluster has reached its limit for {instance_type}. Choose a smaller size, or ask an administrator to raise the limit.',
@@ -76,6 +77,9 @@ LAUNCH_FAILURE_MESSAGES = {
     'UnauthorizedOperation': 'This cluster is not permitted to start {instance_type}. Ask an administrator.',
     'RequestLimitExceeded': 'AWS is rate limiting this cluster right now. Wait a moment and try again.',
 }
+
+# every zone was asked and every one said no: nothing an administrator can change
+ALL_ZONES_WITHOUT_CAPACITY_MESSAGE = 'AWS has no {instance_type} available right now. We tried all {zones} zones this cluster uses. This is a shortage at AWS, so an administrator cannot fix it. Choose another size, or try again later.'
 
 LAUNCH_FAILURE_DEFAULT_MESSAGE = 'Your virtual desktop could not be started. Ask an administrator to check the virtual desktop controller log.'
 
@@ -161,13 +165,20 @@ def build_bootstrap_failure_message(bootstrap_status: str) -> str:
 
 
 def build_launch_failure_message(
-    error_code: str, instance_type: str, project_instance_profile: bool = False
+    error_code: str,
+    instance_type: str,
+    project_instance_profile: bool = False,
+    zones_without_capacity: int = 0,
 ) -> str:
     """
     the short, plain reason shown to the user when the desktop host cannot be launched.
     """
     if error_code == 'UnauthorizedOperation' and project_instance_profile:
         return PASS_PROJECT_ROLE_FAILURE_MESSAGE
+    if error_code == 'InsufficientInstanceCapacity' and zones_without_capacity > 1:
+        return ALL_ZONES_WITHOUT_CAPACITY_MESSAGE.format(
+            instance_type=instance_type, zones=zones_without_capacity
+        )
     template = LAUNCH_FAILURE_MESSAGES.get(error_code, LAUNCH_FAILURE_DEFAULT_MESSAGE)
     return template.format(instance_type=instance_type)
 
@@ -991,7 +1002,11 @@ class VirtualDesktopControllerUtils:
 
         return user_data_builder.build()
 
-    def provision_dcv_host_for_session(self, session: VirtualDesktopSession) -> dict:
+    def provision_dcv_host_for_session(
+        self,
+        session: VirtualDesktopSession,
+        progress: Optional[launch_progress.LaunchProgress] = None,
+    ) -> dict:
         tags = {
             constants.IDEA_TAG_NAME: f'{self.context.cluster_name()}-{session.name}-{session.owner}',
             constants.IDEA_TAG_NODE_TYPE: constants.NODE_TYPE_DCV_HOST,
@@ -1192,6 +1207,9 @@ class VirtualDesktopControllerUtils:
 
         _deployment_loop = 0
         _attempt_provision = True
+        _capacity_refusals = 0
+        if progress is not None:
+            progress.begin([self._launch_zone(subnet) for subnet in _attempt_subnets])
 
         while _attempt_provision:
             _deployment_loop += 1
@@ -1212,6 +1230,8 @@ class VirtualDesktopControllerUtils:
                 _attempt_provision = True
 
             response = None
+            if progress is not None:
+                progress.update(_deployment_loop - 1, launch_progress.TRYING)
 
             try:
                 response = self.ec2_client.run_instances(
@@ -1278,7 +1298,12 @@ class VirtualDesktopControllerUtils:
                 self._logger.error(
                     f'EC2 RunInstances error: {_error_code} - {_error_message}'
                 )
+                if progress is not None:
+                    progress.update(
+                        _deployment_loop - 1, launch_progress.zone_status(_error_code)
+                    )
                 if 'Capacity' in _error_code:
+                    _capacity_refusals += 1
                     HealthMetrics(self.context).add(
                         'desktop.capacity_errors',
                         code=_error_code,
@@ -1315,6 +1340,10 @@ class VirtualDesktopControllerUtils:
                         error_code=_error_code,
                         instance_type=session.server.instance_type,
                         project_instance_profile=_project_instance_profile,
+                        zones_without_capacity=_capacity_refusals
+                        if _capacity_refusals == _deployment_loop
+                        and not _attempt_subnets
+                        else 0,
                     ),
                 )
                 launch_failure.launch_error_code = f'launch_{_error_code}'
@@ -1329,6 +1358,8 @@ class VirtualDesktopControllerUtils:
 
             # the subnet that won, which is not necessarily the one the request started on
             session.server.subnet_id = _subnet_to_try
+            if progress is not None:
+                progress.update(_deployment_loop - 1, launch_progress.STARTED)
             self._record_capacity_outcome(
                 'launch', session.server.instance_type, 'started', _subnet_to_try
             )
@@ -1708,6 +1739,14 @@ class VirtualDesktopControllerUtils:
             constants.DIRECTORYSERVICE_AWS_MANAGED_ACTIVE_DIRECTORY,
             constants.DIRECTORYSERVICE_ACTIVE_DIRECTORY,
         }
+
+    def _launch_zone(self, subnet_id: str) -> Optional[str]:
+        service = getattr(self.context, 'instance_availability', None)
+        try:
+            return service.zone_of_subnet(subnet_id) if service is not None else None
+        except Exception as e:
+            self._logger.warning(f'zone of {subnet_id} not read: {e}')
+            return None
 
     def _record_capacity_outcome(
         self, action, instance_type, outcome, subnet_id=None, zone=None

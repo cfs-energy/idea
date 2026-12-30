@@ -42,13 +42,15 @@ class VirtualDesktopServerUtils:
         self._controller_utils = VirtualDesktopControllerUtils(self.context)
 
     def provision_host_for_session(
-        self, session: VirtualDesktopSession
+        self, session: VirtualDesktopSession, progress=None
     ) -> Optional[VirtualDesktopServer]:
         self._logger.info(f'initiate_host_provisioning for {session.name}')
 
         # a launch that cannot succeed raises SocaException carrying the user facing reason.
         host_provisioning_response = (
-            self._controller_utils.provision_dcv_host_for_session(session)
+            self._controller_utils.provision_dcv_host_for_session(
+                session, progress=progress
+            )
         )
 
         instances = Utils.get_value_as_list(

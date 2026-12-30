@@ -8,9 +8,14 @@
 
 export type AvailabilityLevel = 'available' | 'limited' | 'unavailable'
 
+export interface AvailabilityReading {
+    level: AvailabilityLevel
+    confirmed?: boolean
+}
+
 // colours are design tokens (src/ui/tokens.css), so they follow the theme
 export const LEVELS: Record<AvailabilityLevel, { bars: number, color: string, label: string }> = {
-    available: {bars: 3, color: 'var(--ok)', label: 'Available'},
+    available: {bars: 3, color: 'var(--ok)', label: 'Likely available'},
     limited: {bars: 2, color: 'var(--warn)', label: 'Limited'},
     unavailable: {bars: 1, color: 'var(--danger)', label: 'Unavailable'},
 }
@@ -19,8 +24,25 @@ export function isAvailabilityLevel(value: unknown): value is AvailabilityLevel 
     return value === 'available' || value === 'limited' || value === 'unavailable'
 }
 
-export function availabilityLabel(level: AvailabilityLevel): string {
-    return LEVELS[level].label
+export function asAvailabilityReading(value: unknown): AvailabilityReading | undefined {
+    if (isAvailabilityLevel(value)) {
+        return {level: value, confirmed: false}
+    }
+    if (typeof value === 'object' && value !== null) {
+        const candidate = value as { level?: unknown, confirmed?: unknown }
+        if (isAvailabilityLevel(candidate.level)) {
+            return {level: candidate.level, confirmed: candidate.confirmed === true}
+        }
+    }
+    return undefined
+}
+
+export function availabilityLabel(reading: AvailabilityReading | AvailabilityLevel): string {
+    const item = typeof reading === 'string' ? {level: reading, confirmed: false} : reading
+    if (item.level === 'available') {
+        return item.confirmed === true ? 'Available' : 'Likely available'
+    }
+    return LEVELS[item.level].label
 }
 
 export function availabilityColor(level: AvailabilityLevel): string {
@@ -29,19 +51,29 @@ export function availabilityColor(level: AvailabilityLevel): string {
 
 
 /**
- * A type's level from a readings map keyed by size, or by family for the families read from
+ * A type's reading from a readings map keyed by size, or by family for the families read from
  * launches (the HPC ones).
  */
-export function levelFromReadings(readings: { [key: string]: any } | undefined, instanceType: string): AvailabilityLevel | undefined {
+export function readingFromReadings(readings: { [key: string]: any } | undefined, instanceType: string): AvailabilityReading | undefined {
     const reading = readings?.[instanceType] ?? readings?.[instanceType.split('.')[0]]
-    return isAvailabilityLevel(reading?.level) ? reading.level : undefined
+    return asAvailabilityReading(reading)
+}
+
+export function levelFromReadings(readings: { [key: string]: any } | undefined, instanceType: string): AvailabilityLevel | undefined {
+    return readingFromReadings(readings, instanceType)?.level
+}
+
+/** The size listing entry's reading for its best zone, or for one zone when given. */
+export function readingOf(instanceTypeInfo: any, zone?: string): AvailabilityReading | undefined {
+    const availability = instanceTypeInfo?.IdeaAvailability
+    const level = zone ? availability?.zones?.[zone] : availability?.level
+    const confirmed = zone ? (availability?.confirmed_zones ?? []).includes(zone) : availability?.confirmed === true
+    return isAvailabilityLevel(level) ? {level, confirmed} : undefined
 }
 
 /** The size listing entry's level for its best zone, or for one zone when given. */
 export function levelOf(instanceTypeInfo: any, zone?: string): AvailabilityLevel | undefined {
-    const availability = instanceTypeInfo?.IdeaAvailability
-    const level = zone ? availability?.zones?.[zone] : availability?.level
-    return isAvailabilityLevel(level) ? level : undefined
+    return readingOf(instanceTypeInfo, zone)?.level
 }
 
 /**

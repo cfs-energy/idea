@@ -291,7 +291,7 @@ def test_capacity_failure_reaches_the_user_after_every_subnet_is_tried():
     with pytest.raises(exceptions.SocaException) as raised:
         utils.provision_dcv_host_for_session(build_session('m6a.48xlarge'))
 
-    assert 'no m6a.48xlarge capacity' in raised.value.message
+    assert 'no m6a.48xlarge available' in raised.value.message
     # every configured subnet is attempted before the request is refused
     assert ec2.calls == ['subnet-1', 'subnet-2', 'subnet-3']
 

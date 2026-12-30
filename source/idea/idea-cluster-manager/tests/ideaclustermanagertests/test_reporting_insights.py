@@ -648,8 +648,17 @@ def test_a_warmed_ratio_serves_another_replica_without_a_fleet_build(monkeypatch
     service, sources, context, stored = owner_and_fleet()
     monkeypatch.setattr(insights_service, 'cost_explorer_active', lambda context: True)
     service.warm_ratios()
-    # the leader keeps the usual periods built and stored
-    assert len(stored) == len(insights_service.WARM_PERIODS)
+    # the leader keeps the usual periods built and stored; on the 30th of a month, this month
+    # and the last 30 days are the same dates and so one row
+    now = datetime.now(timezone.utc)
+    usual = {
+        (found.start_date, found.end_date)
+        for found in (
+            resolve_period(ReportingPeriodRequest(period=name), 'UTC', now)
+            for name in insights_service.WARM_PERIODS
+        )
+    }
+    assert len(stored) == len(usual)
     service.fleet_build(period(), 'USD', 'UTC').result(timeout=5)
     builds = fleet_reads(sources)
     # another replica: nothing in its process, the stored ratio is read

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { likeForLike, newerLikeForLike } from './levels';
+import { asAvailabilityReading, availabilityLabel, likeForLike, newerLikeForLike, readingFromReadings, readingOf } from './levels';
 
 const makeSize = (
     name: string,
@@ -85,5 +85,36 @@ describe('likeForLike GPU matching', () => {
             gpus: [{ Manufacturer: 'NVIDIA', Name: 'T4', Count: 1 }],
         });
         expect(newerLikeForLike(oldT4, [oldT4, l40s4xl])).toBeUndefined();
+    });
+});
+
+describe('confirmed vs likely availability readings', () => {
+    it('prints Likely available unless the reading is confirmed', () => {
+        expect(availabilityLabel('available')).toBe('Likely available');
+        expect(availabilityLabel({ level: 'available' })).toBe('Likely available');
+        expect(availabilityLabel({ level: 'available', confirmed: false })).toBe('Likely available');
+        expect(availabilityLabel({ level: 'available', confirmed: true })).toBe('Available');
+        expect(availabilityLabel({ level: 'limited', confirmed: true })).toBe('Limited');
+        expect(availabilityLabel({ level: 'unavailable', confirmed: true })).toBe('Unavailable');
+    });
+
+    it('reads confirmed from IdeaAvailability and scheduler readings maps', () => {
+        const unconfirmed = { IdeaAvailability: { level: 'available', confirmed: false, zones: { 'us-east-2a': 'available' } } };
+        const confirmed = { IdeaAvailability: { level: 'available', confirmed: true, confirmed_zones: ['us-east-2a'], zones: { 'us-east-2a': 'available', 'us-east-2b': 'available' } } };
+        expect(readingOf(unconfirmed)).toEqual({ level: 'available', confirmed: false });
+        expect(readingOf(confirmed)).toEqual({ level: 'available', confirmed: true });
+        expect(readingOf(confirmed, 'us-east-2a')).toEqual({ level: 'available', confirmed: true });
+        // a launch in one zone proves nothing about another
+        expect(readingOf(confirmed, 'us-east-2b')).toEqual({ level: 'available', confirmed: false });
+
+        const readings = {
+            'g6.2xlarge': { level: 'available', confirmed: true },
+            'g7e': { level: 'available', confirmed: false },
+        };
+        expect(readingFromReadings(readings, 'g6.2xlarge')).toEqual({ level: 'available', confirmed: true });
+        expect(readingFromReadings(readings, 'g7e.2xlarge')).toEqual({ level: 'available', confirmed: false });
+        expect(asAvailabilityReading('available')).toEqual({ level: 'available', confirmed: false });
+        expect(asAvailabilityReading({ level: 'available', confirmed: true })).toEqual({ level: 'available', confirmed: true });
+        expect(asAvailabilityReading('unknown')).toBeUndefined();
     });
 });

@@ -715,6 +715,7 @@ export interface SocaUserInputChoice {
   options?: SocaUserInputChoice[];
   description?: string;
   availability?: string;
+  availability_confirmed?: boolean;
   suggestion?: string;
 }
 export interface SocaUserInputParamCondition {
@@ -928,6 +929,7 @@ export interface CreateQueuesResult {}
 export interface CreateSessionRequest {
   session?: VirtualDesktopSession;
   admin_custom_instance_type?: boolean;
+  launch_id?: string;
 }
 export interface CreateSessionResponse {
   session?: VirtualDesktopSession;
@@ -1956,6 +1958,16 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   filters?: SocaFilter[];
   current?: unknown;
   denied?: string[];
+}
+export interface GetLaunchProgressRequest {
+  launch_id?: string;
+}
+export interface GetLaunchProgressResponse {
+  zones?: LaunchZoneProgress[];
+}
+export interface LaunchZoneProgress {
+  zone?: string;
+  status?: string;
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;

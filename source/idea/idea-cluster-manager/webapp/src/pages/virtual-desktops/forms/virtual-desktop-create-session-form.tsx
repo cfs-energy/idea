@@ -17,13 +17,13 @@
 // steps settle themselves as non-interactive rows, and nothing is preselected in Work or Machine.
 import React, {Component, createRef} from 'react'
 import {DESKTOP_NAME_PATTERN, DESKTOP_NAME_RULE} from '../../../common/form-patterns'
-import {Project, SocaMemory, SocaUserInputChoice, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from '../../../client/data-model'
+import {LaunchZoneProgress, Project, SocaMemory, SocaUserInputChoice, User, VirtualDesktopArchitecture, VirtualDesktopBaseOS, VirtualDesktopGPU, VirtualDesktopSessionType, VirtualDesktopSoftwareStack} from '../../../client/data-model'
 import Utils from '../../../common/utils'
 import {AppContext} from '../../../common'
 import {Constants} from '../../../common/constants'
 import {listAllUsersInGroups} from '../../../common/paging'
-import {AvailabilityBars, availabilityColor, AvailabilityLevel, levelOf} from '../../../components/availability/availability'
-import {Button, Form, FormField, Input, InputProps, Mono, Select, Toggle} from '../../../ui'
+import {AvailabilityBars, availabilityColor, availabilityLabel, AvailabilityLevel, AvailabilityReading, levelOf, likeForLike, readingOf} from '../../../components/availability/availability'
+import {Button, Form, FormField, Icon, Input, InputProps, Mono, Select, Toggle} from '../../../ui'
 import {DesktopCosts, formatMoney, rateKey} from '../desktop-costs'
 import {
     asInstanceTypes, availableNeeds, compareNeedPrices, cpuMemFacts, DesktopConstraints,
@@ -50,7 +50,7 @@ export interface VirtualDesktopCreateSessionFormProps {
     projectsLoadFailed?: boolean
     deniedInstanceTypes?: string[]
     costs?: DesktopCosts
-    onSubmit: (session_name: string, username: string, project_id: string, base_os: VirtualDesktopBaseOS, software_stack_id: string, session_type: VirtualDesktopSessionType, instance_type: string, storage_size: number, hibernation_enabled: boolean, vpc_subnet_id: string, admin_custom_instance_type?: boolean) => Promise<boolean>
+    onSubmit: (session_name: string, username: string, project_id: string, base_os: VirtualDesktopBaseOS, software_stack_id: string, session_type: VirtualDesktopSessionType, instance_type: string, storage_size: number, hibernation_enabled: boolean, vpc_subnet_id: string, admin_custom_instance_type?: boolean, launch_id?: string) => Promise<boolean>
     onDismiss: () => void
 }
 
@@ -74,11 +74,74 @@ const NEED_COPY: Record<WorkNeed, {title: string, help: string}> = {
 
 const HIBERNATION_OS = ['windows2019', 'windows2022', 'windows2025', 'amazonlinux2023', 'rhel8', 'rhel9', 'rocky8', 'rocky9', 'ubuntu2204']
 const G4AD_OS = ['windows2019', 'windows2022', 'rocky8', 'rocky9']
-const WORKDAY_HOURS = 8, MAX_NAME = 64, RATES_PER_CALL = 200, CLOSE_TRANSITION_FALLBACK_MS = 220
+const WORKDAY_HOURS = 8, MAX_NAME = 64, RATES_PER_CALL = 200, CLOSE_TRANSITION_FALLBACK_MS = 220, LAUNCH_POLL_MS = 1000
+const SETTLED_ZONE_STATUSES = new Set(['no-capacity', 'not-offered', 'started', 'failed'])
+const REFUSED_ZONE_STATUSES = new Set(['no-capacity', 'not-offered'])
 const isWindows = (baseOs: string) => baseOs.startsWith('windows')
-const AVAILABILITY_TEXT: Record<AvailabilityLevel, string> = {available: 'available', limited: 'scarce, may wait', unavailable: 'unavailable'}
+const availabilityText = (reading: AvailabilityReading): string => availabilityLabel(reading)
 const warning = (level?: AvailabilityLevel): level is 'limited' | 'unavailable' => level === 'limited' || level === 'unavailable'
 const blockEnter = (event: React.KeyboardEvent) => { if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') event.preventDefault() }
+
+export function formatZoneName(zone: string | undefined, index: number): {label: string, id?: string, spoken: string} {
+    const raw = (zone ?? '').trim()
+    if (!raw) {
+        const label = `Zone ${index + 1}`
+        return {label, spoken: label}
+    }
+    const match = /\d([a-z])$/i.exec(raw)
+    const label = match ? `Zone ${match[1].toUpperCase()}` : `Zone ${index + 1}`
+    return {label, id: raw, spoken: `${label} (${raw})`}
+}
+
+function zoneStatusText(status: string | undefined): string {
+    switch (status) {
+        case 'waiting': return 'Waiting'
+        case 'trying': return 'Asking…'
+        case 'no-capacity': return 'No capacity'
+        case 'not-offered': return 'Not offered'
+        case 'started': return 'Started'
+        case 'failed': return 'Failed'
+        default: return 'Waiting'
+    }
+}
+
+function isAllZonesRefused(zones: LaunchZoneProgress[]): boolean {
+    return zones.length > 0 && zones.every(z => REFUSED_ZONE_STATUSES.has(z.status ?? ''))
+}
+
+function isAllZonesSettled(zones: LaunchZoneProgress[]): boolean {
+    return zones.length > 0 && zones.every(z => SETTLED_ZONE_STATUSES.has(z.status ?? ''))
+}
+
+function newLaunchId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID()
+    }
+    return `${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function ZoneStatusMark({status}: {status?: string}) {
+    if (status === 'trying') {
+        return <span className="vd-zone__mark vd-zone__mark--trying" aria-hidden="true">
+            <span className="vd-zone__spin"><Icon name="spinner" size={14}/></span>
+            <span className="vd-zone__static"><Icon name="status-in-progress" size={14}/></span>
+        </span>
+    }
+    if (status === 'started') {
+        return <span className="vd-zone__mark vd-zone__mark--ok" aria-hidden="true"><Icon name="status-positive" size={14}/></span>
+    }
+    if (status === 'no-capacity' || status === 'failed') {
+        return <span className="vd-zone__mark vd-zone__mark--no" aria-hidden="true"><Icon name="status-negative" size={14}/></span>
+    }
+    if (status === 'not-offered') {
+        return <span className="vd-zone__mark vd-zone__mark--muted" aria-hidden="true"><Icon name="status-stopped" size={14}/></span>
+    }
+    return <span className="vd-zone__mark vd-zone__mark--waiting" aria-hidden="true">
+        <svg viewBox="0 0 14 14" width="14" height="14" fill="none" focusable="false">
+            <circle cx="7" cy="7" r="5.25" stroke="currentColor" strokeWidth="1.4"/>
+        </svg>
+    </span>
+}
 
 interface Values {
     session_name: string; user_name: string; project_id: string; base_os: string; software_stack: string
@@ -89,12 +152,12 @@ interface Values {
 export interface VirtualDesktopCreateSessionFormState {
     open: boolean; submitting: boolean; error: string; values: Values; nameEdited: boolean; storageEdited: boolean; errors: {[k: string]: string}
     users: User[]; userDraft: string; userProjects?: Project[]; userProjectsLoading: boolean; budgetProject?: Project; budgetLoading: boolean
-    stacks: VirtualDesktopSoftwareStack[]; stacksLoaded: boolean; workNeed: WorkNeed | ''; needComparison: NeedComparison
+    stacks: VirtualDesktopSoftwareStack[]; stacksLoaded: boolean; workNeed: WorkNeed | ''; needComparison: NeedComparison; needComparisonLoaded: boolean
     keepFiltersOnNextStack: boolean; sizes: InstanceTypeRecord[]; sizesLoading: boolean; apiDenied: string[]
     family: SizeFamily | ''; rates: Map<string, number | undefined>; openStep: OutlineStep | null; closingStep: OutlineStep | null
     projectQuery: string; osFilter: 'all' | 'linux' | 'windows'; stackQuery: string
     minVcpus: string; minGib: string; gpu: string; allMatches: boolean; showAll: boolean; typeQuery: string
-    announcement: string
+    announcement: string; launchZones: LaunchZoneProgress[]; launchRefused: boolean; launchType: string
 }
 
 function allowsMotion(): boolean {
@@ -143,6 +206,12 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
     loadedUser?: string
     closeTimer?: ReturnType<typeof setTimeout>
     scrollRaf?: number
+    activeLaunchId?: string
+    pollTimer?: ReturnType<typeof setTimeout>
+    pollPromise?: Promise<void>
+    latestLaunchZones: LaunchZoneProgress[] = []
+    lastSubmitError = ''
+    announcedZones = new Map<number, string>()
     bodyRef = createRef<HTMLDivElement>()
     nameInputRef = createRef<InputProps.Ref>()
     storageInputRef = createRef<InputProps.Ref>()
@@ -153,11 +222,11 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         super(props)
         this.state = {
             open: false, submitting: false, error: '', values: this.initialValues(), nameEdited: false, storageEdited: false, errors: {},
-            users: [], userDraft: '', userProjectsLoading: false, budgetLoading: false, stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
+            users: [], userDraft: '', userProjectsLoading: false, budgetLoading: false, stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}}, needComparisonLoaded: false,
             keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, apiDenied: [],
             family: '', rates: new Map(), openStep: props.isAdminView ? 'user' : 'project', closingStep: null, projectQuery: '', osFilter: 'all',
             stackQuery: '', minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, typeQuery: '',
-            announcement: ''
+            announcement: '', launchZones: [], launchRefused: false, launchType: ''
         }
     }
 
@@ -180,8 +249,17 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             .catch(() => { if (this.mounted) this.setState({error: 'The list of users could not be loaded. Close this form and try again.'}) })
     }
 
+    stopPolling() {
+        if (this.pollTimer !== undefined) {
+            clearTimeout(this.pollTimer)
+            this.pollTimer = undefined
+        }
+        this.activeLaunchId = undefined
+    }
+
     componentWillUnmount() {
         this.mounted = false
+        this.stopPolling()
         if (this.closeTimer !== undefined) clearTimeout(this.closeTimer)
         if (this.scrollRaf !== undefined) cancelAnimationFrame(this.scrollRaf)
     }
@@ -300,13 +378,20 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         const initialStep: OutlineStep = this.props.isAdminView
             ? (this.loadedUser ? (this.firstMissingStep(this.state) ?? 'details') : 'user')
             : autoProject ? 'needs' : 'project'
-        this.setState({open: true, openStep: initialStep, closingStep: null, error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
+        this.stopPolling()
+        this.setState({open: true, openStep: initialStep, closingStep: null, launchZones: [], launchRefused: false, launchType: '', error: this.props.projectsLoadFailed ? this.projectsEmptyLabel() : ''}, () => {
             if (autoProject) this.setProject(autoProject)
         })
     }
 
-    hideForm() { this.setState({open: false, closingStep: null}, () => this.props.onDismiss()) }
-    setError(_errorCode: string, message: string) { this.setState({error: message}) }
+    hideForm() {
+        this.stopPolling()
+        this.setState({open: false, closingStep: null, launchZones: [], launchRefused: false, launchType: ''}, () => this.props.onDismiss())
+    }
+    setError(_errorCode: string, message: string) {
+        this.lastSubmitError = message
+        this.setState({error: message})
+    }
 
     projectsEmptyLabel(): string {
         if (this.props.projectsLoadFailed) return 'Your projects could not be loaded. Close this form and try again.'
@@ -403,7 +488,12 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             const errors = {...state.errors}
             Object.keys(change).forEach(key => delete errors[key])
             delete errors.root_storage_size
-            return {...state, ...extra, values, errors}
+            const sizeChanged = ('instance_type' in change && values.instance_type !== state.values.instance_type)
+                || 'software_stack' in change || 'project_id' in change || 'user_name' in change || 'allow_custom_instance_type' in change
+            const clearRefusal = sizeChanged && (state.launchRefused || state.launchZones.length > 0)
+                ? {launchZones: [] as LaunchZoneProgress[], launchRefused: false, launchType: '', ...(state.launchRefused ? {error: ''} : {})}
+                : {}
+            return {...state, ...clearRefusal, ...extra, values, errors}
         }, after)
     }
 
@@ -432,7 +522,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             this.setState({openStep: missing, userDraft: step === 'user' ? '' : this.state.userDraft})
             return
         }
-        this.setState({openStep: step, error: '', userDraft: step === 'user' ? (this.loadedUser ?? '') : this.state.userDraft})
+        this.setState({openStep: step, error: this.state.launchRefused ? this.state.error : '', userDraft: step === 'user' ? (this.loadedUser ?? '') : this.state.userDraft})
     }
 
     setUser(raw: string) {
@@ -445,7 +535,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         ++this.sizeRequest
         this.update({user_name, project_id: '', base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
             {userDraft: '', storageEdited: false, error: '', userProjects: [], userProjectsLoading: true, budgetProject: undefined, budgetLoading: false,
-                stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}}, keepFiltersOnNextStack: false,
+                stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}}, needComparisonLoaded: false, keepFiltersOnNextStack: false,
                 sizes: [], sizesLoading: false, openStep: 'project',
                 minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `User ${user_name} selected. Which project pays for it?`})
         this.clients().projects().getUserProjects({username: user_name}).then(result => {
@@ -468,7 +558,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         ++this.sizeRequest
         const needsBudgetFetch = Boolean(project?.enable_budgets && !project?.budget?.budget_limit)
         this.update({project_id, base_os: '', software_stack: '', instance_type: '', hibernate_instance: false},
-            {storageEdited: false, error: '', stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}},
+            {storageEdited: false, error: '', stacks: [], stacksLoaded: false, workNeed: '', needComparison: {prices: {}}, needComparisonLoaded: false,
                 keepFiltersOnNextStack: false, sizes: [], sizesLoading: false, budgetProject: undefined, budgetLoading: needsBudgetFetch,
                 openStep: 'needs', osFilter: 'all', stackQuery: '',
                 minVcpus: '', minGib: '', gpu: '', allMatches: false, showAll: false, family: '', typeQuery: '', announcement: `Project ${project?.title ?? project_id} selected. What does your work need?`})
@@ -574,7 +664,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                 const nextOpen: OutlineStep | null = this.state.openStep === 'user' || this.state.openStep === 'project'
                     ? this.state.openStep
                     : stacks.length === 0 ? 'software' : autoTarget ? 'machine' : initialNeed ? 'software' : 'needs'
-                this.setState({stacks, stacksLoaded: true, workNeed: initialNeed, needComparison: {prices: {}}, openStep: nextOpen}, () => {
+                this.setState({stacks, stacksLoaded: true, workNeed: initialNeed, needComparison: {prices: {}}, needComparisonLoaded: needs.length <= 1, openStep: nextOpen}, () => {
                     if (needs.length > 1) {
                         this.prefetchNeedComparisons(stacks, request)
                     }
@@ -667,7 +757,7 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             })
         })).then(() => {
             if (!this.mounted || request !== this.stackRequest) return
-            this.setState({needComparison: compareNeedPrices(buckets)})
+            this.setState({needComparison: compareNeedPrices(buckets), needComparisonLoaded: true})
         })
     }
 
@@ -771,6 +861,86 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         return value < min.value ? `Storage must be at least ${min.value} GiB.` : undefined
     }
 
+    applyLaunchProgress(launchId: string, zones: LaunchZoneProgress[] | undefined) {
+        if (!this.mounted || this.activeLaunchId !== launchId) return
+        if (!Array.isArray(zones) || zones.length === 0) return
+        this.latestLaunchZones = zones
+        const newlySettled: string[] = []
+        zones.forEach((entry, index) => {
+            const status = entry.status ?? ''
+            if (SETTLED_ZONE_STATUSES.has(status) && this.announcedZones.get(index) !== status) {
+                this.announcedZones.set(index, status)
+                const name = formatZoneName(entry.zone, index).spoken
+                newlySettled.push(`${name}: ${zoneStatusText(status).toLowerCase()}.`)
+            }
+        })
+        this.setState(state => ({
+            ...state,
+            launchZones: zones,
+            ...(newlySettled.length > 0 ? {announcement: newlySettled.join(' ')} : {}),
+        }))
+    }
+
+    scheduleNextPoll(launchId: string) {
+        if (this.pollTimer !== undefined) clearTimeout(this.pollTimer)
+        this.pollTimer = setTimeout(() => {
+            this.pollTimer = undefined
+            if (!this.mounted || this.activeLaunchId !== launchId || !this.state.submitting) return
+            void this.runLaunchPoll(launchId, true)
+        }, LAUNCH_POLL_MS)
+    }
+
+    runLaunchPoll(launchId: string, continuePolling: boolean): Promise<void> {
+        if (!this.mounted || this.activeLaunchId !== launchId) return Promise.resolve()
+        const current = Promise.resolve()
+            .then(() => this.clients().virtualDesktopUtils().getLaunchProgress({launch_id: launchId}))
+            .then(result => {
+                this.applyLaunchProgress(launchId, result?.zones)
+            })
+            .catch(() => {
+                // Keep the last reported zones and say nothing alarming.
+            })
+            .finally(() => {
+                if (this.pollPromise === current) this.pollPromise = undefined
+                if (continuePolling && this.mounted && this.activeLaunchId === launchId && this.state.submitting) {
+                    this.scheduleNextPoll(launchId)
+                }
+            })
+        this.pollPromise = current
+        return current
+    }
+
+    refreshSizesAfterRefusal() {
+        const {base_os, software_stack, hibernate_instance, allow_custom_instance_type, project_id} = this.state.values
+        const stack = this.getSoftwareStack(software_stack)
+        if (!stack || !base_os || allow_custom_instance_type) return
+        this.listings.clear()
+        const request = ++this.sizeRequest
+        this.listSizes(stack, hibernate_instance).then(listing => {
+            if (!this.mounted || request !== this.sizeRequest) return
+            if (this.state.values.project_id !== project_id || this.state.values.software_stack !== software_stack) return
+            this.instanceTypesInfo = Object.fromEntries(listing.map(t => [t.InstanceType, t]))
+            const sizes = listing.filter(t => t.InstanceType.split('.')[0] !== 'g4ad' || G4AD_OS.includes(base_os))
+            this.setState({sizes})
+        }).catch(() => undefined)
+    }
+
+    useRefusalSwap = (instance_type: string) => {
+        this.update({instance_type}, {
+            launchZones: [], launchRefused: false, launchType: '', error: '',
+            announcement: `Switched to ${instance_type}.`,
+        })
+    }
+
+    openMachineAfterRefusal = () => {
+        if (this.state.openStep === 'machine') {
+            this.headRefs.machine?.focus({preventScroll: true})
+            this.keepStepInView('machine')
+            return
+        }
+        this.setState({openStep: 'machine'})
+    }
+
     handleSubmit = (event?: React.FormEvent) => {
         event?.preventDefault()
         if (this.state.submitting) return
@@ -785,13 +955,55 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             this.setState({errors, error: ''})
             return
         }
-        this.setState({submitting: true, error: '', errors: {}})
+        const launchId = newLaunchId()
+        const instanceType = values.instance_type.trim()
+        this.stopPolling()
+        this.activeLaunchId = launchId
+        this.latestLaunchZones = []
+        this.lastSubmitError = ''
+        this.announcedZones.clear()
+        this.setState({
+            submitting: true, error: '', errors: {},
+            launchZones: [], launchRefused: false, launchType: instanceType,
+        })
+        this.scheduleNextPoll(launchId)
         const custom = !!this.props.isAdminView && values.allow_custom_instance_type
         return Promise.resolve()
             .then(() => this.props.onSubmit(values.session_name, userName, values.project_id, values.base_os as VirtualDesktopBaseOS, values.software_stack,
-                values.dcv_session_type, values.instance_type.trim(), Utils.asNumber(values.root_storage_size, 10), values.hibernate_instance, values.vpc_subnet_id, custom))
-            .catch((error: {errorCode?: string, message?: string}) => { this.setError(error?.errorCode ?? '', error?.message ?? 'The desktop could not be launched.'); return false })
-            .finally(() => this.mounted && this.setState({submitting: false}))
+                values.dcv_session_type, instanceType, Utils.asNumber(values.root_storage_size, 10), values.hibernate_instance, values.vpc_subnet_id, custom, launchId))
+            .catch((error: {errorCode?: string, message?: string}) => {
+                this.setError(error?.errorCode ?? '', error?.message ?? 'The desktop could not be launched.')
+                return false
+            })
+            .then(async ok => {
+                if (this.pollTimer !== undefined) {
+                    clearTimeout(this.pollTimer)
+                    this.pollTimer = undefined
+                }
+                if (!this.mounted || this.activeLaunchId !== launchId) return ok
+                if (!ok) {
+                    if (this.pollPromise) await this.pollPromise
+                    if (!this.mounted || this.activeLaunchId !== launchId) return ok
+                    const currentError = this.lastSubmitError || this.state.error
+                    const needsFinalRead = (this.latestLaunchZones.length > 0 && !isAllZonesSettled(this.latestLaunchZones))
+                        || (this.latestLaunchZones.length === 0 && /AWS has no |not offered in the networks/i.test(currentError))
+                    if (needsFinalRead) {
+                        await this.runLaunchPoll(launchId, false)
+                    }
+                }
+                if (!this.mounted || this.activeLaunchId !== launchId) return ok
+                this.activeLaunchId = undefined
+                const zones = this.latestLaunchZones
+                const refused = !ok && isAllZonesRefused(zones)
+                if (refused) {
+                    this.setState({submitting: false, launchZones: zones, launchRefused: true})
+                    this.refreshSizesAfterRefusal()
+                } else {
+                    this.latestLaunchZones = []
+                    this.setState({submitting: false, launchZones: [], launchRefused: false, launchType: ''})
+                }
+                return ok
+            })
     }
 
     rateOf = (type: string): number | undefined => {
@@ -967,12 +1179,9 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     </li>
                 })}
             </ul>
-            <div className="vd-work-notes">
-                {needs.includes('arm') && needs.includes('x64') && <div className="vd-launch__note">Not sure? Pick x64. Software built for Intel or AMD will not run on ARM.</div>}
-                <div className="vd-launch__note vd-launch__note--reserve">
-                    {sharedSize ? `${linuxPrices ? (cpuOnlyNote ? 'Linux CPU prices for' : 'Linux prices for') : (cpuOnlyNote ? 'CPU prices compare' : 'Prices compare')} ${sharedSize.vcpus} vCPU · ${sharedSize.gib} GiB.${linuxPrices ? ' Windows costs more.' : ''}` : ''}
-                </div>
-            </div>
+            {(sharedSize || (!this.state.needComparisonLoaded && needs.length > 1)) && <div className="vd-launch__note vd-launch__note--reserve" aria-hidden={!sharedSize || undefined}>
+                {sharedSize ? `${linuxPrices ? (cpuOnlyNote ? 'Linux CPU prices for' : 'Linux prices for') : (cpuOnlyNote ? 'CPU prices compare' : 'Prices compare')} ${sharedSize.vcpus} vCPU · ${sharedSize.gib} GiB.${linuxPrices ? ' Windows costs more.' : ''}` : ''}
+            </div>}
         </div>
     }
 
@@ -1140,15 +1349,16 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
             }
             case 'machine': {
                 const typeName = values.instance_type.trim(), selected = this.instanceTypesInfo[typeName]
-                const rate = typeName ? this.rateOf(typeName) : undefined, level = selected ? levelOf(selected) : undefined
+                const rate = typeName ? this.rateOf(typeName) : undefined, reading = selected ? readingOf(selected) : undefined
                 const gpuRow = !!(selected && hasGpu(selected))
+                const showReading = !!(reading && (warning(reading.level) || gpuRow)) && !this.state.submitting
                 return {
                     value: gpuRow && selected ? gpuLead(selected) : <Mono>{typeName}</Mono>,
                     sub: <>
                         {gpuRow && selected ? <span className="vd-outline__sub">{cpuMemFacts(selected)} · <Mono>{typeName}</Mono></span>
                             : selected ? <span className="vd-outline__sub">{sizeFacts(selected, false)}</span>
                             : values.allow_custom_instance_type ? <span className="vd-outline__sub">Custom EC2 type</span> : null}
-                        {warning(level) && <span className="vd-inline vd-outline__sub" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
+                        {showReading && reading && <span className="vd-inline vd-outline__sub" style={{color: availabilityColor(reading.level)}}><AvailabilityBars reading={reading}/>{availabilityText(reading)}</span>}
                     </>,
                     trailing: rate !== undefined ? <Mono className="vd-outline__rate">{this.money(rate)}/h</Mono> : undefined,
                 }
@@ -1242,17 +1452,74 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
         </ol>
     }
 
-    renderFooter() {
-        const {values, submitting, openStep} = this.state, blocker = this.blocker(values)
+    renderLaunchProgress(offered: InstanceTypeRecord[], selected: InstanceTypeRecord | undefined) {
+        const {submitting, launchZones, launchRefused, launchType, error} = this.state
+        const askedType = launchType || this.state.values.instance_type.trim()
+        if (submitting && launchZones.length === 0) {
+            return <div className="vd-launch-progress vd-launch-progress--pending" role="status">
+                <div className="vd-launch-progress__head">
+                    <ZoneStatusMark status="trying"/>
+                    <span className="vd-launch-progress__title">
+                        {askedType ? <>Asking AWS for <Mono>{askedType}</Mono></> : 'Asking AWS for your desktop'}
+                    </span>
+                </div>
+            </div>
+        }
+        const hasStarted = launchZones.some(z => z.status === 'started')
+        const hasActiveOrStarted = hasStarted || launchZones.some(z => z.status === 'trying')
+        const swap = launchRefused && selected ? likeForLike(selected, offered) : undefined
+        const swapRate = swap ? this.rateOf(swap.InstanceType) : undefined
+        const title = launchRefused
+            ? (askedType ? <>Asked AWS for <Mono>{askedType}</Mono></> : 'Asked AWS for your desktop')
+            : hasStarted
+                ? (askedType ? <>Starting <Mono>{askedType}</Mono></> : 'Starting your desktop')
+                : (askedType ? <>Asking AWS for <Mono>{askedType}</Mono></> : 'Asking AWS for your desktop')
+        return <div className={`vd-launch-progress${launchRefused ? ' vd-launch-progress--refused' : ''}`}>
+            <div className="vd-launch-progress__head">
+                {submitting && !hasActiveOrStarted && <ZoneStatusMark status="trying"/>}
+                <span className="vd-launch-progress__title">{title}</span>
+            </div>
+            <p className="vd-launch-progress__hint">A zone is one of AWS's separate sites in this region.</p>
+            <ol className="vd-launch-progress__zones">
+                {launchZones.map((entry, index) => {
+                    const name = formatZoneName(entry.zone, index)
+                    const status = entry.status ?? 'waiting'
+                    return <li key={`${entry.zone ?? ''}-${index}`} className={`vd-zone vd-zone--${status}`}>
+                        <ZoneStatusMark status={status}/>
+                        <span className="vd-zone__name">
+                            {name.label}{name.id && <>{' '}<Mono className="vd-zone__az">({name.id})</Mono></>}
+                        </span>
+                        <span className="vd-zone__status">{hasStarted && status === 'waiting' ? 'Not needed' : zoneStatusText(status)}</span>
+                    </li>
+                })}
+            </ol>
+            {launchRefused && error && <p className="vd-launch-progress__error" role="alert">{error}</p>}
+            {launchRefused && <div className="vd-launch-progress__actions">
+                {swap
+                    ? <Button variant="primary" fullWidth onClick={() => this.useRefusalSwap(swap.InstanceType)}>
+                        Switch to {swap.InstanceType}{swapRate !== undefined && `, ${this.money(swapRate)}/h`}
+                    </Button>
+                    : <Button variant="primary" fullWidth onClick={this.openMachineAfterRefusal}>
+                        Choose another size
+                    </Button>}
+                <Button variant="normal" formAction="submit">Try again</Button>
+            </div>}
+        </div>
+    }
+
+    renderFooter(offered: InstanceTypeRecord[]) {
+        const {values, submitting, openStep, launchRefused, launchZones} = this.state, blocker = this.blocker(values)
         const typeName = values.instance_type.trim(), selected = typeName ? this.instanceTypesInfo[typeName] : undefined
-        const level = selected ? levelOf(selected) : undefined, rate = typeName ? this.rateOf(typeName) : undefined
+        const reading = selected ? readingOf(selected) : undefined, rate = typeName ? this.rateOf(typeName) : undefined
+        const showReading = !!(reading && (warning(reading.level) || hasGpu(selected))) && !submitting
+        const showProgress = submitting || (launchRefused && launchZones.length > 0)
         return <div className="vd-launch__foot">
             {typeName && <div className="vd-launch__receipt">
                 <div className="vd-launch__machine">
                     <Mono className="vd-launch__machine-type">{typeName}</Mono>
                     {selected && <span className="vd-quiet vd-launch__machine-specs">{sizeFacts(selected, false)}</span>}
-                    {warning(level) && <span className="vd-inline vd-size__level" style={{color: availabilityColor(level)}}><AvailabilityBars level={level}/>{AVAILABILITY_TEXT[level]}</span>}
-                    {!warning(level) && values.hibernate_instance && <span className="vd-quiet">Hibernation on · size can't change later</span>}
+                    {showReading && reading && <span className="vd-inline vd-size__level" style={{color: availabilityColor(reading.level)}}><AvailabilityBars reading={reading}/>{availabilityText(reading)}</span>}
+                    {!warning(reading?.level) && values.hibernate_instance && <span className="vd-quiet">Hibernation on · size can't change later</span>}
                 </div>
                 {rate !== undefined && <div className="vd-launch__cost">
                     <span className="vd-launch__total-line">
@@ -1262,27 +1529,29 @@ class VirtualDesktopCreateSessionForm extends Component<VirtualDesktopCreateSess
                     <span className="vd-launch__cost-sub"><Mono>{this.money(rate)}/h</Mono></span>
                 </div>}
             </div>}
-            {blocker && !submitting && <div className="vd-launch__missing" id="vd-launch-missing" role="status">
+            {blocker && !showProgress && <div className="vd-launch__missing" id="vd-launch-missing" role="status">
                 {blocker.detailsError && openStep !== 'details'
                     ? <button type="button" className="vd-launch__missing-link" onClick={() => this.openDetailsForError(this.detailsErrors(values))}>{blocker.text}</button>
                     : blocker.text}
             </div>}
-            <Button variant="primary" formAction="submit" fullWidth disabled={!!blocker && !submitting} loading={submitting}
-                loadingText="Requesting your desktop. This can take up to a minute.">Launch desktop</Button>
+            {showProgress
+                ? this.renderLaunchProgress(offered, selected)
+                : <Button variant="primary" formAction="submit" fullWidth disabled={!!blocker}>Launch desktop</Button>}
         </div>
     }
 
     render() {
         if (!this.state.open) return null
-        const {values, submitting, announcement} = this.state, projects = this.availableProjects()
+        const {values, submitting, announcement, launchRefused, launchZones} = this.state, projects = this.availableProjects()
         const offered = offeredSizes(this.state.sizes, values.base_os, this.allDenied())
+        const formError = launchRefused && launchZones.length > 0 ? undefined : (this.state.error || undefined)
         return <>
             <div className="vd-launch__scrim" aria-hidden="true" onClick={() => !submitting && this.hideForm()}/>
             <aside className="vd-launch" aria-label="New desktop" onKeyDown={event => { if (event.key === 'Escape' && !submitting) this.hideForm() }}>
                 <form onSubmit={this.handleSubmit} noValidate>
-                    <Form errorText={this.state.error || undefined}
+                    <Form errorText={formError}
                         header={<div className="vd-launch__head"><h2>New desktop</h2><Button variant="icon" iconName="close" ariaLabel="Close new desktop" onClick={() => this.hideForm()}/></div>}
-                        actions={this.renderFooter()}>
+                        actions={this.renderFooter(offered)}>
                         <div className="vd-launch__body" ref={this.bodyRef}>
                             {this.renderOutline(projects, offered)}
                             <div className="ui-sr-only" role="status" aria-live="polite">{announcement}</div>

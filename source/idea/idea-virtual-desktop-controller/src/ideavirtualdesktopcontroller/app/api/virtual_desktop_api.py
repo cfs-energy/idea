@@ -20,6 +20,7 @@ from ideavirtualdesktopcontroller.app.sessions.dcv_session_recovery import (
 
 import ideavirtualdesktopcontroller
 from ideadatamodel import (
+    CreateSessionRequest,
     ListSoftwareStackRequest,
     ListSoftwareStackResponse,
     ListPermissionsRequest,
@@ -51,6 +52,7 @@ from ideadatamodel import constants
 from ideasdk.api import ApiInvocationContext, BaseAPI
 from ideasdk.utils import Utils
 from ideavirtualdesktopcontroller.app.events.events_utils import EventsUtils
+from ideavirtualdesktopcontroller.app.sessions.launch_progress import LaunchProgress
 from ideavirtualdesktopcontroller.app.permission_profiles.virtual_desktop_permission_profile_db import (
     VirtualDesktopPermissionProfileDB,
 )
@@ -1169,6 +1171,13 @@ class VirtualDesktopAPI(BaseAPI):
                 security_groups=server.security_groups,
             ),
         )
+
+    def launch_progress(self, context: ApiInvocationContext):
+        """where this create reports each zone, when the portal asked to follow it"""
+        launch_id = context.get_request_payload_as(CreateSessionRequest).launch_id
+        if Utils.is_empty(launch_id):
+            return None
+        return LaunchProgress(self.context, context.get_username(), launch_id)
 
     def complete_create_session_request(
         self, session: VirtualDesktopSession, context: ApiInvocationContext

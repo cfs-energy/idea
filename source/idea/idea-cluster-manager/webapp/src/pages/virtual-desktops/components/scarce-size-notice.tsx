@@ -10,7 +10,7 @@ import {Box, Button, Link, SpaceBetween, StatusIndicator} from "../../../ui";
 import {VirtualDesktopClient} from "../../../client";
 import {VirtualDesktopSession} from "../../../client/data-model";
 import {AppContext} from "../../../common";
-import {AvailabilityBars, levelOf, likeForLike, needsNewerSize, newerLikeForLike} from "../../../components/availability/availability";
+import {AvailabilityBars, levelOf, likeForLike, needsNewerSize, newerLikeForLike, readingOf} from "../../../components/availability/availability";
 
 interface Props {
     session: VirtualDesktopSession
@@ -141,6 +141,7 @@ export default function ScarceSizeNotice(props: Props) {
     }
 
     const current = reading.current
+    const targetReading = readingOf(target, current?.IdeaAvailability?.desktop_zone)
     const hasGpu = !!(current?.GpuInfo?.Gpus?.length || target?.GpuInfo?.Gpus?.length)
     const cell = (text: React.ReactNode, strong = false) => <Box variant="small" fontWeight={strong ? 'bold' : 'normal'}>{text}</Box>
     const muted = (text: string) => <Box variant="small" color="text-body-secondary">{text}</Box>
@@ -149,8 +150,8 @@ export default function ScarceSizeNotice(props: Props) {
         <SpaceBetween size="xs">
             {reading.unavailable
                 ? <span className="vd-inline">
-                    <AvailabilityBars level="available"/>
-                    <Box variant="small" fontWeight="bold">{target.InstanceType} has capacity in this zone</Box>
+                    <AvailabilityBars reading={targetReading ?? {level: 'available'}}/>
+                    <Box variant="small" fontWeight="bold">{target.InstanceType} {targetReading?.confirmed ? 'has capacity in this zone' : 'is likely available in this zone'}</Box>
                 </span>
                 : <Box variant="small" fontWeight="bold">{target.InstanceType} is the current {/^[a-z]+/.exec(target.InstanceType)?.[0]} type</Box>}
             <div role="table" aria-label="Size comparison" className="vd-offer__table mono">

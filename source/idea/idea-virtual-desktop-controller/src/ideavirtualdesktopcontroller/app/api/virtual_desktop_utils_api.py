@@ -11,6 +11,8 @@
 import ideavirtualdesktopcontroller
 from ideadatamodel import exceptions, errorcodes, constants
 from ideadatamodel.virtual_desktop import (
+    GetLaunchProgressRequest,
+    GetLaunchProgressResponse,
     ListSupportedOSResponse,
     ListScheduleTypesResponse,
     ListSupportedGPUResponse,
@@ -30,6 +32,7 @@ from ideadatamodel.virtual_desktop import (
 from ideasdk.api import ApiInvocationContext
 from ideasdk.utils import Utils
 from ideavirtualdesktopcontroller.app.api.virtual_desktop_api import VirtualDesktopAPI
+from ideavirtualdesktopcontroller.app.sessions import launch_progress
 
 
 class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
@@ -44,10 +47,22 @@ class VirtualDesktopUtilsAPI(VirtualDesktopAPI):
             'VirtualDesktopUtils.ListScheduleTypes': self.list_schedule_types,
             'VirtualDesktopUtils.ListAllowedInstanceTypes': self.list_allowed_instance_types,
             'VirtualDesktopUtils.ListAllowedInstanceTypesForSession': self.list_allowed_instance_types_for_session,
+            'VirtualDesktopUtils.GetLaunchProgress': self.get_launch_progress,
             'VirtualDesktopUtils.GetBasePermissions': self.get_base_permissions,
             'VirtualDesktopUtils.ListPermissionProfiles': self.list_permission_profiles,
             'VirtualDesktopUtils.GetPermissionProfile': self.get_permission_profile,
         }
+
+    def get_launch_progress(self, context: ApiInvocationContext):
+        """the caller's own launch only: the row is keyed by the signed-in user"""
+        request = context.get_request_payload_as(GetLaunchProgressRequest)
+        context.success(
+            GetLaunchProgressResponse(
+                zones=launch_progress.read(
+                    self.context, context.get_username(), request.launch_id
+                )
+            )
+        )
 
     def get_base_permissions(self, context: ApiInvocationContext):
         context.success(

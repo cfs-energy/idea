@@ -17,6 +17,7 @@ export interface InstanceGpuInfo {
 
 export interface InstanceAvailabilityInfo {
     level?: string
+    confirmed?: boolean
     zones?: Record<string, string>
     desktop_zone?: string
 }

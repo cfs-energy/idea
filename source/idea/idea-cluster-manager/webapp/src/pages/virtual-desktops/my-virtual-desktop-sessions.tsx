@@ -959,7 +959,7 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                 projectsLoadFailed={this.state.userProjectsFailed}
                 deniedInstanceTypes={this.virtualDesktopSettings?.dcv_session?.instance_types?.deny}
                 costs={this.state.costs}
-                onSubmit={(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id) => {
+                onSubmit={(session_name, username, project_id, base_os, software_stack_id, session_type, instance_type, storage_size, hibernation_enabled, vpc_subnet_id, _admin_custom_instance_type, launch_id) => {
                     return this.getVirtualDesktopClient().createSession({
                         session: {
                             name: session_name,
@@ -981,7 +981,8 @@ class MyVirtualDesktopSessions extends Component<MyVirtualDesktopSessionsProps, 
                                 project_id: project_id
                             },
                             type: session_type
-                        }
+                        },
+                        launch_id
                     }).then(result => {
                         this.getCreateSessionForm().hideForm()
                         this.setSession(result.session!).finally()

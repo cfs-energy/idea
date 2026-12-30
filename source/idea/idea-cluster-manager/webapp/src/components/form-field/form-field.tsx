@@ -29,14 +29,18 @@ import ReactMarkdown from "react-markdown";
 
 /** param names whose values are paths, cloud ids or instance types */
 const MONO_NAME = /(^|_)(path|paths|dir|directory|folder|file|cwd|ami|ami_id|instance_type|instance_types|subnet_id|subnet_ids|security_group_ids?|arn|cidr|cidr_block)$/
-import {AvailabilityBars, availabilityLabel, isAvailabilityLevel} from "../availability/availability";
+import {asAvailabilityReading, AvailabilityBars, availabilityLabel} from "../availability/availability";
+
+const choiceReading = (choice?: SocaUserInputChoice) =>
+    asAvailabilityReading({level: choice?.availability, confirmed: choice?.availability_confirmed})
 
 // a desktop size's signal bars before its name and the level word at the right
 function availabilityOption(choice: SocaUserInputChoice): Partial<SelectProps.Option> {
-    if (!isAvailabilityLevel(choice.availability)) {
+    const reading = choiceReading(choice)
+    if (!reading) {
         return {}
     }
-    return {iconSvg: <AvailabilityBars level={choice.availability}/>, labelTag: availabilityLabel(choice.availability)}
+    return {iconSvg: <AvailabilityBars reading={reading}/>, labelTag: availabilityLabel(reading)}
 }
 
 /** A param's validation, with the words to show when its regex does not match. */
@@ -1503,11 +1507,14 @@ class IdeaFormField extends Component<IdeaFormFieldProps, IdeaFormFieldState> {
     buildAvailabilityHint(): React.ReactNode {
         const value = Utils.asString(this.state.value)
         const choice = this.availability[value]
-        if (choice?.availability !== 'unavailable' || !choice.suggestion) {
+        const reading = choiceReading(choice)
+        if (reading?.level !== 'unavailable' || !choice?.suggestion) {
             return null
         }
         const suggestion = choice.suggestion
-        return <span>{value} is unavailable right now and will probably not start. <Link variant="primary" onFollow={() => this.setValue(suggestion)}>Switch to {suggestion}</Link>, the same CPU and memory or more, available now.</span>
+        const suggestionReading = choiceReading(this.availability[suggestion])
+        const availabilityText = suggestionReading?.confirmed ? 'available now' : 'likely available'
+        return <span>{value} is unavailable right now and will probably not start. <Link variant="primary" onFollow={() => this.setValue(suggestion)}>Switch to {suggestion}</Link>, the same CPU and memory or more, {availabilityText}.</span>
     }
 
     buildSelect(props: FormFieldProps) {

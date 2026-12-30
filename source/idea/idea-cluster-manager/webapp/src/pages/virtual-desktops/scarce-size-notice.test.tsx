@@ -135,3 +135,15 @@ describe('launch sizes', () => {
         expect(names(launchSizes([gpu('g7.4xlarge', 'available')], false))).toEqual(['g7.4xlarge']);
     });
 });
+
+describe('InstanceTypeLevels confirmed vs likely', () => {
+    it('prints Likely available unless confirmed is true', async () => {
+        const { InstanceTypeLevels } = await import('../../components/availability/availability');
+        render(<InstanceTypeLevels types={['g6.2xlarge', 'g6e.2xlarge']} readings={{
+            'g6.2xlarge': { level: 'available', confirmed: false },
+            'g6e.2xlarge': { level: 'available', confirmed: true },
+        }}/>);
+        expect(screen.getByText('Likely available')).toBeInTheDocument();
+        expect(screen.getByText('Available')).toBeInTheDocument();
+    });
+});

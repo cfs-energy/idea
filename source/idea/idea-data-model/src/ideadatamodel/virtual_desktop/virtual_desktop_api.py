@@ -74,6 +74,9 @@ __all__ = (
     'ListScheduleTypesResponse',
     'ListSupportedGPURequest',
     'ListSupportedGPUResponse',
+    'GetLaunchProgressRequest',
+    'GetLaunchProgressResponse',
+    'LaunchZoneProgress',
     'ListAllowedInstanceTypesRequest',
     'ListAllowedInstanceTypesResponse',
     'ListAllowedInstanceTypesForSessionRequest',
@@ -101,6 +104,7 @@ __all__ = (
 
 from typing import Optional, List, Dict, Any
 
+from ideadatamodel.base import SocaBaseModel
 from ideadatamodel.api import SocaPayload, SocaListingPayload, IdeaOpenAPISpecEntry
 from ideadatamodel.virtual_desktop.virtual_desktop_model import (
     VirtualDesktopSession,
@@ -138,6 +142,8 @@ from ideadatamodel.aws import (  # noqa: F401  (image pipeline payloads, for the
 class CreateSessionRequest(SocaPayload):
     session: Optional[VirtualDesktopSession] = Field(default=None)
     admin_custom_instance_type: Optional[bool] = Field(default=False)
+    # made up by the portal, to follow this launch with VirtualDesktopUtils.GetLaunchProgress
+    launch_id: Optional[str] = Field(default=None, max_length=64)
 
 
 # VirtualDesktopAdmin.CreateSession - Response
@@ -503,6 +509,23 @@ class ListSupportedGPURequest(SocaPayload):
 # VirtualDesktopUtils.ListSupportedGPU - Response
 class ListSupportedGPUResponse(SocaListingPayload):
     listing: Optional[List[str]] = Field(default=None)
+
+
+# VirtualDesktopUtils.GetLaunchProgress - Request
+class GetLaunchProgressRequest(SocaPayload):
+    launch_id: Optional[str] = Field(default=None)
+
+
+class LaunchZoneProgress(SocaBaseModel):
+    zone: Optional[str] = Field(default=None)
+    # waiting, trying, no-capacity, not-offered, started or failed
+    status: Optional[str] = Field(default=None)
+
+
+# VirtualDesktopUtils.GetLaunchProgress - Response: zones in the order they are tried, empty until
+# the launch reaches AWS
+class GetLaunchProgressResponse(SocaPayload):
+    zones: Optional[List[LaunchZoneProgress]] = Field(default=None)
 
 
 # VirtualDesktopUtils.ListAllowedInstanceTypes - Request
@@ -987,6 +1010,13 @@ OPEN_API_SPEC_ENTRIES_VIRTUAL_DESKTOP = [
         request=ListScheduleTypesRequest,
         result=ListScheduleTypesResponse,
         is_listing=True,
+        is_public=False,
+    ),
+    IdeaOpenAPISpecEntry(
+        namespace='VirtualDesktopUtils.GetLaunchProgress',
+        request=GetLaunchProgressRequest,
+        result=GetLaunchProgressResponse,
+        is_listing=False,
         is_public=False,
     ),
     IdeaOpenAPISpecEntry(

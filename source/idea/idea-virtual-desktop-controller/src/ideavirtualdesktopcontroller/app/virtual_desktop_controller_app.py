@@ -35,6 +35,7 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
 )
 from ideavirtualdesktopcontroller.app.api import VirtualDesktopApiInvoker
 from ideavirtualdesktopcontroller.app import instance_availability
+from ideavirtualdesktopcontroller.app.sessions import launch_progress
 from ideavirtualdesktopcontroller.app.virtual_desktop_controller_utils import (
     VirtualDesktopControllerUtils,
     preferred_subnet_pin_warning,
@@ -173,6 +174,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             # without it no warned desktop is deleted, which is the safe side
             self.context.logger('virtual-desktop-controller-app').error(
                 f'the desktop cleanup receipt table could not be initialized: {e}'
+            )
+        try:
+            launch_progress.initialize_table(self.context)
+        except Exception as e:
+            # launches work without it; the portal just cannot show the zones
+            self.context.logger('virtual-desktop-controller-app').error(
+                f'the launch progress table could not be initialized: {e}'
             )
         self._initialize_image_builds()
 

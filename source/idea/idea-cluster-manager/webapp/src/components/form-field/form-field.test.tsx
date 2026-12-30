@@ -71,3 +71,17 @@ it('shows a value set from code when its choice sits in a group', async () => {
     // the switch link in an Unavailable hint sets the size this way
     await vi.waitFor(() => expect(form.current!.getFormField('size')!.state.selectedOption?.value).toBe('g7e.2xlarge'));
 });
+
+it('labels select choices Likely available unless the reading is confirmed', async () => {
+    initTestAppContext();
+    const form = createRef<IdeaForm>();
+    render(<IdeaForm ref={form} name="marker-form" showActions={false}
+                     params={[{name: 'size', title: 'Size', data_type: 'str', param_type: 'select', choices: [
+                         {title: 'g6.2xlarge', value: 'g6.2xlarge', availability: 'available', availability_confirmed: false},
+                         {title: 'g6e.2xlarge', value: 'g6e.2xlarge', availability: 'available', availability_confirmed: true},
+                         {title: 'g5.2xlarge', value: 'g5.2xlarge', availability: 'available'},
+                     ]}]}/>);
+    await vi.waitFor(() => expect(form.current!.getFormField('size')?.state.options.length).toBe(3));
+    const options = form.current!.getFormField('size')!.state.options;
+    expect(options.map((o: any) => o.labelTag)).toEqual(['Likely available', 'Available', 'Likely available']);
+});

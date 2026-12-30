@@ -88,6 +88,8 @@ class SocaUserInputChoice(SocaBaseModel):
     # desktop sizes: available, limited or unavailable, and the value of a like-for-like choice to
     # offer when this one is unavailable (shown by the select; ignored elsewhere)
     availability: Optional[str] = Field(default=None)
+    # a launch of this size came up lately, so available is known and not a guess
+    availability_confirmed: Optional[bool] = Field(default=None)
     suggestion: Optional[str] = Field(default=None)
 
     def __repr__(self):

@@ -121,3 +121,17 @@ it('orders clean families newest generation first (10 > 9 > 8)', () => {
     ] as any);
     expect(groups.map(g => g.family)).toEqual(['r10g', 'r9g', 'r8g']);
 });
+
+it('labels unconfirmed available days as Likely available in the 7-day bar tooltip', async () => {
+    initTestAppContext();
+    const client = AppContext.get().client();
+    vi.spyOn(client.virtualDesktopAdmin(), 'listInstanceTypeCatalog').mockResolvedValue({ listing: [
+        { entry: 'g7e', scope: 'family', disabled: false, offered: true, previous_generation: false, in_use: 0, gpu: true, level: 'available', days: week('AAAUAAA') },
+    ] } as any);
+    render(<InstanceTypeCatalog moduleId="vdc" onSaved={vi.fn()} values={{ dcv_session: { instance_types: { allow: ['g7e'], deny: [] } } }}/>);
+    await screen.findByText('g7e.*');
+    const bar = screen.getByRole('img', { name: 'Unavailable on 1 of the last 7 days' });
+    const titles = Array.from(bar.querySelectorAll('span')).map(el => el.getAttribute('title'));
+    expect(titles).toContain('2026-11-26: Likely available');
+    expect(titles.some(t => t?.endsWith(': Available'))).toBe(false);
+});

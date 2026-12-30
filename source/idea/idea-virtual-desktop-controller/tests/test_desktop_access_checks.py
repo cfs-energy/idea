@@ -377,7 +377,7 @@ def test_parallel_creates_stop_at_the_per_user_limit():
     api.complete_create_session_request = lambda session, context: session
     api.session_utils = Mock()
 
-    def launch(session):
+    def launch(session, progress=None):
         # the row is written only once the host has launched
         time.sleep(0.05)
         rows.append(session)
@@ -405,7 +405,7 @@ def test_parallel_creates_stop_at_the_per_user_limit():
     assert sum(context.success.called for context in contexts) == 1
 
 
-def create_api(acquire=lambda key: None, launch=lambda session: session):
+def create_api(acquire=lambda key: None, launch=lambda session, progress=None: session):
     api = VirtualDesktopUserAPI.__new__(VirtualDesktopUserAPI)
     api.context = Mock()
     api.context.config.return_value.get_int.return_value = 5
@@ -450,7 +450,7 @@ def test_a_create_waiting_in_this_process_is_bounded(monkeypatch):
     monkeypatch.setattr(user_api_module, 'CREATE_LOCK_WAIT_SECONDS', 0.05)
     started = threading.Event()
 
-    def slow_launch(session):
+    def slow_launch(session, progress=None):
         started.set()
         time.sleep(0.5)
         return session

@@ -364,10 +364,14 @@ class VirtualDesktopSessionUtils:
                 )
         self._dcv_health_cursor = result.cursor
 
-    def create_session(self, session: VirtualDesktopSession) -> VirtualDesktopSession:
+    def create_session(
+        self, session: VirtualDesktopSession, progress=None
+    ) -> VirtualDesktopSession:
         # request has been validated and everything.
         try:
-            session.server = self._server_utils.provision_host_for_session(session)
+            session.server = self._server_utils.provision_host_for_session(
+                session, progress=progress
+            )
         except exceptions.SocaException as e:
             # the plain reason built while provisioning. str() would prefix the error code.
             session.failure_reason = e.message
