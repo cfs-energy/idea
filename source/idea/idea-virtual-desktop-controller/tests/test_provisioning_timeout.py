@@ -92,6 +92,7 @@ class FakeSessionDB:
         self.pages = [] if pages is None else pages
         self.requested_cursors: List[Optional[str]] = []
         self.updated: List[VirtualDesktopSession] = []
+        self.history_db = Mock()
 
     def list_all_from_db(self, request) -> SocaListingPayload:
         self.requested_cursors.append(request.cursor)
@@ -287,6 +288,16 @@ def test_the_host_is_released_after_the_reason_is_recorded():
 
 
 # what must be left running
+
+
+def test_a_released_host_ends_the_desktop_run_and_an_unreleased_one_does_not():
+    # an open run goes on being costed until the failed desktop is deleted
+    for response, closed in (({}, 1), ({'ERROR': 'no answer'}, 0)):
+        session_db = FakeSessionDB()
+        utils = build_utils(session_db, FakeEc2Client(), FakeServerUtils(response))
+        session = a_session()
+        assert utils.fail_stuck_provisioning_session(session, 1800) is True
+        assert session_db.history_db.close_runs.call_count == closed
 
 
 def test_a_slow_but_healthy_launch_is_left_alone():

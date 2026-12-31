@@ -744,6 +744,9 @@ class VirtualDesktopSessionUtils:
                 f'could not release host {session.server.instance_id} of session '
                 f'{session.idea_session_id}: {Utils.get_value_as_string("ERROR", response)}'
             )
+            return
+        # ERROR alone does not end a run, a desktop can come back from it. this host cannot.
+        self._session_db.history_db.close_runs(session)
 
     def _capture_failed_host(
         self, session: VirtualDesktopSession, failure_reason: str

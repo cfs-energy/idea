@@ -1107,6 +1107,7 @@ def test_inactive_instance_leaves_recovery(recovery, instance_state, path):
     else:
         assert session.state == 'ERROR'
         assert instance_state in session.failure_reason
+        recovery.db.history_db.close_runs.assert_called_once()
     recovery.broker.create_session.assert_not_called()
     recovery.broker.delete_sessions.assert_not_called()
 

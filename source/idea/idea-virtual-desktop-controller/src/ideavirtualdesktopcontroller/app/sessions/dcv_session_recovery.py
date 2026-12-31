@@ -162,6 +162,7 @@ class DcvSessionRecovery:
         else:
             session.state = VirtualDesktopSessionState.ERROR
             session.failure_reason = f'Your desktop instance is {state} and its session cannot be recovered. Contact your administrator.'
+            self.db.history_db.close_runs(session)
         self.save(session)
         return True
 

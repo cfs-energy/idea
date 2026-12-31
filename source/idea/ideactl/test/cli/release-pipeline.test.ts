@@ -608,13 +608,13 @@ test('the archive is pushed unchanged, read back as the recorded digest, and a c
     const result = publish(h, outputs, { RELEASE_CANDIDATE: '4' });
     assert.equal(result.status, 0, result.output);
     const commands = h.commands;
-    const pushes = commands.filter((args) => args[0] === 'skopeo' && args[3]?.startsWith('oci-archive:'));
+    const pushes = commands.filter((args) => args[0] === 'skopeo' && args.at(-2)?.startsWith('oci-archive:'));
     assert.equal(pushes.length, 1);
-    assert.deepEqual(pushes[0], ['skopeo', 'copy', '--preserve-digests',
+    assert.deepEqual(pushes[0], ['skopeo', 'copy', '--retry-times', '3', '--preserve-digests',
       `oci-archive:${join(h.directory, '.runner-temp/control-plane-image/control-plane.tar')}`, `docker://${REPOSITORY}:build-test-commit-5-2`]);
     const writes = imagetoolsWrites(commands);
     assert.equal(writes.length, 1);
-    assert.deepEqual(writes[0], ['skopeo', 'copy', '--preserve-digests', `docker://${CANDIDATE_IMAGE}`, `docker://${REPOSITORY}:1.2.3-rc.4`]);
+    assert.deepEqual(writes[0], ['skopeo', 'copy', '--retry-times', '3', '--preserve-digests', `docker://${CANDIDATE_IMAGE}`, `docker://${REPOSITORY}:1.2.3-rc.4`]);
     // the tag is read back as the recorded digest, after the write
     const readBack = commands.slice(commands.indexOf(writes[0]!) + 1)
       .filter((args) => args[2] === 'imagetools' && args[3] === 'inspect' && args[4] === `${REPOSITORY}:1.2.3-rc.4`);
@@ -893,7 +893,7 @@ test('promotion re-tags the candidate digest and republishes its files unchanged
     assert.equal(result.status, 0, result.output);
     const commands = h.commands;
     const writes = imagetoolsWrites(commands);
-    assert.deepEqual(writes, RELEASED_TAGS.map((tag) => ['skopeo', 'copy', '--preserve-digests', `docker://${CANDIDATE_IMAGE}`, `docker://${tag}`]));
+    assert.deepEqual(writes, RELEASED_TAGS.map((tag) => ['skopeo', 'copy', '--retry-times', '3', '--preserve-digests', `docker://${CANDIDATE_IMAGE}`, `docker://${tag}`]));
     const write = commands.indexOf(writes.at(-1)!);
     const verified = commands.slice(write + 1).filter((args) => args[2] === 'imagetools' && args[3] === 'inspect' && args.includes('--raw'));
     assert.deepEqual(verified.map((args) => args[4]), RELEASED_TAGS, 'each released tag is read back after the write');

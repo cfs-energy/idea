@@ -375,7 +375,7 @@ jobs:
           fi
           REPOSITORY="${ECR_REGISTRY}/${CONTROL_PLANE_IMAGE_NAME}"
           # The archive's own manifest bytes, so the registry digest is the one the build recorded.
-          skopeo copy --preserve-digests "oci-archive:${RUNNER_TEMP}/control-plane-image/control-plane.tar" "docker://${REPOSITORY}:${TEMP_TAG}"
+          skopeo copy --retry-times 3 --preserve-digests "oci-archive:${RUNNER_TEMP}/control-plane-image/control-plane.tar" "docker://${REPOSITORY}:${TEMP_TAG}"
           # The digest is the hash of the manifest bytes the registry serves for a reference.
           digest() { local sum; sum=$(docker buildx imagetools inspect "$1" --raw | sha256sum) || return 1; echo "sha256:${sum%% *}"; }
           test "$(digest "${REPOSITORY}:${TEMP_TAG}")" = "$DIGEST"
@@ -402,7 +402,7 @@ jobs:
             fi
             # A copy of the exact manifest, as above: a tag written any other way can name a new
             # index around it, whose digest is not the one recorded.
-            skopeo copy --preserve-digests "docker://${IMAGE}" "docker://${RC_TAG}"
+            skopeo copy --retry-times 3 --preserve-digests "docker://${IMAGE}" "docker://${RC_TAG}"
             for TRY in 1 2 3 4 5 6; do
               test "$(digest "$RC_TAG")" = "$DIGEST" && exit 0
               echo "::warning::${RC_TAG} does not read back as ${DIGEST} yet (try ${TRY}/6)"
@@ -607,7 +607,7 @@ jobs:
           # Copies of the exact manifest, as the candidate tag was written, so each tag names the
           # recorded digest and not a new index around it.
           for TAG in "v${VERSION}" "${VERSION}" latest; do
-            skopeo copy --preserve-digests "docker://${IMAGE}" "docker://${REPOSITORY}:${TAG}"
+            skopeo copy --retry-times 3 --preserve-digests "docker://${IMAGE}" "docker://${REPOSITORY}:${TAG}"
           done
           # public ECR can serve a stale manifest for a few seconds after the tags move
           for TAG in "v${VERSION}" "${VERSION}" latest; do

@@ -705,6 +705,7 @@ class ApiInvocationHandler:
             return {
                 'header': {'namespace': 'ErrorResponse', 'request_id': Utils.uuid()},
                 'success': False,
+                'error_code': errorcodes.GENERAL_ERROR,
                 'message': UNEXPECTED_ERROR_MESSAGE,
             }
 
