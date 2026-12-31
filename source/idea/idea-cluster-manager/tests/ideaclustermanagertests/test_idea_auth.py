@@ -752,6 +752,29 @@ def test_issue_service_token_enforces_scopes_same_refusal_and_rate_limit(idea_en
     assert disabled_exc.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
 
 
+def test_older_client_pair_is_read_only_when_there_is_no_service_pair(idea_env):
+    idea_env.cfg.put('scheduler.client_id', 'old-id')
+    idea_env.cfg.put('scheduler.client_secret', 'old-example')
+    read = []
+    get_secret = idea_env.cfg.get_secret
+    idea_env.cfg.get_secret = lambda key, *args, **kwargs: (
+        read.append(key) or get_secret(key, *args, **kwargs)
+    )
+    request = IssueServiceTokenRequest(
+        client_id='sched-client-id', client_secret='example-one'
+    )
+
+    assert idea_env.accounts.issue_service_token(request, source='10.0.0.5')
+    assert 'scheduler.service_client_id' in read
+    assert 'scheduler.client_id' not in read
+
+    # a module whose stack has not written a service pair still signs in with its own
+    idea_env.cfg.put('scheduler.service_client_id', '')
+    request = IssueServiceTokenRequest(client_id='old-id', client_secret='old-example')
+    assert idea_env.accounts.issue_service_token(request, source='10.0.0.5')
+    assert 'scheduler.client_id' in read
+
+
 def test_api_invoker_masks_service_token_and_break_glass_secrets(idea_env):
     invoker = ClusterManagerApiInvoker(idea_env.ctx)
 

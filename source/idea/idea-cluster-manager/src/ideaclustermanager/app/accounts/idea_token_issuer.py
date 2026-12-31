@@ -482,6 +482,9 @@ class IdeaTokenIssuer:
                     continue
                 seen_pairs.add(pair)
                 clients.append((cid, csecret, allowed_scopes))
+                # a module sends its service pair whenever it has one, and this role may
+                # not read the older pair beside it
+                break
 
         return clients
 

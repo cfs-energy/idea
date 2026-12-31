@@ -3,7 +3,10 @@ Statement:
   - Effect: Allow
     Action:
       - dynamodb:GetItem
-    Resource: '{{ context.arns.get_ddb_table_arn("accounts.users") }}'
+    Resource:
+      - '{{ context.arns.get_ddb_table_arn("accounts.users") }}'
+      # an API token carries no groups; its owner's are looked up on each check
+      - '{{ context.arns.get_ddb_table_arn("accounts.groups") }}'
 
   - Effect: Allow
     Action:

@@ -14,7 +14,7 @@
 import LocalStorageService from "./local-storage-service";
 import {User} from "../client/data-model";
 import IdeaException from "../common/exceptions";
-import {clearSignedOut, markSignedOut} from "../common/session-return";
+import {clearSignedOut, markSignedOut, rememberReturnPath} from "../common/session-return";
 import {AUTH_LOGIN_CHALLENGE, AUTH_PASSWORD_RESET_REQUIRED, UNAUTHORIZED_ACCESS} from "../common/error-codes";
 import Utils from "../common/utils";
 import {JwtTokenClaims} from "../common/token-utils";
@@ -471,6 +471,8 @@ class AuthService {
             return true
         })
         if (!explicit && (!guardSaved || this.autoSsoDisabled)) return Promise.resolve(false)
+        // the automatic redirect leaves before any route renders, so the page asked for is kept here
+        rememberReturnPath((window.location.hash ?? '').replace(/^#/, ''), false)
         window.location.href = window.idea.app.sso_url
         // Navigation replaces this page; do not trigger callers' logout/login routing meanwhile.
         return new Promise<boolean>(() => {})

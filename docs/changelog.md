@@ -123,6 +123,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 
 ### Fixed
 
+* **Links to a portal page survive single sign-on**: opening a link while signed out now lands on that page after sign-in. The automatic redirect to the identity provider used to lose it and open Home.
 * **Directory accounts require a password**: Active Directory marks an account added over a connection without TLS as needing no password. IDEA now clears that mark when it sets the account's password, and on the next change to an account that already has it.
 * **Moving to an existing directory**: a cluster moved from a directory IDEA created to an existing one (`directoryservice.use_existing`) keeps `directory_id` and the administrator secret settings when its `directoryservice` module is next deployed. Before, that deploy deleted them.
 * **sudo settings file on Linux desktops** is written with mode `0440`, which `visudo -c` expects.

@@ -1926,7 +1926,10 @@
       {
         "Action": "dynamodb:GetItem",
         "Effect": "Allow",
-        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users"
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.groups"
+        ]
       },
       {
         "Action": [
@@ -2391,7 +2394,10 @@
       {
         "Action": "dynamodb:GetItem",
         "Effect": "Allow",
-        "Resource": "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users"
+        "Resource": [
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.users",
+          "arn:aws:dynamodb:us-east-2:123456789012:table/sample-one.accounts.groups"
+        ]
       },
       {
         "Action": [

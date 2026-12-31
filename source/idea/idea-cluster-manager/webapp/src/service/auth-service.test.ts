@@ -1,6 +1,7 @@
 import {vi} from 'vitest';
 import AuthService, {AuthServiceProps} from './auth-service';
 import {JwtTokenClaims} from '../common/token-utils';
+import {peekReturnPath} from '../common/session-return';
 
 const claims: JwtTokenClaims = {
     username: 'user', groups: [], issued_at: 1, expires_at: 2, auth_time: 1,
@@ -137,6 +138,20 @@ it('preserves the initial SSO redirect when no callback status is present', asyn
     window.location.href = 'https://portal.example/';
     await expect(new AuthService(props).isLoggedIn()).resolves.toBe(false);
     expect(window.location.href).toBe('https://portal.example/');
+});
+
+it.each([
+    ['#/home/account-settings', '/home/account-settings'],
+    ['#/costs/all?period=last_month', '/costs/all?period=last_month'],
+    ['#/', null],
+    ['', null]
+])('keeps the page %s across the automatic redirect', async (hash, expected) => {
+    delete window.idea.app.sso_auth_status;
+    window.location.hash = hash;
+    new AuthService(props).isLoggedIn();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(window.location.href).toBe('/sso');
+    expect(peekReturnPath()).toBe(expected);
 });
 
 it.each([false, undefined])('leaves non-SSO clusters at login (sso=%s)', async sso => {
