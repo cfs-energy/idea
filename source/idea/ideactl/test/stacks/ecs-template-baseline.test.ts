@@ -72,6 +72,7 @@ export function templateDigest(template: any): string {
 // Active Directory security groups keep only outbound UDP 0-1024.
 // New clusters start in the IDEA token state with an asymmetric KMS signing key, no Cognito user pool,
 // standalone module service client secrets, and the internal ALB certificate injected into the DCV broker.
+// The scheduler and the desktop controller can read the groups of an API token's owner.
 // Keep hashing every field except the three validated random values above.
 test('all eleven ECS module templates match the reviewed v26.11.1 baseline', async () => {
   const baseline = JSON.parse(readFileSync(new URL('./ecs-sunset-digests.json', import.meta.url), 'utf8'));
