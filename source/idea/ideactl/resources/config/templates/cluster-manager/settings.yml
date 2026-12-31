@@ -27,7 +27,8 @@ web_portal:
   title: 'IDEA'
   logo: ~
   subtitle: ~
-  copyright_text: 'Copyright {year} Amazon Inc. or its affiliates. All Rights Reserved.'
+  # empty: the default footer text
+  copyright_text: ~
 
   # valid values: in-memory (recommended), local-storage
   # falls back to local-storage automatically when the browser can't activate a serviceworker (e.g. no valid tls cert)
@@ -50,8 +51,8 @@ web_portal:
     # valid values: wtd, mtd, qtd, ytd
     period: mtd
 
-  # valid values: my-jobs, my-desktops, files, my-costs, reports
-  default_landing_page: my-costs
+  # valid values: home, my-jobs, my-desktops, files, my-costs, reports
+  default_landing_page: home
 
   # optional external dashboard embedded in the web portal via a sandboxed iframe.
   # the nav entry and page stay hidden unless enabled is true and url is an http(s) url.

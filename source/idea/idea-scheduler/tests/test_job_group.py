@@ -77,7 +77,6 @@ def test_job_group_base_os_divergence():
         {'enable_instance_store': True},
         {'enable_placement_group': True},
         {'enable_system_metrics': True},
-        {'enable_anonymous_metrics': True},
         {
             'enable_scratch': True,
             'scratch_storage_size': SocaMemory(value=600, unit=SocaMemoryUnit.GB),

@@ -436,6 +436,13 @@ export class DirectoryServiceStack extends IdeaBaseStack {
       clusterSettings['directory_id'] = this.activedirectory.ad.ref;
       clusterSettings['root_username_secret_arn'] = this.activedirectory.credentials.getUsernameSecretArn();
       clusterSettings['root_password_secret_arn'] = this.activedirectory.credentials.getPasswordSecretArn();
+    } else {
+      // The settings resource deletes a row it published before and no longer does. A cluster moved from
+      // a directory this stack made to an existing one would lose the rows that name the existing one.
+      for (const key of ['directory_id', 'root_username_secret_arn', 'root_password_secret_arn']) {
+        const value = this.context.config.getString(`directoryservice.${key}`);
+        if (!isEmpty(value)) clusterSettings[key] = value;
+      }
     }
     this.updateClusterSettings(clusterSettings);
   }

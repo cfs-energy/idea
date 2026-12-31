@@ -47,8 +47,6 @@ import {
     RemoveSudoUserResult,
     ResetPasswordRequest,
     ResetPasswordResult,
-    GetModuleInfoRequest,
-    GetModuleInfoResult,
     UpdateMyPreferencesRequest,
     UpdateMyPreferencesResult
 } from './data-model'
@@ -76,13 +74,6 @@ class AccountsClient extends IdeaBaseClient<AuthAdminClientProps>{
     reconcileUsers(req: {dry_run: boolean; override_max_disable_fraction?: boolean}): Promise<ReconcileReport> {
         // reads every user from the directory before it answers
         return this.apiInvoker.invoke_alt('Accounts.ReconcileUsers', req, false, LONG_REQUEST_TIMEOUT);
-    }
-
-    getModuleInfo(): Promise<GetModuleInfoRequest> {
-        return this.apiInvoker.invoke_alt<GetModuleInfoRequest, GetModuleInfoResult>(
-            'App.GetModuleInfo',
-            {}
-        )
     }
 
     createUser(req: CreateUserRequest): Promise<CreateUserResult> {

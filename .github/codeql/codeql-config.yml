@@ -1,0 +1,8 @@
+name: idea
+# shipped code only: test fixtures carry made-up passwords and ids that read as real data flows
+paths-ignore:
+  - '**/tests/**'
+  - '**/test/**'
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - source/idea/idea-test-utils/**

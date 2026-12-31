@@ -17,8 +17,9 @@ below that limit and no action is needed.
 If the status reads **held after N of N attempts**, the job has used all of
 `scheduler.job_provisioning.max_provisioning_retries`, 3 out of the box. Provisioning has
 stopped retrying and the job will not start on its own. Read the error message, fix what it
-names, then release the job with `qrls <job_id>` or delete it with `qdel <job_id>` and
-resubmit.
+names, then release the job with `qrls <job_id>` or delete it with `qdel <job_id>` (or
+**Delete** on its row) and resubmit. A job left held this way is deleted after
+`scheduler.job_provisioning.held_job_expiry_days`, 14 out of the box; 0 keeps it.
 
 A job whose node stopped because a shared file system of the cluster did not mount (`idea:BootstrapStatus=shared-storage-unavailable`) is held at once, without retries. The reason reads "a shared file system configured for the cluster could not be mounted on the node (<mount directories>). An administrator must check that file system and its network access. This is not a problem with the job or the image". The directories in brackets name the file systems that did not mount; give them to the administrator. Ask an administrator to fix the file system, then release the job with `qrls <job_id>`.
 
@@ -88,7 +89,6 @@ p-10-110-6-141
      pbs_version = unavailable
      ntype = PBS
      state = state-unknown,down
-     resources_available.anonymous_metrics = True
      resources_available.auto_scaling_group = idea-demo-compute-ondemand-103-AutoScalingComputeGroup-YXWJFA4XLGKQ
      resources_available.availability_zone = us-east-2c
      resources_available.base_os = rocky9
@@ -140,7 +140,6 @@ ip-10-110-6-141
      ntype = PBS
      state = free
      pcpus = 18
-     resources_available.anonymous_metrics = True
      resources_available.arch = linux
      resources_available.auto_scaling_group = idea-demo-compute-ondemand-103-AutoScalingComputeGroup-YXWJFA4XLGKQ
      resources_available.availability_zone = us-east-2c

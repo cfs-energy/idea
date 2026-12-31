@@ -1231,20 +1231,6 @@ def image_state(image_name: Optional[str], built_prefix: str) -> str:
     return 'stock'
 
 
-def is_built_image(ec2_client, image_id: Optional[str]) -> bool:
-    """
-    True when this account owns the image, which for IDEA means a build rather than a
-    vendor's stock image. False for anything else, including an id that no longer exists.
-    """
-    if not image_id:
-        return False
-    try:
-        result = ec2_client.describe_images(ImageIds=[image_id], Owners=['self'])
-    except Exception:
-        return False
-    return len(result.get('Images', [])) > 0
-
-
 def root_ebs_mapping(image: Dict) -> Dict:
     """the root device mapping from a DescribeImages image, else the first mapping"""
     mappings = image['BlockDeviceMappings']

@@ -21,20 +21,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
-  SYNTH_READS_FILE,
   cleanupWorkdirs,
   synthSchedulerWithEcs,
   synthVdcWithEcs,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 /** The internal load balancer name the desktop synthesis is given, in place of the captured one. */
 const INTERNAL_ALB_DNS_NAME = "internal.example.invalid";
@@ -48,9 +40,6 @@ interface ObservedRequest {
   readonly path: string;
 }
 
-const ACCOUNT = "123456789012";
-const CLUSTER = "idea-test1";
-const REGION = "us-east-2";
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 /** Exact scheduler exec command the stack must synthesize. */
 const SCHEDULER_HEALTH_COMMAND =
@@ -360,6 +349,10 @@ test("gateway resolver receives the stack endpoint with its scheme", async () =>
 
   assert.match(
     rendered,
-    /\[resolver\]\nurl = "https:\/\/internal\.example\.invalid:8446"\ntls-strict = false/,
+    /\[gateway\][\s\S]*?minimum-tls-version = "tls13"\n\n\[health-check\]/,
+  );
+  assert.match(
+    rendered,
+    /\[resolver\]\nurl = "https:\/\/internal\.example\.invalid:8446"\ntls-strict = false\nminimum-tls-version = "tls13"/,
   );
 });

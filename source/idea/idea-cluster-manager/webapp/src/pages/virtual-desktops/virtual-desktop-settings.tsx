@@ -15,14 +15,14 @@ import {SettingsSection, SettingsSource} from '../cluster-admin/settings-section
 
 import React, {Component, RefObject} from "react";
 
-import {ColumnLayout, Container, Header, SpaceBetween, Table, Button, Box} from "@cloudscape-design/components";
+import {ColumnLayout, Container, Header, SpaceBetween, Table, Box} from "../../ui";
 import IdeaForm from "../../components/form";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import {EnabledDisabledStatusIndicator} from "../../components/common";
 import {Constants} from "../../common/constants";
 import {withRouter} from "../../navigation/navigation-utils";
@@ -554,8 +554,13 @@ class VirtualDesktopSettings extends Component<VirtualDesktopSettingsProps, Virt
 
     render() {
 
-        const getInternalALBUrl = () => {
-            return ConfigUtils.getInternalAlbUrl(this.state.clusterSettings)
+        // the broker answers on the internal ALB: without its DNS name there is no address to show or copy
+        const brokerUrl = (kind: 'client' | 'agent' | 'gateway') => {
+            const base = ConfigUtils.getInternalAlbUrl(this.state.clusterSettings)
+            const title = `${kind[0].toUpperCase()}${kind.slice(1)} URL`
+            return base
+                ? <KeyValue title={title} value={`${base}:${dot.pick(`dcv_broker.${kind}_communication_port`, this.state.vdcSettings)}`} clipboard={true}/>
+                : <KeyValue title={title} type="react-node" value={<Box variant="span" color="text-status-inactive">Host not set</Box>}/>
         }
 
         const isClusterBackupEnabled = () => {
@@ -663,9 +668,9 @@ class VirtualDesktopSettings extends Component<VirtualDesktopSettingsProps, Virt
                                 <KeyValue title="Client Port" value={dot.pick('dcv_broker.client_communication_port', this.state.vdcSettings)}/>
                                 <KeyValue title="Agent Port" value={dot.pick('dcv_broker.agent_communication_port', this.state.vdcSettings)}/>
                                 <KeyValue title="Gateway Port" value={dot.pick('dcv_broker.gateway_communication_port', this.state.vdcSettings)}/>
-                                <KeyValue title="Client URL" value={`${getInternalALBUrl()}:${dot.pick('dcv_broker.client_communication_port', this.state.vdcSettings)}`} clipboard={true}/>
-                                <KeyValue title="Agent URL" value={`${getInternalALBUrl()}:${dot.pick('dcv_broker.agent_communication_port', this.state.vdcSettings)}`} clipboard={true}/>
-                                <KeyValue title="Gateway URL" value={`${getInternalALBUrl()}:${dot.pick('dcv_broker.gateway_communication_port', this.state.vdcSettings)}`} clipboard={true}/>
+                                {brokerUrl('client')}
+                                {brokerUrl('agent')}
+                                {brokerUrl('gateway')}
                             </ColumnLayout>
                         </Container>
                     </SpaceBetween>

@@ -62,7 +62,10 @@ test("single sign-on adapter factory loads action-scoped configuration", async (
   registerSsoCommands(cli, async (options) => {
     selectedProfile = options.awsProfile ?? "";
     return {
-      config: new ClusterConfig([{ key: "identity-provider.cognito.domain_url", value: "https://example.invalid" }]),
+      config: new ClusterConfig([
+        { key: "identity-provider.cognito.domain_url", value: "https://example.invalid" },
+        { key: "cluster.load_balancers.external_alb.load_balancer_dns_name", value: "alb.example.invalid" },
+      ]),
       cognito: {
         async getIdentityProviderByIdentifier() { return {}; },
         async createIdentityProvider() {},
@@ -93,7 +96,10 @@ test("single sign-on adapter factory loads action-scoped configuration", async (
   ], { from: "user" });
 
   assert.equal(selectedProfile, "operator");
-  assert.deepEqual(output, ["Redirect URL", "https://example.invalid/oauth2/idpresponse"]);
+  assert.deepEqual(output, [
+    "Redirect URL", "https://example.invalid/oauth2/idpresponse",
+    "Portal Redirect URL (register this one too)", "https://alb.example.invalid/sso/oauth2/callback",
+  ]);
 });
 
 test("utility adapter factory drives the local service matrix", async () => {

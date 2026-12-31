@@ -4,9 +4,10 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+from cryptography.fernet import InvalidToken
 
 from ideaclustermanager.app.web_portal import WebPortal
-from ideadatamodel import InitiateAuthRequest, errorcodes, exceptions
+from ideadatamodel import InitiateAuthRequest, constants, errorcodes, exceptions
 from ideasdk.config.soca_config import SocaConfig
 
 
@@ -202,6 +203,31 @@ def test_sso_code_redeems_only_with_the_starting_browsers_key(sso):
     assert sso.redeem(f'{state}.{cookie.value}').auth.access_token == 'access'
 
 
+def test_a_finished_sign_in_leaves_no_readable_token_in_the_table(sso):
+    state, cookie = sso.start()
+    sso.callback(state, cookie.value)
+    row = sso.table.get_item(Key={'state': state})['Item']
+    assert not {'access_token', 'refresh_token', 'id_token'} & set(row)
+    assert cookie.value not in str(row)
+    dao = sso.portal.context.accounts.sso_state_dao
+    # what the row holds does not open it
+    for key in (row['browser_key_hash'], state, 'another-browser'):
+        with pytest.raises(InvalidToken):
+            dao.convert_from_db(row, key)
+    assert dao.convert_from_db(row, cookie.value).refresh_token == 'refresh'
+
+
+def test_a_sign_in_finished_by_the_release_before_still_redeems(sso):
+    state, cookie = sso.start()
+    sso.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET access_token = :t, expires_in = :e',
+        ExpressionAttributeValues={':t': 'access', ':e': 3600},
+    )
+    auth = sso.redeem(f'{state}.{cookie.value}').auth
+    assert (auth.access_token, auth.expires_in) == ('access', 3600)
+
+
 def test_sso_code_past_its_time_redeems_nothing(sso):
     state, cookie = sso.start()
     sso.callback(state, cookie.value)
@@ -252,6 +278,86 @@ def test_a_stale_return_url_leaves_the_sign_in_in_progress_alone(sso):
     }
 
 
+@pytest.fixture
+def direct(sso, monkeypatch):
+    """the same portal once the operator has confirmed the provider's redirect URL"""
+    from ideadatamodel import AuthResult
+
+    portal = sso.portal
+    rows = portal.context.config().get_config('identity-provider.cognito')
+    rows.put('sso_idp_provider_type', constants.SSO_IDP_PROVIDER_OIDC)
+    rows.put('sso_callback_confirmed', True)
+    monkeypatch.setattr(
+        portal._oidc_sign_in,
+        'begin',
+        lambda state, _: (
+            f'https://idp.example.com/authorize?state={state}',
+            {'nonce': 'nonce-marker', 'code_verifier': 'verifier-marker'},
+        ),
+    )
+    sso.finish = MagicMock(return_value='user')
+    monkeypatch.setattr(portal._oidc_sign_in, 'finish', sso.finish)
+    sso.pool = portal.context.user_pool
+    sso.pool.sign_in_sso_user.return_value = AuthResult(
+        access_token='access', refresh_token='refresh', id_token='id', expires_in=3600
+    )
+    sso.rows = rows
+    return sso
+
+
+def test_the_portals_own_sign_in_finishes_without_the_domain(direct):
+    state, cookie = direct.start()
+    returned = direct.callback(state, cookie.value)
+    assert returned == {'sso_auth_status': 'SUCCESS', 'sso_auth_code': state}
+    code, kept = direct.finish.call_args.args
+    assert code == 'idp-code'
+    assert (kept['nonce'], kept['code_verifier']) == ('nonce-marker', 'verifier-marker')
+    direct.pool.sign_in_sso_user.assert_called_once_with('user')
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+    init, _ = direct.page(returned, cookie.value)
+    assert direct.redeem(init['sso_auth_code']).auth.access_token == 'access'
+
+
+def test_a_state_finishes_one_sign_in_and_a_replay_never_uses_the_domain(direct):
+    state, cookie = direct.start()
+    assert direct.callback(state, 'another-browser') == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_not_called()
+    direct.finish.side_effect = exceptions.unauthorized_access('refused-marker')
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    row = direct.table.get_item(Key={'state': state})['Item']
+    assert 'nonce' not in row and 'code_verifier' not in row
+    direct.finish.side_effect = None
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_called_once()
+    direct.pool.sign_in_sso_user.assert_not_called()
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+
+
+def test_an_expired_sign_in_is_not_finished(direct):
+    state, cookie = direct.start()
+    direct.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET #ttl = :past',
+        ExpressionAttributeNames={'#ttl': 'ttl'},
+        ExpressionAttributeValues={':past': int(time.time()) - 1},
+    )
+    assert direct.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    direct.finish.assert_not_called()
+
+
+def test_a_sign_in_finishes_the_way_it_started(direct):
+    state, cookie = direct.start()
+    direct.rows.put('sso_callback_confirmed', False)
+    domain_state, domain_cookie = direct.start()
+    direct.rows.put('sso_callback_confirmed', True)
+    assert direct.callback(state, cookie.value)['sso_auth_status'] == 'SUCCESS'
+    direct.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+    returned = direct.callback(domain_state, domain_cookie.value)
+    assert returned['sso_auth_status'] == 'SUCCESS'
+    direct.tokens.get_access_token_using_sso_auth_code.assert_called_once()
+    direct.finish.assert_called_once()
+
+
 @pytest.mark.parametrize('prefix', ['', '__Secure-'])
 def test_a_cookie_without_the_host_prefix_finishes_no_sign_in(sso, prefix):
     state, cookie = sso.start()
@@ -267,7 +373,7 @@ def test_sign_in_work_runs_off_the_event_loop(sso, monkeypatch):
 
     threads = []
     dao = sso.portal.context.accounts.sso_state_dao
-    for name in ('create_sso_state', 'get_sso_state', 'update_sso_state'):
+    for name in ('create_sso_state', 'get_sso_state', 'save_tokens'):
         method = getattr(dao, name)
 
         def recorded(*args, _method=method, **kwargs):
@@ -454,3 +560,279 @@ def test_the_page_with_the_one_time_code_is_not_cached(sso):
     )
     response = asyncio_run(sso.portal.index_route(request))
     assert response.headers.get('Cache-Control') == 'no-store'
+
+
+@pytest.mark.parametrize('base', ['/', '/portal'])
+def test_hashed_files_are_kept_and_the_page_and_named_files_are_asked_for_again(
+    tmp_path, monkeypatch, base
+):
+    import sanic
+    from sanic.compat import Header
+
+    (tmp_path / 'index.html').write_text('{{ app_init_data }}')
+    (tmp_path / 'static' / 'js').mkdir(parents=True)
+    (tmp_path / 'static' / 'js' / 'index.0a1b2c.js').write_text('marker')
+    (tmp_path / 'service-worker.js').write_text('marker')
+    (tmp_path / 'manifest.json').write_text('{}')
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {'cluster-manager': {'web_resources_context_path': base}}
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+    server = MagicMock()
+    server.http_app = sanic.Sanic(f'portal_cache_marker{base.strip("/")}')
+    portal = WebPortal(context, server)
+    portal.initialize()
+    server.http_app.router.finalize()
+    server.http_app.finalize_middleware()
+    middleware = [getattr(m, 'func', m) for m in server.http_app.response_middleware]
+    assert portal.cache_headers in middleware
+
+    def served(path, page=None):
+        route, handler, params = server.http_app.router.get(path, 'GET', None)
+        request = sanic.Request(
+            url_bytes=path.encode(),
+            headers=Header({}),
+            version='1.1',
+            method='GET',
+            transport=None,
+            app=server.http_app,
+        )
+        request.route = route
+        request._match_info = params
+        response = page if page is not None else asyncio_run(handler(request, **params))
+        portal.cache_headers(request, response)
+        return response
+
+    prefix = base.rstrip('/')
+    hashed = served(f'{prefix}/static/js/index.0a1b2c.js')
+    assert hashed.status == 200
+    assert hashed.headers['Cache-Control'] == 'public, max-age=31536000, immutable'
+    for name in ('service-worker.js', 'manifest.json'):
+        assert served(f'{prefix}/{name}').headers['Cache-Control'] == 'no-cache'
+    for path in (base, f'{prefix}/index.html'):
+        page = served(path, sanic.response.html('page'))
+        assert page.headers['Cache-Control'] == 'no-store'
+    # the page with a one-time code keeps its own rule
+    coded = served(
+        base, sanic.response.html('page', headers={'Cache-Control': 'no-store'})
+    )
+    assert coded.headers['Cache-Control'] == 'no-store'
+    # a missing file is never marked to keep
+    missing = served(f'{prefix}/static/js/gone.js', sanic.response.text('', status=404))
+    assert 'Cache-Control' not in missing.headers
+
+
+@pytest.mark.parametrize(
+    'stored, shown',
+    [
+        (None, 'Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc.'),
+        *(
+            (text, 'Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc.')
+            for text in constants.FORMER_DEFAULT_COPYRIGHT_TEXTS
+        ),
+        ('Copyright {year} Sample Organization.', 'Sample Organization.'),
+    ],
+)
+def test_a_former_default_footer_reads_as_the_current_one(stored, shown):
+    context = MagicMock()
+    context.config.return_value.get_string.return_value = stored
+    portal = WebPortal.__new__(WebPortal)
+    portal.context = context
+    text = portal.get_copyright_text()
+    assert shown in text
+    assert '{year}' not in text
+
+
+def test_hosted_sso_state_is_single_use_and_refuses_expired_rows(sso):
+    state, cookie = sso.start()
+    # expire the row before callback
+    sso.table.update_item(
+        Key={'state': state},
+        UpdateExpression='SET #t = :past',
+        ExpressionAttributeNames={'#t': 'ttl'},
+        ExpressionAttributeValues={':past': 1},
+    )
+    assert sso.callback(state, cookie.value) == {'sso_auth_status': 'FAIL'}
+    sso.tokens.get_access_token_using_sso_auth_code.assert_not_called()
+
+    # valid hosted state succeeds once and cannot be replayed
+    fresh_state, fresh_cookie = sso.start()
+    assert sso.callback(fresh_state, fresh_cookie.value)['sso_auth_status'] == 'SUCCESS'
+    assert sso.tokens.get_access_token_using_sso_auth_code.call_count == 1
+    assert sso.callback(fresh_state, fresh_cookie.value) == {'sso_auth_status': 'FAIL'}
+    assert sso.tokens.get_access_token_using_sso_auth_code.call_count == 1
+
+    # callback decodes the fresh sign-in token with verify_user=False so unknown-user cleanup runs
+    assert sso.tokens.decode_token.call_args.kwargs.get('verify_user') is False
+
+
+def test_portal_page_sets_csp_with_fresh_nonce_and_no_store(tmp_path, monkeypatch):
+    import re
+    import sanic
+
+    (tmp_path / 'index.html').write_text(
+        '<script type="application/javascript" nonce="{{ csp_nonce }}">'
+        "let app_init_data = '{{ app_init_data }}'</script>"
+    )
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {
+                    'custom_dashboard': {
+                        'enabled': True,
+                        'url': 'http://grafana.internal:3000/d/abc',
+                    }
+                },
+            }
+        }
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+    server = MagicMock()
+    server.http_app = sanic.Sanic('portal_csp_marker')
+    portal = WebPortal(context, server)
+    portal.build_app_init_data = lambda request: {'version': '1'}
+
+    first = asyncio_run(portal.index_route(MagicMock()))
+    second = asyncio_run(portal.index_route(MagicMock()))
+
+    csp1 = first.headers['Content-Security-Policy']
+    csp2 = second.headers['Content-Security-Policy']
+    nonce1 = re.search(r"'nonce-([^']+)'", csp1).group(1)
+    nonce2 = re.search(r"'nonce-([^']+)'", csp2).group(1)
+    assert nonce1 != nonce2
+    assert f'nonce="{nonce1}"' in first.body.decode()
+    assert f'nonce="{nonce2}"' in second.body.decode()
+    assert first.headers['Cache-Control'] == 'no-store'
+    assert second.headers['Cache-Control'] == 'no-store'
+    assert "script-src 'self' 'nonce-" in csp1
+    assert "'wasm-unsafe-eval'" in csp1
+    assert "'unsafe-eval'" in csp1
+    assert "style-src 'self' 'unsafe-inline'" in csp1
+    assert "object-src 'none'" in csp1
+    assert "base-uri 'self'" in csp1
+    assert "frame-ancestors 'self'" in csp1
+    assert "font-src 'self'" in csp1
+    assert "worker-src 'self' blob:" in csp1
+    assert "img-src 'self' data:;" in csp1
+    assert "connect-src 'self';" in csp1
+    assert 'wss:' not in csp1
+    assert "frame-src 'self' https: http://grafana.internal:3000" in csp1
+
+
+def test_portal_csp_narrows_img_src_to_configured_or_signed_logo_origin(
+    tmp_path, monkeypatch
+):
+    import sanic
+
+    (tmp_path / 'index.html').write_text(
+        '<script type="application/javascript" nonce="{{ csp_nonce }}">'
+        "let app_init_data = '{{ app_init_data }}'</script>"
+    )
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: str(tmp_path))
+
+    # Configured external HTTPS logo adds only its exact origin (never wildcard https:)
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {
+                    'logo': 'https://assets.example:8443/brand/logo.png?v=1'
+                },
+            }
+        }
+    )
+    server = MagicMock()
+    server.http_app = sanic.Sanic('portal_csp_logo_https')
+    portal = WebPortal(context, server)
+    csp = portal._build_content_security_policy('nonce1')
+    assert "img-src 'self' data: https://assets.example:8443;" in csp
+    assert "img-src 'self' data: https:;" not in csp
+
+    # S3-key logo resolved in build_app_init_data is reused without re-signing
+    s3_context = MagicMock()
+    s3_context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {
+                'web_resources_context_path': '/',
+                'web_portal': {'logo': 'logos/brand.png'},
+            }
+        }
+    )
+    s3_context.aws_util.return_value.create_s3_presigned_url.return_value = (
+        'https://demo-bucket.s3.us-west-2.amazonaws.com/logos/brand.png?X-Amz=1'
+    )
+    s3_server = MagicMock()
+    s3_server.http_app = sanic.Sanic('portal_csp_logo_s3')
+    s3_portal = WebPortal(s3_context, s3_server)
+    s3_portal.build_app_init_data = lambda request: {
+        'version': '1',
+        'logo': s3_portal.get_logo_url(),
+    }
+    response = asyncio_run(s3_portal.index_route(MagicMock()))
+    s3_csp = response.headers['Content-Security-Policy']
+    assert (
+        "img-src 'self' data: https://demo-bucket.s3.us-west-2.amazonaws.com;" in s3_csp
+    )
+    assert s3_context.aws_util.return_value.create_s3_presigned_url.call_count == 1
+
+    # Malformed or directive-breaking origins are dropped
+    assert (
+        WebPortal._csp_origin('https://bad.example;script-src/x.png', ('https',))
+        is None
+    )
+    assert WebPortal._csp_origin('http://insecure.example/logo.png', ('https',)) is None
+    assert WebPortal._csp_origin('https://[mistyped/logo.png', ('https',)) is None
+    assert (
+        WebPortal._csp_origin('https://cdn.example:port/logo.png', ('https',)) is None
+    )
+    assert (
+        WebPortal._csp_origin('https://someone' + '@cdn.example/logo.png', ('https',))
+        == 'https://cdn.example'
+    )
+
+
+@pytest.mark.parametrize(
+    ('token_issuer', 'expected'),
+    [(None, True), ('cognito', True), ('idea', False)],
+)
+def test_app_init_data_forgot_password_and_no_local_window_hint(
+    token_issuer, expected, monkeypatch
+):
+    idp = {
+        'cognito': {'sso_enabled': True},
+        'local_sign_in': {'open_until': int(time.time()) + 7200},
+    }
+    if token_issuer is not None:
+        idp['token_issuer'] = token_issuer
+    context = MagicMock()
+    context.config.return_value = SocaConfig(
+        {
+            'cluster-manager': {'web_resources_context_path': '/'},
+            'identity-provider': idp,
+            'global-settings': {
+                'module_sets': {
+                    'default': {'cluster-manager': {'module_id': 'cluster-manager'}}
+                }
+            },
+        }
+    )
+    context.module_set.return_value = 'default'
+    context.cluster_name.return_value = 'sample-cluster'
+    context.aws().aws_region.return_value = 'us-west-2'
+    server = MagicMock()
+    server.get_query_param_as_string.return_value = None
+    monkeypatch.setattr(WebPortal, 'get_web_app_dir', lambda _: '/tmp/webapp')
+
+    portal = WebPortal(context, server)
+    data = portal.build_app_init_data(MagicMock())
+
+    assert data['forgot_password_enabled'] is expected
+    serialized = json.dumps(data).lower()
+    assert 'open_until' not in serialized
+    assert 'local_sign_in' not in serialized
+    assert 'break_glass' not in serialized
+    assert 'token_issuer' not in serialized

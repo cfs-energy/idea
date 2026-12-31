@@ -12,9 +12,9 @@
  */
 
 import React, {Component} from "react";
-import {AppLayout, Flashbar, Grid} from "@cloudscape-design/components";
+import {Flashbar} from "../../ui";
 import {AppContext} from "../../common";
-import './auth.scss'
+import './auth.css'
 import Utils from "../../common/utils";
 import AppLogger from "../../common/app-logger";
 import {maintenanceFlashbarItems} from "../../service/cluster-settings-service";
@@ -78,23 +78,19 @@ class AuthLayout extends Component<AuthLayoutProps, AuthLayoutState> {
 
     render() {
         this.logger.debug(`Rendering AuthLayout component. Ready state: ${this.state.ready}`);
-        return <AppLayout
-            navigationHide={true}
-            toolsHide={true}
-            notifications={this.buildMaintenanceNotifications()}
-            content={
-                this.state.ready && <main className="soca-app-content auth">
-                    <Grid gridDefinition={[
-                        { colspan: { xxs: 12, s: 6, l: 4 }, offset: { xxs: 0, s: 3, l: 4 } },
-                    ]}>
-                        <div className="auth-content-wrapper">
-                            { !this.isLoading() && this.props.content }
-                            <p className="copyright">{ AppContext.get().getCopyRightText() }</p>
-                        </div>
-                    </Grid>
-                </main>
-            }
-        />
+        // Colours come from tokens, so sign-in follows the theme index.tsx applied before any page mounted.
+        return <div className="idea-auth">
+            {this.buildMaintenanceNotifications()}
+            {this.state.ready && <main className="idea-auth__main">
+                <div className="auth-content-wrapper">
+                    <div className="idea-auth__card">
+                        <img className="idea-auth__logo" src={AppContext.get().getLogoUrl() || '/logo.png'} alt=""/>
+                        {!this.isLoading() && this.props.content}
+                    </div>
+                    <p className="copyright">{AppContext.get().getCopyRightText()}</p>
+                </div>
+            </main>}
+        </div>
     }
 }
 

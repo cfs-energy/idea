@@ -21,6 +21,7 @@ import {
   planCostLookbackDefault,
   planDcvUbuntuPins,
   planEcsImageFollowsRelease,
+  planLandingPageDefault,
   planTlsPolicyDefault,
   prepareUpgradeDriftInput,
   publicRegistryImageExists,
@@ -51,6 +52,9 @@ interface Replay {
 function moduleRow(moduleId: string, name: string, status = "deployed"): Record<string, unknown> {
   return { module_id: moduleId, name, type: "app", status, stack_name: `${clusterName}-${moduleId}`, version: "26.10.0" };
 }
+
+/** As a live table holds it: a config module is deployed but has no stack and no version. */
+const globalSettingsRow = { module_id: "global-settings", name: "global-settings", type: "config", status: "deployed", stack_name: null };
 
 function setting(key: string, value: unknown): Record<string, unknown> {
   return { key, value };
@@ -178,6 +182,7 @@ function replay(): Replay {
   const protectionTags = new Map<string, string>();
   const deps: UpgradeDeps = {
     ...base,
+    copySsoProvider: async () => {},
     ecsAccountSettings: { listAccountSettings: async () => [{ name: "awsvpcTrunking", value: "enabled" }] },
     ec2: {
       async describeImages() {
@@ -239,7 +244,7 @@ function replay(): Replay {
       for (const row of rows[`${clusterName}.modules`]!) {
         if (input.moduleIds === undefined || input.moduleIds.includes(String(row["module_id"]))) {
           row["status"] = "deployed";
-          row["version"] = ideaVersion();
+          if (row["type"] !== "config") row["version"] = ideaVersion();
         }
       }
     },
@@ -427,8 +432,8 @@ const U2404_OLD = [
   { key: U2404_SUM, value: `${DCV}/nice-dcv-ubuntu2404-x86_64.tgz.sha256sum` },
 ];
 const U2404_NEW = [
-  { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz` },
-  { key: U2404_SUM, value: "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7" },
+  { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz` },
+  { key: U2404_SUM, value: "13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3" },
 ];
 
 test("load balancer TLS policy rows move to the post-quantum policy only from a retired policy", () => {
@@ -437,19 +442,38 @@ test("load balancer TLS policy rows move to the post-quantum policy only from a 
     return { entries: planTlsPolicyDefault(rows, (line) => lines.push(line)), lines };
   };
   const keys = ["cluster.load_balancers.external_alb.ssl_policy", "cluster.load_balancers.internal_alb.ssl_policy", "vdc.dcv_broker.ssl_policy"];
+  // browsers reach the external listener, so it alone is TLS 1.3 only
+  const moved = keys.map((key, index) => ({ key, value: index === 0 ? "ELBSecurityPolicy-TLS13-1-3-PQ-2025-09" : "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }));
   for (const source of ["template", "cli", undefined]) {
     const result = plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-FS-1-2-Res-2020-10", source })));
-    assert.deepEqual(result.entries, keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" })), String(source));
+    assert.deepEqual(result.entries, moved, String(source));
     assert.deepEqual(result.lines, []);
   }
   // a second upgrade plans nothing
-  assert.deepEqual(plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }))), { entries: [], lines: [] });
+  assert.deepEqual(plan(moved), { entries: [], lines: [] });
+  // the policy the last release set moves on the external listener only
+  assert.deepEqual(plan(keys.map((key) => ({ key, value: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" }))), { entries: [moved[0]], lines: [] });
+  // the documented way back to TLS 1.2 is kept
+  assert.deepEqual(plan([{ key: keys[0], value: "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09" }]).entries, []);
   // an operator's policy stays and is named
   const custom = plan([{ key: keys[0], value: "ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07", source: "api" }]);
   assert.deepEqual(custom.entries, []);
   assert.match(custom.lines[0], /external_alb\.ssl_policy holds .*CNSA2.* so it is not moved/);
   // other keys are not touched
   assert.deepEqual(plan([{ key: "cluster.load_balancers.external_alb.public", value: "ELBSecurityPolicy-FS-1-2-Res-2020-10" }]), { entries: [], lines: [] });
+});
+
+test("the default landing page moves from my-costs to home and nowhere else", () => {
+  const key = "cluster-manager.web_portal.default_landing_page";
+  for (const source of ["template", "cli", "api", undefined]) {
+    assert.deepEqual(planLandingPageDefault([{ key, value: "my-costs", source }]), [{ key, value: "home" }], String(source));
+  }
+  // any other value is the operator's, and a second upgrade finds home and plans nothing
+  for (const value of ["home", "my-jobs", "files", "reports", "", "My-Costs", undefined]) {
+    assert.deepEqual(planLandingPageDefault([{ key, value, source: "api" }]), [], String(value));
+  }
+  // a per-user landing_page lives in the users table, never here; other keys holding my-costs stay
+  assert.deepEqual(planLandingPageDefault([{ key: "cluster-manager.web_portal.title", value: "my-costs" }]), []);
 });
 
 test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact old default", () => {
@@ -479,6 +503,19 @@ test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact
   assert.deepEqual(plan([U2404_OLD[0]]), { entries: [], lines: [] });
   // a second upgrade finds the pinned pair and plans nothing
   assert.deepEqual(plan(U2404_NEW.map((row) => ({ ...row, source: "template" }))), { entries: [], lines: [] });
+  // the 26.11 pin (DCV 25174) is ours, so it moves to the current pin rather than being held as custom
+  const earlier = plan([
+    { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz`, source: "template" },
+    { key: U2404_SUM, value: "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7", source: "template" },
+  ]);
+  assert.deepEqual(earlier, { entries: U2404_NEW, lines: [] });
+  // the earlier url with any other checksum is not ours
+  const tampered = plan([
+    { key: U2404_URL, value: `${DCV}/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz`, source: "cli" },
+    { key: U2404_SUM, value: "0".repeat(64), source: "cli" },
+  ]);
+  assert.deepEqual(tampered.entries, []);
+  assert.equal(tampered.lines.length, 1);
 
   // every old default this release knows moves, and nothing else
   const targets = dcvUbuntuPinTargets();
@@ -489,7 +526,7 @@ test("Ubuntu 24.04/26.04 DCV rows move to the pinned release only from the exact
   });
   const urls = old.filter((row) => row.key.endsWith(".url"));
   const legacyName = (name: string) => name
-    .replace(/^nice-dcv-2026\.0-25174-/, "nice-dcv-")
+    .replace(/^nice-dcv-2026\.0-26285-/, "nice-dcv-")
     .replace(/_2026\.0\.920-1_/, "_");
   const rows = urls.flatMap((row) => [
     { key: row.key, value: `${DCV}/${legacyName(row.value)}`, source: "cli" },
@@ -1687,7 +1724,7 @@ test("the image row follows the release only when it names the release repositor
   for (const image of [
     `${repository}:26.09.4`,
     `${repository}:26.10.0`,
-    `${repository}:build-6e82332-demo1`,
+    `${repository}:build-6e82332-sample`,
     `${repository}@sha256:${"0".repeat(64)}`,
     "private.example/idea-control-plane:26.09.3",
   ]) {
@@ -2013,6 +2050,87 @@ test("a failed deployment still saves values.yml and names the failed stacks", a
     assert.ok(events.indexOf("save-values") > events.indexOf("deploy"));
     // protection stays cleared, as before: a failed stack may still be replacing an instance
     assert.ok(!events.includes("restore:i-sample"));
+  });
+});
+
+/** An earlier release's cluster with a user pool: the deploy publishes what the new stacks do. */
+function withUserPool({ deps, rows }: Replay, settings: Record<string, unknown> = {}): Array<string | undefined> {
+  const table = () => rows[`${clusterName}.cluster-settings`]!;
+  const put = (key: string, value: unknown): void => { table().push({ ...setting(key, value), source: "stack" }); };
+  rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"), moduleRow("cluster-manager", "cluster-manager"));
+  for (const [name, id] of [["identity-provider", "identity-provider"], ["scheduler", "scheduler"], ["virtual-desktop-controller", "vdc"]] as const) {
+    if (!table().some((row) => row["key"] === `global-settings.module_sets.default.${name}.module_id`)) table().push(setting(`global-settings.module_sets.default.${name}.module_id`, id));
+  }
+  put("identity-provider.cognito.user_pool_id", "pool");
+  put("identity-provider.cognito.domain_url", "https://sample-0a1b.auth.us-east-2.amazoncognito.com");
+  put("cluster.load_balancers.external_alb.load_balancer_dns_name", "alb.example.invalid");
+  for (const [key, value] of Object.entries(settings)) table().push(setting(key, value));
+  const removals: Array<string | undefined> = [];
+  const deploy = deps.deploy;
+  deps.deploy = async (input) => {
+    await deploy(input);
+    removals.push(input.removeUserPoolDomain);
+    if (input.moduleIds === undefined) {
+      put("identity-provider.cognito.web_acl_arn", "web-acl");
+      put("identity-provider.cognito.sso_challenge_secret_arn", "secret");
+      put("scheduler.service_token_api", true);
+      put("vdc.service_token_api", true);
+    }
+    if (input.removeUserPoolDomain !== undefined) {
+      rows[`${clusterName}.cluster-settings`] = table().filter((row) => row["key"] !== "identity-provider.cognito.domain_url");
+    }
+  };
+  return removals;
+}
+
+const DOMAIN_UPGRADE = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true, migrationMode: true };
+
+test("an upgrade removes the user pool domain last, after the cluster verified without it", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state);
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    const { events } = state;
+    assert.deepEqual(events.filter((event) => event.startsWith("deploy:")), ["deploy:all", "deploy:identity-provider"]);
+    // the full deploy, which runs before the modules move, is never asked to remove it
+    assert.deepEqual(removals, [undefined, "sample-0a1b"]);
+    assert.ok(events.lastIndexOf("deploy:identity-provider") > events.findIndex((line) => line.startsWith("Cluster verification for")));
+    assert.ok(events.includes("All upgrade phases completed successfully"));
+  });
+});
+
+test("an upgrade with OIDC sign-in keeps the domain, finishes, and prints what is left", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state, {
+      "identity-provider.cognito.sso_enabled": true,
+      "identity-provider.cognito.sso_idp_provider_type": "OIDC",
+    });
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    assert.deepEqual(removals, [undefined]);
+    const said = state.events.join("\n");
+    assert.match(said, /ACTION NEEDED.*https:\/\/alb\.example\.invalid\/sso\/oauth2\/callback.*sso confirm-callback.*sso remove-domain/s);
+    assert.ok(state.events.includes("All upgrade phases completed successfully"));
+  });
+});
+
+test("an upgrade that does not verify keeps the domain and says how to finish", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state);
+    state.deps.cfn.describeStack = async () => ({ StackStatus: "UPDATE_ROLLBACK_COMPLETE", Tags: [{ Key: "idea:ModuleVersion", Value: ideaVersion() }] });
+    await assert.rejects(upgradeCluster(state.deps, DOMAIN_UPGRADE), /verification above found problems/);
+    assert.deepEqual(removals, [undefined]);
+    assert.ok(state.events.some((line) => line.includes("sso remove-domain")));
+  });
+});
+
+test("an upgrade with public access left on keeps the domain and says nothing", async () => {
+  await withFixture(async (state) => {
+    const removals = withUserPool(state, { "identity-provider.cognito.block_public_access": false });
+    await upgradeCluster(state.deps, DOMAIN_UPGRADE);
+    assert.deepEqual(removals, [undefined]);
+    assert.ok(!state.events.some((line) => line.includes("public sign-in domain")));
+    // the configuration sync adds missing rows only: the operator's false stays
+    const row = state.rows[`${clusterName}.cluster-settings`]!.filter((entry) => entry["key"] === "identity-provider.cognito.block_public_access");
+    assert.deepEqual(row.map((entry) => entry["value"]), [false]);
   });
 });
 
@@ -2489,5 +2607,277 @@ test("a values file naming FSx for Lustre for apps storage stops the upgrade bef
       /FSx for Lustre is not supported for the apps storage/);
     assert.deepEqual(writes, []);
     assert.ok(!events.some((event) => event.startsWith("deploy") || event === "delete-eol"));
+  });
+});
+
+test("two-run upgrade: older Cognito cluster is refused without --migration-mode before any write", async () => {
+  await withFixture(async ({ deps, rows, events }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+    );
+    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"));
+    const writes: string[] = [];
+    const configWriter = deps.configWriter;
+    deps.configWriter = async (input) => { writes.push("configWriter"); return configWriter(input); };
+
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /--migration-mode/,
+    );
+    assert.deepEqual(writes, []);
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+});
+
+test("two-run upgrade: Run 1 warns on SAML, keeps Cognito as issuer, and writes migration=ready after verification", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "SAML"),
+    );
+    rows[`${clusterName}.modules`]!.push(moduleRow("identity-provider", "identity-provider"), globalSettingsRow);
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      migrationMode: true,
+    });
+
+    const settings = rows[`${clusterName}.cluster-settings`]!;
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.idea.migration")?.["value"], "ready");
+    assert.notEqual(settings.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"], "idea");
+    assert.ok(out.some((line) => line.includes("SAML")));
+    assert.ok(out.some((line) => line.includes("Run 1")));
+  });
+});
+
+test("two-run upgrade: Run 2 refuses SAML and refuses behind modules before mutating anything", async () => {
+  // Refuses SAML on Run 2.
+  await withFixture(async ({ deps, rows, events }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "SAML"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+    ];
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /Run 2 refuses a cluster on SAML/i,
+    );
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+
+  // Refuses when a deployed module is still behind this release.
+  await withFixture(async ({ deps, rows, events }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: "26.11.0" },
+    ];
+    await assert.rejects(
+      upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true }),
+      /scheduler[\s\S]*--migration-mode/,
+    );
+    assert.ok(!events.some((event) => event.startsWith("deploy")));
+  });
+});
+
+test("two-run upgrade: Run 2 needs a confirmed redirect URL, and copies the provider before switching the issuer", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.cognito.domain_url", "https://sample.auth.example.invalid"),
+      setting("identity-provider.cognito.sso_enabled", true),
+      setting("identity-provider.cognito.sso_idp_provider_type", "OIDC"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [{ ...moduleRow("identity-provider", "identity-provider"), version: ideaVersion() }];
+    const issuer = () => rows[`${clusterName}.cluster-settings`]!.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"];
+    const options = { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true };
+    const issuerAtCopy: unknown[] = [];
+    deps.copySsoProvider = async () => { issuerAtCopy.push(issuer()); throw new Error("copy failed"); };
+
+    await assert.rejects(upgradeCluster(deps, options), /sso confirm-callback/);
+    assert.deepEqual(issuerAtCopy, []);
+
+    rows[`${clusterName}.cluster-settings`]!.push(setting("identity-provider.cognito.sso_callback_confirmed", true));
+    await assert.rejects(upgradeCluster(deps, options), /copy failed/);
+    assert.equal(issuerAtCopy.length, 1);
+    assert.notEqual(issuerAtCopy[0], "idea");
+    assert.notEqual(issuer(), "idea");
+  });
+});
+
+test("two-run upgrade: Run 2 switches token_issuer to idea, keeps the user pool, and prints sso remove-user-pool", async () => {
+  await withFixture(async ({ deps, rows }) => {
+    const current = ideaVersion();
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+      { ...moduleRow("vdc", "virtual-desktop-controller"), version: current },
+      globalSettingsRow,
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, { clusterName, awsRegion, baseOs: "amazonlinux2023", moduleSet: "default", force: true, acceptConfigDrift: true });
+
+    const settings = rows[`${clusterName}.cluster-settings`]!;
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.token_issuer")?.["value"], "idea");
+    assert.equal(settings.find((row) => row["key"] === "identity-provider.cognito.user_pool_id")?.["value"], "us-east-2_TESTPOOL1");
+    assert.ok(out.some((line) => line.includes("sso remove-user-pool")));
+  });
+});
+
+test("two-run upgrade: interrupted Run 1 and Run 2 both resume cleanly", async () => {
+  const current = ideaVersion();
+  // Interrupted Run 1 resumes and finishes migration=ready.
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("cluster.upgrade_module_set_owners", { default: ["cluster", "identity-provider", "scheduler"] }),
+      setting("cluster.deployment_id", "dep-run1-resume"),
+      setting("identity-provider.deployment_id", "dep-run1-resume"),
+      setting("scheduler.deployment_id", "dep-old"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("cluster", "cluster"), version: current },
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: "26.10.0" },
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      migrationMode: true,
+    });
+    assert.ok(out.some((line) => line.includes("dep-run1-resume")));
+    assert.equal(rows[`${clusterName}.cluster-settings`]!.find((row) => row["key"] === "identity-provider.idea.migration")?.["value"], "ready");
+  });
+
+  // Interrupted Run 2 (token_issuer already idea) resumes and finishes.
+  await withFixture(async ({ deps, rows }) => {
+    rows[`${clusterName}.cluster-settings`]!.push(
+      setting("identity-provider.cognito.user_pool_id", "us-east-2_TESTPOOL1"),
+      setting("identity-provider.idea.migration", "ready"),
+      setting("identity-provider.token_issuer", "idea"),
+      setting("cluster.upgrade_module_set_owners", { default: ["cluster", "identity-provider", "scheduler"] }),
+      setting("cluster.deployment_id", "dep-run2-resume"),
+      setting("identity-provider.deployment_id", "dep-run2-resume"),
+      setting("scheduler.deployment_id", "dep-run1"),
+    );
+    rows[`${clusterName}.modules`] = [
+      { ...moduleRow("cluster", "cluster"), version: current },
+      { ...moduleRow("identity-provider", "identity-provider"), version: current },
+      { ...moduleRow("scheduler", "scheduler"), version: current },
+    ];
+    const out: string[] = [];
+    deps.out = (line) => out.push(line);
+
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+    });
+    assert.ok(out.some((line) => line.includes("dep-run2-resume")));
+    assert.ok(out.some((line) => line.includes("sso remove-user-pool")));
+  });
+});
+
+test("preview-upgrade and upgrade-cluster print a non-blocking notice for enabled sunset stacks without override, and nothing when none match", async () => {
+  // With matching and non-matching stacks: only enabled sunset stacks without allow_sunset_os appear
+  await withFixture(async (state) => {
+    await routineReleaseFixture(state);
+    const { deps, rows } = state;
+    rows[`${clusterName}.vdc.controller.software-stacks`] = [
+      { stack_id: "ss-rhel8", base_os: "rhel8", name: "Legacy RHEL 8", enabled: true },
+      { stack_id: "ss-rhel8-allowed", base_os: "rhel8", name: "Allowed RHEL 8", enabled: true, allow_sunset_os: true },
+      { stack_id: "ss-rocky8-disabled", base_os: "rocky8", name: "Disabled Rocky 8", enabled: false },
+      { stack_id: "ss-rhel10", base_os: "rhel10", name: "Current RHEL 10", enabled: true },
+    ];
+
+    const previewOut: string[] = [];
+    const previewDeps = Object.create(deps) as UpgradeDeps;
+    previewDeps.out = (line) => previewOut.push(line);
+    previewDeps.loadUpgradeDriftInput = (options) => prepareUpgradeDriftInput(deps, options, true);
+    const report = await configUpgradePreview(previewDeps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      skipReleaseImageCheck: true,
+    });
+    assert.deepEqual(report.blockingFindings, []);
+    const previewText = previewOut.join("\n");
+    assert.match(previewText, /NOTICE:.*Legacy RHEL 8.*ss-rhel8.*rhel8 -> rhel10/);
+    assert.match(previewText, /Allow new desktops/);
+    assert.ok(!previewText.includes("ss-rhel8-allowed"));
+    assert.ok(!previewText.includes("ss-rocky8-disabled"));
+    assert.ok(!previewText.includes("ss-rhel10"));
+
+    // upgrade-cluster also prints the notice before mutating and does not block
+    const upgradeOut: string[] = [];
+    deps.out = (line) => upgradeOut.push(line);
+    await upgradeCluster(deps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      moduleSet: "default",
+      force: true,
+      acceptConfigDrift: true,
+      skipReleaseImageCheck: true,
+    });
+    const upgradeText = upgradeOut.join("\n");
+    assert.match(upgradeText, /NOTICE:.*Legacy RHEL 8.*ss-rhel8/);
+  });
+
+  // When no enabled sunset stacks lack the override, nothing is printed
+  await withFixture(async (state) => {
+    await routineReleaseFixture(state);
+    const { deps, rows } = state;
+    rows[`${clusterName}.vdc.controller.software-stacks`] = [
+      { stack_id: "ss-rhel8-allowed", base_os: "rhel8", name: "Allowed RHEL 8", enabled: true, allow_sunset_os: true },
+      { stack_id: "ss-rhel10", base_os: "rhel10", name: "Current RHEL 10", enabled: true },
+    ];
+    const previewOut: string[] = [];
+    const previewDeps = Object.create(deps) as UpgradeDeps;
+    previewDeps.out = (line) => previewOut.push(line);
+    previewDeps.loadUpgradeDriftInput = (options) => prepareUpgradeDriftInput(deps, options, true);
+    const report = await configUpgradePreview(previewDeps, {
+      clusterName,
+      awsRegion,
+      baseOs: "amazonlinux2023",
+      skipReleaseImageCheck: true,
+    });
+    assert.deepEqual(report.notices, undefined);
+    assert.ok(!previewOut.join("\n").includes("NOTICE:"));
   });
 });

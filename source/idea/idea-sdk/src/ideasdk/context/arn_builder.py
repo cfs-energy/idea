@@ -70,12 +70,6 @@ class ArnBuilder:
             resource=f'log-group:/{self.config.get_string("cluster.cluster_name")}{suffix}',
         )
 
-    def get_log_stream_arn(self) -> str:
-        return self.get_arn(
-            service='logs',
-            resource=f'log-group:/{self.config.get_string("cluster.cluster_name")}*:log-stream:*',
-        )
-
     def get_lambda_log_group_arn(self, suffix: str = None) -> str:
         if suffix is None:
             suffix = '*'
@@ -150,20 +144,6 @@ class ArnBuilder:
                 's3', 'ec2-amd-windows-drivers', aws_account_id='', aws_region=''
             ),
         ]
-
-    @property
-    def alb_listener_rule_arn(self) -> str:
-        return self.get_arn(
-            service='elasticloadbalancing',
-            resource=f'listener-rule/app/{self.config.get_string("cluster.cluster_name")}*/*/*',
-        )
-
-    @property
-    def alb_listener_arn(self) -> str:
-        return self.get_arn(
-            service='elasticloadbalancing',
-            resource=f'listener/app/{self.config.get_string("cluster.cluster_name")}*/*/*',
-        )
 
     @property
     def target_group_arn(self) -> str:

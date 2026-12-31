@@ -22,15 +22,16 @@ from ideasdk.context import SocaContext
 from ideasdk.utils import Utils
 from ideaclustermanager.app.accounts.ldapclient.ldap_utils import LdapUtils
 
-from typing import Optional, Dict, List, Tuple
+from typing import Callable, Optional, Dict, List, Tuple
 import ast
 import ldap  # noqa
+from ldap.dn import escape_dn_chars  # noqa
 from ldap.filter import escape_filter_chars  # noqa
 from ldap.ldapobject import LDAPObject  # noqa
 from ldap.controls import SimplePagedResultsControl  # noqa
 from ldap.controls.vlv import VLVRequestControl, VLVResponseControl  # noqa
 from ldap.controls.sss import SSSRequestControl, SSSResponseControl  # noqa
-from ldappool import ConnectionManager  # noqa
+from ldappool import ConnectionManager, StateConnector  # noqa
 from abc import abstractmethod
 from contextlib import contextmanager, nullcontext
 import base64
@@ -161,6 +162,7 @@ class AbstractLDAPClient:
             use_pool=Utils.get_as_bool(
                 options.connection_pool_enabled, DEFAULT_LDAP_ENABLE_CONNECTION_POOL
             ),
+            connector_cls=self.connector_class(),
         )
 
     # ldap wrapper methods
@@ -303,12 +305,8 @@ class AbstractLDAPClient:
         # this comes at a significant performance hit and needs to be assessed based on no. of users and size of directory
         conn = None
         try:
-            conn = ldap.initialize(self.ldap_uri)
-            conn.bind_s(
-                who=self.ldap_root_bind,
-                cred=self.ldap_root_password,
-                method=ldap.AUTH_SIMPLE,
-            )
+            conn = self.connector_class()(self.ldap_uri)
+            conn.simple_bind_s(self.ldap_root_bind, self.ldap_root_password)
 
             page_size = Utils.get_as_int(page_size, DEFAULT_LDAP_PAGE_SIZE)
             page_start = Utils.get_as_int(start, DEFAULT_LDAP_PAGE_START)
@@ -351,9 +349,6 @@ class AbstractLDAPClient:
         return self.context.config().get_string(
             'directoryservice.provider', required=True
         )
-
-    def is_openldap(self) -> bool:
-        return self.ds_provider == constants.DIRECTORYSERVICE_OPENLDAP
 
     def is_activedirectory(self) -> bool:
         return self.ds_provider in (
@@ -474,6 +469,10 @@ class AbstractLDAPClient:
             return None
         return Utils.get_value_as_string('SecretString', result)
 
+    def connector_class(self) -> Callable[..., StateConnector]:
+        """What opens a connection for the root account, in the pool and outside it."""
+        return StateConnector
+
     def root_password_binds(self, password: str) -> bool:
         """Try a bind as the root user with a candidate password, outside the connection pool."""
         try:
@@ -486,6 +485,44 @@ class AbstractLDAPClient:
             return True
         except ldap.INVALID_CREDENTIALS:
             return False
+
+    def resolve_user_bind_dn(self, username: str) -> Optional[str]:
+        """Return the bind DN for a user simple bind."""
+        return self.build_user_dn(escape_dn_chars(username))
+
+    def verify_password(self, username: str, password: str) -> bool:
+        """
+        Verify a user's password with a simple bind over the directory client's
+        configured URI and TLS options, outside the root connection pool.
+        Refuses empty passwords before binding so anonymous binds never succeed.
+        """
+        if (
+            Utils.is_empty(username)
+            or not isinstance(password, str)
+            or len(password) == 0
+        ):
+            return False
+        bind_dn = self.resolve_user_bind_dn(username)
+        if Utils.is_empty(bind_dn):
+            return False
+        timeout = Utils.get_as_float(
+            self.options.connection_timeout, DEFAULT_LDAP_CONNECTION_TIMEOUT
+        )
+        conn = ldap.initialize(self.ldap_uri)
+        try:
+            conn.set_option(ldap.OPT_PROTOCOL_VERSION, ldap.VERSION3)
+            conn.set_option(ldap.OPT_REFERRALS, ldap.OPT_OFF)
+            conn.set_option(ldap.OPT_NETWORK_TIMEOUT, timeout)
+            conn.set_option(ldap.OPT_TIMEOUT, timeout)
+            conn.bind_s(who=bind_dn, cred=password, method=ldap.AUTH_SIMPLE)
+            return True
+        except (ldap.INVALID_CREDENTIALS, ldap.UNWILLING_TO_PERFORM):
+            return False
+        finally:
+            try:
+                conn.unbind_ext_s()
+            except Exception:
+                pass
 
     def refresh_root_username_password(self):
         self._root_username = self.fetch_root_username()
@@ -834,22 +871,6 @@ class AbstractLDAPClient:
     @abstractmethod
     def remove_sudo_user(self, username: str): ...
 
-    def list_sudo_users(self) -> List[str]:
-        result = []
-
-        ldap_result = self.search_s(
-            base=self.ldap_sudoers_base,
-            filterstr=self.ldap_sudoer_filterstr,
-            attrlist=['cn'],
-        )
-
-        for entry in ldap_result:
-            sudo_user = entry[1]
-            username = LdapUtils.get_string_value('cn', sudo_user)
-            result.append(username)
-
-        return result
-
     def get_user(self, username: str, trace=True) -> Optional[Dict]:
         results = self.search_s(
             base=self.ldap_user_base,
@@ -883,11 +904,6 @@ class AbstractLDAPClient:
             (ldap.MOD_REPLACE, 'description', [Utils.to_bytes(description)])
         ]
         self.modify_s(computer_dn, computer_attrs)
-
-    def update_email(self, username: str, email: str):
-        user_dn = self.build_user_dn(username)
-        user_attrs = [(ldap.MOD_REPLACE, 'mail', [Utils.to_bytes(email)])]
-        self.modify_s(user_dn, user_attrs)
 
     def delete_user(self, username: str):
         user_dn = self.build_user_dn(username)
@@ -935,15 +951,3 @@ class AbstractLDAPClient:
                 result.append(user)
 
         return result, SocaPaginator(page_size=page_size, start=start, total=total)
-
-    def authenticate_user(self, username: str, password: str) -> bool:
-        try:
-            user_dn = self.build_user_dn(username)
-            conn = ldap.initialize(self.ldap_uri)
-            # try bind
-            conn.bind_s(who=user_dn, cred=password, method=ldap.AUTH_SIMPLE)
-            # free resources
-            conn.unbind_ext_s()
-            return True
-        except ldap.INVALID_CREDENTIALS:
-            return False

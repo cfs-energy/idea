@@ -196,24 +196,20 @@ integration-test-results/
 
 package.json
 package-lock.json
-yarn.lock
-# The deploy tool is an npm package; its manifest and lockfile are part of the build.
+# The deploy tool and the web portal are npm packages; their manifests and lockfiles are part of the build.
 !source/idea/ideactl/package.json
 !source/idea/ideactl/package-lock.json
+!source/idea/idea-cluster-manager/webapp/package.json
+!source/idea/idea-cluster-manager/webapp/package-lock.json
 
 region_ami_config_backup_*.yml
 base-software-stack-config_backup_*.yaml
 
-# DynamoDB Local scratch from the cluster-manager tests. Carries a per-machine
-# installationId, so it belongs to the developer and not to a public repo.
-source/idea/idea-cluster-manager/tests/dynamodb-local-metadata.json
 source/idea/idea-cluster-manager/tests/*.db
 
 # Claude Code worktrees
 .claude/
 
-# DynamoDB Local metadata written by the test suites
-**/dynamodb-local-metadata.json
 
 # Local renders and captures of the administration tool
 source/idea/ideactl/out/

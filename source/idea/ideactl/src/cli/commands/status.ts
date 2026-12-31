@@ -7,15 +7,19 @@ import { request } from 'node:https';
 
 import type { Command } from 'commander';
 
+import { requiresSignedSearch } from '../../cdk/constructs/analytics.ts';
 import { ClusterConfig, isEmpty, type ModuleInfo } from '../../config/cluster-config.ts';
+import { usesIdeaTokens } from '../../config/user-pool-access.ts';
 import { ExitWithCode, type Deps } from '../cdk-invoker.ts';
 import { ideaVersion } from '../../version.ts';
 import { renderTable } from './config.ts';
+import { firstSignInCommand } from './local-sign-in.ts';
 
 const MODULE_TYPE_APP = 'app';
 
 /** The dashboard route on the external load balancer is opt-in; see the analytics stack. */
 function dashboardsPublished(config: ClusterConfig, moduleId: string): boolean {
+  if (requiresSignedSearch(config) && !config.getBool(`${moduleId}.opensearch.use_existing`, false)) return false;
   return config.getBool(`${moduleId}.opensearch.endpoints.external.enabled`, false) === true;
 }
 
@@ -239,7 +243,7 @@ export function registerStatusCommands(program: Command, deps: Deps): void {
     .requiredOption('--aws-region <aws-region>', 'AWS Region')
     .option('--aws-profile <aws-profile>', 'AWS Profile Name')
     .option('--module-set <module-set>', 'Name of the ModuleSet. Default: default', 'default')
-    .action(async (options: { clusterName: string; awsRegion: string; moduleSet: string }) => {
+    .action(async (options: { clusterName: string; awsRegion: string; awsProfile?: string; moduleSet: string }) => {
       const config = await ClusterConfig.fromDynamoDb(options.clusterName, options.awsRegion, {
         moduleSet: options.moduleSet,
         scan: deps.scan,
@@ -250,5 +254,8 @@ export function registerStatusCommands(program: Command, deps: Deps): void {
         return;
       }
       for (const entry of entries) deps.out(`${entry.key}: ${entry.value}`);
+      if (usesIdeaTokens(config) && !config.getBool('identity-provider.cognito.sso_enabled', false)) {
+        deps.out(`First Sign-In: ${firstSignInCommand(options)}`);
+      }
     });
 }

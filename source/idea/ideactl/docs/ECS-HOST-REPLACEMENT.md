@@ -12,7 +12,7 @@ ideactl deploy ecs --upgrade --cluster-name <CLUSTER_NAME> --aws-region <REGION>
 
 After the ecs stack deploys, `--refresh-hosts` starts an instance refresh of the whole host group (minimum healthy 100%, new hosts first; managed draining moves the tasks) and waits up to 90 minutes for it, then waits for every host to join the directory before the bastion deploys. Check the result with `uname -r` and the image id of a new host.
 
-It acts only when at least one host runs an older launch-template version, which every release that changes the host template produces. Because the image id lives in an SSM parameter rather than in the template, a newer ECS AMI on its own does not create a template version. To pick up an AMI released after your last deploy, start the same refresh on the host auto scaling group (`ecs.capacity_provider` names its capacity provider) yourself: `aws autoscaling start-instance-refresh --auto-scaling-group-name <ASG> --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":300,"ScaleInProtectedInstances":"Refresh"}'`.
+It acts when at least one host runs an older launch-template version or an older image than the parameter names now. Without the option, the command prints how many hosts run an older image and replaces none. To start the same refresh without a deploy, run it on the host auto scaling group (`ecs.capacity_provider` names its capacity provider) yourself: `aws autoscaling start-instance-refresh --auto-scaling-group-name <ASG> --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":300,"ScaleInProtectedInstances":"Refresh"}'`.
 
 Single-task services (the scheduler) stop before their replacement starts, so run the refresh in a maintenance window.
 

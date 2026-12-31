@@ -44,13 +44,15 @@ import { registerReplaceCommands } from './commands/replace.ts';
 import { checkClusterStatus, connectionInfo, liveHttpStatus, modulesTable, registerStatusCommands } from './commands/status.ts';
 import { createLiveUpgradeDeps, liveEcsAccountSettings, registerUpgradeCommands } from './commands/upgrade.ts';
 import { registerRemainingOperatorCommands } from './commands/utils.ts';
+import { firstSignInCommand, registerLocalSignInCommands } from './commands/local-sign-in.ts';
+import { usesIdeaTokens } from '../config/user-pool-access.ts';
 import {
   AwsProfileCredentialsError,
   awsClientOptions,
   formatAwsIdentity,
 } from "./aws-client-options.ts";
 import { DeploymentHelper } from './deployment-helper.ts';
-import { createLiveDeleteClusterDeps, createLiveRemainingOperatorDeps } from "./live-operator-adapters.ts";
+import { createLiveDeleteClusterDeps, createLiveLocalSignInDeps, createLiveRemainingOperatorDeps } from "./live-operator-adapters.ts";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 let actionProfile: string | undefined;
@@ -545,6 +547,10 @@ export async function quickSetup(deps: Deps, options: QuickSetupOptions): Promis
   deps.out(modulesTable(config.modules()));
   deps.out('--- Cluster Connection Info ---');
   for (const entry of connectionInfo(config, awsRegion)) deps.out(`${entry.key}: ${entry.value}`);
+  if (usesIdeaTokens(config) && !config.getBool('identity-provider.cognito.sso_enabled', false)) {
+    deps.out('--- First Sign-In ---');
+    deps.out(`Run this to get the cluster administrator password and open sign-in: ${firstSignInCommand({ clusterName, awsRegion, awsProfile })}`);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -639,6 +645,7 @@ const program = new Command('ideactl')
   registerStatusCommands(program, deps);
   registerUpgradeCommands(program, createLiveUpgradeDeps(deps));
   registerDeleteClusterCommands(program, createLiveDeleteClusterDeps(deps));
+  registerLocalSignInCommands(program, createLiveLocalSignInDeps(deps));
   registerRemainingOperatorCommands(program, createLiveRemainingOperatorDeps(deps));
 
   return program;

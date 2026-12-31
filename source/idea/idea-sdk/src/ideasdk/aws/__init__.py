@@ -9,7 +9,6 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-from ideasdk.aws.aws_endpoints import AwsEndpoints
 from ideasdk.aws.aws_client_provider import (
     AWSClientProviderOptions,
     AwsClientProvider,

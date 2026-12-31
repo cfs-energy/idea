@@ -21,6 +21,9 @@ export interface PbsSelectStatement {
     suffix: string
 }
 
+// `#PBS -l nodes=4,instance_type=...`: the old-style chunk request. PBS Pro rejects it next to a select directive.
+const NODES_DIRECTIVE_REGEX = /^(\s*#PBS\s+-l\s+nodes=)(\d+)([\s\S]*)$/
+
 export function isPbsSelectLine(line: string): boolean {
     return SELECT_DIRECTIVE_REGEX.test(line)
 }
@@ -130,6 +133,7 @@ export function updateJobScriptSelect(jobScript: string, count: number, ncpus: n
     const updatedLines = []
     let shebangIndex = -1
     let selectUpdated = false
+    const hasSelect = lines.some(isPbsSelectLine)
     for (let i = 0; i < lines.length; i++) {
         let line = lines[i]
 
@@ -137,6 +141,10 @@ export function updateJobScriptSelect(jobScript: string, count: number, ncpus: n
             shebangIndex = i
         } else if (isPbsSelectLine(line)) {
             line = mergePbsSelect(line, count, ncpus)
+            selectUpdated = true
+        } else if (!hasSelect && NODES_DIRECTIVE_REGEX.test(line)) {
+            // the nodes directive is this template's chunk line: update its count, never add a select beside it
+            line = line.replace(NODES_DIRECTIVE_REGEX, (_, head, _count, tail) => `${head}${count}${tail}`)
             selectUpdated = true
         }
 
@@ -146,9 +154,9 @@ export function updateJobScriptSelect(jobScript: string, count: number, ncpus: n
     if (!selectUpdated) {
         const select = buildPbsSelect(count, ncpus)
         if (shebangIndex >= 0) {
-            updatedLines.splice(shebangIndex + 1, 0, select, '# Added by IDEA Web Portal')
+            updatedLines.splice(shebangIndex + 1, 0, '# Added by IDEA Web Portal', select)
         } else {
-            updatedLines.splice(0, 0, select, '# Added by IDEA Web Portal')
+            updatedLines.splice(0, 0, '# Added by IDEA Web Portal', select)
         }
     }
 

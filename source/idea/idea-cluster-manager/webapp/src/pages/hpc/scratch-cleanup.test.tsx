@@ -51,7 +51,7 @@ describe('scratch cleanup page', () => {
         vi.spyOn(admin, 'listScratchCleanupUpcoming').mockResolvedValue({listing: []});
         const rows = vi.spyOn(admin, 'listScratchCleanupPreview').mockRejectedValue(new Error('Unauthorized'));
         render(<ScratchCleanupContent/>);
-        expect(await screen.findByText('Only a cluster administrator can see the folder list.')).toBeVisible();
+        expect(await screen.findByText('Only a cluster administrator or manager can see the folder list.')).toBeVisible();
         expect(rows).not.toHaveBeenCalled();
     });
 
@@ -66,14 +66,14 @@ describe('scratch cleanup page', () => {
         setup({settings: {...settings, enabled: false, dry_run: true}});
         expect(await screen.findByText(/Automatic cleanup is off/)).toBeVisible();
         expect(screen.getByText('Lustre Scratch')).toBeVisible();
-        expect(screen.getByText(/970 B of 1000 B/)).toBeVisible();
+        expect(screen.getByText(/970 B of 1,000 B/)).toBeVisible();
     });
 
     it.each([
         [{kill_switch: true}, 'All removals are stopped'],
         [{enabled: false}, 'off'],
         [{dry_run: true}, 'Dry run'],
-        [{}, 'On. A job'],
+        [{}, 'Cleanup is on.'],
     ])('describes mode %j', (changes, text) => {
         expect(modeText({settings: {...settings, ...changes}}).text).toContain(text);
     });
@@ -162,7 +162,7 @@ describe('scratch cleanup page', () => {
             {owner: 'bob', job_id: '3', action: 'scheduled'},
         ]});
         render(<ScratchCleanupContent/>);
-        expect(await screen.findByText('Kept: The owner has an active job.')).toBeVisible();
+        expect(await screen.findByText('The owner has an active job.')).toBeVisible();
         expect(screen.getAllByText('Scheduled')[0]).toBeVisible();
         expect(screen.getByText('3 folders, 1 from failed jobs')).toBeVisible();
         expect(screen.getByRole('button', {name: 'Show more'})).toBeVisible();
@@ -182,7 +182,7 @@ describe('scratch cleanup page', () => {
         render(<ScratchCleanupContent/>);
         expect(await screen.findByRole('button', {name: 'Preview'})).toBeDisabled();
         expect(screen.getByRole('button', {name: 'Run backfill'})).toBeDisabled();
-        expect(screen.getByText('Only a cluster administrator can run a backfill.')).toBeVisible();
+        expect(screen.getByText('Only a cluster administrator or manager can run a backfill.')).toBeVisible();
     });
 
     it('asks for a preview of the file system and offers no way past the active owner rule', async () => {
@@ -242,7 +242,19 @@ describe('scratch cleanup page', () => {
         expect(await screen.findByText('/lustre/alice/123')).toBeVisible();
         await userEvent.click(await screen.findByRole('button', {name: 'Show more'}));
         expect(await screen.findByText('/lustre/bob/9')).toBeVisible();
-        expect(audit).toHaveBeenLastCalledWith({paginator: {page_size: 50, cursor: 'next'}});
+        expect(audit).toHaveBeenLastCalledWith({paginator: {page_size: 10, cursor: 'next'}});
+    });
+
+    it('names array folders and the hourly check, and leaves out log columns no row fills', async () => {
+        const context = initTestAppContext();
+        const admin = context.client().schedulerAdmin();
+        vi.spyOn(admin, 'getScratchCleanupStatus').mockResolvedValue({available: true, file_systems: [fileSystem], settings, runs: [], previews: []});
+        vi.spyOn(admin, 'listScratchCleanupUpcoming').mockResolvedValue({listing: []});
+        vi.spyOn(admin, 'listScratchCleanupAudit').mockResolvedValue({listing: [{...row, path: '/lustre/alice/77[]', action: 'removed', run_id: 'a', requested_by: 'scheduler'}]});
+        render(<ScratchCleanupContent/>);
+        expect(await screen.findByTitle('/lustre/alice/77[]')).toHaveTextContent('/lustre/alice/77 (array)');
+        expect(screen.getByText('Hourly check')).toBeVisible();
+        expect(screen.queryByRole('columnheader', {name: /Items removed/})).toBeNull();
     });
 
     it('reports an error it cannot recover from', async () => {
@@ -253,9 +265,16 @@ describe('scratch cleanup page', () => {
     });
 
     it('formats sizes', () => {
-        expect(formatBytes(undefined)).toBe('-');
+        expect(formatBytes(undefined)).toBe('—');
         expect(formatBytes(512)).toBe('512 B');
         expect(formatBytes(1536)).toBe('1.5 KiB');
-        expect(formatBytes(17 * 2 ** 40)).toBe('17.0 TiB');
+        expect(formatBytes(17 * 2 ** 40)).toBe('17 TiB');
+    });
+});
+
+describe('folder counts', () => {
+    it('says one folder, not "1 folders"', async () => {
+        const {folderCount} = await import('./scratch-cleanup');
+        expect([folderCount(1), folderCount(0), folderCount(3)]).toEqual(['1 folder', '0 folders', '3 folders']);
     });
 });

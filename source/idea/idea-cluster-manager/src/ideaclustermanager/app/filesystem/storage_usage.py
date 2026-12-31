@@ -28,6 +28,7 @@ CACHE_SECONDS = 3600
 REFRESH_SECONDS = 60
 COSTS_WAIT_SECONDS = 120
 SHARED_FOLDER = 'shared'
+TRASH_FOLDER = '.idea-trash'
 STUDY_FOLDERS = 200
 STUDY_SECONDS = 900
 STUDY_REFRESH_SECONDS = 60
@@ -59,6 +60,23 @@ def summary(path, mtime=None):
         unchanged_90_days_bytes=0,
         partial=False,
     )
+
+
+def _split_trash(folders):
+    trash = None
+    visible = []
+    for row in folders:
+        if row.get('name') == TRASH_FOLDER:
+            trash = dict(
+                bytes=row.get('bytes', 0),
+                files=row.get('files', 0),
+                partial=bool(row.get('partial')),
+            )
+        else:
+            visible.append(row)
+    if trash is None:
+        trash = dict(bytes=0, files=0, partial=False)
+    return visible, trash
 
 
 def merge(parent, child):
@@ -414,7 +432,12 @@ class StorageUsageService:
                 progress['done'] += 1
                 if found is None:
                     continue
-                large = [c for c in found['children'] if c['bytes'] >= floor]
+                large = [
+                    c
+                    for c in found['children']
+                    if c['bytes'] >= floor
+                    and not (path == home and c.get('name') == TRASH_FOLDER)
+                ]
                 if large:
                     readable = set(
                         readable_paths_as_user(
@@ -531,6 +554,10 @@ class StorageUsageService:
         if folder is not None:
             result['folder'] = view['total']
             return result
+        visible_folders, trash = _split_trash(result['folders'])
+        result['folders'] = visible_folders
+        result['trash'] = trash
+        result['trash_bytes'] = trash['bytes']
         if not study:
             return result
         running = self._study_for(username, identity, mount, home, refresh)
@@ -662,6 +689,10 @@ class StorageUsageService:
             response['folder'] = response['total']
             response['home'] = home
             return response
+        visible_folders, trash = _split_trash(response['folders'])
+        response['folders'] = visible_folders
+        response['trash'] = trash
+        response['trash_bytes'] = trash['bytes']
         analytics = self._analytics()
         status = analytics.status(home) if analytics is not None else {}
         if status.get('state') == 'initializing':

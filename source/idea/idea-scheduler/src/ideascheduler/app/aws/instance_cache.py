@@ -17,7 +17,7 @@ from ideascheduler.app.app_protocols import InstanceCacheProtocol
 
 from typing import List, Optional, Set
 from threading import Event
-from cacheout import Cache
+from ideasdk.ttl_cache import Cache
 import logging
 
 INSTANCE_CACHE_MAX_SIZE = 10000
@@ -37,7 +37,7 @@ class InMemoryInstanceDB:
         return self._instances.get(key=instance_id)
 
     def get_many(self, instance_ids: List[str]) -> List[EC2Instance]:
-        result = self._instances.get_many(iteratee=instance_ids)
+        result = self._instances.get_many(instance_ids)
         return list(result.values())
 
     def add(self, instance: EC2Instance):
@@ -210,8 +210,6 @@ class InstanceCache(InstanceCacheProtocol):
         self._db = InMemoryInstanceDB(context=self._context)
         self._is_ready = Event()
 
-        self._instance_being_provisioned = Cache()
-
         self._job_metrics = {}
         self._job_group_metrics = {}
         self._queue_profile_metrics = {}
@@ -230,11 +228,6 @@ class InstanceCache(InstanceCacheProtocol):
         kwargs.setdefault('module_id', self._context.module_id())
         return self._db.query(**kwargs)
 
-    def list_dcv_instances(self, cluster_name: str, **kwargs) -> List[EC2Instance]:
-        kwargs.setdefault('cluster_name', cluster_name)
-        kwargs.setdefault('node_type', constants.NODE_TYPE_DCV_HOST)
-        return self._db.query(**kwargs)
-
     def get_instance(self, instance_id: str) -> Optional[EC2Instance]:
         return self._db.get(instance_id=instance_id)
 
@@ -245,12 +238,6 @@ class InstanceCache(InstanceCacheProtocol):
             db=self._db,
             session_key=session_key,
         )
-
-    def get_job_instance_count(self, job_id: str) -> int:
-        return Utils.get_value_as_int(job_id, self._job_metrics, 0)
-
-    def get_job_group_instance_count(self, job_group: str) -> int:
-        return Utils.get_value_as_int(job_group, self._job_group_metrics, 0)
 
     def get_queue_profile_instance_count(self, queue_profile: str) -> int:
         return Utils.get_value_as_int(queue_profile, self._queue_profile_metrics, 0)

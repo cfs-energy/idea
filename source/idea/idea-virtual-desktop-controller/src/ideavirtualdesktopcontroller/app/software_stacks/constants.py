@@ -36,6 +36,7 @@ SOFTWARE_STACK_DB_ALLOWED_INSTANCE_TYPES_KEY = 'allowed_instance_types'
 
 # the image pipeline never repoints a pinned stack
 SOFTWARE_STACK_DB_IMAGE_PINNED_KEY = 'image_pinned'
+SOFTWARE_STACK_DB_ALLOW_SUNSET_OS_KEY = 'allow_sunset_os'
 SOFTWARE_STACK_DB_OWNER_KEY = 'owner'
 SOFTWARE_STACK_DB_EXPIRES_ON_KEY = 'expires_on'
 

@@ -1,4 +1,6 @@
 import {
+    clusterNodesPerJob,
+    nodesPerJobLimit,
     prepareQueueProfileForSave,
     allowNewFsxLustreInitialValue,
     clearQueueDefault,
@@ -12,8 +14,16 @@ import {
     getJobWaitingSignals,
     JobUtils,
     ncpusExceedsCoresMessage,
-    parseWalltimeSeconds
+    parseWalltimeSeconds,
+    formatShortDateTime,
+    diagnoseJobFailure,
+    displaySavedScriptPath,
+    jobCostSoFar,
+    jobRun,
+    withListJobRates
 } from './hpc-utils';
+import {AppContext} from '../../common';
+import {initTestAppContext} from '../../test-support';
 import {SocaJob} from '../../client/data-model';
 
 const NOW = new Date('2026-08-19T12:00:00Z');
@@ -56,10 +66,10 @@ describe('formatDurationMinutes', () => {
     });
 
     it('renders a dash when there is no duration to show', () => {
-        expect(formatDurationMinutes(null)).toBe('-');
-        expect(formatDurationMinutes(undefined)).toBe('-');
-        expect(formatDurationMinutes(-1)).toBe('-');
-        expect(formatDurationMinutes(Number.NaN)).toBe('-');
+        expect(formatDurationMinutes(null)).toBe('—');
+        expect(formatDurationMinutes(undefined)).toBe('—');
+        expect(formatDurationMinutes(-1)).toBe('—');
+        expect(formatDurationMinutes(Number.NaN)).toBe('—');
     });
 });
 
@@ -468,5 +478,114 @@ describe('prepareQueueProfileForSave (the queue form save)', () => {
         expect('scratch_off_notice' in body).toBe(false)
         expect(body.projects).toEqual([{project_id: 'p1'}])
         expect(body.fsx_lustre_throughput).toBeUndefined()
+    });
+});
+
+it('writes a short date and time in the locale clock, the same clock as the Updated time', () => {
+    const value = '2026-12-14T19:10:00Z';
+    expect(formatShortDateTime(value)).toBe(new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}));
+    expect(formatShortDateTime(undefined)).toBe('\u2013');
+});
+
+it('names the nodes-per-job limit a queue enforces: its own, else the cluster-wide one', () => {
+    expect(nodesPerJobLimit(8, 100)).toBe(8);
+    expect(nodesPerJobLimit(0, 100)).toBe('Cluster limit (100)');
+    expect(nodesPerJobLimit(0, 0)).toBe('No limit');
+    expect(nodesPerJobLimit(0, undefined)).toBe('Cluster limit');
+    expect(clusterNodesPerJob({})).toBe(100);
+    expect(clusterNodesPerJob({job_provisioning: {max_nodes_per_job: 40}})).toBe(40);
+});
+
+describe('displaySavedScriptPath', () => {
+    it('shortens only paths inside the signed-in user home directory', () => {
+        expect(displaySavedScriptPath('/data/home/alice/jobs/run.que', 'alice')).toBe('~/jobs/run.que');
+        expect(displaySavedScriptPath('/home/alice/cases/run.sh', 'alice')).toBe('~/cases/run.sh');
+        expect(displaySavedScriptPath('/data/home/bob/jobs/run.que', 'alice')).toBe('/data/home/bob/jobs/run.que');
+        expect(displaySavedScriptPath('/data/home/alice2/jobs/run.que', 'alice')).toBe('/data/home/alice2/jobs/run.que');
+        expect(displaySavedScriptPath('/projects/aero/jobs/run.que', 'alice')).toBe('/projects/aero/jobs/run.que');
+    });
+});
+
+describe('diagnoseJobFailure', () => {
+    it('says Ran out of memory only when a recorded reason says so; exit 137/265 alone says Killed, often because it ran out of memory', () => {
+        const confirmed = diagnoseJobFailure({
+            job_id: '1',
+            disposition: 'failed',
+            exit_status: 137,
+            status_reason: 'Out of memory on node (exit 137)',
+        });
+        expect(confirmed?.headline).toBe('Ran out of memory');
+        expect(confirmed?.recoveryAction).toBe('raise-memory');
+
+        const bare137 = diagnoseJobFailure({job_id: '2', disposition: 'failed', exit_status: 137});
+        expect(bare137?.headline).toBe('Killed, often because it ran out of memory');
+        expect(bare137?.recoveryAction).toBe('raise-memory');
+
+        const bare265 = diagnoseJobFailure({job_id: '3', disposition: 'failed', exit_status: 265});
+        expect(bare265?.headline).toBe('Killed, often because it ran out of memory');
+        expect(bare265?.recoveryAction).toBe('raise-memory');
+    });
+
+    it('says walltime limit was hit when recorded run time reached requested walltime or reason says so, and never suggests walltime for crashes like signal 11', () => {
+        const byReason = diagnoseJobFailure({
+            job_id: '10',
+            disposition: 'failed',
+            exit_status: 271,
+            status_reason: 'Job exceeded walltime limit',
+        });
+        expect(byReason?.kind).toBe('walltime');
+        expect(byReason?.headline).toMatch(/walltime limit/i);
+        expect(byReason?.recoveryAction).toBe('raise-walltime');
+
+        const byDuration = diagnoseJobFailure({
+            job_id: '11',
+            disposition: 'failed',
+            exit_status: 271,
+            total_time_secs: 14400,
+            params: {walltime: '04:00:00'},
+        });
+        expect(byDuration?.kind).toBe('walltime');
+        expect(byDuration?.recoveryAction).toBe('raise-walltime');
+
+        const earlySigterm = diagnoseJobFailure({
+            job_id: '12',
+            disposition: 'failed',
+            exit_status: 271,
+            total_time_secs: 300,
+            params: {walltime: '04:00:00'},
+        });
+        expect(earlySigterm?.kind).toBe('signal');
+        expect(earlySigterm?.headline).toMatch(/terminated.*signal 15/i);
+        expect(earlySigterm?.recoveryAction).toBeUndefined();
+
+        const segfaultPbs = diagnoseJobFailure({job_id: '13', disposition: 'failed', exit_status: 267});
+        expect(segfaultPbs?.kind).toBe('signal');
+        expect(segfaultPbs?.headline).toMatch(/segmentation fault.*signal 11/i);
+        expect(segfaultPbs?.recoveryAction).toBeUndefined();
+
+        const segfaultShell = diagnoseJobFailure({job_id: '14', disposition: 'failed', exit_status: 139});
+        expect(segfaultShell?.kind).toBe('signal');
+        expect(segfaultShell?.headline).toMatch(/segmentation fault.*signal 11/i);
+        expect(segfaultShell?.recoveryAction).toBeUndefined();
+
+        const aborted = diagnoseJobFailure({job_id: '15', disposition: 'failed', exit_status: 134});
+        expect(aborted?.headline).toMatch(/aborted.*signal 6/i);
+        expect(aborted?.recoveryAction).toBeUndefined();
+    });
+});
+
+describe('withListJobRates', () => {
+    it('prices a running job nobody has finished one like, except on Spot', async () => {
+        initTestAppContext();
+        const ask = vi.spyOn(AppContext.get().client().myCosts(), 'getInstanceTypeRates').mockResolvedValue({rates: {'c8i.4xlarge': 0.75, 'g6.xlarge': 0.8}});
+        const job = (type: string, spot = false) => ({state: 'running', start_time: '2026-12-29T10:00:00Z', params: {instance_types: [type], nodes: 2, spot}}) as any;
+        const jobs = [job('c8i.4xlarge'), job('g6.xlarge', true), job('m5.large')];
+        const recorded = new Map([['m5.large|default', 0.1]]);
+        const rates = await withListJobRates(recorded, jobs.map(jobRun));
+        expect(ask).toHaveBeenCalledWith({instance_types: ['c8i.4xlarge'], base_os: undefined});
+        const now = new Date('2026-12-29T12:00:00Z');
+        expect(jobs.map(each => jobCostSoFar(each, rates, now))).toEqual([3, null, 0.4]);
+        expect(await withListJobRates(rates, jobs.map(jobRun))).toBe(rates);
+        ask.mockRestore();
     });
 });

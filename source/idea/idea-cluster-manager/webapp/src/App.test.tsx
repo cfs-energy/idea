@@ -17,6 +17,7 @@ import { vi } from 'vitest';
 import App from './App';
 import { initTestAppContext } from './test-support';
 import { shellStore } from './pages/home/terminal/shell-store';
+import { toast } from './ui';
 
 describe('web portal app', () => {
     it('mounts and shows the sign-in page when not authenticated', async () => {
@@ -28,7 +29,7 @@ describe('web portal app', () => {
                 <App />
             </HashRouter>
         );
-        const signInElements = await screen.findAllByText('Sign In');
+        const signInElements = await screen.findAllByText('Sign in');
         expect(signInElements.length).toBeGreaterThan(0);
         expect(screen.getByText('Integrated Digital Engineering on AWS')).toBeInTheDocument();
     });
@@ -56,6 +57,14 @@ describe('web portal app', () => {
             act(() => {void onLogout();});
             expect(shellStore.get()).toMatchObject({tabs: [], active: ''}); expect(shellStore.get().targets).toBeUndefined();
             expect(localStorage.getItem('idea.terminal.height')).toBe('500');
+        });
+
+        it('clears the messages shown to the person who signed out', async () => {
+            const {onLogout} = await mount();
+            act(() => {toast.error('Desktop failed to start for alice');});
+            expect(screen.getByText('Desktop failed to start for alice')).toBeInTheDocument();
+            await act(async () => {await onLogout();});
+            expect(screen.queryByText('Desktop failed to start for alice')).toBeNull();
         });
 
         it('forgets the settings read for the person who signed out', async () => {

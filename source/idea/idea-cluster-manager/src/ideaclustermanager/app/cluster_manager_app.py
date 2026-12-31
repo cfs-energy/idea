@@ -13,11 +13,13 @@ from ideaclustermanager.app.accounts.account_reconciler import AccountReconciler
 import threading
 
 import ideasdk.app
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import TokenService, TokenServiceOptions, is_idea_token_issuer
+from ideasdk.auth.token_service import BLOCK_PUBLIC_ACCESS_KEY
 from ideadatamodel import constants
+from ideasdk.aws.ec2_price_list import PRICED_OPERATING_SYSTEMS
 from ideasdk.client.evdi_client import EvdiClient
 from ideasdk.server import SocaServerOptions
-from ideasdk.utils import GroupNameHelper
+from ideasdk.utils import GroupNameHelper, Utils
 
 import ideaclustermanager
 from ideaclustermanager.app.api.api_invoker import ClusterManagerApiInvoker
@@ -45,6 +47,7 @@ from ideaclustermanager.app.accounts.cognito_user_pool import (
     CognitoUserPool,
     CognitoUserPoolOptions,
 )
+from ideaclustermanager.app.accounts.idea_token_issuer import register_jwks_routes
 
 from ideaclustermanager.app.accounts.ldapclient.ldap_client_factory import (
     build_ldap_client,
@@ -70,6 +73,10 @@ from ideaclustermanager.app.notifications.notifications_service import (
 
 from ideaclustermanager.app.costs.personal_costs_store import PersonalCostsStore
 from ideaclustermanager.app.costs.personal_costs_collector import PersonalCostsCollector
+from ideaclustermanager.app.filesystem.file_operations import (
+    FileOperationsService,
+    FileOperationsStore,
+)
 
 from ideaclustermanager.app.terminal.service import TerminalService
 
@@ -127,17 +134,18 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         )
 
         # token service
+        cognito_required = not is_idea_token_issuer(self.context.config())
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         client_id = self.context.config().get_secret(
-            'cluster-manager.client_id', required=True
+            'cluster-manager.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'cluster-manager.client_secret', required=True
+            'cluster-manager.client_secret', required=cognito_required
         )
         self.context.token_service = TokenService(
             context=self.context,
@@ -148,22 +156,28 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
                 client_secret=client_secret,
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                # it only revokes tokens, with the sign-in client that issued them
+                service_token_api=Utils.is_empty(domain_url)
+                or self.context.config().get_bool(BLOCK_PUBLIC_ACCESS_KEY, True),
             ),
         )
 
-        # cognito user pool
+        # cognito user pool (absent on a new cluster with no user pool)
         user_pool_id = self.context.config().get_string(
-            'identity-provider.cognito.user_pool_id', required=True
+            'identity-provider.cognito.user_pool_id', required=cognito_required
         )
-        self.context.user_pool = CognitoUserPool(
-            context=self.context,
-            options=CognitoUserPoolOptions(
-                user_pool_id=user_pool_id,
-                admin_group_name=administrators_group_name,
-                client_id=client_id,
-                client_secret=client_secret,
-            ),
-        )
+        if Utils.is_not_empty(user_pool_id):
+            self.context.user_pool = CognitoUserPool(
+                context=self.context,
+                options=CognitoUserPoolOptions(
+                    user_pool_id=user_pool_id,
+                    admin_group_name=administrators_group_name,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                ),
+            )
+        else:
+            self.context.user_pool = None
 
         # accounts service
         ds_provider = self.context.config().get_string(
@@ -248,6 +262,12 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             self.context, self.context.personal_costs_store
         )
 
+        self.context.file_operations_store = FileOperationsStore(self.context)
+        self.context.file_operations_store.initialize()
+        self.context.file_operations = FileOperationsService(
+            self.context, self.context.file_operations_store
+        )
+
         # email templates
         self.context.email_templates = EmailTemplatesService(context=self.context)
 
@@ -261,6 +281,9 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         self.context.terminal = TerminalService(self.context)
         self.context.terminal.initialize()
         self.context.terminal.register(self.server)
+
+        # public JWKS endpoint for IDEA tokens
+        register_jwks_routes(self.context, self.server)
 
         # web portal
         self.web_portal = WebPortal(context=self.context, server=self.server)
@@ -295,12 +318,26 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
         finally:
             self.context.distributed_lock().release(key='initialize-defaults')
         self.personal_costs.start()
+        if self.context.file_operations is not None:
+            self.context.file_operations.start()
         # home file system work, off the start path so the API listens at once
         threading.Thread(
             target=self.set_aside_keys_of_disabled_users,
             name='disabled-accounts-keys',
             daemon=True,
         ).start()
+        # so the first New desktop panel after a start shows prices without a wait
+        threading.Thread(
+            target=self.read_desktop_prices, name='desktop-prices', daemon=True
+        ).start()
+
+    def read_desktop_prices(self):
+        if not self.context.config().is_module_enabled(
+            constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER
+        ):
+            return
+        for operating_system in PRICED_OPERATING_SYSTEMS:
+            self.context.aws_util().read_ec2_unit_prices(operating_system)
 
     def set_aside_keys_of_disabled_users(self):
         try:
@@ -339,6 +376,9 @@ class ClusterManagerApp(ideasdk.app.SocaApp):
             )
 
     def app_stop(self):
+        if self.context.file_operations is not None:
+            self.context.file_operations.stop()
+
         if self.personal_costs is not None:
             self.personal_costs.stop()
 

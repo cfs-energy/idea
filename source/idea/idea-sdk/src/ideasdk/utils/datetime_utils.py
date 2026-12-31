@@ -9,10 +9,11 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-from datetime import datetime, timedelta, time as dt_time
-import pytz
-from pytz import utc
+from datetime import datetime, timedelta, timezone, time as dt_time
+from zoneinfo import ZoneInfo
 import time
+
+utc = timezone.utc
 
 
 class DateTimeUtils:
@@ -26,7 +27,7 @@ class DateTimeUtils:
     @staticmethod
     def to_datetime_in_timezone(time_str: str, time_zone_str: str):
         utc_time = DateTimeUtils.to_utc_datetime_from_iso_format(time_str)
-        return utc_time.astimezone(pytz.timezone(time_zone_str))
+        return utc_time.astimezone(ZoneInfo(time_zone_str))
 
     @staticmethod
     def to_utc_datetime_from_iso_format(time_str: str) -> datetime:
@@ -70,12 +71,11 @@ class DateTimeUtils:
         return datetime.now(utc)
 
     @staticmethod
-    def current_datetime_iso():
-        return datetime.now().isoformat()
-
-    @staticmethod
     def localize(value: datetime):
-        return utc.localize(value)
+        # pytz's utc.localize refused an aware value; keep that
+        if value.tzinfo is not None:
+            raise ValueError('Not naive datetime (tzinfo is already set)')
+        return value.replace(tzinfo=utc)
 
     @staticmethod
     def compare(d1: datetime, d2: datetime, offset_secs: int = None):
@@ -101,12 +101,6 @@ class DateTimeUtils:
             return 1
         else:
             return 0
-
-    @staticmethod
-    def compare_to_now(date: datetime, offset_secs: int = None):
-        return DateTimeUtils.compare(
-            d1=DateTimeUtils.current_datetime(), d2=date, offset_secs=offset_secs
-        )
 
     @staticmethod
     def current_time_millis():

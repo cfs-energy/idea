@@ -1,4 +1,4 @@
-import {render, screen, waitFor, within} from '@testing-library/react';
+import {act, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import {vi} from 'vitest';
@@ -8,11 +8,6 @@ import {ServicesPage} from './services-page';
 import ClusterStatus from './cluster-status';
 
 vi.mock('../../components/app-layout', () => ({default: (props: any) => <>{props.header}{props.content}</>}));
-vi.mock('../virtual-desktops/virtual-desktop-settings', () => ({default: (props: any) => props.renderSections({sections: [
-    {id: 'controller', content: <div>Controller deployment details</div>},
-    {id: 'broker', content: <div><p>Broker deployment details</p><button>Broker capacity</button><p>Broker network</p></div>},
-    {id: 'connection-gateway', content: <div><p>Gateway deployment details</p><button>Gateway capacity</button><p>Gateway network</p></div>},
-]})}));
 
 beforeEach(() => {
     // Some neighbouring suites leave spies registered against the app singleton. Restore those
@@ -145,25 +140,27 @@ it.each(['absent', 'empty', 'failure'])('avoids ECS inventory when settings are 
     const settings = AppContext.get().getClusterSettingsService();
     if (mode === 'empty') vi.mocked(settings.getModuleSettings).mockResolvedValue({});
     if (mode === 'failure') vi.mocked(settings.getModuleSettings).mockRejectedValue(new Error('Unavailable'));
-    renderServices();
-    if (mode === 'failure') expect(await screen.findByText('Could not read service settings. Reload the page to try again.')).toBeVisible();
+    // settle every settings promise inside act, then assert synchronously: a findBy* polls against a 1 s wall clock,
+    // and a busy full-suite worker that stalls past it failed this case before the settled render was checked
+    await act(async () => {
+        renderServices();
+        await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    if (mode === 'failure') expect(screen.getByText('Could not read service settings. Reload the page to try again.')).toBeVisible();
     else {
-        expect(await screen.findByText(/These are deployment settings/)).toBeVisible();
-        for (const label of ['Controller deployment details', 'Broker deployment details', 'Gateway deployment details']) expect(screen.getAllByText(label)).toHaveLength(1);
-        expect(screen.getAllByRole('button', {name: 'Broker capacity'})).toHaveLength(1);
-        expect(screen.getAllByRole('button', {name: 'Gateway capacity'})).toHaveLength(1);
+        expect(screen.getByText(/deployment settings of each module/)).toBeVisible();
         expect(screen.getByRole('link', {name: /CLI runbooks/})).toHaveAttribute('href', 'https://docs.idea-hpc.com/first-time-users/cluster-operations');
-        expect(screen.queryByText('Broker network')).not.toBeInTheDocument();
+        for (const name of ['Control plane', 'Desktop services', 'Job service']) expect(screen.getByRole('heading', {name})).toBeVisible();
     }
     expect(client.listClusterServices).not.toHaveBeenCalled();
-    if (mode === 'absent') expect(settings.getModuleSettings).not.toHaveBeenCalled();
+    if (mode === 'absent') expect(settings.getModuleSettings).not.toHaveBeenCalledWith('ecs');
 });
 
 it.each([true, false])('hides empty hosts only for container clusters: %s', async container => {
     const client = setup(container);
     render(<MemoryRouter><ClusterStatus {...{} as any}/></MemoryRouter>);
     await waitFor(() => expect(client.listClusterHosts).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText('Infrastructure Hosts') !== null).toBe(!container));
+    await waitFor(() => expect(screen.queryByRole('heading', {name: /^Hosts/}) !== null).toBe(!container));
 });
 
 it('keeps nonempty infrastructure hosts on container clusters', async () => {
@@ -171,7 +168,7 @@ it('keeps nonempty infrastructure hosts on container clusters', async () => {
     vi.mocked(client.listClusterHosts).mockResolvedValue({listing: [{InstanceId: 'i-example', State: {Name: 'running'}, Placement: {AvailabilityZone: 'example'}, Tags: [{Key: 'idea:ModuleName', Value: 'cluster-manager'}]}]});
     render(<MemoryRouter><ClusterStatus {...{} as any}/></MemoryRouter>);
     await waitFor(() => expect(client.listClusterHosts).toHaveBeenCalled());
-    expect(await screen.findByText('Infrastructure Hosts')).toBeVisible();
+    expect(await screen.findByRole('heading', {name: /^Hosts/})).toBeVisible();
 });
 
 it('keeps hosts visible when the host request fails', async () => {
@@ -180,7 +177,7 @@ it('keeps hosts visible when the host request fails', async () => {
     vi.mocked(client.listClusterHosts).mockRejectedValue(new Error('Unavailable'));
     render(<MemoryRouter><ClusterStatus {...{} as any}/></MemoryRouter>);
     await waitFor(() => expect(console.error).toHaveBeenCalled());
-    expect(screen.getByText('Infrastructure Hosts')).toBeVisible();
+    expect(screen.getByRole('heading', {name: /^Hosts/})).toBeVisible();
 });
 
 it.each(['desktop', 'jobs'])('uses the authorized container capability for %s administrators', async role => {
@@ -189,7 +186,9 @@ it.each(['desktop', 'jobs'])('uses the authorized container capability for %s ad
     vi.mocked(AppContext.get().getClusterSettingsService().getModuleSettings).mockResolvedValue({container_enabled: true});
     renderServices();
     expect(await screen.findByText('Live services')).toBeVisible();
-    expect(client.listClusterServices).toHaveBeenCalledOnce();
+    // the header commits before ClusterServices' mount effect runs the list call; the scheduler can run that
+    // effect after findByText has already resolved (it did under full-suite load), so wait for the call itself
+    await waitFor(() => expect(client.listClusterServices).toHaveBeenCalledOnce());
 });
 
 it.each(['broker-lab', 'scheduler-lab', 'gateway-lab', 'controller-lab'])('groups configured module identities independently of prefix %s', async prefix => {
@@ -207,4 +206,21 @@ it.each(['broker-lab', 'scheduler-lab', 'gateway-lab', 'controller-lab'])('group
     expect(within(tables[1]).getByText('broker')).toBeVisible();
     expect(within(tables[1]).getByText('gateway')).toBeVisible();
     expect(within(tables[2]).getByText('scheduler')).toBeVisible();
+});
+
+it.each([
+    ['without the internal ALB host', {}, 'Host not set'],
+    ['with the internal ALB host', {load_balancers: {internal_alb: {load_balancer_dns_name: 'internal.example.com'}}}, 'https://internal.example.com:8444'],
+])('shows broker URLs %s', async (_, cluster, expected) => {
+    setup(false);
+    const settings = AppContext.get().getClusterSettingsService();
+    vi.spyOn(settings, 'getClusterSettings').mockResolvedValue(cluster);
+    vi.spyOn(settings, 'getVirtualDesktopSettings').mockResolvedValue({dcv_broker: {client_communication_port: 8444, agent_communication_port: 8445, gateway_communication_port: 8446}});
+    renderServices();
+    expect(await screen.findByText('8444')).toBeVisible();
+    expect(screen.queryByText(/https:\/\/:/)).not.toBeInTheDocument();
+    if (expected === 'Host not set') {
+        expect(screen.getAllByText('Host not set')).toHaveLength(3);
+        expect(screen.queryByRole('button', {name: 'Copy'})).not.toBeInTheDocument();
+    } else expect(screen.getByText(expected)).toBeVisible();
 });

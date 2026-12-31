@@ -40,9 +40,16 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { ArnBuilder } from '../../config/arn-builder.ts';
 import type { ClusterConfig } from '../../config/cluster-config.ts';
 import { isEmpty } from '../../config/cluster-config.ts';
+import {
+  IDEA_ISSUER_KEY,
+  IDEA_SIGNING_KEY_ARN_KEY,
+  REMOVE_USER_POOL_CONTEXT,
+  hasUserPool,
+} from '../../config/user-pool-access.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { BackupPlan } from '../constructs/backup.ts';
 import {
   instanceProfileArn
@@ -73,18 +80,25 @@ import {
   containerImage,
   dockerLabels,
   grantInjectedSecret,
+  internalAlbCertificate,
   healthCheckGrace,
   requiredInt as requiredEcsInt,
   roleSizing,
+  scratchLinuxParameters,
   serviceArn,
   STOP_SIGNAL_ENVIRONMENT,
-  stopSignalInit,
   STREAM_PREFIX_APPLICATION,
   STREAM_PREFIX_BROKER,
   STREAM_PREFIX_GATEWAY,
   type ContainerScope,
 } from '../constructs/container.ts';
-import { OAuthClientIdAndSecret } from '../constructs/directory-service.ts';
+import {
+  buildLocalServiceClient,
+  buildServiceTokenClient,
+  OAuthClientIdAndSecret,
+  serviceTokenApi,
+  serviceTokenSettings,
+} from '../constructs/directory-service.ts';
 import {
   ExistingSocaCluster,
   lookupBackupRole,
@@ -143,14 +157,18 @@ function requiredList(config: ClusterConfig, key: string): string[] {
 export class VirtualDesktopControllerStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   readonly arnBuilder: ArnBuilder;
-  readonly userPool: cognito.IUserPool;
+  readonly userPool: cognito.IUserPool | undefined;
 
   readonly brokerClientCommunicationPort: number;
   readonly brokerAgentCommunicationPort: number;
   readonly brokerGatewayCommunicationPort: number;
   readonly clusterEndpointsLambdaArn: string;
 
-  oauth2ClientSecret!: OAuthClientIdAndSecret;
+  oauth2ClientSecret: OAuthClientIdAndSecret | undefined;
+  serviceTokenClient: { readonly clientId: secretsmanager.CfnSecret; readonly clientSecret: secretsmanager.CfnSecret } | undefined;
+  private serviceTokenScopes: string[] | undefined;
+  /** Service tokens come from the Cognito API, not the user pool domain. */
+  private readonly tokenApi: boolean;
 
   dcvHostRole!: Role;
   /** Task role identities used to authenticate controller queue messages. */
@@ -191,7 +209,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
 
   backupPlan: BackupPlan | undefined;
 
-  constructor(props: StackBuildProps) {
+  constructor(props: StackBuildProps, tokenApi = false) {
     super({
       scope: props.app,
       ctx: props.ctx,
@@ -200,6 +218,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       terminationProtection: props.terminationProtection,
       env: props.env,
     });
+    this.tokenApi = tokenApi;
 
     const config = this.context.config;
     // the host hooks' checksums are read by the desktop and bake bootstraps; refuse a bad one here
@@ -223,10 +242,15 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     this.cluster = new ExistingSocaCluster(this.context, this.stack);
     this.arnBuilder = new ArnBuilder(config);
 
-    this.userPool = this.lookupUserPool();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    if (!removingPool && hasUserPool(config)) {
+      this.userPool = this.lookupUserPool();
+    }
 
     this.buildOauth2Client();
-    this.buildAccessControlGroups(this.userPool);
+    if (this.userPool !== undefined) {
+      this.buildAccessControlGroups(this.userPool);
+    }
 
     this.buildSqsQueues();
     this.buildScheduledEventNotificationInfra();
@@ -395,6 +419,8 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     });
     this.controllerTaskRole = taskRole;
     taskRole.addManagedPolicy(this.desktopMovePolicy());
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) taskRole.addToPrincipalPolicy(openSearchStatement);
     const executionRole = buildExecutionRole(
       scope,
       'controller-task-execution-role',
@@ -405,20 +431,31 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       taskRole,
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}/controller`;
-    const internalCertificate = this.internalAlbCertificate(executionRole, 'controller');
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'controller');
+    const scratch = scratchLinuxParameters(this.stack, 'controller-linux-parameters', [
+      { containerPath: '/tmp', sizeMiB: 256 },
+      { containerPath: '/run', sizeMiB: 32 },
+      { containerPath: '/root', sizeMiB: 16 },
+    ]);
     const container = taskDefinition.addContainer('controller-container', {
       secrets: { IDEA_INTERNAL_ALB_CERTIFICATE_PEM: internalCertificate },
       ...applicationContainerSettings('vdc'),
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'vdc'),
-      environment: commonEnvironment(scope, {
-        role: 'vdc',
-        moduleId: this.moduleId,
-        moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
-      }),
+      environment: {
+        ...commonEnvironment(scope, {
+          role: 'vdc',
+          moduleId: this.moduleId,
+          moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+        }),
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
       image: containerImage(scope),
+      linuxParameters: scratch.linuxParameters,
       logging: adoptedLogDriver(scope, 'controller-log-group', logGroupName, STREAM_PREFIX_APPLICATION),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     container.addPortMappings({ containerPort: 8443, protocol: ecs.Protocol.TCP });
     addStorageMounts(scope, taskDefinition, container, "virtual-desktop-controller");
@@ -468,29 +505,46 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}/dcv-broker`;
     const namespaceName = this.requiredString('ecs.namespace_name');
+    const scratch = scratchLinuxParameters(
+      this.stack,
+      'dcv-broker-linux-parameters',
+      [
+        { containerPath: '/tmp', sizeMiB: 256 },
+        { containerPath: '/run', sizeMiB: 16 },
+      ],
+      true,
+    );
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'dcv-broker');
+    const cognitoProviderUrl = this.context.config.getString('identity-provider.cognito.provider_url');
+    const ideaIssuer = this.context.config.getString(IDEA_ISSUER_KEY);
+    const brokerEnvironment: Record<string, string> = {
+      ...commonEnvironment(scope, {
+        role: 'dcv-broker',
+        moduleId: this.moduleId,
+        moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+      }),
+      ...(isEmpty(cognitoProviderUrl) ? {} : { IDEA_COGNITO_PROVIDER_URL: cognitoProviderUrl as string }),
+      ...(isEmpty(ideaIssuer) ? {} : { IDEA_ISSUER: ideaIssuer as string }),
+      IDEA_SERVICE_DISCOVERY_NAME: `vdc-broker.${namespaceName}`,
+      // The task network namespace has no second address family, so a dual-stack JVM fails to
+      // create its sockets. The virtual machine reads this variable itself at startup, which is
+      // why it is this name and not one the vendor launcher would have to pass on.
+      JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true',
+      // The vendor launcher is a bash script that runs Java as its child.
+      ...STOP_SIGNAL_ENVIRONMENT,
+    };
     const container = taskDefinition.addContainer('dcv-broker-container', {
+      secrets: { IDEA_INTERNAL_ALB_CERTIFICATE_PEM: internalCertificate },
       ...applicationContainerSettings('dcv-broker', this.brokerTargetGroupPorts),
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'dcv-broker'),
-      environment: {
-        ...commonEnvironment(scope, {
-          role: 'dcv-broker',
-          moduleId: this.moduleId,
-          moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
-        }),
-        IDEA_COGNITO_PROVIDER_URL: this.requiredString('identity-provider.cognito.provider_url'),
-        IDEA_SERVICE_DISCOVERY_NAME: `vdc-broker.${namespaceName}`,
-        // The task network namespace has no second address family, so a dual-stack JVM fails to
-        // create its sockets. The virtual machine reads this variable itself at startup, which is
-        // why it is this name and not one the vendor launcher would have to pass on.
-        JAVA_TOOL_OPTIONS: '-Djava.net.preferIPv4Stack=true',
-        // The vendor launcher is a bash script that runs Java as its child.
-        ...STOP_SIGNAL_ENVIRONMENT,
-      },
-      linuxParameters: stopSignalInit(this.stack, 'dcv-broker-linux-parameters'),
+      environment: brokerEnvironment,
+      linuxParameters: scratch.linuxParameters,
       image: containerImage(scope),
       logging: adoptedLogDriver(scope, 'dcv-broker-log-group', logGroupName, STREAM_PREFIX_BROKER),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     for (const port of [
       this.brokerClientCommunicationPort,
@@ -500,11 +554,25 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       container.addPortMappings({ containerPort: port, protocol: ecs.Protocol.TCP });
     }
     taskDefinition.addVolume({ name: 'broker-logs' });
-    container.addMountPoints({
-      containerPath: BROKER_LOG_DIRECTORY,
-      readOnly: false,
-      sourceVolume: 'broker-logs',
-    });
+    taskDefinition.addVolume({ name: 'broker-config' });
+    taskDefinition.addVolume({ name: 'broker-state' });
+    container.addMountPoints(
+      {
+        containerPath: BROKER_LOG_DIRECTORY,
+        readOnly: false,
+        sourceVolume: 'broker-logs',
+      },
+      {
+        containerPath: '/etc/dcv-session-manager-broker',
+        readOnly: false,
+        sourceVolume: 'broker-config',
+      },
+      {
+        containerPath: '/var/lib/dcvsmbroker',
+        readOnly: false,
+        sourceVolume: 'broker-state',
+      },
+    );
     addStorageMounts(scope, taskDefinition, container, "virtual-desktop-controller");
     addLogTailContainer(scope, taskDefinition, {
       containerId: 'dcv-broker-file-logs',
@@ -621,7 +689,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     this.addCommonTags(this.eventSqsQueueDlq);
 
     const kmsKey = config.getString('cluster.sqs.kms_key_id');
-    const encryptAtRest = kmsKey !== undefined && kmsKey !== '';
+    // without a configured key: SNS cannot send to a queue under the AWS managed SQS key
 
     this.controllerSqsQueueDlq = new SQSQueue(
       this.context,
@@ -629,14 +697,14 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       this.stack,
       {
         queueName: `${this.clusterName}-${this.moduleId}-controller-dlq`,
-        encryptAtRest,
+        encryption: sqs.QueueEncryption.SQS_MANAGED,
         encryptionMasterKey: kmsKey,
         isDeadLetterQueue: true,
       },
     );
     this.controllerSqsQueue = new SQSQueue(this.context, 'virtual-desktop-controller-queue', this.stack, {
       queueName: `${this.clusterName}-${this.moduleId}-controller`,
-      encryptAtRest,
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
       encryptionMasterKey: kmsKey,
       visibilityTimeout: Duration.seconds(SQS_VISIBILITY_TIMEOUT_DEFAULT),
       deadLetterQueue: {
@@ -749,6 +817,26 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   // --- OAuth ------------------------------------------------------------------------------------
 
   buildOauth2Client(): void {
+    const scopes = [
+      `${this.moduleId}/read`,
+      `${this.moduleId}/write`,
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`,
+      // image validation creates its service user and hidden project (Accounts.CreateUser,
+      // Projects.CreateProject); the cluster manager has no narrower scope for that
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`,
+      'dcv-session-manager/sm_scope',
+    ];
+    const hasIdeaSigningKey = !isEmpty(this.context.config.getString(IDEA_SIGNING_KEY_ARN_KEY));
+
+    if (this.userPool === undefined) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+      });
+      this.serviceTokenScopes = scopes;
+      return;
+    }
+
     const resourceServer = this.userPool.addResourceServer('resource-server', {
       identifier: this.moduleId,
       scopes: [
@@ -772,15 +860,7 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       idTokenValidity: Duration.hours(1),
       oAuth: {
         flows: { clientCredentials: true },
-        scopes: [
-          cognito.OAuthScope.custom(`${this.moduleId}/read`),
-          cognito.OAuthScope.custom(`${this.moduleId}/write`),
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`),
-          // image validation creates its service user and hidden project (Accounts.CreateUser,
-          // Projects.CreateProject); the cluster manager has no narrower scope for that
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`),
-          cognito.OAuthScope.custom('dcv-session-manager/sm_scope'),
-        ],
+        scopes: scopes.map((scope) => cognito.OAuthScope.custom(scope)),
       },
       refreshTokenValidity: Duration.days(30),
       userPoolClientName: this.moduleId,
@@ -799,6 +879,23 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       client.userPoolClientId,
       clientSecret,
     );
+    this.serviceTokenClient = buildServiceTokenClient(this.context, this.stack, {
+      userPoolId: this.userPool.userPoolId,
+      moduleId: this.moduleId,
+      moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+      scopes,
+      resourceServers: [resourceServer, sessionManagerResourceServer],
+      tokenApi: this.tokenApi,
+    });
+    if (this.serviceTokenClient === undefined && hasIdeaSigningKey) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+      });
+    }
+    if (hasIdeaSigningKey) {
+      this.serviceTokenScopes = scopes;
+    }
   }
 
   // --- DCV host (VDI) ---------------------------------------------------------------------------
@@ -1155,20 +1252,6 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   }
 
   /**
-   * The internal load balancer's certificate (the self-signed one the cluster stack issues, or the
-   * operator's), handed to a task as `IDEA_INTERNAL_ALB_CERTIFICATE_PEM` so its clients can verify
-   * the broker endpoint instead of skipping verification (the controller's broker client, the
-   * gateway's resolver). The public part only; the key stays with the load balancer.
-   */
-  private internalAlbCertificate(executionRole: iam.IRole, component: string): ecs.Secret {
-    const arn = this.requiredString('cluster.load_balancers.internal_alb.certificates.certificate_secret_arn');
-    grantInjectedSecret(this.containerScope, executionRole, arn);
-    return ecs.Secret.fromSecretsManager(
-      secretsmanager.Secret.fromSecretCompleteArn(this.stack, `${component}-internal-alb-certificate-secret`, arn),
-    );
-  }
-
-  /**
    * The certificate pair the gateway serves. The rows hold the operator's certificate when one is
    * provided and the pair the deploy tool generated or adopted when not, so both cases read the
    * same two keys.
@@ -1220,7 +1303,20 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
     const certificateSecrets = this.dcvConnectionGatewayCertificateSecretArns();
     grantInjectedSecret(scope, executionRole, certificateSecrets.certificate);
     grantInjectedSecret(scope, executionRole, certificateSecrets.privateKey);
-    const internalCertificate = this.internalAlbCertificate(executionRole, 'dcv-connection-gateway');
+    const internalCertificate = internalAlbCertificate(scope, executionRole, 'dcv-connection-gateway');
+    const gatewayMemory = requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.memory');
+    const scratch = scratchLinuxParameters(
+      this.stack,
+      'dcv-connection-gateway-linux-parameters',
+      [
+        { containerPath: '/tmp', sizeMiB: 64 },
+        { containerPath: '/run', sizeMiB: 16 },
+        { containerPath: '/etc/dcv-connection-gateway', sizeMiB: 16 },
+        { containerPath: '/var/log/nginx', sizeMiB: 64 },
+        { containerPath: '/var/lib/nginx/tmp', sizeMiB: 64 },
+      ],
+      true,
+    );
     const container = taskDefinition.addContainer('dcv-connection-gateway-container', {
       ...applicationContainerSettings('dcv-gateway'),
       cpu: requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.cpu'),
@@ -1235,10 +1331,12 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
           'cluster.load_balancers.internal_alb.load_balancer_dns_name',
         )}`,
       },
-      linuxParameters: stopSignalInit(this.stack, 'dcv-connection-gateway-linux-parameters'),
+      linuxParameters: scratch.linuxParameters,
       image: containerImage(scope),
       logging: adoptedLogDriver(scope, 'dcv-connection-gateway-log-group', logGroupName, STREAM_PREFIX_GATEWAY),
-      memoryLimitMiB: requiredEcsInt(scope, 'ecs.tasks.dcv-gateway.memory'),
+      memoryReservationMiB: gatewayMemory,
+      memoryLimitMiB: gatewayMemory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
       secrets: {
         DCV_GATEWAY_CERT_PEM: ecs.Secret.fromSecretsManager(
           secretsmanager.Secret.fromSecretCompleteArn(
@@ -1378,8 +1476,17 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
       // drops the VPC-wide rule checks for it (deployment-helper refuseAnalyticsAheadOfServices).
       ...(this.openSearchIngress === undefined ? {} : { opensearch_ingress_rule: this.openSearchIngress.ref }),
       deployment_id: this.deploymentId,
-      client_id: this.oauth2ClientSecret.clientId.ref,
-      client_secret: this.oauth2ClientSecret.clientSecret.ref,
+      ...(this.oauth2ClientSecret === undefined
+        ? {}
+        : {
+            client_id: this.oauth2ClientSecret.clientId.ref,
+            client_secret: this.oauth2ClientSecret.clientSecret.ref,
+          }),
+      ...serviceTokenSettings(
+        this.serviceTokenClient,
+        this.userPool === undefined ? undefined : this.tokenApi,
+        this.serviceTokenScopes,
+      ),
       dcv_host_security_group_id: this.dcvHostSecurityGroup.securityGroupId,
       dcv_host_role_arn: this.dcvHostRole.roleArn,
       dcv_host_role_name: this.dcvHostRole.roleName,
@@ -1468,6 +1575,10 @@ export class VirtualDesktopControllerStack extends IdeaBaseStack {
   }
 }
 
-export function buildStack(props: StackBuildProps): void {
-  new VirtualDesktopControllerStack(props);
+export async function buildStack(props: StackBuildProps): Promise<void> {
+  const removingPool = String(props.app.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+  const tokenApi = !removingPool && hasUserPool(props.ctx.config)
+    ? await serviceTokenApi(props.ctx, props.app)
+    : false;
+  new VirtualDesktopControllerStack(props, tokenApi);
 }

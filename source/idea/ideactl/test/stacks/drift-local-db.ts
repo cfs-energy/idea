@@ -1,26 +1,24 @@
 /**
- * Start the local DynamoDB emulator with a real Java runtime.
+ * Start the local DynamoDB emulator, the amazon/dynamodb-local image, in Docker.
  *
  * The upgrade merge rules depend on GetItem existence, typed attributes, and
  * prefix deletes. An in-process fake is not a substitute.
  */
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import fs from "node:fs";
+import { spawnSync } from "node:child_process";
 import net from "node:net";
-import os from "node:os";
-import path from "node:path";
 
 import { DynamoDBClient, ListTablesCommand } from "@aws-sdk/client-dynamodb";
 
 import { requiredService } from "../support/fixtures.ts";
 
-const JAR = path.join(os.homedir(), ".idea/lib/dynamodb-local/DynamoDBLocal.jar");
+// DynamoDB Local 3.3.2 (its own JVM, so the host needs none); pinned like the JAR it replaced
+export const DDB_IMAGE = "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86";
+const DOCKER_SETUP = `docker run --rm -p 8000:8000 ${DDB_IMAGE}, then set DDB_LOCAL_ENDPOINT=http://127.0.0.1:8000`;
 
 export interface LocalEmulator {
   endpoint: string;
   how: string;
-  java: string;
   stop: () => void;
 }
 
@@ -77,88 +75,34 @@ export async function waitForDynamoDb(
   }
 }
 
-/**
- * Resolve a Java binary that can actually launch. The macOS `/usr/bin/java`
- * stub is not enough; Homebrew OpenJDK is.
- */
-export function resolveJava(): string {
-  const fromHome = process.env["JAVA_HOME"];
-  const candidates = [
-    fromHome === undefined || fromHome === "" ? undefined : path.join(fromHome, "bin", "java"),
-    "/opt/homebrew/opt/openjdk@26/bin/java",
-    "/opt/homebrew/opt/openjdk/bin/java",
-    "java",
-  ];
-  for (const candidate of candidates) {
-    if (candidate === undefined) continue;
-    if (candidate !== "java" && !fs.existsSync(candidate)) continue;
-    if (spawnSync(candidate, ["-version"], { stdio: "ignore" }).status === 0) return candidate;
-  }
-  return requiredService(
-    "local database emulator",
-    `${JAR} needs a Java runtime. Install OpenJDK and retry, or set JAVA_HOME.`,
-  );
+/** True when a Docker daemon answers. */
+export function dockerAvailable(): boolean {
+  return spawnSync("docker", ["info", "--format", "{{.ServerVersion}}"], { stdio: "ignore" }).status === 0;
 }
 
-/** Start DynamoDB Local on a free port, or attach to DDB_LOCAL_ENDPOINT. */
+/** Start DynamoDB Local in Docker on a free port, or attach to DDB_LOCAL_ENDPOINT. */
 export async function startDynamoDbLocal(): Promise<LocalEmulator> {
   const existing = process.env["DDB_LOCAL_ENDPOINT"];
   if (existing !== undefined && existing !== "") {
     await waitForDynamoDb(existing);
-    return {
-      endpoint: existing,
-      how: "DDB_LOCAL_ENDPOINT",
-      java: "external",
-      stop: () => {},
-    };
+    return { endpoint: existing, how: "DDB_LOCAL_ENDPOINT", stop: () => {} };
   }
+  if (!dockerAvailable()) return requiredService("local database emulator", DOCKER_SETUP);
 
-  if (!fs.existsSync(JAR)) {
-    return requiredService(
-      "local database emulator",
-      `java -jar ${JAR} -inMemory -port 8000`,
-    );
-  }
-
-  const java = resolveJava();
   const port = await freePort();
-  const child: ChildProcess = spawn(
-    java,
-    [
-      `-Djava.library.path=${path.join(path.dirname(JAR), "DynamoDBLocal_lib")}`,
-      "-jar",
-      JAR,
-      "-inMemory",
-      "-port",
-      String(port),
-    ],
-    { stdio: ["ignore", "pipe", "pipe"], cwd: path.dirname(JAR) },
-  );
-  let output = "";
-  let launchError: Error | undefined;
-  child.on("error", (error) => { launchError = error; });
-  const capture = (chunk: Buffer): void => { output = (output + chunk.toString()).slice(-8192); };
-  child.stdout?.on("data", capture);
-  child.stderr?.on("data", capture);
-  const stop = (): void => { child.kill("SIGKILL"); };
+  const name = `ideactl-ddb-${process.pid}-${port}`;
+  const run = spawnSync("docker", ["run", "-d", "--rm", "--name", name, "-p", `127.0.0.1:${port}:8000`, DDB_IMAGE], { encoding: "utf8" });
+  if (run.status !== 0) return requiredService("local database emulator", `${DOCKER_SETUP}\n${run.stderr}`);
+  const stop = (): void => { spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" }); };
   process.once("exit", stop);
-  child.once("close", () => process.removeListener("exit", stop));
   try {
     await waitForDynamoDb(`http://127.0.0.1:${port}`, 90_000, () => {
-      if (launchError !== undefined) return launchError.message;
-      if (child.exitCode !== null || child.signalCode !== null) {
-        return `DynamoDB exited (${child.exitCode ?? child.signalCode}): ${output}`;
-      }
-      return undefined;
+      const state = spawnSync("docker", ["inspect", "-f", "{{.State.Running}}", name], { encoding: "utf8" });
+      return state.status === 0 && state.stdout.trim() === "true" ? undefined : `DynamoDB container ${name} stopped`;
     });
   } catch (error) {
     stop();
-    throw new Error(`${String(error)}\nDynamoDB startup output: ${output}`);
+    throw error;
   }
-  return {
-    endpoint: `http://127.0.0.1:${port}`,
-    how: `${java} -jar ${JAR}`,
-    java,
-    stop,
-  };
+  return { endpoint: `http://127.0.0.1:${port}`, how: `docker ${DDB_IMAGE}`, stop };
 }

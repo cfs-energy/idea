@@ -9,7 +9,6 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-import os
 from typing import Dict, List, Set
 
 import ideavirtualdesktopcontroller
@@ -22,6 +21,7 @@ from ideadatamodel.virtual_desktop import (
     VirtualDesktopSessionScreenshot,
     VirtualDesktopSessionConnectionInfo,
 )
+from ideasdk.auth.idea_service_token import internal_tls_verify
 from ideasdk.utils import Utils
 from ideavirtualdesktopcontroller.app.clients.dcv_broker_client.dcv_broker_client_utils import (
     DCVBrokerClientUtils,
@@ -69,10 +69,6 @@ from ideavirtualdesktopcontroller.app.session_permissions.virtual_desktop_sessio
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
-# path of the PEM the broker's certificate is verified against
-INTERNAL_CA_FILE_ENV = 'IDEA_INTERNAL_CA_FILE'
-
-
 class DCVBrokerClient(DCVClientProtocol):
     def __init__(self, context: ideavirtualdesktopcontroller.AppContext):
         self.context = context
@@ -110,15 +106,10 @@ class DCVBrokerClient(DCVClientProtocol):
             f'{self.__INTERNAL_ALB_ENDPOINT}:{self.__BROKER_CLIENT_COMMUNICATION_PORT}'
         )
 
-        # the internal load balancer's certificate, once the deployment delivers it to the task
-        ca_file = os.environ.get(INTERNAL_CA_FILE_ENV)
-        if ca_file and os.path.isfile(ca_file):
+        ca_file = internal_tls_verify()
+        configuration.verify_ssl = bool(ca_file)
+        if ca_file:
             configuration.ssl_ca_cert = ca_file
-            configuration.verify_ssl = True
-        else:
-            # shortcut: without that file the broker's certificate is not verified; remove this
-            # branch once every deployment delivers it
-            configuration.verify_ssl = False
         return configuration
 
     def _set_request_headers(self, api_client):

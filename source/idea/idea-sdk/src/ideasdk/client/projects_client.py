@@ -24,7 +24,7 @@ from ideadatamodel.projects import (
 )
 
 from typing import Optional, List
-from cacheout import LRUCache
+from ideasdk.ttl_cache import LRUCache
 
 
 class ProjectsClient:

@@ -29,6 +29,7 @@ from ideasdk.metrics import BaseMetrics
 
 from ideascheduler.app.provisioning import JobProvisioningUtil
 from ideascheduler.app.provisioning.lifecycle_events import (
+    HELD_JOB_EXPIRY,
     REASON_CLASS_CAPACITY,
     REASON_CLASS_CLOUDFORMATION,
     REASON_CLASS_STACK_TIMEOUT,
@@ -2142,6 +2143,54 @@ class NodeHouseKeepingSession:
                         f'{job_tag} Job details - ID: {job.job_id}, State: {job.state}, Provisioned: {job.provisioned}, Stack ID: {job.params.stack_id if job.params else "None"}'
                     )
 
+    def expire_held_jobs(self):
+        """
+        delete jobs held at the provisioning retry cap for longer than
+        scheduler.job_provisioning.held_job_expiry_days (0 or less: never). only a hold
+        recorded as retries exhausted counts: an owner's or administrator's hold has no such
+        record, and a released job loses it. a job is deleted, never released.
+        """
+        # read every cycle, 0 included, so the clock of a new hold starts when it is held
+        held_on = self._context.job_cache.held_since(
+            error_code=errorcodes.JOB_PROVISIONING_RETRIES_EXHAUSTED,
+            now_ms=Utils.current_time_ms(),
+        )
+        days = self.config.get_int(
+            'scheduler.job_provisioning.held_job_expiry_days', default=14
+        )
+        if days is None or days <= 0:
+            return
+        now_ms = Utils.current_time_ms()
+        for job_id, since_ms in held_on.items():
+            age_days = (now_ms - since_ms) / 86_400_000
+            if age_days < days:
+                continue
+            try:
+                # the cache can lag a qrls or qdel: act on what the scheduler holds now
+                try:
+                    job = self._context.scheduler.get_job(job_id=job_id)
+                except exceptions.SocaException as e:
+                    if e.error_code != errorcodes.SCHEDULER_JOB_FINISHED:
+                        raise
+                    job = None
+                if job is None or job.state != SocaJobState.HELD:
+                    continue
+                self._context.scheduler.delete_job(job_id)
+                self._context.job_cache.record_deleted_job(
+                    job=job,
+                    error_code=HELD_JOB_EXPIRY,
+                    message=(
+                        f'Deleted after {days} days held: provisioning failed. '
+                        'Resubmit with changes, or contact an administrator.'
+                    ),
+                )
+                self._logger.info(
+                    f'{job.log_tag} held job expired: held {age_days:.1f} days '
+                    f'(limit {days}), deleted'
+                )
+            except Exception as e:
+                self._logger.exception(f'(JobId: {job_id}) held job expiry failed: {e}')
+
     def publish_cluster_metrics_and_index_in_opensearch(self):
         nodes = self._context.scheduler.list_nodes()
         if Utils.is_empty(nodes):
@@ -2262,6 +2311,9 @@ class NodeHouseKeepingSession:
 
             # retry provisioning clean-up
             self.retry_provisioning_cleanup()
+
+            # delete jobs held at the retry cap past their expiry
+            self.expire_held_jobs()
 
             # publish cluster metrics and index in opensearch
             self.publish_cluster_metrics_and_index_in_opensearch()

@@ -2,9 +2,9 @@
  * The 64-character switch in `constructs/common.ts`.
  *
  * `Role` and `LambdaFunction` fall back to `build_trimmed_resource_name` once
- * `<cluster>-<name>[-<region>]` passes 64 characters. No captured demo1 resource is long enough to
- * exercise it (the longest live role name is 60), so the branch is pinned here against the Python
- * formula rather than against a template. A stack with a long module id or component name reaches
+ * `<cluster>-<name>[-<region>]` passes 64 characters. The sample cluster's own resources stay
+ * under it, so the branch is pinned here against the trim formula with hashes computed
+ * independently. A stack with a long module id or component name reaches
  * it, and a construct that silently emitted the untrimmed name would fail CloudFormation at
  * deploy time rather than at synth.
  */
@@ -18,22 +18,22 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 import { IdeaCodeAsset } from '../../src/cdk/code-asset.ts';
 import { LambdaFunction, Role } from '../../src/cdk/constructs/common.ts';
-import { harness } from '../support/construct-harness.ts';
+import { CLUSTER, harness } from '../support/construct-harness.ts';
 import type { Json } from '../support/construct-harness.ts';
 
-/** Long enough that `idea-demo1-<name>-us-east-2` passes 64 characters. */
+/** Long enough that `sample-one-<name>-us-east-2` passes 64 characters. */
 const LONG = 'virtual-desktop-controller-scheduled-event-transformer-role';
 const SHORT = 'vdc-scheduled-event-transformer-role';
 const LONGER = `${LONG}-and-then-some-more-characters-to-cross-the-limit`;
 
 /** `<cluster>-<name>-<region>` for SHORT. Under 64, so Role keeps this form. */
-const SHORT_ROLE_NAME = 'idea-demo1-vdc-scheduled-event-transformer-role-us-east-2';
-/** Python trim of LONG with the region suffix: `<cluster>-<region>-<name[:10]>-<shake256>`. */
-const LONG_ROLE_NAME = 'idea-demo1-us-east-2-virtual-de-33494def08300a029ccef83ce35e33df';
+const SHORT_ROLE_NAME = 'sample-one-vdc-scheduled-event-transformer-role-us-east-2';
+/** Trim of LONG with the region suffix: `<cluster>-<region>-<name[:10]>-<shake256>`. */
+const LONG_ROLE_NAME = 'sample-one-us-east-2-virtual-de-a1bad5dfcfbe0b305887a67e2e318679';
 /** `<cluster>-<name>` for SHORT. Under 64, so LambdaFunction keeps this form. */
-const SHORT_FUNCTION_NAME = 'idea-demo1-vdc-scheduled-event-transformer-role';
-/** Python trim of LONGER without a region suffix. */
-const LONG_FUNCTION_NAME = 'idea-demo1-virtual-de-b70b61a72e9f0b2509bf49d1d6cfbeae9c54e5808b';
+const SHORT_FUNCTION_NAME = 'sample-one-vdc-scheduled-event-transformer-role';
+/** Trim of LONGER without a region suffix. */
+const LONG_FUNCTION_NAME = 'sample-one-virtual-de-f60fd32638726d36ec91b0d692ac6a014e5a5015ca';
 
 describe('Role name', () => {
   const roleName = (name: string): string => {
@@ -51,11 +51,11 @@ describe('Role name', () => {
   });
 
   test('switches to the trimmed form past 64 characters, with the region suffix', () => {
-    assert.ok('idea-demo1-virtual-desktop-controller-scheduled-event-transformer-role-us-east-2'.length > 64);
+    assert.ok(`${CLUSTER}-${LONG}-us-east-2`.length > 64);
     const name = roleName(LONG);
     assert.equal(name, LONG_ROLE_NAME);
     assert.equal(name.length, 64);
-    assert.ok(name.startsWith('idea-demo1-us-east-2-'), name);
+    assert.ok(name.startsWith(`${CLUSTER}-us-east-2-`), name);
   });
 });
 
@@ -78,11 +78,11 @@ describe('Lambda function name', () => {
   });
 
   test('switches to the trimmed form past 64 characters, without a region suffix', () => {
-    assert.ok(`idea-demo1-${LONGER}`.length > 64);
+    assert.ok(`${CLUSTER}-${LONGER}`.length > 64);
     const name = functionName(LONGER);
     assert.equal(name, LONG_FUNCTION_NAME);
     assert.equal(name.length, 64);
-    assert.ok(name.startsWith('idea-demo1-'), name);
+    assert.ok(name.startsWith(`${CLUSTER}-`), name);
   });
 });
 

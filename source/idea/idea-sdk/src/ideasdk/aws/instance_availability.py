@@ -236,12 +236,16 @@ def summarize(
     scores = {zone: int(score) for zone, score in (item.get('scores') or {}).items()}
     if now_ms - scored_on > STALE_MS:
         scores = {}
-    for zone, started in _recent_launches(item, now_ms).items():
+    launches = _recent_launches(item, now_ms)
+    for zone, started in launches.items():
         scores[zone] = 10 if started else 1
     usable = set(usable) if usable is not None else set(scores)
     best = [score for zone, score in scores.items() if zone in usable]
     return {
         'level': level(max(best)) if best else None,
+        # a real launch came up; without it the level is only the Spot score's guess
+        'confirmed': any(ok for zone, ok in launches.items() if zone in usable),
+        'confirmed_zones': sorted(zone for zone, ok in launches.items() if ok),
         'zones': {zone: level(score) for zone, score in sorted(scores.items())},
         'checked_on': int(item.get('checked_on') or 0),
         'days': {

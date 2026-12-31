@@ -26,7 +26,6 @@ import {
 import { compareUpgradeDrift } from '../../src/config/upgrade-drift.ts';
 import { VALUES_FILE_S3_KEY, clusterRegionDir } from '../../src/cli/cdk-invoker.ts';
 import { fakeDeps, moduleRow, withTempIdeaHome } from '../support/deploy-harness.ts';
-import { requireCapture } from '../support/fixtures.ts';
 
 const CLUSTER = 'sample-cluster';
 const REGION = 'us-east-2';
@@ -288,14 +287,10 @@ function valuesFileFor(name: string): string {
 }
 
 // -------------------------------------------------------------------------------------------
-// generate and update, driven by the dev cluster fixture when it is present
+// generate and update, driven by the committed sample cluster
 // -------------------------------------------------------------------------------------------
 
-const DEMO1_VALUES = new URL('../../tools/parity/fixtures/idea-demo1/values.yml', import.meta.url).pathname;
-requireCapture(
-  [DEMO1_VALUES],
-  "node tools/parity/capture.ts --from-raw tools/parity/fixtures/idea-demo1/raw --out tools/parity/fixtures/idea-demo1",
-);
+const SAMPLE_VALUES = new URL('../fixtures/sample-cluster/values.yml', import.meta.url).pathname;
 
 describe('config generate', () => {
   it("starts the interactive installer when --values-file is omitted", async () => {
@@ -329,12 +324,11 @@ describe('config generate', () => {
     );
   });
 
-  it('writes values.yml and a config tree from the dev cluster fixture', async () => {
+  it('writes values.yml and a config tree from the sample cluster values', async () => {
     const configDir = mkdtempSync(join(tmpdir(), 'ideactl-generate-'));
     const deps = fakeDeps();
-    // The captured file is an existing cluster's own values, which predates the container
-    // control plane, so this is the regenerate path rather than a new install.
-    const values = await configGenerate(deps, { valuesFile: DEMO1_VALUES, configDir, force: true, regenerate: true });
+    // An existing cluster's values, so this is the regenerate path rather than a new install.
+    const values = await configGenerate(deps, { valuesFile: SAMPLE_VALUES, configDir, force: true, regenerate: true });
     assert.equal(typeof values['cluster_name'], 'string');
     assert.ok(existsSync(join(configDir, 'values.yml')));
     assert.ok(existsSync(join(configDir, 'config', 'idea.yml')));

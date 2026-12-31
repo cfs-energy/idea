@@ -289,7 +289,14 @@ class FakeTester:
 
 
 def base_stack(
-    base_os, arch='x86-64', ami='ami-old', gpu=None, suffix='base', pinned=None
+    base_os,
+    arch='x86-64',
+    ami='ami-old',
+    gpu=None,
+    suffix='base',
+    pinned=None,
+    enabled=None,
+    allow_sunset_os=None,
 ):
     return VirtualDesktopSoftwareStack(
         stack_id=f'ss-base-{base_os}-{arch}-{suffix}',
@@ -298,6 +305,8 @@ def base_stack(
         base_ami_id='ami-stockold',
         gpu=gpu or VirtualDesktopGPU.NO_GPU,
         image_pinned=pinned,
+        enabled=enabled,
+        allow_sunset_os=allow_sunset_os,
     )
 
 
@@ -1191,7 +1200,7 @@ def test_the_schedule_runs_on_the_first_sunday_at_two_in_cluster_time():
 
 def monthly_harness(last_run):
     h = Harness(
-        [base_stack('rocky9'), base_stack('rocky8')],
+        [base_stack('rocky9'), base_stack('rocky8', allow_sunset_os=True)],
         config={
             LAST_RUN_KEY.replace('virtual-desktop-controller.', 'vdc.'): int(
                 last_run.timestamp() * 1000
@@ -1278,6 +1287,74 @@ def test_the_monthly_check_skips_pinned_and_held_rows():
     due = datetime(2026, 10, 4, 2, 1, tzinfo=tz).astimezone(timezone.utc)
     h.pipeline._monthly_trigger(due)
     assert {h.row(o).status for o in ('rocky8', 'rocky9')} == {'current'}
+
+
+def test_monthly_and_release_triggers_skip_disabled_and_sunset_stacks_until_override_enabled():
+    tz = ZoneInfo('America/Chicago')
+    last = datetime(2026, 9, 6, 2, 5, tzinfo=tz)
+    due = datetime(2026, 10, 4, 2, 1, tzinfo=tz).astimezone(timezone.utc)
+    disabled_stack = base_stack('rhel9', enabled=False)
+    sunset_stack = base_stack('rocky8', enabled=True, allow_sunset_os=False)
+    active_stack = base_stack('rocky9', enabled=True)
+
+    # Release trigger skips disabled and sunset stacks without override
+    rel = Harness(
+        [active_stack, disabled_stack, sunset_stack],
+        config={
+            BAKED_RELEASE_KEY.replace('virtual-desktop-controller.', 'vdc.'): '26.12.0'
+        },
+    )
+    rel.pipeline._start = lambda record, blocking: True
+    rel.pipeline._release_trigger()
+    assert rel.row('rocky9').status == 'queued'
+    assert rel.row('rhel9') is None
+    assert rel.row('rocky8') is None
+
+    # Monthly trigger skips disabled and sunset stacks without override
+    h = Harness(
+        [active_stack, disabled_stack, sunset_stack],
+        config={
+            LAST_RUN_KEY.replace('virtual-desktop-controller.', 'vdc.'): int(
+                last.timestamp() * 1000
+            )
+        },
+    )
+    for base_os in ('rocky9', 'rhel9', 'rocky8'):
+        h.records.put(
+            ImageBuildRecord(
+                base_os=base_os,
+                architecture='x86_64',
+                status='current',
+                release=VERSION,
+                source_ami=f'ami-stock-{base_os}',
+                current_image_id='ami-x',
+                promoted_on=T0,
+            )
+        )
+    h.pipeline._start = lambda record, blocking: True
+    h.pipeline._monthly_trigger(due)
+    assert h.row('rocky9').status == 'queued'
+    assert h.row('rhel9').status == 'current'
+    assert h.row('rocky8').status == 'current'
+
+    # Turning the override on makes the sunset stack eligible again
+    sunset_stack.allow_sunset_os = True
+    next_due = datetime(2026, 11, 1, 2, 1, tzinfo=tz).astimezone(timezone.utc)
+    h.records.put(
+        ImageBuildRecord(
+            base_os='rocky9',
+            architecture='x86_64',
+            status='current',
+            release=VERSION,
+            source_ami='ami-stock-rocky9',
+            current_image_id='ami-x',
+            promoted_on=T0,
+        )
+    )
+    h.pipeline._monthly_trigger(next_due)
+    assert h.row('rocky8').status == 'queued'
+    assert h.row('rocky8').trigger == 'monthly'
+    assert h.row('rhel9').status == 'current'
 
 
 def test_the_monthly_check_runs_once_when_the_settings_copy_lags(monkeypatch):

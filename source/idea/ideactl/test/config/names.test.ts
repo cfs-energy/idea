@@ -10,29 +10,29 @@ import {
 } from '../../src/util/names.ts';
 
 test('shake256Hex matches the CDK bootstrap qualifier', () => {
-  assert.equal(shake256Hex('idea-demo1', 5), 'd98389644e');
+  assert.equal(shake256Hex('sample-one', 5), 'dab4a722a1');
 });
 
 test('getTargetGroupName suffixes', () => {
-  assert.equal(getTargetGroupName('idea-demo1', 'cluster-manager', 'x').slice(-8), '4a757a6e');
-  assert.equal(getTargetGroupName('idea-demo1', 'scheduler', 'x').slice(-8), 'f9e4dd3a');
-  assert.equal(getTargetGroupName('idea-demo1', 'vdc', 'x').slice(-8), '80993306');
-  assert.equal(getTargetGroupName('idea-demo1', 'analytics', 'x').slice(-8), 'cf819e92');
-  assert.equal(getTargetGroupName('idea-demo1', 'cluster-manager', 'web-portal'), 'idea-demo1-web-portal-4a757a6e');
+  assert.equal(getTargetGroupName('sample-one', 'cluster-manager', 'x').slice(-8), '8fd19a5c');
+  assert.equal(getTargetGroupName('sample-one', 'scheduler', 'x').slice(-8), '9952f72e');
+  assert.equal(getTargetGroupName('sample-one', 'vdc', 'x').slice(-8), '9400001f');
+  assert.equal(getTargetGroupName('sample-one', 'analytics', 'x').slice(-8), 'e3deaaa8');
+  assert.equal(getTargetGroupName('sample-one', 'cluster-manager', 'web-portal'), 'sample-one-web-portal-8fd19a5c');
 });
 
 test('getTargetGroupName throws over 32 characters', () => {
   assert.throws(
-    () => getTargetGroupName('idea-demo1', 'cluster-manager', 'a-very-long-identifier'),
+    () => getTargetGroupName('sample-one', 'cluster-manager', 'a-very-long-identifier'),
     /is longer than 32 characters/,
   );
 });
 
 test('buildResourceName', () => {
-  assert.equal(buildResourceName('idea-demo1', 'cluster-manager-role'), 'idea-demo1-cluster-manager-role');
+  assert.equal(buildResourceName('sample-one', 'cluster-manager-role'), 'sample-one-cluster-manager-role');
   assert.equal(
-    buildResourceName('idea-demo1', 'cluster-s3-bucket', 'us-east-2'),
-    'idea-demo1-cluster-s3-bucket-us-east-2',
+    buildResourceName('sample-one', 'cluster-s3-bucket', 'us-east-2'),
+    'sample-one-cluster-s3-bucket-us-east-2',
   );
 });
 
@@ -51,8 +51,8 @@ test('buildTrimmedResourceName matches the Python formula', () => {
 
 test('arn helpers', () => {
   assert.equal(
-    buildInstanceProfileArn('aws', '111111111111', 'idea-demo1-scheduler-instance-profile'),
-    'arn:aws:iam::111111111111:instance-profile/idea-demo1-scheduler-instance-profile',
+    buildInstanceProfileArn('aws', '111111111111', 'sample-one-scheduler-instance-profile'),
+    'arn:aws:iam::111111111111:instance-profile/sample-one-scheduler-instance-profile',
   );
   assert.equal(
     getKmsKeyArn('abcd1234-0000-0000-0000-00000000abcd', 'aws', 'us-east-2', '111111111111'),

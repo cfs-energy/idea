@@ -62,12 +62,6 @@ class NodeMonitorState:
         self.running_instances_event.clear()
         return running_instances
 
-    def clear_all(self):
-        with self._running_instances_lock:
-            self._running_instances.clear()
-
-        self.instance_cache_refresh_event.clear()
-
     def add_running_instance(self, instance: EC2Instance):
         with self._running_instances_lock:
             self._running_instances.add(instance.instance_id)
@@ -200,9 +194,6 @@ class NodeMonitor(SocaService, NodeMonitorProtocol):
                 )
                 create_or_provision.enable_system_metrics = (
                     job.params.enable_system_metrics
-                )
-                create_or_provision.enable_anonymous_metrics = (
-                    job.params.enable_anonymous_metrics
                 )
                 create_or_provision.base_os = job.params.base_os
                 create_or_provision.spot = job.params.spot

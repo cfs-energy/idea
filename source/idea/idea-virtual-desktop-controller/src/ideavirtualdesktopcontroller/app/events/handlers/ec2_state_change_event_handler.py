@@ -53,6 +53,9 @@ class EC2StateChangeEventHandler(BaseVirtualDesktopControllerEventHandler):
             VirtualDesktopSessionState.DELETED,
             VirtualDesktopSessionState.ERROR,
         }:
+            if session.state == VirtualDesktopSessionState.ERROR:
+                # nothing else ends the run of a failed desktop whose instance has stopped
+                self.session_db.history_db.close_runs(session)
             # Event ignored.
             self.log_info(
                 message_id=message_id,
@@ -71,6 +74,7 @@ class EC2StateChangeEventHandler(BaseVirtualDesktopControllerEventHandler):
                 message=f'IDEA Session {session.idea_session_id} in state {session.state}. Error.',
             )
             session.state = VirtualDesktopSessionState.ERROR
+            self.session_db.history_db.close_runs(session)
         else:
             # was waiting for ec2 stopped/stopping event.
             server = self.server_db.get(instance_id=instance_id)

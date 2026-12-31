@@ -483,3 +483,12 @@ def test_a_size_under_a_denied_family_reads_disabled_with_its_family():
     assert rows['g5.2xlarge']['disabled'] and rows['g5.2xlarge']['disabled_by_family']
     assert rows['g5']['disabled'] and not rows['g5']['disabled_by_family']
     assert not rows['g6.2xlarge']['disabled']
+
+
+def test_available_is_confirmed_only_by_a_recent_real_launch():
+    item = ia.record_check(None, {'us-east-2a': 9, 'us-east-2b': 9}, T0)
+    assert ia.summarize(item, now_ms=T0)['confirmed'] is False
+    item = shared.record_launch_result(item, 'us-east-2b', True, T0)
+    known = ia.summarize(item, now_ms=T0 + HOUR_MS)
+    assert known['confirmed'] is True and known['confirmed_zones'] == ['us-east-2b']
+    assert ia.summarize(item, now_ms=T0 + 7 * HOUR_MS)['confirmed'] is False

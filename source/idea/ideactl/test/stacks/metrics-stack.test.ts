@@ -1,14 +1,11 @@
 /**
- * The metrics stack, synthesized through `app.ts` with the captured replay fixtures.
- *
- * Fixtures under tools/parity/{fixtures,live} are gitignored, and this whole file requires them.
+ * The metrics stack, synthesized through `app.ts` on the committed sample cluster.
  */
 
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { App } from 'aws-cdk-lib';
@@ -19,27 +16,17 @@ import { replaySynthReads } from '../../src/cdk/synth-reads.ts';
 import { MetricsStack, buildStack } from '../../src/cdk/stacks/metrics.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
 import { ideaVersion } from '../../src/version.ts';
-import { requireCapture } from '../support/fixtures.ts';
-
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
-const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
-const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
-const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
-const LIVE_TEMPLATE = join(PKG, 'tools', 'parity', 'live', 'idea-demo1-metrics.json');
-
-const CLUSTER = 'idea-demo1';
-const REGION = 'us-east-2';
-const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
-
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE, LIVE_TEMPLATE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
-
-type Json = Record<string, any>;
-
-const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
+import {
+  CLUSTER,
+  CONFIG_FILE,
+  CONTEXT_FILE,
+  DEPLOYMENT_ID,
+  PKG,
+  REGION,
+  SYNTH_READS,
+  readJson,
+  type Json,
+} from '../support/construct-harness.ts';
 
 const workdirs: string[] = [];
 
@@ -47,7 +34,7 @@ after(() => {
   for (const workdir of workdirs) rmSync(workdir, { recursive: true, force: true });
 });
 
-/** Copies the demo1 settings scan, setting the `S` value of each named key (adding it if absent). */
+/** Copies the sample cluster's settings scan, setting the `S` value of each named key (adding it if absent). */
 function configWith(overrides: Record<string, string>): string {
   const scan = readJson(CONFIG_FILE);
   const remaining = new Set(Object.keys(overrides));
@@ -123,7 +110,7 @@ function construct(configFile: string): MetricsStack {
   });
 }
 
-/** Everything but `AWS::CDK::Metadata`, whose Analytics blob differs between the two runtimes. */
+/** Everything but `AWS::CDK::Metadata`, whose Analytics blob changes with the CDK version. */
 function deployedResources(template: Json): Json {
   return Object.fromEntries(
     Object.entries(template.Resources as Json).filter(([, r]) => (r as Json).Type !== 'AWS::CDK::Metadata'),
@@ -131,29 +118,23 @@ function deployedResources(template: Json): Json {
 }
 
 describe('metrics stack, cloudwatch provider', () => {
-  test('matches the deployed demo1 template resource for resource', async () => {
-    const template = await synthMetrics();
-    assert.deepEqual(deployedResources(template), deployedResources(readJson(LIVE_TEMPLATE)));
-  });
-
   test('the dashboard body is empty and the settings carry its arn', async () => {
     const resources = deployedResources(await synthMetrics());
     const dashboard = resources.cloudwatchdashboard84BE33F2;
     assert.equal(dashboard.Type, 'AWS::CloudWatch::Dashboard');
     assert.equal(dashboard.Properties.DashboardBody, '{"widgets":[]}');
-    assert.equal(dashboard.Properties.DashboardName, 'idea-demo1_us-east-2');
+    assert.equal(dashboard.Properties.DashboardName, 'sample-one_us-east-2');
 
-    const settings = resources.ideademo1metricssettings;
+    const settings = resources.sampleonemetricssettings;
     assert.equal(settings.Type, 'Custom::ClusterSettings');
     assert.equal(settings.Properties.module_id, 'metrics');
     assert.equal(settings.Properties.settings.deployment_id, DEPLOYMENT_ID);
     assert.deepEqual(Object.keys(settings.Properties.settings), ['deployment_id', 'cloudwatch.dashboard_arn']);
-    // The account id lives only in the gitignored fixture, so assert the shape, not the value.
     const arn = settings.Properties.settings['cloudwatch.dashboard_arn']['Fn::Join'];
     assert.equal(arn[0], '');
     assert.equal(arn[1][0], 'arn:');
     assert.deepEqual(arn[1][1], { Ref: 'AWS::Partition' });
-    assert.match(arn[1][2], /^:cloudwatch::\d{12}:dashboard\/idea-demo1_us-east-2$/);
+    assert.equal(arn[1][2], ':cloudwatch::123456789012:dashboard/sample-one_us-east-2');
   });
 });
 
@@ -166,8 +147,8 @@ describe('metrics stack, other providers', () => {
         'metrics.prometheus.query.url': 'https://example.invalid/api/v1/query',
       });
       const resources = deployedResources(await synthMetrics(config));
-      assert.deepEqual(Object.keys(resources), ['ideademo1metricssettings']);
-      assert.deepEqual(resources.ideademo1metricssettings.Properties.settings, {
+      assert.deepEqual(Object.keys(resources), ['sampleonemetricssettings']);
+      assert.deepEqual(resources.sampleonemetricssettings.Properties.settings, {
         deployment_id: DEPLOYMENT_ID,
       });
     });
@@ -182,8 +163,8 @@ describe('metrics stack, other providers', () => {
     const workspace = resources.prometheusworkspace;
     assert.equal(workspace.Type, 'AWS::APS::Workspace');
     assert.equal(workspace.Properties.Alias, 'sample-workspace');
-    assert.equal(workspace.Metadata['aws:cdk:path'], 'idea-demo1-metrics/prometheus-workspace');
-    const settings = resources.ideademo1metricssettings.Properties.settings;
+    assert.equal(workspace.Metadata['aws:cdk:path'], 'sample-one-metrics/prometheus-workspace');
+    const settings = resources.sampleonemetricssettings.Properties.settings;
     assert.deepEqual(Object.keys(settings), [
       'deployment_id',
       'amazon_managed_prometheus.workspace_id',

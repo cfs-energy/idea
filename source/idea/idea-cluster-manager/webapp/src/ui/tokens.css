@@ -1,0 +1,147 @@
+/* The only place colors live (DESIGN.md "Tokens"). Dark is the default; light via [data-theme="light"]. */
+:root, [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0B1520;
+    --bg-sunken: #08111A;
+    --surface: #111E2B;
+    --surface-2: #0D1824;
+    --surface-raised: #152536;
+    --selected: #1A2C3F;
+    --hover: #172839;
+    --line: #1F3246;
+    --line-strong: #2A4058;
+    --line-hover: #3A5876;
+    /* input, select and switch boundaries: 3:1 against bg and panels (WCAG 1.4.11) */
+    --control-border: #5E768E;
+    /* a field is recessed in dark; in light it is white, since a beige field inside a white card read as disabled */
+    --control-bg: var(--bg);
+    --text: #E9E5DF;
+    --text-2: #A9B4C0;
+    --text-3: #8A98A6;
+    --accent: #CF6D46;
+    --accent-hover: #DB7A52;
+    --accent-text: #E3875F;
+    --on-accent: #0B1520;
+    --ok: #5FC7B6;
+    --warn: #E3A857;
+    --danger: #F2A09B;
+    --danger-line: #DE2F27;
+    --info: #6E9CC6;
+    --plasma: #EF8FBF;
+    --plasma-mark: #EF60A3;
+    --overlay: rgb(4 9 14 / 72%);
+    --shadow: 0 8px 24px rgb(0 0 0 / 45%);
+    --scroll-shadow: rgb(0 0 0 / 45%);
+
+    /* chart series, in order: jobs, desktops, storage, platform, then the rest */
+    --series-1: #5B8DB8;
+    --series-2: #CF6D46;
+    --series-3: #CCC8C3;
+    --series-4: #5F6F80;
+    --series-5: #5FC7B6;
+    --series-6: #E3A857;
+    --series-7: #8E7BB8;
+    /* storage categories: steps of the storage series' stone hue, so a category never reads as a facet (jobs blue,
+       desktops copper) or a status (amber, teal); lightest to darkest by usual size; each 3:1 on panels */
+    --storage-ssd: #E5E1DC;
+    --storage-capacity-pool: #D4CEC6;
+    --storage-throughput: #C4BBB1;
+    --storage-scratch: #B3A99B;
+    --storage-backups: #A39685;
+    --storage-transfer: #92836F;
+    --storage-other: #7D705E;
+    /* terminal colours for log output (ANSI 0-7), readable on --bg-sunken */
+    --ansi-0: #8A98A6;
+    --ansi-1: #F2A09B;
+    --ansi-2: #9BD38A;
+    --ansi-3: #E3A857;
+    --ansi-4: #7FA8D1;
+    --ansi-5: #EF8FBF;
+    --ansi-6: #5FC7B6;
+    --ansi-7: #E9E5DF;
+    --chart-grid: #1F3246;
+    --chart-hatch: #8492A0;
+
+    --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "MesloLGS NF", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --radius-control: 6px;
+    --radius-panel: 8px;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-7: 32px;
+    --row-h: 40px;
+    --control-h: 36px;
+    --panel-pad: 20px;
+}
+
+[data-theme="light"] {
+    color-scheme: light;
+    --bg: #F6F4F1;
+    --bg-sunken: #ECE9E5;
+    --surface: #FFFFFF;
+    --surface-2: #F9F8F6;
+    --surface-raised: #FFFFFF;
+    --selected: #E8EBEF;
+    --hover: #F1EEEA;
+    --line: #DEDAD5;
+    --line-strong: #C9C4BE;
+    --line-hover: #A9A39C;
+    --control-border: #857E76;
+    --control-bg: var(--surface);
+    --text: #152536;
+    --text-2: #4A5A6A;
+    --text-3: #5A6672;
+    --accent: #AF5B3A;
+    --accent-hover: #9A4F32;
+    --accent-text: #9A4F32;
+    --on-accent: #FFFFFF;
+    --ok: #1B6E61;
+    --warn: #8A5A10;
+    --danger: #B3261E;
+    --danger-line: #B3261E;
+    --info: #2F6390;
+    --plasma: #B8326F;
+    --plasma-mark: #B8326F;
+    --overlay: rgb(21 37 54 / 45%);
+    --shadow: 0 8px 24px rgb(21 37 54 / 18%);
+    --scroll-shadow: rgb(21 37 54 / 22%);
+    /* series that drop under 3:1 on white get darker light-theme shades */
+    --series-3: #8F877E;
+    --series-5: #24887A;
+    --series-6: #A06E18;
+    --storage-ssd: #897C6C;
+    --storage-capacity-pool: #7B6F60;
+    --storage-throughput: #6D6255;
+    --storage-scratch: #5E554A;
+    --storage-backups: #50493F;
+    --storage-transfer: #423C34;
+    --storage-other: #332F28;
+    --ansi-0: #5A6672;
+    --ansi-1: #B3261E;
+    --ansi-2: #2E6B1F;
+    --ansi-3: #8A5A10;
+    --ansi-4: #2F6390;
+    --ansi-5: #B8326F;
+    --ansi-6: #1B6E61;
+    --ansi-7: #152536;
+    --chart-grid: #E4E0DB;
+    --chart-hatch: #5F6B77;
+}
+
+[data-density="compact"] {
+    --row-h: 32px;
+    --panel-pad: 14px;
+}
+
+/* touch targets: 44px on phone */
+@media (max-width: 640px) {
+    :root {
+        --control-h: 44px;
+        --panel-pad: 14px;
+    }
+}

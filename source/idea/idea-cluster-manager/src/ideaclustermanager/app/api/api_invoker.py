@@ -26,6 +26,10 @@ from ideadatamodel.auth import (
     ConfirmForgotPasswordRequest,
     GetUserPrivateKeyResult,
     SignOutRequest,
+    IssueServiceTokenRequest,
+    IssueServiceTokenResult,
+    OpenLocalSignInResult,
+    ResetPasswordRequest,
 )
 from ideadatamodel.filesystem import ReadFileResult, TailFileResult, SaveFileRequest
 
@@ -76,6 +80,7 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
             {
                 'Accounts.AddSudoUser',
                 'Accounts.AddUserToGroup',
+                'Accounts.CloseLocalSignIn',
                 'Accounts.CreateGroup',
                 'Accounts.CreateUser',
                 'Accounts.DeleteGroup',
@@ -92,6 +97,7 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
                 'Accounts.ListUsersInGroup',
                 'Accounts.ModifyGroup',
                 'Accounts.ModifyUser',
+                'Accounts.OpenLocalSignIn',
                 'Accounts.ReconcileUsers',
                 'Accounts.RemoveSudoUser',
                 'Accounts.RemoveUserFromGroup',
@@ -109,6 +115,7 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
                 'Auth.GetUserPrivateKey',
                 'Auth.GlobalSignOut',
                 'Auth.InitiateAuth',
+                'Auth.IssueServiceToken',
                 'Auth.ListApiTokens',
                 'Auth.ListUsersInGroup',
                 'Auth.RemoveUserFromGroup',
@@ -133,11 +140,19 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
                 'EmailTemplates.GetEmailTemplate',
                 'EmailTemplates.ListEmailTemplates',
                 'EmailTemplates.UpdateEmailTemplate',
+                'FileBrowser.CancelOperation',
                 'FileBrowser.DeleteFolder',
+                'FileBrowser.DismissOperation',
                 'FileBrowser.GetStorageUsage',
+                'FileBrowser.ListOperations',
+                'FileBrowser.ListTrash',
+                'FileBrowser.RestoreTrash',
+                'FileBrowser.StartOperation',
+                'FileBrowser.TrashFiles',
                 'MyCosts.GetCostTicker',
                 'MyCosts.GetCosts',
                 'MyCosts.GetInsights',
+                'MyCosts.GetInstanceTypeRates',
                 'MyCosts.GetSummary',
                 'MyCosts.Refresh',
                 'Portal.ReportClientError',
@@ -239,6 +254,20 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
                 payload.user.password = '*****'
             request['payload'] = Utils.to_dict(payload)
             return request
+        elif namespace == 'Accounts.ResetPassword':
+            request = context.get_request(deep_copy=True)
+            payload = context.get_request_payload_as(ResetPasswordRequest)
+            if Utils.is_not_empty(payload.password):
+                payload.password = '*****'
+            request['payload'] = Utils.to_dict(payload)
+            return request
+        elif namespace == 'Auth.IssueServiceToken':
+            request = context.get_request(deep_copy=True)
+            payload = context.get_request_payload_as(IssueServiceTokenRequest)
+            if payload.client_secret is not None:
+                payload.client_secret = '*****'
+            request['payload'] = Utils.to_dict(payload)
+            return request
         elif namespace == 'FileBrowser.SaveFile':
             request = context.get_request(deep_copy=True)
             payload = context.get_request_payload_as(SaveFileRequest)
@@ -294,6 +323,20 @@ class ClusterManagerApiInvoker(ApiInvokerProtocol):
             payload = context.get_response_payload_as(GetUserPrivateKeyResult)
             key_size = Utils.get_as_int(payload.key_material, default=0)
             payload.key_material = f'**key_material_length=={key_size}**'
+            response['payload'] = Utils.to_dict(payload)
+            return response
+        elif namespace == 'Auth.IssueServiceToken':
+            response = context.get_response(deep_copy=True)
+            payload = context.get_response_payload_as(IssueServiceTokenResult)
+            if payload.access_token is not None:
+                payload.access_token = '*****'
+            response['payload'] = Utils.to_dict(payload)
+            return response
+        elif namespace == 'Accounts.OpenLocalSignIn':
+            response = context.get_response(deep_copy=True)
+            payload = context.get_response_payload_as(OpenLocalSignInResult)
+            if payload.password is not None:
+                payload.password = '*****'
             response['payload'] = Utils.to_dict(payload)
             return response
         elif namespace == 'FileBrowser.ReadFile':

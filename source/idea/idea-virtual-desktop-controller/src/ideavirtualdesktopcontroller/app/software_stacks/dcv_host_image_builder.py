@@ -7,8 +7,7 @@ first boot, guarded by the markers the bootstrap writes.
 
 Lives under app/ because the controller runs it for VirtualDesktopAdmin.BuildDesktopImage;
 ideactl build-desktop-image wraps it with the confirmation table and the stack repoint.
-Nothing here may import cli modules or cli-only packages (prettytable, click): the
-controller host does not ship them.
+Nothing here may import cli modules or cli-only packages (click).
 """
 
 from ideasdk.utils import EnvironmentUtils, Utils

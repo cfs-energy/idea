@@ -62,6 +62,7 @@ Statement:
       - dynamodb:DescribeTimeToLive
     Resource:
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.terminal") }}'
+      - '{{ context.arns.get_ddb_table_arn("accounts.sessions") }}'
     Effect: Allow
 
   - Action:
@@ -84,6 +85,7 @@ Statement:
     Resource:
       - '{{ context.arns.get_ddb_table_arn("cluster-settings") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.personal-costs") }}'
+      - '{{ context.arns.get_ddb_table_arn("cluster-manager.file-operations") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.terminal") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.reporting-snapshots") }}'
       - '{{ context.arns.get_ddb_table_arn("cluster-manager.api-tokens") }}'
@@ -96,6 +98,7 @@ Statement:
       - '{{ context.arns.get_ddb_table_arn("accounts.groups") }}'
       - '{{ context.arns.get_ddb_table_arn("accounts.group-members") }}'
       - '{{ context.arns.get_ddb_table_arn("accounts.sso-state") }}'
+      - '{{ context.arns.get_ddb_table_arn("accounts.sessions") }}'
       - '{{ context.arns.get_ddb_table_arn("accounts.group-members/stream/*") }}'
       - '{{ context.arns.get_ddb_table_arn("projects") }}'
       - '{{ context.arns.get_ddb_table_arn("projects/index/*") }}'
@@ -144,10 +147,29 @@ Statement:
     Resource: '*'
     Effect: Allow
 
+  {% if context.config.get_string('identity-provider.cognito.user_pool_id') %}
   - Action:
       - cognito-idp:*
     Resource: '{{ context.arns.user_pool_arn }}'
     Effect: Allow
+  {% endif %}
+
+  {% if context.config.get_string('identity-provider.idea.signing_key_arn') %}
+  - Action:
+      - kms:Sign
+    Resource: '{{ context.config.get_string("identity-provider.idea.signing_key_arn") }}'
+    Condition:
+      StringEquals:
+        kms:SigningAlgorithm: RSASSA_PKCS1_V1_5_SHA_256
+    Effect: Allow
+    Sid: IdeaTokenSigning
+
+  - Action:
+      - secretsmanager:GetSecretValue
+    Resource: 'arn:{{ context.aws_partition }}:secretsmanager:{{ context.aws_region }}:{{ context.aws_account_id }}:secret:{{ context.cluster_name }}-*-service-client-*'
+    Effect: Allow
+    Sid: IdeaServiceClientSecrets
+  {% endif %}
 
   - Action:
       - sqs:*

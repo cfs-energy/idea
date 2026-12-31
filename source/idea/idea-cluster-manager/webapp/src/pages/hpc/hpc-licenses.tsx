@@ -16,17 +16,19 @@ import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import IdeaListView from "../../components/list-view";
 import Utils from "../../common/utils";
-import {TableProps} from "@cloudscape-design/components/table";
+import {TableProps} from "../../ui";
 import {HpcLicenseResource} from "../../client/data-model";
 import {SchedulerAdminClient} from "../../client";
 import {AppContext} from "../../common";
 import IdeaForm from "../../components/form";
 import {ClusterSettingsService} from "../../service";
-import {Link, Popover, StatusIndicator, SpaceBetween} from "@cloudscape-design/components";
+import {Button, Popover, StatusIndicator, usePhone} from "../../ui";
 import {withRouter} from "../../navigation/navigation-utils";
+import {DateCell} from "./hpc-cells";
+import "./hpc.css";
 
 export interface HpcLicensesProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
-
+    phone?: boolean
 }
 
 export interface HpcLicensesState {
@@ -35,45 +37,47 @@ export interface HpcLicensesState {
     showCreateForm: boolean
 }
 
-const LICENSE_RESOURCES_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<HpcLicenseResource>[] = [
+export const LICENSE_RESOURCES_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<HpcLicenseResource>[] = [
     {
         id: 'title',
         header: 'Title',
+        isRowHeader: true,
         cell: resource => resource.title,
         sortingField: 'title'
     },
     {
         id: 'name',
-        header: 'Name',
-        cell: resource => resource.name,
+        header: 'Resource name',
+        cell: resource => <span className="mono">{resource.name}</span>,
         sortingField: 'name'
     },
     {
         id: 'reserved_count',
-        header: 'Reserved Count',
-        cell: resource => (resource.reserved_count) ? resource.reserved_count : 0,
-        sortingComparator: (a, b) => {
-            const countA = a.reserved_count || 0;
-            const countB = b.reserved_count || 0;
-            return countA - countB;
-        }
+        header: 'Reserved',
+        align: 'end',
+        cell: resource => <span className="mono">{resource.reserved_count ?? 0}</span>,
+        sortingComparator: (a, b) => (a.reserved_count || 0) - (b.reserved_count || 0)
     },
     {
         id: 'available_count',
-        header: 'Available Count',
+        header: 'Available',
+        cardSpan: 'full',
+        // the value says "18 available" itself: a label above it says it twice
+        cardLabel: false,
         cell: resource => <CheckLicenseAvailability resource_name={resource.name!}/>
     },
     {
         id: 'created_on',
-        header: 'Created On',
-        cell: resource => new Date(resource.created_on!).toLocaleString(),
-        sortingComparator: (a, b) => {
-            const dateA = a.created_on ? new Date(a.created_on).getTime() : 0;
-            const dateB = b.created_on ? new Date(b.created_on).getTime() : 0;
-            return dateA - dateB;
-        }
+        header: 'Created',
+        // the least needed column steps aside on a narrow table
+        hideBelow: 900,
+        cell: resource => <DateCell value={resource.created_on}/>,
+        sortingComparator: (a, b) => (a.created_on ? new Date(a.created_on).getTime() : 0) - (b.created_on ? new Date(b.created_on).getTime() : 0)
     }
 ]
+
+/** A license on a phone: its title over its resource name, then reserved and the availability check. */
+export const LICENSE_CARD_COLUMNS = ['title', 'name', 'reserved_count', 'available_count']
 
 interface CheckLicenseAvailabilityProps {
     resource_name: string
@@ -93,7 +97,7 @@ class CheckLicenseAvailability extends Component<CheckLicenseAvailabilityProps, 
             available_count: 0,
             status: undefined,
             error_message: '',
-            loading: false
+            loading: true
         }
     }
 
@@ -103,9 +107,9 @@ class CheckLicenseAvailability extends Component<CheckLicenseAvailabilityProps, 
         } else {
             if (this.state.status) {
                 if (this.state.available_count === 0) {
-                    return <StatusIndicator type={"warning"}>No Licences Available</StatusIndicator>
+                    return <StatusIndicator type={"warning"}>None available</StatusIndicator>
                 } else {
-                    return <StatusIndicator type={"success"}>{(this.state.available_count === 1) ? "1 license" : `${this.state.available_count} licenses`} available</StatusIndicator>
+                    return <StatusIndicator type={"success"}><span className="mono">{this.state.available_count}</span> available</StatusIndicator>
                 }
             } else {
                 return (<Popover
@@ -119,6 +123,11 @@ class CheckLicenseAvailability extends Component<CheckLicenseAvailabilityProps, 
                 </Popover>)
             }
         }
+    }
+
+    // availability is the page's main number: read it on load rather than waiting for a click
+    componentDidMount() {
+        this.checkAvailability()
     }
 
     checkAvailability = () => {
@@ -147,9 +156,10 @@ class CheckLicenseAvailability extends Component<CheckLicenseAvailabilityProps, 
         return (
             <div>
                 {!this.state.loading && <div>
-                    <SpaceBetween direction="horizontal" size="xs"><span>{this.getAvailableCount()}</span><Link fontSize="body-s" onFollow={this.checkAvailability}>Check availability</Link></SpaceBetween>
+                    {/* the count and a small check-again button on one line, at every width */}
+                    <span className="hpc-license-check">{this.getAvailableCount()}<Button variant="icon" iconName="refresh" ariaLabel={`Check ${this.props.resource_name} again`} onClick={this.checkAvailability}/></span>
                 </div>}
-                {this.state.loading && <StatusIndicator type="loading"/>}
+                {this.state.loading && <StatusIndicator type="loading">Checking</StatusIndicator>}
             </div>
         )
     }
@@ -205,20 +215,22 @@ class HpcLicenses extends Component<HpcLicensesProps, HpcLicensesState> {
                 preferencesKey={'licenses'}
                 showPreferences={false}
                 title="Licenses"
-                description="Scale-Out License Resource Management"
+                description="License features jobs can ask for. Availability is checked live with each license's own script."
+                cardColumns={LICENSE_CARD_COLUMNS}
                 selectionType="single"
                 primaryAction={{
                     id: 'create-license-resource',
-                    text: 'Create License Resource',
+                    text: 'Add license',
                     onClick: () => {
                         this.props.navigate('/soca/licenses/create')
                     }
                 }}
                 secondaryActionsDisabled={!this.isSelected()}
-                secondaryActions={[
+                // a phone shows the menu once a license is picked: disabled, it is a blank square
+                secondaryActions={this.props.phone && !this.isSelected() ? [] : [
                     {
                         id: 'edit-license-resource',
-                        text: 'Edit License Resource',
+                        text: 'Edit license',
                         onClick: () => {
                             this.props.navigate(`/soca/licenses/update?name=${this.getSelected()?.name}`)
                         }
@@ -275,9 +287,6 @@ class HpcLicenses extends Component<HpcLicensesProps, HpcLicensesState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -290,7 +299,7 @@ class HpcLicenses extends Component<HpcLicensesProps, HpcLicensesState> {
                         href: '#/'
                     },
                     {
-                        text: 'Scale-Out Computing',
+                        text: 'Manage jobs',
                         href: '#/soca/active-jobs'
                     },
                     {
@@ -305,4 +314,8 @@ class HpcLicenses extends Component<HpcLicensesProps, HpcLicensesState> {
     }
 }
 
-export default withRouter(HpcLicenses)
+function PhoneAwareHpcLicenses(props: HpcLicensesProps) {
+    return <HpcLicenses {...props} phone={usePhone()}/>
+}
+
+export default withRouter(PhoneAwareHpcLicenses)

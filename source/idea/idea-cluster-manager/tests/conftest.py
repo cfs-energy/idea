@@ -9,9 +9,8 @@
 #  OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
 #  and limitations under the License.
 
-import socket
-
 from ideadatamodel import (
+    locale,
     SocaAnyPayload,
 )
 
@@ -35,12 +34,10 @@ from ideaclustermanagertests.mock_ldap_client import MockLdapClient
 
 from ideatestutils import MockInstanceTypes, MockConfig
 from ideatestutils import IdeaTestProps
-from ideatestutils.dynamodb.dynamodb_local import DynamoDBLocal
 
 import pytest
 import boto3
-import time
-import requests
+from moto import mock_aws
 
 from _pytest.monkeypatch import MonkeyPatch
 
@@ -50,61 +47,19 @@ from _pytest.monkeypatch import MonkeyPatch
 monkeypatch = MonkeyPatch()
 
 
-def wait_for_dynamodb_local(endpoint_url: str, timeout: int = 30):
-    """Wait for DynamoDB Local to be ready to accept connections"""
-    start_time = time.time()
-
-    while time.time() - start_time < timeout:
-        try:
-            # Try to make a simple request to check if server is up
-            response = requests.get(endpoint_url, timeout=1)
-            # DynamoDB Local returns a 400 for GET requests, but that means it's running
-            if response.status_code == 400:
-                print(f'DynamoDB Local is ready at {endpoint_url}')
-                return True
-        except requests.exceptions.ConnectionError:
-            # Server not ready yet, continue waiting
-            pass
-        except requests.exceptions.Timeout:
-            # Server not ready yet, continue waiting
-            pass
-
-        print(f'Waiting for DynamoDB Local at {endpoint_url}...')
-        time.sleep(1)
-
-    print(f'DynamoDB Local failed to start within {timeout} seconds')
-    return False
+@pytest.fixture(scope='session')
+def dynamodb():
+    """
+    DynamoDB for the suite: moto's in-process backend, live for the whole session. It was
+    DynamoDB Local, a Java JAR; nothing here relies on what moto does differently (no
+    transactions, and TTL is only configured, never waited out).
+    """
+    with mock_aws():
+        yield
 
 
 @pytest.fixture(scope='session')
-def ddb_local(tmp_path_factory):
-    # Concurrent worktrees must never share a port or a test database.
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        port = listener.getsockname()[1]
-    ddb_local = DynamoDBLocal(db_name='cluster-manager', port=port, reset=True)
-    ddb_local.db_dir = str(tmp_path_factory.mktemp('cluster-manager-ddb'))
-
-    # Check and install DynamoDB Local if not already installed
-    install_success = ddb_local.check_and_install()
-    if not install_success:
-        pytest.fail('DynamoDB Local installation failed')
-
-    ddb_local.start()
-
-    # Wait for DynamoDB Local to actually be ready
-    endpoint_url = f'http://localhost:{ddb_local.port}/'
-    if not wait_for_dynamodb_local(endpoint_url, timeout=30):
-        ddb_local.stop()
-        pytest.fail('DynamoDB Local failed to start')
-
-    yield ddb_local
-
-    ddb_local.stop()
-
-
-@pytest.fixture(scope='session')
-def context(ddb_local):
+def context(dynamodb):
     """
     fixture to initialize context with mock config and aws clients
     goal is to ensure no network request are executed while executing unit tests
@@ -163,7 +118,6 @@ def context(ddb_local):
     # Create a real DynamoDB client that connects to the local instance
     real_dynamodb_client = boto3.client(
         'dynamodb',
-        endpoint_url=f'http://localhost:{ddb_local.port}',
         region_name='us-east-1',
         aws_access_key_id='dummy',
         aws_secret_access_key='dummy',
@@ -188,7 +142,6 @@ def context(ddb_local):
     # Create a real DynamoDB table resource that connects to the local instance
     real_dynamodb_table_resource = boto3.resource(
         'dynamodb',
-        endpoint_url=f'http://localhost:{ddb_local.port}',
         region_name='us-east-1',
         aws_access_key_id='dummy',
         aws_secret_access_key='dummy',
@@ -207,6 +160,7 @@ def context(ddb_local):
     mock_cognito_idp.admin_reset_user_password = mock_function
     mock_cognito_idp.admin_disable_user = mock_function
     mock_cognito_idp.admin_delete_user = mock_function
+    mock_cognito_idp.create_group = mock_function
 
     # Add the describe_user_pool method that returns a mock password policy
     def mock_describe_user_pool(*args, **kwargs):
@@ -338,6 +292,15 @@ def context(ddb_local):
     monkeypatch.undo()
 
 
+@pytest.fixture
+def initialized_locale():
+    # SocaAmount reads the currency code the app context normally initializes.
+    try:
+        locale.get_currency_code()
+    except Exception:
+        locale.init('C')
+
+
 @pytest.fixture(autouse=True)
 def collector_http_transport(monkeypatch):
     from unittest.mock import Mock
@@ -352,3 +315,15 @@ def collector_http_transport(monkeypatch):
         return original(context)
 
     monkeypatch.setattr(DatadogAPI, 'from_context', transport)
+
+
+@pytest.fixture(autouse=True)
+def fleet_ratios():
+    # the cluster's ratios are kept per process: one test's fleet build is not another's
+    from ideaclustermanager.app.reporting import insights_service
+
+    insights_service._FLEET_RATIOS.clear()
+    insights_service._FLEET_BUILDS.clear()
+    yield
+    insights_service._FLEET_RATIOS.clear()
+    insights_service._FLEET_BUILDS.clear()

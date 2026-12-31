@@ -12,32 +12,13 @@
  */
 
 import React, {Component, RefObject} from "react";
-import {
-    AttributeEditor,
-    Box,
-    Button, CodeEditor,
-    ColumnLayout,
-    Container,
-    Grid,
-    Icon,
-    Input,
-    SpaceBetween,
-    Tabs
-} from "@cloudscape-design/components";
+import "./form-builder.css";
+import {Box, Button, CodeEditor, ColumnLayout, Container, Grid, Icon, Input, SpaceBetween, Tabs} from "../../ui"
+import type {CodeEditorProps} from "../../ui"
 import {SocaUserInputChoice, SocaUserInputParamMetadata} from "../../client/data-model";
-import {AppContext} from "../../common";
 import IdeaForm from "../../components/form";
 import {IdeaFormField} from '../../components/form-field'
 import Utils from "../../common/utils";
-import {registerAceWorkerUrls} from "../../common/ace-worker-urls";
-import {DragDropContext, Draggable, DraggableProvided, Droppable, DroppableProvided, DropResult} from '@hello-pangea/dnd'
-import {faCheck, faCopy, faEdit, faTrash, faWindowClose} from "@fortawesome/free-solid-svg-icons";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {CodeEditorProps} from "@cloudscape-design/components/code-editor";
-import 'ace-builds/css/ace.css';
-import 'ace-builds/css/theme/dawn.css';
-import 'ace-builds/css/theme/github_light_default.css';
-import 'ace-builds/css/theme/github_dark.css';
 
 export interface IdeaFormBuilderProps {
     params: SocaUserInputParamMetadata[]
@@ -47,8 +28,10 @@ export interface IdeaFormBuilderProps {
 export interface IdeaFormBuilderState {
     metadata: IdeaFormBuilderFieldProps[]
     output: SocaUserInputParamMetadata[]
-    ace: any
-    preferences: any
+    preferences: CodeEditorProps.Preferences
+    // the row being dragged by its handle, and the row it is over
+    dragging?: string
+    dragOver?: string
     language: CodeEditorProps.Language
     content: string,
     values: any
@@ -63,6 +46,8 @@ export interface IdeaFormBuilderFieldProps {
     onUpdate?: (field: IdeaFormBuilderField) => void
     onInsertBefore?: (field: IdeaFormBuilderField) => void
     onInsertAfter?: (field: IdeaFormBuilderField) => void
+    /** the reorder controls the builder puts at the start of the row */
+    handle?: React.ReactNode
 }
 
 export interface IdeaFormBuilderFieldState {
@@ -403,11 +388,10 @@ class IdeaFormBuilderField extends Component<IdeaFormBuilderFieldProps, IdeaForm
     }
 
     render() {
-        const editIcon = () => (this.state.edit) ? faCheck : faEdit
         return (
             <Grid gridDefinition={[{colspan: 1}, {colspan: 9}, {colspan: 2}]}>
-                <div style={{display: "flex", flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: '100%'}}>
-                    <Icon name="expand"/>
+                <div style={{display: "flex", flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%'}}>
+                    {this.props.handle}
                 </div>
                 {this.state.edit &&
                     <div>
@@ -435,57 +419,40 @@ class IdeaFormBuilderField extends Component<IdeaFormBuilderFieldProps, IdeaForm
                                     color="text-label">
                                     Choices
                                 </Box>
-                                <AttributeEditor
-                                    items={this.state.choices}
-                                    addButtonText="Add"
-                                    removeButtonText="Remove"
-                                    onAddButtonClick={() => {
-                                        const choices = this.state.choices
-                                        choices.push({})
-                                        this.setChoices(choices)
-                                    }}
-                                    onRemoveButtonClick={(event) => {
-                                        const choices = this.state.choices
-                                        choices.splice(event.detail.itemIndex, 1)
-                                        this.setChoices(choices)
-                                    }}
-                                    definition={[
-                                        {
-                                            label: 'Label',
-                                            control: (item: SocaUserInputChoice) => (
-                                                <Input value={Utils.asString(item.title)} onChange={(event) => {
-                                                    const choices = this.state.choices
-                                                    choices.forEach((choice) => {
-                                                        if (item.value === choice.value) {
-                                                            choice.title = event.detail.value
-                                                        }
-                                                    })
-                                                    this.setChoices(choices)
-                                                }}/>
-                                            )
-                                        },
-                                        {
-                                            label: 'Value',
-                                            control: (item: SocaUserInputChoice) => (
-                                                <Input value={Utils.asString(item.value)} onChange={(event) => {
-                                                    const choices = this.state.choices
-                                                    choices.forEach((choice) => {
-                                                        if (item.title === choice.title) {
-                                                            choice.value = event.detail.value
-                                                        }
-                                                    })
-                                                    this.setChoices(choices)
-                                                }}/>
-                                            )
+                                <SpaceBetween size="xs">
+                                    {this.state.choices.map((item: SocaUserInputChoice, index: number) => {
+                                        // by position: two new rows start out identical
+                                        const update = (change: Partial<SocaUserInputChoice>) => {
+                                            const choices = this.state.choices
+                                            choices[index] = {...choices[index], ...change}
+                                            this.setChoices(choices)
                                         }
-                                    ]}
-                                />
+                                        return <Grid key={index} gridDefinition={[{colspan: 5}, {colspan: 5}, {colspan: 2}]}>
+                                            <Input ariaLabel={`Choice ${index + 1} label`} placeholder="Label" value={Utils.asString(item.title)}
+                                                   onChange={event => update({title: event.detail.value})}/>
+                                            <Input ariaLabel={`Choice ${index + 1} value`} placeholder="Value" value={Utils.asString(item.value)}
+                                                   onChange={event => update({value: event.detail.value})}/>
+                                            <Button iconName="remove" ariaLabel={`Remove choice ${index + 1}`} onClick={() => {
+                                                const choices = this.state.choices
+                                                choices.splice(index, 1)
+                                                this.setChoices(choices)
+                                            }}/>
+                                        </Grid>
+                                    })}
+                                    <div>
+                                        <Button iconName="add-plus" onClick={() => {
+                                            const choices = this.state.choices
+                                            choices.push({})
+                                            this.setChoices(choices)
+                                        }}>Add</Button>
+                                    </div>
+                                </SpaceBetween>
                             </div>}
 
                             <SpaceBetween direction="vertical" size="m">
                                 <div>
                                     <h4>Preview</h4>
-                                    <div style={{backgroundColor: '#f1f1f1', boxSizing: 'border-box', padding: '20px'}}>
+                                    <div style={{backgroundColor: 'var(--surface-2)', boxSizing: 'border-box', padding: '20px'}}>
                                         {this.state.showPreview && <IdeaFormField
                                             ref={this.preview}
                                             module={this.props.id}
@@ -497,7 +464,7 @@ class IdeaFormBuilderField extends Component<IdeaFormBuilderFieldProps, IdeaForm
 
                                 <Box float="right">
                                     <SpaceBetween size={"xs"} direction="horizontal">
-                                        <Button onClick={this.onEdit} variant="primary"><FontAwesomeIcon icon={editIcon()}/> Save</Button>
+                                        <Button onClick={this.onEdit} variant="primary" iconName="check">Save</Button>
                                     </SpaceBetween>
                                 </Box>
                             </SpaceBetween>
@@ -518,12 +485,12 @@ class IdeaFormBuilderField extends Component<IdeaFormBuilderFieldProps, IdeaForm
                 }
                 <SpaceBetween size="xs" direction="vertical">
                     <SpaceBetween size="xxxs" direction="horizontal">
-                        {!this.state.edit && <Button onClick={this.onEdit} variant="normal"><FontAwesomeIcon icon={editIcon()}/></Button>}
+                        {!this.state.edit && <Button onClick={this.onEdit} variant="normal" iconName="edit" ariaLabel="Edit field"/>}
                         {this.state.edit &&
-                            <Button onClick={this.onClose} variant="normal"><FontAwesomeIcon icon={faWindowClose}/></Button>}
+                            <Button onClick={this.onClose} variant="normal" iconName="window-close" ariaLabel="Close editor"/>}
                     </SpaceBetween>
-                    <Button onClick={this.onCopy} variant="normal"><FontAwesomeIcon icon={faCopy}/></Button>
-                    <Button onClick={this.onDelete} variant="normal"><FontAwesomeIcon icon={faTrash}/></Button>
+                    <Button onClick={this.onCopy} variant="normal" iconName="copy" ariaLabel="Copy field"/>
+                    <Button onClick={this.onDelete} variant="normal" iconName="trash" ariaLabel="Delete field"/>
                 </SpaceBetween>
             </Grid>
         )
@@ -545,8 +512,7 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
         this.state = {
             metadata: [],
             output: [],
-            ace: undefined,
-            preferences: undefined,
+            preferences: {wrapLines: true},
             content: '',
             language: 'json',
             values: {}
@@ -554,30 +520,6 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
     }
 
     componentDidMount() {
-        import('ace-builds').then(ace => {
-            import('ace-builds/esm-resolver').then(() => {
-                // esm-resolver does not register worker URLs; see ace-worker-urls.ts
-                registerAceWorkerUrls(ace)
-                ace.config.set('useStrictCSP', true)
-                ace.config.set('loadWorkerFromBlob', false)
-
-                // Detect current mode and set appropriate theme
-                const isDarkMode = AppContext.get().isDarkMode();
-                const editorTheme = isDarkMode ? 'github_dark' : 'github_light_default';
-
-                this.setState({
-                    ace: ace,
-                    preferences: {
-                        wrapLines: true,
-                        theme: editorTheme,
-                        showGutter: true,
-                        showLineNumbers: true,
-                        showInvisibles: false,
-                        showPrintMargin: false
-                    }
-                })
-            })
-        })
         this.props.params.forEach((param) => {
             this.addField(param)
         })
@@ -588,7 +530,7 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
             name: `example_name_${Utils.getRandomInt(10000, 99999)}`,
             title: 'Example Title',
             description: 'Example Description',
-            help_text: 'Example Help Text',
+            help_text: 'Example help text',
             data_type: 'str',
             param_type: 'text',
             validate: {
@@ -667,30 +609,40 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
 
     buildFormBuilder() {
         return (
-            <DragDropContext
-                onDragEnd={(event: DropResult) => {
-                    if (event.reason === 'DROP' && event.destination != null) {
-                        const sourceIndex = event.source.index
-                        const destIndex = event.destination.index
-                        if (sourceIndex === destIndex) {
-                            return
-                        }
-                        this.moveField(event.draggableId, sourceIndex, destIndex)
-                    }
-                }}>
-                <Droppable droppableId="test">
-                    {(provided: DroppableProvided) => (
-                        // droppableProps carries the data-rfd-* attributes the library uses to
-                        // resolve the drop target; it must be spread onto the innerRef element.
-                        <div ref={provided.innerRef} {...provided.droppableProps}>
-                            {
-                                this.state.metadata.map((entry, index) => {
-                                    return (
-                                        <Draggable key={entry.id} draggableId={entry.id} index={index}>
-                                            {
-                                                (provided: DraggableProvided) => (
-                                                    <div ref={provided.innerRef} {...provided.draggableProps} {...provided.dragHandleProps}>
+            // Reorder by dragging a row's handle, or with its Move up / Move down buttons.
+            <div>
+                {
+                    this.state.metadata.map((entry, index) => {
+                        const last = this.state.metadata.length - 1
+                        return (
+                            <div key={entry.id} className={`idea-form-builder__row${this.state.dragOver === entry.id ? ' idea-form-builder__row--over' : ''}`}
+                                 draggable={this.state.dragging === entry.id}
+                                 onDragStart={event => {
+                                     event.dataTransfer.effectAllowed = 'move'
+                                     event.dataTransfer.setData('text/plain', entry.id)
+                                 }}
+                                 onDragOver={event => {
+                                     if (!this.state.dragging) return
+                                     event.preventDefault()
+                                     if (this.state.dragOver !== entry.id) this.setState({dragOver: entry.id})
+                                 }}
+                                 onDrop={event => {
+                                     event.preventDefault()
+                                     const from = this.state.dragging ? this.getFieldIndex(this.state.dragging) : -1
+                                     if (from >= 0 && from !== index) this.moveField(this.state.dragging!, from, index)
+                                     this.setState({dragging: undefined, dragOver: undefined})
+                                 }}
+                                 onDragEnd={() => this.setState({dragging: undefined, dragOver: undefined})}>
                                                         <IdeaFormBuilderField
+                                                            handle={<>
+                                                                <Button variant="icon" iconName="angle-up" ariaLabel="Move field up" disabled={index === 0}
+                                                                        onClick={() => this.moveField(entry.id, index, index - 1)}/>
+                                                                <span className="idea-form-builder__grip" title="Drag to reorder"
+                                                                      onPointerDown={() => this.setState({dragging: entry.id})}
+                                                                      onPointerUp={() => this.setState({dragging: undefined})}><Icon name="expand"/></span>
+                                                                <Button variant="icon" iconName="angle-down" ariaLabel="Move field down" disabled={index === last}
+                                                                        onClick={() => this.moveField(entry.id, index, index + 1)}/>
+                                                            </>}
                                                             key={entry.id}
                                                             id={entry.id}
                                                             param={entry.param}
@@ -741,18 +693,11 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
                                                                 }, this.getFieldIndex(field.getId()) + 1)
                                                             }}
                                                         />
-                                                    </div>
-                                                )
-                                            }
-                                        </Draggable>
-                                    )
-                                })
-                            }
-                            {provided.placeholder}
-                        </div>
-                    )}
-                </Droppable>
-            </DragDropContext>
+                            </div>
+                        )
+                    })
+                }
+            </div>
         )
     }
 
@@ -770,7 +715,7 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
     buildJsonEditor() {
         return <CodeEditor
             id="param-metadata-json"
-            ace={this.state.ace}
+            ariaLabel="Form parameters as JSON"
             language={this.state.language}
             value={this.state.content}
             preferences={this.state.preferences}
@@ -788,35 +733,6 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
                 }
             }}
             loading={false}
-            themes={{
-                light: [
-                    'github_light_default'
-                ],
-                dark: [
-                    'github_dark'
-                ]
-            }}
-            i18nStrings={{
-                loadingState: "Loading code editor",
-                errorState:
-                    "There was an error loading the code editor.",
-                errorStateRecovery: "Retry",
-                editorGroupAriaLabel: "Code editor",
-                statusBarGroupAriaLabel: "Status bar",
-                cursorPosition: (row, column) =>
-                    `Ln ${row}, Col ${column}`,
-                errorsTab: "Errors",
-                warningsTab: "Warnings",
-                preferencesButtonAriaLabel: "Preferences",
-                paneCloseButtonAriaLabel: "Close",
-                preferencesModalHeader: "Preferences",
-                preferencesModalCancel: "Cancel",
-                preferencesModalConfirm: "Confirm",
-                preferencesModalWrapLines: "Wrap lines",
-                preferencesModalTheme: "Theme",
-                preferencesModalLightThemes: "Light themes",
-                preferencesModalDarkThemes: "Dark themes"
-            }}
         />
     }
 
@@ -825,8 +741,7 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
             return this.props.infoSection
         } else {
             return <div>
-                <p>Design your form using <strong>Form Builder</strong>. You can preview the generated form using
-                    the <strong>Preview Form</strong> tab. </p>
+                <p>Add and order the fields in <strong>Fields</strong>, then try the form in <strong>Preview</strong>.</p>
             </div>
         }
     }
@@ -834,17 +749,14 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
     render() {
         return (
             <div className={"idea-form-builder"}>
-                <ColumnLayout columns={2}>
+                {/* the description, then its two actions; side by side only where both fit */}
+                <div className="idea-form-builder__intro">
                     {this.buildInfoSection()}
-                    <div>
-                        <Box float="right">
-                            <SpaceBetween size="xs" direction="horizontal">
-                                <Button variant="normal" onClick={() => this.setFields([])}>Reset Form</Button>
-                                <Button variant="primary" onClick={() => this.addField()}>Add Form Field</Button>
-                            </SpaceBetween>
-                        </Box>
-                    </div>
-                </ColumnLayout>
+                    <SpaceBetween size="xs" direction="horizontal">
+                        <Button variant="normal" onClick={() => this.setFields([])}>Reset form</Button>
+                        <Button onClick={() => this.addField()}>Add form field</Button>
+                    </SpaceBetween>
+                </div>
 
                 <Tabs
                     onChange={(event) => {
@@ -857,15 +769,17 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
                     tabs={[
                         {
                             id: 'preview-form',
-                            label: 'Preview Form',
+                            label: 'Preview',
                             content: (
-                                <ColumnLayout columns={2}>
+                                // one column on a phone: the form first, the values it produces under it
+                                <ColumnLayout columns={2} minColumnWidth={320}>
                                     <Container variant="default">
                                         <IdeaForm ref={this.previewForm}
                                                   name="preview-form"
                                                   params={this.getFormParams()}
                                                   showHeader={false}
-                                                  primaryCtaTitle="Check Form Parameters"
+                                                  primaryCtaTitle="Check values"
+                                                  primaryCtaVariant="normal"
                                                   secondaryCtaTitle="Reset"
                                                   onSubmit={() => {
                                                       if (!this.previewForm.current!.validate()) {
@@ -877,23 +791,26 @@ class SocaFormBuilder extends Component<IdeaFormBuilderProps, IdeaFormBuilderSta
                                                   }}
                                         />
                                     </Container>
+                                    {/* the values panel keeps its own height instead of stretching to the form's */}
+                                    <div className="form-builder__values">
                                     <Container variant="default">
-                                        <p>Click <strong>Check Form Parameters</strong> to verify the generated values below:</p>
+                                        <p>Choose <strong>Check values</strong> to see what the form sends.</p>
                                         <div className={"form-parameters"}>
                                             <pre>{JSON.stringify(this.state.values, null, 4)}</pre>
                                         </div>
                                     </Container>
+                                    </div>
                                 </ColumnLayout>
                             )
                         },
                         {
                             id: 'build-form',
-                            label: 'Form Builder',
+                            label: 'Fields',
                             content: (this.buildFormBuilder())
                         },
                         {
                             id: 'json-content',
-                            label: 'Form Builder (Advanced Mode using JSON)',
+                            label: 'JSON',
                             content: (this.buildJsonEditor())
                         }
                     ]}/>

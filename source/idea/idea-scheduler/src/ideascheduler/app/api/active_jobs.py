@@ -29,9 +29,30 @@ def _matches(job: SocaJob, key: str, value: object) -> bool:
             if getattr(job, field, None) is not None
         )
     # a client may name the keyword sub-field the completed jobs index needs
-    actual = getattr(job, key.removesuffix('.raw'), None)
-    wanted = value if isinstance(value, list) else [value]
-    return actual is not None and _text(actual) in [_text(item) for item in wanted]
+    clean_key = key.removesuffix('.raw')
+    wanted_values = [
+        _text(item) for item in (value if isinstance(value, list) else [value])
+    ]
+    if clean_key == 'state':
+        actual_state = _text(job.state) if job.state is not None else ''
+        compute_stack = (
+            getattr(job.params, 'compute_stack', None)
+            if job.params is not None
+            else None
+        )
+        is_provisioning = (
+            actual_state == 'queued' and bool(compute_stack) and compute_stack != 'tbd'
+        )
+        for wanted in wanted_values:
+            if wanted == 'provisioning' and is_provisioning:
+                return True
+            if wanted == 'queued' and actual_state == 'queued' and not is_provisioning:
+                return True
+            if wanted not in ('queued', 'provisioning') and actual_state == wanted:
+                return True
+        return False
+    actual = getattr(job, clean_key, None)
+    return actual is not None and _text(actual) in wanted_values
 
 
 def _is_cache_order(sort_by) -> bool:

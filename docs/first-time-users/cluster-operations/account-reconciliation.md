@@ -6,7 +6,7 @@ Cluster-manager can detect IDEA users disabled or removed upstream. Periodic rec
 
 For `aws_managed_activedirectory` and `activedirectory`, the existing LDAP client reads `userAccountControl`; bit `0x2` means disabled. On the first successful applied scan, a unique email match (or username when email has no match) establishes a persistent AD objectGUID mapping. Subsequent scans use that identity, including after username changes. A successful identity lookup with no object means missing. No match by either email or username is also missing. An ambiguous match is a read error. LDAP failures and absent attributes are errors, never missing users. OpenLDAP is not an AD account-state source.
 
-Optionally, `check_cognito` reads fresh Cognito `Enabled` state through the existing user pool client, for native and federation shadow users. Cognito does not automatically reflect external SAML or OIDC account state. For Okta, configure both an HTTPS org URL and a Secrets Manager ARN containing the raw API token. IDEA email (username if absent) is looked up at `/api/v1/users/{login}`. `DEPROVISIONED`, `SUSPENDED`, and `DEACTIVATED` mean disabled; HTTP 404 means missing. Other HTTP errors count toward the read-error cap. Only `ACTIVE` permits restoration. Other federation providers need their own upstream integration; checking Cognito alone is insufficient.
+On a cluster that still signs people in with Cognito, `check_cognito` optionally reads fresh Cognito `Enabled` state through the existing user pool client, for native and federation shadow users. Cognito does not automatically reflect external SAML or OIDC account state. For Okta, configure both an HTTPS org URL and a Secrets Manager ARN containing the raw API token. IDEA email (username if absent) is looked up at `/api/v1/users/{login}`. `DEPROVISIONED`, `SUSPENDED`, and `DEACTIVATED` mean disabled; HTTP 404 means missing. Other HTTP errors count toward the read-error cap. Only `ACTIVE` permits restoration. Other federation providers need their own upstream integration; checking Cognito alone is insufficient.
 
 Disabled or missing accounts go through `AccountsService.disable_user`: Cognito, IDEA user and personal group, mirror synchronization, and the existing desktop event. Reconciliation never writes back to authoritative AD, including managed AD. A pending cleanup marker is stored with local revocation and cleared only after all disable effects succeed; later applied scans retry incomplete cleanup even when restoration is off. The controller clears all seven session schedules and stops sessions, preserving their disks. Queued resume events also check the owner before restarting. Queue authentication still uses the existing controller role ID.
 
@@ -25,7 +25,7 @@ All settings are under `cluster-manager.accounts.reconcile`:
 | `dry_run` | `true` | Report periodic changes without applying |
 | `reenable` | `true` | Allow restoration |
 | `max_disable_fraction` | `0.25` | Maximum proposed disables / eligible enabled IDEA users, and maximum read errors / checked users |
-| `check_cognito` | `false` | Check fresh Cognito account state |
+| `check_cognito` | `false` | Check fresh Cognito account state. Ignored once the cluster issues its own tokens |
 | `okta.org_url` | unset | HTTPS Okta origin |
 | `okta.api_token_secret_arn` | unset | Secrets Manager ARN containing the raw API token |
 | `okta.approved_origins` | `[]` | Deployment-only list of exact HTTPS origins, including approved custom domains; not editable through the portal |

@@ -11,6 +11,5 @@
 
 from ideasdk.shell.shell_invoker import (
     ShellInvocationResult,
-    StreamInvocationProcess,
     ShellInvoker,
 )

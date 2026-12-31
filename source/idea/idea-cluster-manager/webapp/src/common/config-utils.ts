@@ -12,7 +12,10 @@
  */
 
 import Utils from "./utils";
-import dot from "dot-object";
+import dot from "./dot";
+
+// an ALB whose DNS name is not in the settings has no URL: "https://" alone (and "https://:8444" after a port) is not an address
+const albUrl = (dnsName: any): string | undefined => Utils.isEmpty(dnsName) ? undefined : `https://${Utils.asString(dnsName)}`
 
 class ConfigUtils {
 
@@ -28,12 +31,12 @@ class ConfigUtils {
         return customDnsName
     }
 
-    static getInternalAlbUrl(clusterSettings: any) {
+    static getInternalAlbUrl(clusterSettings: any): string | undefined {
         let dnsName = this.getInternalAlbCustomDnsName(clusterSettings)
         if(Utils.isEmpty(dnsName)) {
             dnsName = this.getInternalAlbDnsName(clusterSettings)
         }
-        return `https://${Utils.asString(dnsName)}`
+        return albUrl(dnsName)
     }
 
     static getInternalAlbArn(clusterSettings: any) {
@@ -76,12 +79,12 @@ class ConfigUtils {
         return customDnsName
     }
 
-    static getExternalAlbUrl(clusterSettings: any) {
+    static getExternalAlbUrl(clusterSettings: any): string | undefined {
         let dnsName = this.getExternalAlbCustomDnsName(clusterSettings)
         if (Utils.isEmpty(dnsName)) {
             dnsName = this.getExternalAlbDnsName(clusterSettings)
         }
-        return `https://${dnsName}`
+        return albUrl(dnsName)
     }
 
     static getExternalAlbArn(clusterSettings: any) {

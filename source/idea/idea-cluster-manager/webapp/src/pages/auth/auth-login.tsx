@@ -14,7 +14,7 @@
 import React, {Component, RefObject} from "react";
 
 import {AUTH_PARAM_USERNAME, AUTH_PARAM_PASSWORD, IdeaAuthProps, IdeaAuthState} from "./auth-interfaces";
-import {Alert, Box, Button, ColumnLayout, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
+import {Alert, Button} from "../../ui";
 import AuthLayout from "./auth-layout";
 import IdeaAuthContext from "./auth-context";
 import {AppContext} from "../../common";
@@ -53,7 +53,7 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
                 AppContext.get().auth().login(values.username, values.password).catch(error => {
                     if (error.errorCode === AUTH_LOGIN_CHALLENGE) {
                         this.props.navigate('/auth/challenge')
-                    } else if (error.errorCode === AUTH_PASSWORD_RESET_REQUIRED) {
+                    } else if (error.errorCode === AUTH_PASSWORD_RESET_REQUIRED && Utils.isForgotPasswordEnabled()) {
                         this.props.navigate('/auth/confirm-forgot-password')
                     } else {
                         if(error.errorCode === NETWORK_ERROR || error.errorCode === REQUEST_TIMEOUT || error.errorCode === SERVER_ERROR) {
@@ -85,17 +85,20 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
             return Utils.isNotEmpty(getSubtitle())
         }
 
+        const isAdministrator = this.props.administrator === true;
         const isSsoEnabled = Utils.isSsoEnabled();
+        const showPasswordForm = isAdministrator || !isSsoEnabled;
+        const forgotPasswordEnabled = Utils.isForgotPasswordEnabled();
 
         return <AuthLayout
             content={
-                <ColumnLayout columns={1} className="auth-content">
-                    <h3 className="title">{AppContext.get().getTitle()}</h3>
+                <div className="auth-content">
+                    <h1 className="title">{isAdministrator ? "Administrator sign-in" : AppContext.get().getTitle()}</h1>
                     {hasSubtitle() && <p className="subtitle">{getSubtitle()}</p>}
-                    {this.sessionEnded && <Alert type="info">Your session ended. Sign in to continue.</Alert>}
-                    {isSsoEnabled && AppContext.get().auth().ssoDidNotComplete() && <Alert type="error">Sign-in with your company account did not complete. Try again. If it keeps failing, contact your administrator.</Alert>}
-                    {!isSsoEnabled && ([
-                        <IdeaForm key="login-form" name="login-form"
+                    {!isAdministrator && this.sessionEnded && <Alert type="info">Your session ended. Sign in to continue.</Alert>}
+                    {!isAdministrator && isSsoEnabled && AppContext.get().auth().ssoDidNotComplete() && <Alert type="error">Sign-in with your company account did not complete. Try again. If it keeps failing, contact your administrator.</Alert>}
+                    {showPasswordForm && <>
+                        <IdeaForm name="login-form"
                                   ref={this.form}
                                   modalSize={"max"}
                                   showHeader={false}
@@ -103,34 +106,19 @@ class IdeaAuthLogin extends Component<IdeaAuthProps, IdeaAuthState> {
                                   onSubmit={(_) => { this.onSubmit(); }}
                                   stretch={true}
                                   params={[AUTH_PARAM_USERNAME, AUTH_PARAM_PASSWORD]}
-                        />,
-                        <SpaceBetween key="actions" size={"xs"} direction={"vertical"} className="actions">
-                            {!this.state.loading && (
-                                <div>
-                                    <Button variant="primary"
-                                            onClick={() => { this.onSubmit(); }}
-                                    >Sign In</Button>
-                                    <Button variant="link" onClick={() => {
-                                        this.props.navigate('/auth/forgot-password')
-                                    }}
-                                    >Forgot Password?</Button>
-                                </div>
+                        />
+                        <div className="actions">
+                            <Button variant="primary" loading={this.state.loading} loadingText="Signing in" onClick={() => { this.onSubmit(); }}>Sign in</Button>
+                            {!isAdministrator && (forgotPasswordEnabled
+                                ? <a className="auth-link" href="#/auth/forgot-password">Forgot password?</a>
+                                : <p className="auth-help">Forgot your password? Ask an administrator to set a new one.</p>
                             )}
-                            {this.state.loading && <Box textAlign={"center"}>
-                                <StatusIndicator type="loading"/>
-                            </Box>}
-                        </SpaceBetween>
-                    ])}
-                {isSsoEnabled && (
-
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                    <Button variant="primary" onClick={() => { AppContext.get().auth().initiateSso(); }}>
-                        Login with SSO
-                    </Button>
-                    </div>
-
-                    )}
-                </ColumnLayout>
+                        </div>
+                    </>}
+                    {!showPasswordForm && <div className="actions">
+                        <Button variant="primary" onClick={() => { AppContext.get().auth().initiateSso(); }}>Sign in with SSO</Button>
+                    </div>}
+                </div>
             }
         />
     }

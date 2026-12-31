@@ -194,30 +194,6 @@ def delete_group(group):
         ldap_client.delete_group(group_name=group_name)
 
 
-@ldap_commands.command('show-credentials', context_settings=constants.CLICK_SETTINGS)
-@click.option('--username', is_flag=True, help='Print username')
-@click.option('--password', is_flag=True, help='Print password')
-def show_credentials(username: bool, password: bool):
-    """
-    print service account credentials
-    """
-
-    context = build_cli_context(
-        cluster_config=True, enable_aws_client_provider=True, enable_aws_util=True
-    )
-
-    if username:
-        print(
-            context.config().get_secret('directoryservice.root_username_secret_arn'),
-            end='',
-        )
-    if password:
-        print(
-            context.config().get_secret('directoryservice.root_password_secret_arn'),
-            end='',
-        )
-
-
 def _send_task(
     context: SocaCliContext,
     task_name: str,
@@ -296,7 +272,13 @@ def sync_group(group):
     'create-service-account', context_settings=constants.CLICK_SETTINGS
 )
 @click.option('-u', '--username', required=True, help='username of the service account')
-@click.option('-p', '--password', required=True, help='password of the service account')
+@click.option(
+    '-p',
+    '--password',
+    prompt=True,
+    hide_input=True,
+    help='password of the service account. Asked for when not given',
+)
 def create_service_account(username: str, password: str):
     """
     create a service account with administrator access

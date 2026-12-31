@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import {HpcUpdateQueueProfile} from './update-queue-profile';
 import {initTestAppContext} from '../../test-support';
+import ClusterSettingsService from '../../service/cluster-settings-service';
 
 // round 5 B1: the wizard edits its values in place, and the page compared "stored" against
 // the object the form had edited, so turning scratch off never sent the clears. these drive
@@ -55,17 +56,17 @@ async function setup(profile: any) {
     const navigate = vi.fn();
     const view = render(<MemoryRouter>
         <HpcUpdateQueueProfile
-            {...({ideaPageId: 'queues', flashbarItems: [], sideNavItems: [], sideNavHeader: {text: 'x', href: '#'}, toolsOpen: false, tools: null, onToolsChange: () => {}, onPageChange: () => {}, onSideNavChange: () => {}, onFlashbarChange: () => {}} as any)}
+            {...({ideaPageId: 'queues', flashbarItems: [], sideNavItems: [], sideNavHeader: {text: 'x', href: '#'}, onPageChange: () => {}, onSideNavChange: () => {}, onFlashbarChange: () => {}} as any)}
             location={{pathname: '/soca/queues/update', search: '?id=qp-1'}}
             navigate={navigate}
             searchParams={new URLSearchParams('id=qp-1')}
         />
     </MemoryRouter>);
-    await screen.findByText('Queue Profile Settings', {selector: 'h1,h2,h3,span'}).catch(() => undefined);
+    await screen.findByText('Queue profile', {selector: 'h1,h2,h3,span'}).catch(() => undefined);
     return {update, navigate, view, current: () => current};
 }
 
-const scratchBox = () => screen.getByRole('switch', {name: /Enable Scratch Storage/});
+const scratchBox = () => screen.getByRole('switch', {name: /^Scratch storage/});
 
 async function toDefaultsStep() {
     await waitFor(() => expect(screen.getAllByRole('button', {name: 'Next'}).length).toBeGreaterThan(0));
@@ -76,7 +77,7 @@ async function toDefaultsStep() {
 async function submit() {
     // the review step follows the last section
     for (let step = 0; step < 5; step++) {
-        const submitButton = screen.queryByRole('button', {name: 'Update Queue Profile'});
+        const submitButton = screen.queryByRole('button', {name: 'Save queue profile'});
         if (submitButton) {
             await userEvent.click(submitButton);
             return;
@@ -165,7 +166,7 @@ describe('queue profile page: turning Spot off', () => {
         profile.default_job_params.spot_allocation_count = 2;
         return profile;
     };
-    const spotBox = () => screen.getByRole('switch', {name: /Use Spot Fleet/});
+    const spotBox = () => screen.getByRole('switch', {name: /^Use Spot/});
 
     it('clears the stored Spot defaults and says so when this edit turns Spot off', async () => {
         const {update} = await setup(withSpot(true));
@@ -192,5 +193,72 @@ describe('queue profile page: turning Spot off', () => {
         const params = sentParams(update);
         expect(params.spot_price).toEqual({amount: 0.25, unit: 'USD'});
         expect(params.spot_allocation_count).toBe(2);
+    });
+});
+
+describe('queue profile page: every mode the scheduler accepts', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+        ['fairshare', 'batch', 'Fair share', 'Batch'],
+        ['license-optimized', 'single-job', 'License optimized', 'Single job'],
+    ])('reviews and saves a %s / %s profile', async (queueMode, scalingMode, modeLabel, scalingLabel) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const {update} = await setup({...storedProfile(undefined), queue_mode: queueMode, scaling_mode: scalingMode, terminate_when_idle: 5});
+        for (let step = 0; step < 5 && !screen.queryByRole('button', {name: 'Save queue profile'}); step++) {
+            await userEvent.click(screen.getAllByRole('button', {name: 'Next'})[0]);
+        }
+        expect(screen.getAllByText(modeLabel).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(scalingLabel).length).toBeGreaterThan(0);
+        await userEvent.click(screen.getByRole('button', {name: 'Save queue profile'}));
+        await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+        const sent = (update.mock.calls[0][0] as any).queue_profile;
+        expect(sent.queue_mode).toBe(queueMode);
+        expect(sent.scaling_mode).toBe(scalingMode);
+        expect(errors.mock.calls.filter(call => String(call[0]).includes('label'))).toEqual([]);
+    });
+
+    it('shows a stored value the form does not list as itself instead of failing', async () => {
+        const {update} = await setup({...storedProfile(undefined), default_job_params: {...storedProfile(undefined).default_job_params, base_os: 'amazonlinux2'}});
+        for (let step = 0; step < 5 && !screen.queryByRole('button', {name: 'Save queue profile'}); step++) {
+            await userEvent.click(screen.getAllByRole('button', {name: 'Next'})[0]);
+        }
+        expect(screen.getAllByText('amazonlinux2').length).toBeGreaterThan(0);
+        await userEvent.click(screen.getByRole('button', {name: 'Save queue profile'}));
+        await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+        expect((update.mock.calls[0][0] as any).queue_profile.default_job_params.base_os).toBe('amazonlinux2');
+    });
+});
+
+describe('queue profile page: projects', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('shows the stored projects on edit and sends them back on an untouched save', async () => {
+        const {update} = await setup(storedProfile(true));
+        // the multiselect names up to two choices in its label, then counts them
+        expect(await screen.findByRole('list', {name: 'Selected'})).toHaveTextContent('P1');
+        await submit();
+        await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+        expect((update.mock.calls[0][0] as any).queue_profile.projects).toEqual([{project_id: 'p1'}]);
+    });
+});
+
+describe('queue profile page: nodes per job limit', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    // the scheduler treats a profile's 0 as "use the cluster-wide limit" (job_param_builder.max_nodes_per_job),
+    // so the review must not say "No limit" while a 251-node job is still refused
+    it('reviews a 0 as the cluster-wide limit it falls back to', async () => {
+        vi.spyOn(ClusterSettingsService.prototype, 'getSchedulerSettings').mockResolvedValue({job_provisioning: {max_nodes_per_job: 250}});
+        const profile = storedProfile(false);
+        profile.queue_management_params = {...profile.queue_management_params, max_nodes_per_job: 0, max_running_jobs: 0};
+        await setup(profile);
+        await waitFor(() => expect(screen.getAllByRole('button', {name: 'Next'}).length).toBeGreaterThan(0));
+        for (let step = 0; step < 5 && !screen.queryByRole('button', {name: 'Save queue profile'}); step++) {
+            await userEvent.click(screen.getAllByRole('button', {name: 'Next'})[0]);
+        }
+        expect(await screen.findByText('Cluster limit (250)')).toBeInTheDocument();
+        // a running-jobs or instances limit of 0 really is no limit
+        expect(screen.getAllByText('No limit')).toHaveLength(2);
     });
 });

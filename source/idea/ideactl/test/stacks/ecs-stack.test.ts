@@ -50,6 +50,9 @@ const SYNTH_READS: SynthReads = {
   describeListener: async () => ({}),
   describeUserPool: async () => ({}),
   listServiceLinkedRoles: async () => [],
+  egressNetwork: async () => ({ routeTables: [], natGateways: [], endpointServices: [] }),
+  userPoolWebAcl: async () => ({}),
+  clientTokenApiAvailable: async () => true,
 };
 
 function vpcContext(): Json {
@@ -304,7 +307,7 @@ test("keeps the observability task definition for a rollback and runs the daemon
     assert.equal(task["DeletionPolicy"], "Retain", `${id} retained`);
     assert.equal(task["UpdateReplacePolicy"], "Retain", `${id} retained on replacement`);
   }
-  // ECS refuses a capacity provider strategy on the DAEMON scheduling strategy (idea-demo1-ecs
+  // ECS refuses a capacity provider strategy on the DAEMON scheduling strategy (sample-one-ecs
   // rolled back on exactly that, 2026-09-15); a daemon names the launch type instead.
   for (const [id, service] of byType(resources, "AWS::ECS::Service")) {
     const properties = record(service["Properties"], `${id} properties`);
@@ -738,6 +741,21 @@ for (const logsEnabled of [true, false]) {
     assert.equal(environment["DD_LOGS_CONFIG_DOCKER_CONTAINER_USE_FILE"], logsEnabled ? "false" : undefined);
     assert.equal(environment["DD_CONTAINER_EXCLUDE_LOGS"], logsEnabled ? "name:datadog-container" : undefined);
     assert.equal(environment["DD_CONTAINER_EXCLUDE"], undefined);
+    const rules = environment["DD_LOGS_CONFIG_PROCESSING_RULES"];
+    assert.equal(rules !== undefined, logsEnabled);
+    if (logsEnabled) {
+      const marker = "Marker!".repeat(3);
+      const redact = (line: string) => (JSON.parse(String(rules)) as Array<{ type: string; pattern: string; replace_placeholder: string }>).reduce((text, rule) => {
+        assert.equal(rule.type, "mask_sequences");
+        // RE2 takes the flag inline, JavaScript apart
+        return text.replace(new RegExp(rule.pattern.replace(/^\(\?i\)/, ""), rule.pattern.startsWith("(?i)") ? "gi" : "g"), rule.replace_placeholder);
+      }, line);
+      for (const line of [`password=${marker}`, `{"client_secret": "${marker}"}`, `x?X-Amz-Signature=${marker}&y=1`, `Bearer ${"a".repeat(20)}`, `eyJ${"h".repeat(9)}.${"p".repeat(9)}.${"s".repeat(9)}`]) {
+        assert.match(redact(line), /\*{5}/);
+        assert.doesNotMatch(redact(line), /Marker!|a{20}|p{9}/);
+      }
+      assert.equal(redact("password_last_set=17 user=x"), "password_last_set=17 user=x");
+    }
     assert.equal(environment["DD_DOGSTATSD_ORIGIN_DETECTION"], "true");
     assert.equal(environment["DD_TAGS"], `idea_cluster:${CLUSTER}`);
     const mounts = container["MountPoints"] as Json[];
@@ -900,6 +918,24 @@ test("an EFS share the hosts mount with tls and iam is mounted by tasks the same
   assert.deepEqual(volumes(undefined), { FilesystemId: "fs-syntheticapps", readOnly: false });
   // a share the operator marked read-only is read-only in the tasks as on the hosts
   assert.deepEqual(volumes("efs _netdev,ro,tls,iam 0 0"), { FilesystemId: "fs-syntheticapps", TransitEncryption: "ENABLED", AuthorizationConfig: { IAM: "ENABLED" }, readOnly: true });
+  // every control-plane module task gets TransitEncryption=ENABLED without IAM under the new-cluster EFS default
+  for (const moduleName of ["bastion-host", "cluster-manager", "scheduler", "virtual-desktop-controller"] as const) {
+    const config = settings(false, {
+      "storage.apps.mount_options": "efs _netdev,noresvport,tls 0 0",
+      "storage.data.mount_options": "efs _netdev,noresvport,tls 0 0",
+    });
+    const stack = new Stack();
+    const task = new ecs.Ec2TaskDefinition(stack, `task-${moduleName}`);
+    const container = task.addContainer("app", { image: ecs.ContainerImage.fromRegistry("example.invalid/app"), memoryLimitMiB: 64 });
+    addStorageMounts({ ctx: { config } } as never, task, container, moduleName);
+    const resource = Object.values(Template.fromStack(stack).findResources("AWS::ECS::TaskDefinition"))[0] as any;
+    for (const share of ["apps", "data"] as const) {
+      const volume = (resource.Properties.Volumes as any[]).find((entry) => entry.Name === `storage-${share}`);
+      assert.ok(volume, `${moduleName} mounts storage-${share}`);
+      assert.equal(volume.EFSVolumeConfiguration.TransitEncryption, "ENABLED", `${moduleName} storage-${share} enables TLS`);
+      assert.equal(volume.EFSVolumeConfiguration.AuthorizationConfig, undefined, `${moduleName} storage-${share} omits IAM by default`);
+    }
+  }
 });
 
 for (const [what, overrides] of [

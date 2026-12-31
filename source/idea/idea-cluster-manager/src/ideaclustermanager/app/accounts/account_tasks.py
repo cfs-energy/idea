@@ -434,10 +434,9 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
                 finished=sent_at is not None and sent_at <= applied,
             )
         else:
-            # ponytail: messages 26.11.1 and the 26.11.2 release candidates queued
-            # carry a file on the apps file system. Remove this branch, the file
-            # half of _forget_password and remove_stranded_password_files in the
-            # release after 26.11.2: no queue holds a message that long.
+            # messages 26.11.1 queued carry a file on the apps file system. Remove this
+            # branch, the file half of _forget_password and
+            # remove_stranded_password_files once 26.11.1 cannot upgrade directly.
             password = self._read_password_file(payload['password_file'])
         if password is None:
             # A redelivery of a message that was finished with, which is when its
@@ -569,7 +568,7 @@ class SyncPasswordInDirectoryServiceTask(BaseTask):
     def _remove_password_file(self, password_file: str):
         password_file_path = pathlib.Path(password_file)
         ds_automation_dir = self.context.config().get_string(
-            'directoryservice.automation_dir', required=True
+            'directoryservice.automation_dir'
         )
         if str(password_file_path.parent.parent) == ds_automation_dir:
             shutil.rmtree(password_file_path.parent)

@@ -19,8 +19,43 @@ from ideadatamodel import (
 )
 from ideasdk.context import SocaContext
 
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from boto3.dynamodb.conditions import Attr
+
+# ListGroups sort_by keys: a group's title falls back to its name, as the portal shows it
+GROUP_SORT_KEYS = {
+    'title': lambda group: (group.title or group.name or '').lower(),
+    'name': lambda group: (group.name or '').lower(),
+    'group_type': lambda group: (group.group_type or '').lower(),
+    'gid': lambda group: group.gid,
+    'enabled': lambda group: group.enabled,
+    'created_on': lambda group: group.created_on,
+    'updated_on': lambda group: group.updated_on,
+}
+
+
+def sort_groups(groups: List[Group], sort_by) -> List[Group]:
+    """
+    orders the whole listing by sort_by {key, order}; groups without the value
+    go last in either order. No sort_by keeps the scan order, as before.
+    """
+    if sort_by is None or Utils.is_empty(sort_by.key):
+        return groups
+    value = GROUP_SORT_KEYS.get(sort_by.key)
+    if value is None:
+        raise exceptions.invalid_params(
+            f'sort_by.key must be one of: {", ".join(sorted(GROUP_SORT_KEYS))}'
+        )
+    known = [group for group in groups if value(group) is not None]
+    missing = [group for group in groups if value(group) is None]
+    descending = (
+        sort_by.order is not None
+        and str(getattr(sort_by.order, 'value', sort_by.order)) == 'desc'
+    )
+    # name breaks ties, so equal keys keep one order from call to call
+    known.sort(key=lambda group: (group.name or '').lower())
+    known.sort(key=value, reverse=descending)
+    return known + missing
 
 
 class GroupDAO:
@@ -185,4 +220,6 @@ class GroupDAO:
             group = self.convert_from_db(db_group)
             groups.append(group)
 
-        return ListGroupsResult(listing=groups, paginator=SocaPaginator())
+        return ListGroupsResult(
+            listing=sort_groups(groups, request.sort_by), paginator=SocaPaginator()
+        )

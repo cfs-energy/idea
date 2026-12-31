@@ -1,6 +1,6 @@
 # Email Templates
 
-IDEA lets you easily configure and manage automated email notifications such as when a virtual desktop is launched or when one simulation job has completed
+IDEA lets you easily configure and manage automated email notifications such as when a virtual desktop is launched or when one simulation job has completed. Notifications are sent through Amazon SES, which must be configured for the cluster.
 
 <figure><img src="../../.gitbook/assets/mods_cm_email_interface.webp" alt=""><figcaption><p>Email Templates interface</p></figcaption></figure>
 

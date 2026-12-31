@@ -1,5 +1,5 @@
 import React, {Component} from "react";
-import {Button} from "@cloudscape-design/components";
+import {Button} from "../../ui"
 import SimpleSettingsEditor from "./simple-settings-editor";
 import {SocaUserInputParamMetadata} from "../../client/data-model";
 

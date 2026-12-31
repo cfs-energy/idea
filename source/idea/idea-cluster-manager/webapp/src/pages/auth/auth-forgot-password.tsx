@@ -14,7 +14,7 @@
 import React, {Component, RefObject} from "react";
 
 import {AUTH_PARAM_USERNAME, IdeaAuthProps, IdeaAuthState} from "./auth-interfaces";
-import {Box, Button, ColumnLayout, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
+import {Button} from "../../ui";
 import AuthLayout from "./auth-layout";
 import IdeaAuthContext from "./auth-context";
 import IdeaForm from "../../components/form";
@@ -70,9 +70,9 @@ class IdeaAuthForgotPassword extends Component<IdeaAuthProps, IdeaAuthState> {
     render() {
         return <AuthLayout
             content={
-                <ColumnLayout columns={1} className="auth-content">
-                    <h3 className="title">Forgot Password?</h3>
-                    <p className="description">Enter the username of the account to be recovered.</p>
+                <div className="auth-content">
+                    <h1 className="title">Reset your password</h1>
+                    <p className="description">Enter your username. We'll email a code to the address on your account.</p>
                     <IdeaForm name="login-form"
                               ref={this.form}
                               showHeader={false}
@@ -87,18 +87,13 @@ class IdeaAuthForgotPassword extends Component<IdeaAuthProps, IdeaAuthState> {
                                       default: AppContext.get().auth().getForgotPasswordUserName()
                                   }
                               ]}/>
-                    <SpaceBetween size={"xs"} direction={"vertical"} className="actions">
-                        {!this.state.loading && (<div>
-                            <Button variant="primary" onClick={() => {
-                                this.onSubmit()
-                            }}>Forgot Password</Button>
-                            <Button variant="link" onClick={() => {
-                                this.props.navigate('/auth/login')
-                            }}>Go back to Sign In</Button>
-                        </div>)}
-                        {this.state.loading && <Box textAlign={"center"}><StatusIndicator type="loading"/></Box>}
-                    </SpaceBetween>
-                </ColumnLayout>
+                    <div className="actions">
+                        <Button variant="primary" loading={this.state.loading} loadingText="Sending the code" onClick={() => {
+                            this.onSubmit()
+                        }}>Send reset code</Button>
+                        <a className="auth-link" href="#/auth/login">Back to sign in</a>
+                    </div>
+                </div>
             }
         />
     }

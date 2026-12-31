@@ -2304,3 +2304,58 @@ def test_a_user_measures_one_folder_at_a_time(monkeypatch, tree):
     finally:
         release.set()
         service._workers.shutdown()
+
+
+def test_storage_usage_hides_idea_trash_from_folders_and_reports_its_size(
+    monkeypatch, tree
+):
+    trash = os.path.join(tree, '.idea-trash')
+    os.makedirs(trash, mode=0o700, exist_ok=True)
+    with open(os.path.join(trash, 'old.bin'), 'wb') as handle:
+        handle.write(b'z' * 500)
+    if os.geteuid() == 0:
+        os.chown(trash, 65534, 65534)
+        os.chown(os.path.join(trash, 'old.bin'), 65534, 65534)
+
+    service, _, _ = make_service(monkeypatch, tree)
+    try:
+        result = ready(service, 'alice')
+        names = {row['name'] for row in result['folders']}
+        assert '.idea-trash' not in names
+        assert result['trash_bytes'] == 500
+        assert result['trash']['bytes'] == 500
+        assert result['trash']['files'] == 1
+        # Trash bytes remain counted in the home total
+        assert result['total']['bytes'] == 17 + 500
+    finally:
+        service._workers.shutdown()
+
+
+def test_analytics_leaves_idea_trash_out_of_biggest_folders_and_reports_its_size(
+    monkeypatch, tree
+):
+    trash = tree + '/.idea-trash'
+    os.makedirs(trash, mode=0o700, exist_ok=True)
+    if os.geteuid() == 0:
+        os.chown(trash, 65534, 65534)
+    reports = tree + '/reports'
+    folders = {
+        tree: dict(
+            self=row(tree, 120 * 2**20),
+            children=[row(trash, 80 * 2**20), row(reports, 40 * 2**20)],
+            measured_at=NOW,
+        ),
+        trash: dict(self=row(trash, 80 * 2**20), children=[], measured_at=NOW),
+        reports: dict(self=row(reports, 40 * 2**20), children=[], measured_at=NOW),
+    }
+    service, _ = analytics_service(monkeypatch, tree, folders)
+    try:
+        service.get_usage('alice')
+        service._study_workers.shutdown(wait=True)
+        result = service.get_usage('alice')
+        assert [item['name'] for item in result['folders']] == ['reports']
+        assert [item['name'] for item in result['largest']] == ['reports']
+        assert result['trash_bytes'] == 80 * 2**20
+        assert result['trash']['bytes'] == 80 * 2**20
+    finally:
+        service._workers.shutdown()

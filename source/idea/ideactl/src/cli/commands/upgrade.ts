@@ -5,9 +5,12 @@
 
 import { refuseLustreSharedStorage } from "../../config/values.ts";
 import { WIDE_BROKER_CLIENT_RULE } from "../../cdk/broker-rules.ts";
-import { RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
+import { EXTERNAL_TLS_POLICY, RETIRED_EXTERNAL_TLS_POLICIES, RETIRED_TLS_POLICIES, TLS_POLICY } from "../../cdk/tls-policy.ts";
 import { refreshHostsCommand } from "../host-pool.ts";
-import { liveContainerHosts } from "../live-operator-adapters.ts";
+import { createLiveRemainingOperatorDeps, liveContainerHosts } from "../live-operator-adapters.ts";
+import { copySsoProvider } from "./sso.ts";
+import { clusterArguments, removeUserPoolDomain } from "../user-pool-domain.ts";
+import { IDEA_MIGRATION_KEY, SSO_CALLBACK_CONFIRMED_KEY, TOKEN_ISSUER_KEY } from "../../config/user-pool-access.ts";
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +41,7 @@ import {
   type UpgradeDriftInput,
   type UpgradeDriftReport,
 } from "../../config/upgrade-drift.ts";
-import { loadValuesFile } from "../../config/values.ts";
+import { loadValuesFile, SUNSET_BASEOS } from "../../config/values.ts";
 import { vpcEndpointsFor } from "../../config/vpc-endpoints.ts";
 import { ideaVersion } from "../../version.ts";
 import { awsClientOptions, type AwsClientOptions } from "../aws-client-options.ts";
@@ -235,6 +238,8 @@ export interface UpgradeDeploymentOptions {
   allModules: boolean;
   moduleIds?: readonly string[];
   allowReplacement?: readonly string[];
+  /** The prefix of the user pool domain the identity-provider deploy is to remove. */
+  removeUserPoolDomain?: string;
   onStack?: (event: StackTiming) => void;
   serial?: boolean;
   maxParallel?: number;
@@ -257,6 +262,8 @@ export interface ContainerHostsApi {
     current: { id: string; version: string };
     instances: Array<{ instanceId: string; id?: string; version?: string }>;
   }>;
+  /** The hosts whose system image is not the one the group's template resolves to now. */
+  hostsOnOlderImage(input: { awsRegion: string; awsProfile?: string; name: string }): Promise<string[]>;
   /** The fstab lines one launch template version's user data mounts; undefined when it cannot be read. */
   launchTemplateMountLines(input: { awsRegion: string; awsProfile?: string; id: string; version: string }): Promise<string[] | undefined>;
   startInstanceRefresh(input: {
@@ -286,6 +293,8 @@ export interface UpgradeDeps extends ConfigDriftPreviewDeps {
   openSearch: UpgradeOpenSearchApi;
   eolSoftwareStacks: EolSoftwareStackApi;
   deploy(options: UpgradeDeploymentOptions): Promise<void>;
+  /** Copies the single sign-on provider's settings out of the user pool, before migration run 2. */
+  copySsoProvider(options: Pick<UpgradeCommandOptions, "clusterName" | "awsRegion" | "awsProfile">): Promise<void>;
   /** The reads behind the end-of-upgrade verification; without it those lines read "not checked". */
   clusterHealth?: ClusterHealthApi;
   regionAmiConfig?: () => RegionsConfig;
@@ -312,6 +321,8 @@ export interface UpgradeCommandOptions {
   skipGlobalSettingsUpdate?: boolean;
   skipReleaseImageCheck?: boolean;
   disableEolStacksInUse?: boolean;
+  /** Run 1 of the Cognito-to-IDEA migration: deploy dual-token verification while Cognito still issues tokens. */
+  migrationMode?: boolean;
   modules?: readonly string[];
   allowReplacement?: string[];
   serial?: boolean;
@@ -358,6 +369,11 @@ function toModuleInfo(row: Record<string, unknown>): ModuleInfo | undefined {
   const name = valueAsString(row["name"]);
   const type = valueAsString(row["type"]);
   return moduleId === "" || name === "" || type === "" ? undefined : { ...row, module_id: moduleId, name, type };
+}
+
+/** Deployed modules not on this release. A config module (global-settings) has no stack, so its row never carries a version. */
+function modulesBehindRelease(modules: readonly ModuleInfo[]): ModuleInfo[] {
+  return modules.filter((module) => module.type !== "config" && module.status === "deployed" && module.version !== ideaVersion());
 }
 
 function settingString(rows: readonly Record<string, unknown>[], key: string): string | undefined {
@@ -460,6 +476,41 @@ async function findEolReferences(deps: UpgradeDeps, clusterName: string): Promis
     }
   }
   return findings;
+}
+
+async function findSunsetSoftwareStacks(
+  deps: UpgradeDeps,
+  clusterName: string,
+  modules?: readonly ModuleInfo[],
+): Promise<EolStack[]> {
+  const affected: EolStack[] = [];
+  for (const module of modules ?? await clusterModules(deps, clusterName)) {
+    if (module.name !== "virtual-desktop-controller") continue;
+    const tableName = `${clusterName}.${module.module_id}.controller.software-stacks`;
+    for (const row of await scanModuleTable(deps, tableName)) {
+      const baseOs = valueAsString(row["base_os"]);
+      if (SUNSET_BASEOS[baseOs] === undefined) continue;
+      if (row["enabled"] === false) continue;
+      if (row["allow_sunset_os"] === true) continue;
+      affected.push({
+        stackId: valueAsString(row["stack_id"]),
+        baseOs,
+        name: valueAsString(row["name"], "<unnamed>"),
+        architecture: valueAsString(row["architecture"], "<unknown>"),
+      });
+    }
+  }
+  return affected;
+}
+
+function formatSunsetStacksNotice(stacks: readonly EolStack[]): string[] {
+  if (stacks.length === 0) return [];
+  const list = stacks
+    .map((stack) => `${stack.name} (${stack.stackId}, ${stack.baseOs} -> ${SUNSET_BASEOS[stack.baseOs]})`)
+    .join(", ");
+  return [
+    `${stacks.length} enabled software stack(s) use a Base OS being retired and will stop accepting new desktops: ${list}. Existing desktops are unaffected. To allow new desktops on a stack, open Software stacks in the portal and choose Actions -> Allow new desktops, or edit the stack.`,
+  ];
 }
 
 async function planEolSoftwareStacks(deps: UpgradeDeps, clusterName: string): Promise<EolPlan[]> {
@@ -778,7 +829,7 @@ async function syncFullConfiguration(
   await writer.syncModulesInDb(
     readModulesFromFiles(configDir).map((module) => ({ id: module.id, name: module.name, type: module.type })),
   );
-  const entries = convertConfigToKeyValuePairs(configDir);
+  const entries = convertConfigToKeyValuePairs(configDir).filter((entry) => entry.key !== TOKEN_ISSUER_KEY);
   // values-owned keys (ssh_client_ip) overwrite, so values.yml stays the source of truth
   await writer.syncClusterSettingsInDb(entries.filter((entry) => !VALUES_OWNED_KEYS.has(entry.key)), false, 'template');
   await writer.syncClusterSettingsInDb(entries.filter((entry) => VALUES_OWNED_KEYS.has(entry.key)), true, 'template');
@@ -962,18 +1013,31 @@ function planCostSettingDefault(
 }
 
 /**
- * Every load balancer TLS policy row still holding a retired policy moves to TLS_POLICY, whatever
+ * Every load balancer TLS policy row still holding a retired policy moves to TLS_POLICY
+ * (the portal's listener to the TLS 1.3 only EXTERNAL_TLS_POLICY), whatever
  * its source: install stamps these rows `cli`, and a row identical to a retired default is not a
  * customization. Any other value is the operator's and is left alone and named, so a cluster on a
  * stricter policy (a FIPS or CNSA 2.0 one) keeps it.
  */
 export function planTlsPolicyDefault(settings: readonly CurrentConfigRow[], out: (line: string) => void = () => {}): ConfigEntry[] {
   return settings.filter((row) => row.key.endsWith(".ssl_policy")).flatMap((row) => {
-    if (row.value === TLS_POLICY) return [];
-    if (typeof row.value === "string" && RETIRED_TLS_POLICIES.includes(row.value)) return [{ key: row.key, value: TLS_POLICY }];
-    out(`${row.key} holds ${String(row.value)}, so it is not moved to ${TLS_POLICY} (post-quantum key exchange).`);
+    const [policy, retired] = row.key.endsWith(".external_alb.ssl_policy")
+      ? [EXTERNAL_TLS_POLICY, RETIRED_EXTERNAL_TLS_POLICIES] : [TLS_POLICY, RETIRED_TLS_POLICIES];
+    if (row.value === policy) return [];
+    if (typeof row.value === "string" && retired.includes(row.value)) return [{ key: row.key, value: policy }];
+    out(`${row.key} holds ${String(row.value)}, so it is not moved to ${policy} (post-quantum key exchange).`);
     return [];
   });
+}
+
+/**
+ * The portal's default landing page moves from My costs to Home, whatever wrote it: 26.10 made
+ * `my-costs` the template default and coerced a saved `home` to it, so the value says nothing about
+ * a choice. Any other value is left alone, and a second upgrade finds `home` and plans nothing.
+ */
+export function planLandingPageDefault(settings: readonly CurrentConfigRow[]): ConfigEntry[] {
+  return settings.filter((row) => row.key.endsWith(".web_portal.default_landing_page") && row.value === "my-costs")
+    .map((row) => ({ key: row.key, value: "home" }));
 }
 
 const DCV_CDN = "https://d1uj6qtbmh3dt5.cloudfront.net";
@@ -984,14 +1048,22 @@ const DCV_CDN = "https://d1uj6qtbmh3dt5.cloudfront.net";
  * bootstrap now refuses. Each entry: key prefix, old url, new url, new sha256.
  */
 const DCV_UBUNTU_PINS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ["dcv.x86_64.debian.ubuntu2404", "nice-dcv-ubuntu2404-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz", "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7"],
-  ["dcv.x86_64.debian.ubuntu2604", "nice-dcv-ubuntu2604-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz", "92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde"],
-  ["dcv.aarch64.linux.ubuntu2404", "nice-dcv-ubuntu2404-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-aarch64.tgz", "8010ea95cfa6b11c2904e37ad50bd1d7d19040f2631eca9099a023e65aa7c65e"],
-  ["dcv.aarch64.linux.ubuntu2604", "nice-dcv-ubuntu2604-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-aarch64.tgz", "589431ebd3818ec7b14a8c61e6cf18caf1fe4af34fa60993f6f80059d082be17"],
+  ["dcv.x86_64.debian.ubuntu2404", "nice-dcv-ubuntu2404-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz", "13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3"],
+  ["dcv.x86_64.debian.ubuntu2604", "nice-dcv-ubuntu2604-x86_64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-x86_64.tgz", "f3060526bd2a27d15929bf963a719ef68633603fe223f472f429f7ad6eb18fa7"],
+  ["dcv.aarch64.linux.ubuntu2404", "nice-dcv-ubuntu2404-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-aarch64.tgz", "2038b380dd1d64d3d0a53a9503300610026b404047ad233e06c8b909b3246ebe"],
+  ["dcv.aarch64.linux.ubuntu2604", "nice-dcv-ubuntu2604-aarch64.tgz", "2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-aarch64.tgz", "68647c4230fab98ca5e4fdbf65fd86880516985f3b3c98c40d55946428603b29"],
   ["dcv.agent.x86_64.ubuntu.ubuntu2404", "nice-dcv-session-manager-agent_amd64.ubuntu2404.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_amd64.ubuntu2404.deb", "f9aa283bb06c8712ea24ce51a4629f9091e97052e2e1cda83e7451595dafb8b5"],
   ["dcv.agent.x86_64.ubuntu.ubuntu2604", "nice-dcv-session-manager-agent_amd64.ubuntu2604.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_amd64.ubuntu2604.deb", "fb1349024ed196bbfe296f6197322afe2f9d9de9ac989790dee2afa0c4061f96"],
   ["dcv.agent.aarch64.linux.ubuntu2404", "nice-dcv-session-manager-agent_arm64.ubuntu2404.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_arm64.ubuntu2404.deb", "67367504faca6bf133d3fcada7aa1ecdc245eb5db80bd86477b92fd2ffb064ec"],
   ["dcv.agent.aarch64.linux.ubuntu2604", "nice-dcv-session-manager-agent_arm64.ubuntu2604.deb", "2026.0/SessionManagerAgents/nice-dcv-session-manager-agent_2026.0.920-1_arm64.ubuntu2604.deb", "9eaa17391f29b8bced8c18b02e9581a3f2a9a570b03e6ac772a98f1c4a612965"],
+];
+
+/** Pins an earlier release of ours wrote, key prefix -> [url, sha256]; they move to the current pin. */
+const DCV_UBUNTU_EARLIER_PINS: ReadonlyArray<readonly [string, string, string]> = [
+  ["dcv.x86_64.debian.ubuntu2404", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz", "4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7"],
+  ["dcv.x86_64.debian.ubuntu2604", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz", "92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde"],
+  ["dcv.aarch64.linux.ubuntu2404", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-aarch64.tgz", "8010ea95cfa6b11c2904e37ad50bd1d7d19040f2631eca9099a023e65aa7c65e"],
+  ["dcv.aarch64.linux.ubuntu2604", "2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-aarch64.tgz", "589431ebd3818ec7b14a8c61e6cf18caf1fe4af34fa60993f6f80059d082be17"],
 ];
 
 /** The pinned url/sha256sum pairs this release writes, keyed by setting. */
@@ -1004,7 +1076,7 @@ export function dcvUbuntuPinTargets(): Map<string, string> {
 
 /**
  * Move each Ubuntu 24.04/26.04 DCV url/sha256sum pair to its pinned release when BOTH rows still
- * hold the exact old template default, whatever their source: a `cli` or `api` row whose value is
+ * hold the exact old template default or a pin an earlier release of ours wrote, whatever their source: a `cli` or `api` row whose value is
  * identical to the old default is not a customization (clusters bulk-set the defaults), and the
  * template sync keeps such rows. Any other value is the operator's: it is left alone and named
  * here, because desktops on that OS refuse a URL-shaped sha256sum until it is updated by hand. A
@@ -1018,7 +1090,10 @@ export function planDcvUbuntuPins(settings: readonly CurrentConfigRow[], out: (l
     const [currentUrl, currentSum] = [rows.get(urlKey), rows.get(sumKey)];
     if (currentUrl === undefined || currentSum === undefined) return [];
     if (currentUrl === `${DCV_CDN}/${url}` && currentSum === sha256) return [];
-    if (currentUrl === `${DCV_CDN}/${oldName}` && currentSum === `${DCV_CDN}/${oldName}.sha256sum`) {
+    const ours = currentUrl === `${DCV_CDN}/${oldName}` && currentSum === `${DCV_CDN}/${oldName}.sha256sum`
+      || DCV_UBUNTU_EARLIER_PINS.some(([earlier, earlierUrl, earlierSum]) =>
+        earlier === prefix && currentUrl === `${DCV_CDN}/${earlierUrl}` && currentSum === earlierSum);
+    if (ours) {
       return [{ key: urlKey, value: `${DCV_CDN}/${url}` }, { key: sumKey, value: sha256 }];
     }
     out(`${urlKey} and ${sumKey} hold custom values, so they are not moved to the pinned DCV release. `
@@ -1052,6 +1127,7 @@ export async function planUpgradePhase3Entries(
     ...planCostLookbackDefault(modules, settings),
     ...planDcvUbuntuPins(settings, deps.out),
     ...planTlsPolicyDefault(settings, deps.out),
+    ...planLandingPageDefault(settings),
     ...await verifyReleaseImage(deps, planEcsImageFollowsRelease(settings, releaseVersion), settings, options.skipReleaseImageCheck, onReleaseImageFailure, releaseVersion),
   ];
 }
@@ -1313,6 +1389,8 @@ async function applyPhase3Entries(
       previous.get(entry.key) === OPENSEARCH_DATA_NODE_INSTANCE_TYPE_OLD
     ) {
       out(`analytics data nodes move from ${OPENSEARCH_DATA_NODE_INSTANCE_TYPE_OLD} to ${OPENSEARCH_DATA_NODE_INSTANCE_TYPE}. OpenSearch Service applies this as a blue/green deployment.`);
+    } else if (entry.key.endsWith(".web_portal.default_landing_page")) {
+      out(`${entry.key} moves from my-costs to home; the portal opens Home for users without a landing preference of their own`);
     } else if (entry.key.endsWith(".metrics.cost.interval_hours")) {
       out(`${entry.key} moves from the old default ${COST_INTERVAL_HOURS_OLD} to ${COST_INTERVAL_HOURS}; cost collection runs once a day from the next cycle`);
     } else if (entry.key.endsWith(".metrics.cost.lookback_days")) {
@@ -1366,7 +1444,7 @@ async function generatedPreviewEntries(
     const values = { ...loadValuesFile(sourceValuesPath), base_os: baseOs };
     const configDir = join(root, "config");
     generateConfigFromTemplates(values, configDir, { vpcEndpoints: await vpcEndpointsFor(deps, values, options.awsProfile) });
-    return convertConfigToKeyValuePairs(configDir);
+    return convertConfigToKeyValuePairs(configDir).filter((entry) => entry.key !== TOKEN_ISSUER_KEY);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1432,6 +1510,9 @@ export async function prepareUpgradeDriftInput(
   );
   const generated = await generatedPreviewEntries(deps, options, baseOs, current);
   const blockingFindings: string[] = [];
+  const notices = formatSunsetStacksNotice(
+    await findSunsetSoftwareStacks(deps, options.clusterName, modules),
+  );
   const phase3 = await planUpgradePhase3Entries(
     deps, options, modules, current, amiId, baseOs, ideaVersion(),
     preview ? (message) => blockingFindings.push(message) : undefined,
@@ -1442,6 +1523,7 @@ export async function prepareUpgradeDriftInput(
     generated,
     phase3,
     blockingFindings,
+    ...(notices.length > 0 ? { notices } : {}),
     providerCutover: planMetricsProviderCutover(generated, current),
     stacks: inferredStackPlans(current, modules, options.modules),
     replaceGlobalSettings: options.skipGlobalSettingsUpdate !== true,
@@ -1577,6 +1659,7 @@ async function defaultDeployment(deps: Deps, options: UpgradeDeploymentOptions):
     moduleIds: options.moduleIds,
     rollback: options.rollback,
     allowReplacement: options.allowReplacement,
+    removeUserPoolDomain: options.removeUserPoolDomain,
     onStack: options.onStack,
     serial: options.serial,
     maxParallel: options.maxParallel,
@@ -1827,6 +1910,81 @@ export async function upgradeCluster(deps: UpgradeDeps, options: UpgradeCommandO
   }
 }
 
+export type TokenMigrationPhase = "run1" | "run2" | "none";
+
+/**
+ * Enforce the two-run Cognito-to-IDEA migration guards before any state is mutated.
+ *
+ * - An older cluster (Cognito user pool present, `token_issuer` absent or `cognito`) without
+ *   `--migration-mode` and without `identity-provider.idea.migration = ready` stops and prints the
+ *   run 1 command.
+ * - Run 1 (`--migration-mode`) allows SAML with a warning and keeps `token_issuer` on Cognito.
+ * - Run 2 (without `--migration-mode`, after `migration = ready`) refuses SAML and verifies every
+ *   deployed module finished run 1 on this release before switching `token_issuer` to `idea`.
+ */
+export function checkTokenMigration(
+  deps: Pick<UpgradeDeps, "out">,
+  options: Pick<UpgradeCommandOptions, "clusterName" | "awsRegion" | "awsProfile" | "migrationMode" | "moduleSet">,
+  settings: readonly Record<string, unknown>[],
+  modules: readonly ModuleInfo[],
+): TokenMigrationPhase {
+  const args = clusterArguments(options);
+  const issuer = settingString(settings, TOKEN_ISSUER_KEY) ?? "cognito";
+  const userPoolId = settingString(settings, "identity-provider.cognito.user_pool_id");
+  const hasPool = userPoolId !== undefined && userPoolId.trim() !== "";
+  const migration = settingString(settings, IDEA_MIGRATION_KEY);
+  const ssoEnabled = settings.find((row) => row.key === "identity-provider.cognito.sso_enabled")?.value === true;
+  const ssoType = settingString(settings, "identity-provider.cognito.sso_idp_provider_type");
+
+  if (issuer === "idea") {
+    if (options.migrationMode === true) {
+      throw new ClusterConfigError(
+        `This cluster already issues IDEA tokens (${TOKEN_ISSUER_KEY} = idea). Run upgrade-cluster without --migration-mode:\n  ./idea-admin.sh upgrade-cluster ${args}`,
+      );
+    }
+    if (hasPool && migration === "ready" && unfinishedUpgradeDeploymentId(settings, options.moduleSet) !== undefined) {
+      return "run2";
+    }
+    return "none";
+  }
+  if (!hasPool) {
+    return "none";
+  }
+  if (options.migrationMode === true) {
+    if (ssoEnabled && ssoType === "SAML") {
+      deps.out(
+        "warning: this cluster uses SAML single sign-on. Run 1 allows it, but run 2 refuses SAML. Move single sign-on to OIDC before running upgrade-cluster without --migration-mode.",
+      );
+    }
+    return "run1";
+  }
+  if (migration !== "ready") {
+    throw new ClusterConfigError(
+      `This cluster still issues Cognito tokens and has not completed migration run 1. Nothing was changed. Run:\n  ./idea-admin.sh upgrade-cluster --migration-mode ${args}`,
+    );
+  }
+  if (ssoEnabled && ssoType === "SAML") {
+    throw new ClusterConfigError(
+      "Run 2 refuses a cluster on SAML single sign-on. Move single sign-on to OIDC before running upgrade-cluster.",
+    );
+  }
+  // from run 2 on the portal signs people in with the provider itself, at its own redirect URL
+  const usesDomain = (settingString(settings, "identity-provider.cognito.domain_url") ?? "") !== "";
+  if (ssoEnabled && usesDomain && settings.find((row) => row.key === SSO_CALLBACK_CONFIRMED_KEY)?.value !== true) {
+    throw new ClusterConfigError(
+      "Run 2 needs the identity provider to accept the portal's own redirect URL. Nothing was changed. " +
+        `Print the URL and register it, then confirm it and sign in once:\n  ./idea-admin.sh sso show-idp-info --provider-type OIDC ${args}\n  ./idea-admin.sh sso confirm-callback ${args}`,
+    );
+  }
+  const behind = modulesBehindRelease(modules);
+  if (behind.length > 0) {
+    throw new ClusterConfigError(
+      `Run 2 requires every deployed module to have finished run 1 on release ${ideaVersion()}, but ${behind.map((module) => module.module_id).join(", ")} are still behind. Run:\n  ./idea-admin.sh upgrade-cluster --migration-mode ${args}`,
+    );
+  }
+  return "run2";
+}
+
 async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, timing: UpgradeTiming): Promise<void> {
   // Validate the source release and deployment mode before any mutation.
   // An incomplete inventory cannot establish a safe starting release.
@@ -1845,6 +2003,7 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
   if (incompleteMigration.length > 0) {
     throw new ClusterConfigError(`Incomplete migration (${incompleteMigration.map((row) => row.key).join(", ")}): recover and complete the previous upgrade with the 26.10.9 administrator first.\nRun from the checkout with your cluster name and region: ${RECOVERY_COMMAND}`);
   }
+  const migrationPhase = checkTokenMigration(deps, options, initialSettings, modulesBefore);
   // Refused before anything is written: an analytics upgrade that would drop the VPC-wide OpenSearch
   // rule while a deployed service holds no rule of its own (the deploy re-checks the same rule).
   const published = new Set(initialSettings.filter((row) => typeof row.key === "string" && row.key.endsWith(".opensearch_ingress_rule")
@@ -1972,6 +2131,12 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
       const confirm = await deps.prompt({ message: "Proceed with deploying all modules?", default: true });
       if (confirm !== true && confirm !== "Yes") throw new ExitWithCode(0);
     }
+    if (migrationPhase === "run2") {
+      await deps.copySsoProvider(options);
+      const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
+      await writer.setConfigEntry(TOKEN_ISSUER_KEY, "idea");
+      deps.out(`Set ${TOKEN_ISSUER_KEY} = idea for migration run 2`);
+    }
     try {
       cleared = await clearTerminationProtection(deps, options.awsRegion, await moduleInstances(deps, options));
     } catch (error) {
@@ -2057,9 +2222,36 @@ async function runUpgrade(deps: UpgradeDeps, options: UpgradeCommandOptions, tim
     // the rollout wait has its own row, so the Verification row stays comparable with earlier runs
     timing.phase("Rollout settle");
     const verified = await verifyCluster(deps, { ...options, since: startedAt, settleMs: SETTLE_LIMIT_MS, onSettled: () => timing.phase("Verification") });
+    if (convergence !== undefined || !verified) {
+      await removeUserPoolDomain(deps, { ...options, unverified: true }, async () => {})
+        .catch((error: unknown) => deps.out(`warning: could not check the user pool domain: ${(error as Error).message}`));
+    }
     if (convergence !== undefined) throw convergence;
     if (!verified) {
       throw new ClusterConfigError(`Every stack deployed, but the verification above found problems. Re-run ideactl verify-cluster --cluster-name ${options.clusterName} --aws-region ${options.awsRegion}${options.awsProfile ? ` --aws-profile ${options.awsProfile}` : ""} once they settle; it changes nothing. Do not re-run the upgrade for this: it has finished and would roll every stack again.`);
+    }
+    // last, with every module proven healthy without it: the domain is what they would fall back to
+    timing.phase("User pool domain");
+    await removeUserPoolDomain(deps, { ...options, moduleIds: deployment.moduleIds }, (moduleId, domainPrefix) =>
+      deps.deploy({ ...deployment, allModules: false, moduleIds: [moduleId], removeUserPoolDomain: domainPrefix }));
+    if (migrationPhase === "run1") {
+      const modulesAfter = await clusterModules(deps, options.clusterName);
+      const remaining = modulesBehindRelease(modulesAfter);
+      if (remaining.length === 0) {
+        const writer = await deps.configWriter({ clusterName: options.clusterName, awsRegion: options.awsRegion, awsProfile: options.awsProfile });
+        await writer.setConfigEntry(IDEA_MIGRATION_KEY, "ready");
+        deps.out(
+          `Migration run 1 finished (${IDEA_MIGRATION_KEY} = ready). Start run 2 with: ./idea-admin.sh upgrade-cluster ${clusterArguments(options)}`,
+        );
+      } else {
+        deps.out(
+          `Migration run 1 is not ready for run 2 yet: ${remaining.map((module) => module.module_id).join(", ")} are not on release ${ideaVersion()}.`,
+        );
+      }
+    } else if (migrationPhase === "run2") {
+      deps.out(
+        `Migration run 2 finished (${TOKEN_ISSUER_KEY} = idea). The Cognito user pool stays in place until removed. To remove it later, run: ./idea-admin.sh sso remove-user-pool ${clusterArguments(options)}`,
+      );
     }
     deps.out("All upgrade phases completed successfully");
   } catch (error) {
@@ -2104,6 +2296,10 @@ export function registerUpgradeCommands(program: Command, deps: UpgradeDeps): vo
     .option("--skip-release-image-check", "Skip the registry lookup and move to the release image without verifying it exists.")
     .option("--skip-global-settings-update", "Skip updating global settings.")
     .option("--disable-eol-stacks-in-use", "Disable end-of-life eVDI software stacks that are in use.")
+    .option(
+      "--migration-mode",
+      "Run 1 of the Cognito-to-IDEA sign-in migration: deploy dual-token verification while Cognito still issues tokens.",
+    )
     .argument("[modules...]", "module ids")
     .action(async (modules: string[], commandOptions: UpgradeCommandOptions) => {
       await upgradeCluster(deps, { ...commandOptions, modules });
@@ -2235,6 +2431,10 @@ export function createLiveUpgradeDeps(deps: Deps): UpgradeDeps {
     ecsAccountSettings,
     containerHosts,
     clusterHealth: liveClusterHealth(),
+    async copySsoProvider(options) {
+      const { sso } = createLiveRemainingOperatorDeps(deps);
+      await copySsoProvider(typeof sso === "function" ? await sso(options) : sso, options.clusterName);
+    },
     cloudFormation: {
       async listStackResources(input) {
         const { CloudFormationClient, ListStackResourcesCommand } = await import("@aws-sdk/client-cloudformation");

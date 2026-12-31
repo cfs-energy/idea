@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {FONT_KEY, HEIGHT_KEY, isCopyKey, ShellDock, TerminalRedirect, TerminalView, terminalEnabled} from './terminal';
@@ -6,7 +6,7 @@ import {PORTAL_TASKS} from '../../navigation/task-navigation';
 import {initTestAppContext} from '../../test-support';
 import {shellStore} from './terminal/shell-store';
 import {resetHardwareKeyboard} from './terminal/touch';
-import {MemoryRouter, Route, Routes, useNavigate} from 'react-router-dom';
+import {MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate} from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
     load: vi.fn(), focus: vi.fn(), dispose: vi.fn(), fit: vi.fn(), start: vi.fn(), stop: vi.fn(),
@@ -69,7 +69,7 @@ it('waits for WASM, connects on open, and preserves state, resize, focus and Ctr
     expect(mocks.start).not.toHaveBeenCalled();
     await act(async () => loaded({}));
     await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
-    expect(mocks.options.target).toBe('bastion'); expect(mocks.focus).toHaveBeenCalled();
+    expect(mocks.options.target).toBe('bastion'); expect(document.activeElement?.tagName).toBe('TEXTAREA');
     act(() => mocks.options.state('connected'));
     expect(screen.getByRole('status')).toHaveTextContent('Connected');
     expect(mocks.send).toHaveBeenCalledWith({type: 'resize', cols: 80, rows: 24});
@@ -330,11 +330,11 @@ function Pages() {
 it('opens tabs per target, keeps them across navigation, closes per tab and remembers its height', async () => {
     localStorage.setItem(HEIGHT_KEY, '400');
     render(<MemoryRouter initialEntries={['/a']}><Pages/><ShellDock client={client as any}/></MemoryRouter>);
-    expect(screen.queryByRole('region', {name: 'Terminal'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
     act(() => shellStore.open('bastion', 'Bastion'));
     act(() => shellStore.open('desktop:one', 'Work'));
     act(() => shellStore.open('bastion', 'Bastion'));
-    const dock = screen.getByRole('region', {name: 'Terminal'});
+    const dock = screen.getByRole('region', {name: 'Shell'});
     expect(dock.style.height).toBe('400px');
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Bastion', 'Work']);
     expect(screen.getByRole('tab', {name: 'Bastion'})).toHaveAttribute('aria-selected', 'true');
@@ -346,24 +346,24 @@ it('opens tabs per target, keeps them across navigation, closes per tab and reme
     fireEvent.click(screen.getByRole('tab', {name: 'Work'}));
     expect(screen.getByRole('tab', {name: 'Work'})).toHaveAttribute('aria-selected', 'true');
     expect(screen.getAllByRole('tabpanel', {hidden: true})[0]).toHaveStyle({display: 'none'});
-    const separator = screen.getByRole('separator', {name: 'Resize terminal'});
+    const separator = screen.getByRole('separator', {name: 'Resize shell'});
     fireEvent.keyDown(separator, {key: 'ArrowUp'});
     expect(localStorage.getItem(HEIGHT_KEY)).toBe('424');
-    fireEvent.click(screen.getByRole('button', {name: 'Minimize terminal'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Minimize shell'}));
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: 'Restore terminal'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Restore shell'}));
     fireEvent.click(screen.getByRole('button', {name: 'Close Work'}));
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Bastion']);
     expect(mocks.stop).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', {name: 'Close Bastion'}));
-    expect(screen.queryByRole('region', {name: 'Terminal'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
 });
 
 it('minimizing keeps every tab connected and closing the dock closes every tab', async () => {
     const {unmount} = render(<MemoryRouter><ShellDock client={client as any}/></MemoryRouter>);
     act(() => {shellStore.open('bastion', 'Bastion'); shellStore.open('desktop:one', 'Work');});
     await waitFor(() => expect(mocks.start).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole('button', {name: 'Minimize terminal'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Minimize shell'}));
     expect(screen.getAllByRole('tab')).toHaveLength(2);
     expect(mocks.stop).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', {name: /connect/i, hidden: true})).not.toBeInTheDocument();
@@ -376,12 +376,12 @@ it('keeps the phone dock above the keyboard with the visual viewport', async () 
     vi.stubGlobal('visualViewport', viewport); vi.stubGlobal('innerWidth', 390);
     render(<MemoryRouter><ShellDock client={client as any}/></MemoryRouter>);
     act(() => shellStore.open('bastion', 'Bastion'));
-    const dock = screen.getByRole('region', {name: 'Terminal'});
+    const dock = screen.getByRole('region', {name: 'Shell'});
     expect(dock.style.height).toBe('420px'); expect(dock.style.top).toBe('12px');
     viewport.height = 300; viewport.offsetTop = 20;
     act(() => {viewport.dispatchEvent(new Event('resize'));});
     expect(dock.style.height).toBe('300px'); expect(dock.style.top).toBe('20px');
-    fireEvent.click(screen.getByRole('button', {name: 'Minimize terminal'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Minimize shell'}));
     expect(dock.style.top).toBe('');
     await waitFor(() => expect(mocks.start).toHaveBeenCalled());
 });
@@ -392,7 +392,28 @@ it('redirects the old Terminal page to the dock', async () => {
         <Route path="/" element={<p>Home</p>}/>
     </Routes></MemoryRouter>);
     expect(await screen.findByText('Home')).toBeInTheDocument();
-    await waitFor(() => expect(shellStore.get().tabs).toEqual([{target: 'bastion', label: 'Bastion'}]));
+    await waitFor(() => expect(shellStore.get().tabs).toEqual([{target: 'bastion', label: 'Shell'}]));
+});
+
+/** The landing page: it reads the user's choice first, so it redirects a moment after the shell opened, passing the state on. */
+function SlowLanding() {
+    const {state} = useLocation();
+    const [ready, setReady] = useState(false);
+    useEffect(() => {const timer = setTimeout(() => setReady(true), 30); return () => clearTimeout(timer);}, []);
+    return ready ? <Navigate to="/home" replace state={state}/> : null;
+}
+
+it('opens the old Terminal page on a phone with the shell up, not minimized', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    render(<MemoryRouter initialEntries={['/home/terminal']}><Routes>
+        <Route path="/home/terminal" element={<TerminalRedirect client={client as any}/>}/>
+        <Route path="/" element={<SlowLanding/>}/>
+        <Route path="/home" element={<p>Home</p>}/>
+    </Routes><ShellDock client={client as any}/></MemoryRouter>);
+    expect(await screen.findByText('Home')).toBeInTheDocument();
+    await waitFor(() => expect(shellStore.get().tabs).toHaveLength(1));
+    expect(shellStore.get().expanded).toBe(true);
+    expect(screen.getByRole('button', {name: 'Minimize shell'})).toBeInTheDocument();
 });
 
 it('says so, and does not open the bastion, for a bookmark to a desktop that has gone', async () => {
@@ -422,7 +443,7 @@ it('ending the session closes every socket, frees every renderer and opens nothi
     localStorage.setItem(FONT_KEY, '20'); localStorage.setItem(HEIGHT_KEY, '500');
     const pending = shellStore.loadTargets({listTargets: () => new Promise(resolve => {listed = resolve;})} as any);
     act(() => shellStore.endSession());
-    expect(screen.queryByRole('region', {name: 'Terminal'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
     expect(mocks.stop).toHaveBeenCalledTimes(2); expect(mocks.dispose).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem(FONT_KEY)).toBe('20'); expect(localStorage.getItem(HEIGHT_KEY)).toBe('500');
     // The earlier user's target list must not land in the next session.
@@ -430,7 +451,7 @@ it('ending the session closes every socket, frees every renderer and opens nothi
     expect(shellStore.get().tabs).toEqual([]); expect(shellStore.get().targets).toBeUndefined();
     view.unmount();
     render(<MemoryRouter><ShellDock client={client as any}/></MemoryRouter>);
-    expect(screen.queryByRole('region', {name: 'Terminal'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
     expect(mocks.start).toHaveBeenCalledTimes(2);
 });
 
@@ -442,6 +463,42 @@ it('closes the dock only when a different user signs in', async () => {
     act(() => {shellStore.setOwner('alice'); shellStore.setOwner('');});
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     act(() => shellStore.setOwner('bob'));
-    expect(screen.queryByRole('region', {name: 'Terminal'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
     expect(mocks.stop).toHaveBeenCalledOnce();
+});
+
+it('says once, in the well, that the shell is not on this cluster, and offers no reconnect', async () => {
+    await view();
+    act(() => mocks.options.state('denied', 'unsupported'));
+    expect(screen.getByRole('status')).toHaveTextContent("The shell isn't available on this cluster.");
+    expect(document.querySelector('.terminal-well-message')).toHaveTextContent("The shell isn't available on this cluster.");
+    expect(screen.queryByRole('button', {name: 'Reconnect'})).not.toBeInTheDocument();
+});
+
+it('focuses the terminal without scrolling the page', async () => {
+    const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
+    await view();
+    expect(focus).toHaveBeenCalledWith({preventScroll: true});
+});
+
+it('closes a refused tab on the next page and hands the keyboard back to the page', async () => {
+    render(<MemoryRouter initialEntries={['/a']}><Pages/><ShellDock client={client as any}/></MemoryRouter>);
+    act(() => shellStore.open('bastion', 'Shell'));
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
+    act(() => mocks.options.state('denied', 'unsupported'));
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
+    fireEvent.click(screen.getByRole('button', {name: 'Go'}));
+    expect(screen.queryByRole('region', {name: 'Shell'})).not.toBeInTheDocument();
+    expect(mocks.start).toHaveBeenCalledOnce();
+});
+
+it('minimizes, and keeps connected, a phone dock when the page changes', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    render(<MemoryRouter initialEntries={['/a']}><Pages/><ShellDock client={client as any}/></MemoryRouter>);
+    act(() => shellStore.open('bastion', 'Shell'));
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('button', {name: 'Go'}));
+    expect(shellStore.get().expanded).toBe(false);
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(mocks.stop).not.toHaveBeenCalled();
 });

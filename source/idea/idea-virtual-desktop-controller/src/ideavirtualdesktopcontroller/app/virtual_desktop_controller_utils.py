@@ -49,6 +49,7 @@ from ideavirtualdesktopcontroller.app.clients.events_client.events_client import
     VirtualDesktopEventType,
 )
 from ideavirtualdesktopcontroller.app.events.events_utils import EventsUtils
+from ideavirtualdesktopcontroller.app.sessions import launch_progress
 
 # launch errors worth trying in another subnet/AZ before giving up on the request.
 RETRYABLE_LAUNCH_ERROR_CODES = {
@@ -64,7 +65,7 @@ AZ_SCOPED_LAUNCH_ERROR = re.compile(r'availability zone|subnet', re.IGNORECASE)
 # what the requesting user is told when a desktop cannot be launched. the AWS error code and
 # message stay in the controller log; the user gets a sentence they can act on.
 LAUNCH_FAILURE_MESSAGES = {
-    'InsufficientInstanceCapacity': 'AWS has no {instance_type} capacity available right now. Try a smaller size, or try again in a few minutes.',
+    'InsufficientInstanceCapacity': 'AWS has no {instance_type} capacity available right now. Choose another size, or try again later.',
     'Unsupported': '{instance_type} is not offered in the networks this cluster uses. Choose a different size.',
     'InstanceLimitExceeded': 'This cluster has reached its limit for {instance_type}. Choose a smaller size, or ask an administrator to raise the limit.',
     'VcpuLimitExceeded': 'This cluster has reached its limit for {instance_type}. Choose a smaller size, or ask an administrator to raise the limit.',
@@ -76,6 +77,9 @@ LAUNCH_FAILURE_MESSAGES = {
     'UnauthorizedOperation': 'This cluster is not permitted to start {instance_type}. Ask an administrator.',
     'RequestLimitExceeded': 'AWS is rate limiting this cluster right now. Wait a moment and try again.',
 }
+
+# every zone was asked and every one said no: nothing an administrator can change
+ALL_ZONES_WITHOUT_CAPACITY_MESSAGE = 'AWS has no {instance_type} available right now. We tried all {zones} zones this cluster uses. This is a shortage at AWS, so an administrator cannot fix it. Choose another size, or try again later.'
 
 LAUNCH_FAILURE_DEFAULT_MESSAGE = 'Your virtual desktop could not be started. Ask an administrator to check the virtual desktop controller log.'
 
@@ -104,6 +108,7 @@ BOOTSTRAP_STATUS_MESSAGES = {
     'download-failed': 'A package the desktop needs could not be downloaded while it was being set up, so it never became usable. The host has been released. Try again, or ask an administrator (reason code: download-failed).',
     'download-unverified': 'A package the desktop needs did not pass its integrity check while it was being set up, so it was not installed and the desktop never became usable. The host has been released. Ask an administrator (reason code: download-unverified).',
     'efs-utils-build-failed': 'The EFS mount helper could not be built on the host for this desktop, so shared EFS storage could not be mounted. The host has been released. Ask an administrator (reason code: efs-utils-build-failed).',
+    'efs-utils-install-failed': 'The EFS mount helper could not be installed on the host for this desktop, so shared EFS storage could not be mounted. The host has been released. Ask an administrator (reason code: efs-utils-install-failed).',
     'bootstrap-download-failed': "The desktop's setup files could not be downloaded when its host started, so it never became usable. The host has been released. Try again, or ask an administrator (reason code: bootstrap-download-failed).",
     'aws-cli-failed': 'The AWS command line tools could not be installed on the host for this desktop, so its setup could not run. The host has been released. Try again, or ask an administrator (reason code: aws-cli-failed).',
 }
@@ -160,13 +165,20 @@ def build_bootstrap_failure_message(bootstrap_status: str) -> str:
 
 
 def build_launch_failure_message(
-    error_code: str, instance_type: str, project_instance_profile: bool = False
+    error_code: str,
+    instance_type: str,
+    project_instance_profile: bool = False,
+    zones_without_capacity: int = 0,
 ) -> str:
     """
     the short, plain reason shown to the user when the desktop host cannot be launched.
     """
     if error_code == 'UnauthorizedOperation' and project_instance_profile:
         return PASS_PROJECT_ROLE_FAILURE_MESSAGE
+    if error_code == 'InsufficientInstanceCapacity' and zones_without_capacity > 1:
+        return ALL_ZONES_WITHOUT_CAPACITY_MESSAGE.format(
+            instance_type=instance_type, zones=zones_without_capacity
+        )
     template = LAUNCH_FAILURE_MESSAGES.get(error_code, LAUNCH_FAILURE_DEFAULT_MESSAGE)
     return template.format(instance_type=instance_type)
 
@@ -990,7 +1002,11 @@ class VirtualDesktopControllerUtils:
 
         return user_data_builder.build()
 
-    def provision_dcv_host_for_session(self, session: VirtualDesktopSession) -> dict:
+    def provision_dcv_host_for_session(
+        self,
+        session: VirtualDesktopSession,
+        progress: Optional[launch_progress.LaunchProgress] = None,
+    ) -> dict:
         tags = {
             constants.IDEA_TAG_NAME: f'{self.context.cluster_name()}-{session.name}-{session.owner}',
             constants.IDEA_TAG_NODE_TYPE: constants.NODE_TYPE_DCV_HOST,
@@ -1191,6 +1207,9 @@ class VirtualDesktopControllerUtils:
 
         _deployment_loop = 0
         _attempt_provision = True
+        _capacity_refusals = 0
+        if progress is not None:
+            progress.begin([self._launch_zone(subnet) for subnet in _attempt_subnets])
 
         while _attempt_provision:
             _deployment_loop += 1
@@ -1211,6 +1230,8 @@ class VirtualDesktopControllerUtils:
                 _attempt_provision = True
 
             response = None
+            if progress is not None:
+                progress.update(_deployment_loop - 1, launch_progress.TRYING)
 
             try:
                 response = self.ec2_client.run_instances(
@@ -1277,7 +1298,12 @@ class VirtualDesktopControllerUtils:
                 self._logger.error(
                     f'EC2 RunInstances error: {_error_code} - {_error_message}'
                 )
+                if progress is not None:
+                    progress.update(
+                        _deployment_loop - 1, launch_progress.zone_status(_error_code)
+                    )
                 if 'Capacity' in _error_code:
+                    _capacity_refusals += 1
                     HealthMetrics(self.context).add(
                         'desktop.capacity_errors',
                         code=_error_code,
@@ -1314,6 +1340,10 @@ class VirtualDesktopControllerUtils:
                         error_code=_error_code,
                         instance_type=session.server.instance_type,
                         project_instance_profile=_project_instance_profile,
+                        zones_without_capacity=_capacity_refusals
+                        if _capacity_refusals == _deployment_loop
+                        and not _attempt_subnets
+                        else 0,
                     ),
                 )
                 launch_failure.launch_error_code = f'launch_{_error_code}'
@@ -1328,6 +1358,8 @@ class VirtualDesktopControllerUtils:
 
             # the subnet that won, which is not necessarily the one the request started on
             session.server.subnet_id = _subnet_to_try
+            if progress is not None:
+                progress.update(_deployment_loop - 1, launch_progress.STARTED)
             self._record_capacity_outcome(
                 'launch', session.server.instance_type, 'started', _subnet_to_try
             )
@@ -1385,8 +1417,10 @@ class VirtualDesktopControllerUtils:
                     f'Completed EC2 instance data cache for {len(instance_info_data)} instance types in {_end_ec2_data - _start_ec2_data}ms'
                 )
 
-    def is_gpu_instance(self, instance_type: str) -> bool:
-        return self.get_gpu_manufacturer(instance_type) != VirtualDesktopGPU.NO_GPU
+    def warm_instance_types(self):
+        """reads the EC2 instance types into the cache unless they are there already"""
+        if self.context.cache().long_term().get(self.INSTANCE_INFO_CACHE_KEY) is None:
+            self._add_instance_data_to_cache()
 
     def get_instance_type_info(self, instance_type: str) -> Dict:
         instance_types_data = (
@@ -1549,49 +1583,24 @@ class VirtualDesktopControllerUtils:
         ):
             return f'{instance_type_name} uses a different processor type than this desktop image was built for.'
 
-        # For Windows, proper GPU check is strict, Stacks with NO_GPU should return Instances without GPU.
-        # Simplified Windows detection to match all Windows variations
-        is_windows = (
-            Utils.is_not_empty(software_stack)
-            and 'windows' in str(software_stack.base_os).lower()
-        )
+        # an existing desktop is checked against the GPU it has, anything else against its stack
+        required_gpu = gpu
+        if Utils.is_empty(required_gpu) and Utils.is_not_empty(software_stack):
+            required_gpu = software_stack.gpu or VirtualDesktopGPU.NO_GPU
+        if Utils.is_empty(required_gpu):
+            return None
 
-        supported_gpus = Utils.get_value_as_list(
-            'Gpus', Utils.get_value_as_dict('GpuInfo', instance_info, {}), []
-        )
-        perform_gpu_check = False
-        gpu_to_check_against = None
-        if Utils.is_not_empty(gpu):
-            # We have gotten a GPU as a parameter. We need to perform a strict check
-            perform_gpu_check = True
-            gpu_to_check_against = gpu
-        elif is_windows:
-            # For Windows the GPU check is strict, Stacks with NO_GPU should return Instances without GPU.
-            perform_gpu_check = False
-            gpu_to_check_against = software_stack.gpu
-        elif Utils.is_not_empty(software_stack) and not is_windows:
-            # For Linux the GPU is not as strict, Stacks with NO_GPU can return Instances with GPU
-            perform_gpu_check = software_stack.gpu != VirtualDesktopGPU.NO_GPU
-            gpu_to_check_against = software_stack.gpu
-
-        if perform_gpu_check:
-            if gpu_to_check_against == VirtualDesktopGPU.NO_GPU:
-                if len(supported_gpus) > 0:
-                    return f'{instance_type_name} has a graphics card. This desktop image has to run on a size without one.'
-            else:
-                gpu_found = False
-                for supported_gpu in supported_gpus:
-                    gpu_found = (
-                        gpu_to_check_against.value.lower()
-                        == Utils.get_value_as_string(
-                            'Manufacturer', supported_gpu, ''
-                        ).lower()
-                    )
-                    if gpu_found:
-                        break
-
-                if not gpu_found:
-                    return f'{instance_type_name} does not have the {gpu_to_check_against.value} graphics card this desktop image needs.'
+        makers = [
+            Utils.get_value_as_string('Manufacturer', supported_gpu, '').lower()
+            for supported_gpu in Utils.get_value_as_list(
+                'Gpus', Utils.get_value_as_dict('GpuInfo', instance_info, {}), []
+            )
+        ]
+        if required_gpu == VirtualDesktopGPU.NO_GPU:
+            if makers:
+                return f'{instance_type_name} has a GPU, and this software stack is set up without one. Choose a software stack with a GPU.'
+        elif required_gpu.value.lower() not in makers:
+            return f'{instance_type_name} does not have the {required_gpu.value} GPU this software stack needs.'
 
         return None
 
@@ -1730,6 +1739,14 @@ class VirtualDesktopControllerUtils:
             constants.DIRECTORYSERVICE_AWS_MANAGED_ACTIVE_DIRECTORY,
             constants.DIRECTORYSERVICE_ACTIVE_DIRECTORY,
         }
+
+    def _launch_zone(self, subnet_id: str) -> Optional[str]:
+        service = getattr(self.context, 'instance_availability', None)
+        try:
+            return service.zone_of_subnet(subnet_id) if service is not None else None
+        except Exception as e:
+            self._logger.warning(f'zone of {subnet_id} not read: {e}')
+            return None
 
     def _record_capacity_outcome(
         self, action, instance_type, outcome, subnet_id=None, zone=None

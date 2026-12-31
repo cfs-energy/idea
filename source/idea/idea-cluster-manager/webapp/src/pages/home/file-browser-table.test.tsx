@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import FileBrowser from './file-browser';
-import { FileBrowserEntry, sortEntries } from './file-browser-table';
+import { cardDetail, FileBrowserEntry, formatShortModified, sortEntries } from './file-browser-table';
 import { initTestAppContext } from '../../test-support';
 
 const HOME = '/home/testuser';
@@ -50,9 +50,6 @@ function entry(name: string, overrides: { is_dir?: boolean; size?: number } = {}
 
 const PAGE_PROPS = {
     ideaPageId: 'file-browser',
-    toolsOpen: false,
-    tools: null,
-    onToolsChange: () => {},
     onPageChange: () => {},
     sideNavHeader: { text: 'IDEA', href: '#/' },
     sideNavItems: [],
@@ -168,5 +165,22 @@ describe('listing order', () => {
             await sortBy(user, /Size/);
             await waitFor(() => expect(listedNames()).toEqual(['Backups', 'reports', 'notes.txt', 'archive.txt']));
         });
+    });
+});
+
+describe('a phone card\'s second line', () => {
+    const now = new Date(2026, 11, 15, 18, 0);
+    it('gives the time today, the day this year, and the year before that', () => {
+        expect(formatShortModified(new Date(2026, 11, 15, 8, 29).toISOString(), now))
+            .toBe(new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(new Date(2026, 11, 15, 8, 29)));
+        expect(formatShortModified(new Date(2026, 10, 29).toISOString(), now))
+            .toBe(new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(2026, 10, 29)));
+        expect(formatShortModified(new Date(2025, 10, 29).toISOString(), now)).toMatch(/2025/);
+        expect(formatShortModified('not a date', now)).toBe('');
+    });
+
+    it('leaves the size off a folder', () => {
+        expect(cardDetail({ id: 'a', name: 'a', isDir: true })).toBe('');
+        expect(cardDetail({ id: 'b', name: 'b', size: 1536 })).toBe('1.5 KB');
     });
 });

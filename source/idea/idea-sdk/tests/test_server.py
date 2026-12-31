@@ -327,6 +327,19 @@ def test_server(monkeypatch, http_client, unix_client, logger, server):
     assert Utils.is_socket(server.options.unix_socket_file) is True
 
 
+def test_a_unix_socket_nothing_listens_on_is_a_connection_error(context, tmp_path):
+    client = SocaClient(
+        context=context,
+        options=SocaClientOptions(
+            endpoint='http://localhost/test-server/api/v1',
+            unix_socket=str(tmp_path / 'absent.sock'),
+        ),
+    )
+    with pytest.raises(exceptions.SocaException) as raised:
+        client.invoke_alt('Calculator.Add', payload=CalculateRequest(num1=1, num2=2))
+    assert raised.value.error_code == errorcodes.CONNECTION_ERROR
+
+
 def test_cors_preflight(logger, server):
     # OPTIONS routes are added after the app is finalized; this asserts they go through the
     # same registration path as ordinary routes, so request handling finds the middleware it expects.
@@ -350,10 +363,13 @@ def test_cors_preflight(logger, server):
         connection.close()
 
     assert response.status == 204
-    assert response.getheader('Access-Control-Allow-Origin') == '*'
+    assert response.getheader('Access-Control-Allow-Origin') is None
     allow_methods = response.getheader('Access-Control-Allow-Methods')
     assert allow_methods is not None
     assert 'OPTIONS' in allow_methods
+    assert response.getheader('X-Content-Type-Options') == 'nosniff'
+    assert response.getheader('Referrer-Policy') == 'same-origin'
+    assert response.getheader('Strict-Transport-Security') == 'max-age=31536000'
 
 
 def test_an_api_body_over_the_limit_is_refused_before_it_is_read(server):
@@ -957,3 +973,178 @@ def test_starting_the_server_reads_the_load_balancer_subnets():
         ]
     finally:
         server._load_balancer_networks_stop.set()
+
+
+def test_security_headers_on_json_api_and_file_downloads(server, tmp_path, monkeypatch):
+    import json
+    import os
+    from ideasdk.filesystem.filesystem_helper import FileSystemHelper
+
+    body = json.dumps(
+        {'header': {'namespace': 'Calculator.Add'}, 'payload': {'num1': 1, 'num2': 2}}
+    ).encode()
+    connection = http.client.HTTPConnection(
+        'localhost', server.options.port, timeout=10
+    )
+    try:
+        connection.request(
+            'POST',
+            '/test-server/api/v1',
+            body=body,
+            headers={'Content-Type': 'application/json'},
+        )
+        api_response = connection.getresponse()
+        api_response.read()
+    finally:
+        connection.close()
+
+    assert api_response.status == 200
+    assert api_response.getheader('X-Content-Type-Options') == 'nosniff'
+    assert api_response.getheader('Referrer-Policy') == 'same-origin'
+    hsts = api_response.getheader('Strict-Transport-Security')
+    assert hsts == 'max-age=31536000'
+    assert 'includeSubDomains' not in hsts
+    assert 'preload' not in hsts
+    assert api_response.getheader('Cache-Control') == 'no-store'
+    assert api_response.getheader('Access-Control-Allow-Origin') is None
+
+    sample = tmp_path / 'sample.txt'
+    sample.write_bytes(b'hello download')
+    stat = os.stat(sample)
+    monkeypatch.setattr(
+        server._api_invocation_handler, 'get_file_username', lambda request: 'alice'
+    )
+    monkeypatch.setattr(
+        FileSystemHelper,
+        'identify_download',
+        lambda self, path: (False, stat.st_dev, stat.st_ino),
+    )
+    connection = http.client.HTTPConnection(
+        'localhost', server.options.port, timeout=10
+    )
+    try:
+        connection.request(
+            'GET',
+            f'/test-server/api/v1/download?file={Utils.url_encode(str(sample))}',
+        )
+        dl_response = connection.getresponse()
+        dl_body = dl_response.read()
+    finally:
+        connection.close()
+
+    assert dl_response.status == 200
+    assert dl_body == b'hello download'
+    assert dl_response.getheader('X-Content-Type-Options') == 'nosniff'
+    assert dl_response.getheader('Referrer-Policy') == 'same-origin'
+    assert dl_response.getheader('Strict-Transport-Security') == 'max-age=31536000'
+    assert dl_response.getheader('Content-Security-Policy') == 'sandbox'
+    assert dl_response.getheader('Cache-Control') == 'no-cache'
+    assert 'sample.txt' in (dl_response.getheader('Content-Disposition') or '')
+
+
+def test_metrics_route_compares_token_in_constant_time(monkeypatch):
+    import asyncio
+    import secrets
+    from types import SimpleNamespace
+
+    calls = []
+    real_compare = secrets.compare_digest
+
+    def tracking_compare(a, b):
+        calls.append((a, b))
+        return real_compare(a, b)
+
+    monkeypatch.setattr(secrets, 'compare_digest', tracking_compare)
+
+    srv = object.__new__(SocaServer)
+    srv.metrics_api_token = 'expected-metrics-token'
+    srv.get_authorization_header = lambda req: req.auth
+
+    loop = asyncio.new_event_loop()
+    try:
+        denied = loop.run_until_complete(
+            srv.metrics_route(
+                SimpleNamespace(auth={'token_type': 'Bearer', 'token': 'wrong-token'})
+            )
+        )
+        assert (
+            Utils.from_json(denied.body)['error_code'] == errorcodes.UNAUTHORIZED_ACCESS
+        )
+        assert calls == [(b'wrong-token', b'expected-metrics-token')]
+
+        allowed = loop.run_until_complete(
+            srv.metrics_route(
+                SimpleNamespace(
+                    auth={'token_type': 'Bearer', 'token': 'expected-metrics-token'}
+                )
+            )
+        )
+        assert allowed.status == 200
+        assert calls[-1] == (b'expected-metrics-token', b'expected-metrics-token')
+    finally:
+        loop.close()
+
+
+def test_generate_download_url_checks_access_before_isdir(server, monkeypatch):
+    import json
+    import os
+    from ideasdk.filesystem.filesystem_helper import FileSystemHelper
+
+    monkeypatch.setattr(
+        server._api_invocation_handler, 'get_file_username', lambda request: 'alice'
+    )
+
+    def fail_if_isdir_called(path):
+        raise AssertionError(f'os.path.isdir called before check_access for {path}')
+
+    monkeypatch.setattr(os.path, 'isdir', fail_if_isdir_called)
+    monkeypatch.setattr(
+        FileSystemHelper,
+        'check_access',
+        lambda self, *args, **kwargs: (_ for _ in ()).throw(
+            exceptions.unauthorized_access()
+        ),
+    )
+
+    connection = http.client.HTTPConnection(
+        'localhost', server.options.port, timeout=10
+    )
+    try:
+        connection.request(
+            'POST',
+            '/test-server/api/v1/generate-download-url',
+            body=json.dumps({'file': '/root/private'}).encode(),
+            headers={'Content-Type': 'application/json'},
+        )
+        response = connection.getresponse()
+        payload = Utils.from_json(response.read())
+    finally:
+        connection.close()
+
+    assert payload['success'] is False
+    assert payload['error_code'] == errorcodes.UNAUTHORIZED_ACCESS
+
+
+def test_the_containers_own_certificate_pair_is_used_over_the_settings(
+    context, monkeypatch
+):
+    from ideasdk.server.soca_server import SocaServerOptions
+    import inspect
+    from ideasdk.server import soca_server
+
+    # the settings object of whichever class resolves the files
+    owner = next(
+        cls
+        for _, cls in inspect.getmembers(soca_server, inspect.isclass)
+        if isinstance(cls.__dict__.get('tls_key_file'), property)
+    )
+    resolver = object.__new__(owner)
+    resolver.__dict__['context'] = context
+    resolver.__dict__['options'] = SocaServerOptions()
+    monkeypatch.setattr(owner, 'enable_tls', True)
+    monkeypatch.setenv('IDEA_TLS_CERTIFICATE_FILE', '/run/idea-tls/idea.crt')
+    monkeypatch.setenv('IDEA_TLS_KEY_FILE', '/run/idea-tls/idea.key')
+    assert resolver.tls_certificate_file == '/run/idea-tls/idea.crt'
+    assert resolver.tls_key_file == '/run/idea-tls/idea.key'
+    resolver.options = SocaServerOptions(tls_key_file='/given/by.key')
+    assert resolver.tls_key_file == '/given/by.key'

@@ -21,5 +21,6 @@ export type {
     IdeaWizardNavigateEventHandler,
     IdeaWizardSubmitEventHandler,
     IdeaWizardCancelEventHandler,
-    IdeaWizardOnNavigateResult
+    IdeaWizardOnNavigateResult,
+    WizardProps
 } from "./wizard";

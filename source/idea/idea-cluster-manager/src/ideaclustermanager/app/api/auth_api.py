@@ -38,6 +38,7 @@ from ideadatamodel.auth import (
     SignOutResult,
     GlobalSignOutRequest,
     GlobalSignOutResult,
+    IssueServiceTokenRequest,
 )
 from ideadatamodel import User, exceptions
 from ideasdk.utils import Utils
@@ -98,7 +99,16 @@ class AuthAPI(BaseAPI):
 
     def initiate_auth(self, context: ApiInvocationContext):
         request = context.get_request_payload_as(InitiateAuthRequest)
-        result = self.context.accounts.initiate_auth(request)
+        result = self.context.accounts.initiate_auth(
+            request, self._client_address(context)
+        )
+        context.success(result)
+
+    def issue_service_token(self, context: ApiInvocationContext):
+        request = context.get_request_payload_as(IssueServiceTokenRequest)
+        result = self.context.accounts.issue_service_token(
+            request, self._client_address(context)
+        )
         context.success(result)
 
     def respond_to_auth_challenge(self, context: ApiInvocationContext):
@@ -132,7 +142,11 @@ class AuthAPI(BaseAPI):
 
         request = context.get_request_payload_as(ChangePasswordRequest)
         self.context.accounts.change_password(
-            context.access_token, username, request.old_password, request.new_password
+            context.access_token,
+            username,
+            request.old_password,
+            request.new_password,
+            source=self._client_address(context),
         )
 
         context.success(ChangePasswordResult())
@@ -292,6 +306,8 @@ class AuthAPI(BaseAPI):
             self.sign_out(context)
         elif namespace == 'Auth.InitiateAuth':
             self.initiate_auth(context)
+        elif namespace == 'Auth.IssueServiceToken':
+            self.issue_service_token(context)
         elif namespace == 'Auth.RespondToAuthChallenge':
             self.respond_to_auth_challenge(context)
         elif namespace == 'Auth.ForgotPassword':

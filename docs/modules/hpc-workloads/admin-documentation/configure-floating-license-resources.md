@@ -96,6 +96,8 @@ The name of the resource **must** be `*_lic_*`. We recommend using `<application
 
 Navigate to "**Administration**" > "**Manage jobs**" > "**Licenses**" on your IDEA web interface then click "**Create License Resource**" to fill out the form below.
 
+The form takes a **Title** (a friendly name for your records), the **Resource Name** (`<application>_lic_<feature_name>`; jobs request it with `qsub -l <resource name>=<tokens>`), **Reserved Licenses** (the number kept back for non-HPC use) and the availability check script. The script output must be an integer. Select a license resource and choose **Actions** > **Edit License Resource** to change it.
+
 In our example, the availability check script command is:
 
 ```

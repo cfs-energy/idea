@@ -42,6 +42,7 @@ TICK_SECONDS = 6 * 3600
 # a launch writes its session row just after the instance appears
 ORPHAN_MIN_AGE = timedelta(hours=1)
 EXPIRING, EXPIRED = 'expiring', 'expired'
+SUNSET_BLOCKED, SUNSET_ALLOWED = 'blocked', 'allowed'
 LIVE_STATES = ['pending', 'running', 'stopping', 'stopped']
 
 
@@ -51,6 +52,29 @@ def _as_utc(value: datetime) -> datetime:
 
 def _day(value: datetime) -> str:
     return value.strftime('%Y-%m-%d')
+
+
+def _base_os(stack: VirtualDesktopSoftwareStack) -> str:
+    return getattr(stack.base_os, 'value', stack.base_os) or ''
+
+
+def sunset_state(stack: VirtualDesktopSoftwareStack) -> Optional[str]:
+    """computed sunset status for a stack; never stored."""
+    if _base_os(stack) not in constants.SUNSET_BASEOS:
+        return None
+    return SUNSET_ALLOWED if stack.allow_sunset_os else SUNSET_BLOCKED
+
+
+def sunset_refusal(stack: VirtualDesktopSoftwareStack) -> Optional[str]:
+    """why a new desktop may not use a stack on a sunset OS. reads no settings."""
+    base_os = _base_os(stack)
+    replacement = constants.SUNSET_BASEOS.get(base_os)
+    if replacement is None or stack.allow_sunset_os:
+        return None
+    return (
+        f'{base_os} is no longer offered for new desktops. '
+        f'Choose {replacement}, or ask an administrator to allow it on this stack.'
+    )
 
 
 def on_monthly_rebuild(stack: VirtualDesktopSoftwareStack) -> bool:
@@ -139,6 +163,7 @@ class StackExpiry:
             for other in offered
             if on_monthly_rebuild(other)
             and other.enabled
+            and sunset_state(other) != SUNSET_BLOCKED
             and other.base_os == stack.base_os
             and other.architecture == stack.architecture
             and other.gpu == stack.gpu
@@ -150,6 +175,8 @@ class StackExpiry:
         stacks: List[VirtualDesktopSoftwareStack],
         now: Optional[datetime] = None,
     ) -> List[VirtualDesktopSoftwareStack]:
+        for stack in stacks:
+            stack.sunset_state = sunset_state(stack)
         now = now or datetime.now(timezone.utc)
         exempt = self.exempt_amis()
         for stack in stacks:
@@ -177,16 +204,30 @@ class StackExpiry:
         stacks: List[VirtualDesktopSoftwareStack],
         now: Optional[datetime] = None,
     ) -> List[VirtualDesktopSoftwareStack]:
+        for stack in stacks:
+            stack.sunset_state = sunset_state(stack)
+        # a sunset stack without the override is never offered, even when expiry is not enforced
+        # or expiry settings cannot be read
+        offered = [stack for stack in stacks if stack.sunset_state != SUNSET_BLOCKED]
         now = now or datetime.now(timezone.utc)
-        self.annotate(stacks, now)
-        if not self.is_enforced(now):
-            return stacks
-        return [stack for stack in stacks if stack.expiry_state != EXPIRED]
+        try:
+            self.annotate(offered, now)
+            if not self.is_enforced(now):
+                return offered
+            return [stack for stack in offered if stack.expiry_state != EXPIRED]
+        except Exception as e:
+            self.context.logger('stack-expiry').warning(
+                f'could not check the expiry of stacks: {type(e).__name__}'
+            )
+            return offered
 
     def refusal(
         self, stack: VirtualDesktopSoftwareStack, now: Optional[datetime] = None
     ) -> Optional[str]:
         """why a new desktop may not use this stack. settings that cannot be read refuse nothing."""
+        sunset = sunset_refusal(stack)
+        if sunset is not None:
+            return sunset
         try:
             now = now or datetime.now(timezone.utc)
             if not self.is_enforced(now) or self.state(stack, now) != EXPIRED:

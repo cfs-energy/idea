@@ -124,6 +124,7 @@ class SshdConfig(unittest.TestCase):
             'PasswordAuthentication': 'no',
             'KbdInteractiveAuthentication': 'no',
             'UsePAM': 'yes',
+            'MACs': '-hmac-sha1*,umac-64*',
             'LoginGraceTime': '30',
             'MaxAuthTries': '6',
         }.items():
@@ -211,6 +212,25 @@ class TmuxDirectory(unittest.TestCase):
         hook = 'session optional pam_exec.so quiet /opt/idea/roles/user_runtime_dir.sh'
         self.assertEqual(lines.count(hook), 1)
         self.assertEqual(lines[-1], hook)
+
+    def test_the_process_limit_never_asks_for_more_than_the_container_has(self):
+        # pam_limits refuses the whole login when it cannot raise a limit
+        text = (ROLES / 'bastion.sh').read_text()
+        start = text.index('process_limit="$(ulimit -Hu)"')
+        self.assertLess(start, text.index('/usr/sbin/sshd -t'))
+        block = text[start : text.index('\nfi\n', start) + 4]
+        for container, expected in (
+            ('unlimited', '* hard nproc 4096\n'),
+            ('4096', '* hard nproc 4096\n'),
+            ('2048', None),
+        ):
+            with self.subTest(container), tempfile.TemporaryDirectory() as folder:
+                conf = Path(folder) / '90-idea-bastion.conf'
+                script = f'ulimit() {{ echo {container}; }}\n' + block.replace(
+                    '/etc/security/limits.d/90-idea-bastion.conf', str(conf)
+                )
+                subprocess.run(['bash', '-c', script], check=True)
+                self.assertEqual(conf.read_text() if conf.exists() else None, expected)
 
     def run_tmux(self, tmpdir):
         """the bastion's tmux wrapper, with a stand-in tmux that reports what it was given"""
@@ -547,41 +567,33 @@ class SiteHook(unittest.TestCase):
         self.assertIn(f'is not the configured {"0" * 64}', result.stdout)
         self.assertEqual(lines[-1], 'reached-sshd')
 
-    def test_without_a_digest_the_hook_runs_as_before_with_a_warning(self):
+    def test_without_a_digest_the_hook_is_skipped_and_the_value_to_set_is_logged(self):
         with tempfile.TemporaryDirectory() as tmp:
-            hook = self.write_hook(tmp, 'echo "ran $0"\n')
+            hook = self.write_hook(tmp, 'echo ran\n')
             digest = self.digest(hook)
             result = self.run_block(tmp, digest=None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = result.stdout.splitlines()
-        # the task-local copy whose SHA-256 the warning printed, not the shared file
-        ran = lines.pop(2)
-        self.assertTrue(ran.startswith('ran /') and ran != f'ran {hook}', ran)
         self.assertEqual(
-            lines,
+            result.stdout.splitlines(),
             [
-                f'WARNING: site hook {hook} runs without a checksum; set'
-                f' bastion-host.site_hook_sha256 to {digest} so only this content runs'
-                ' (set it again after each edit)',
-                f'running site hook {hook}',
-                'clearing set-id bits the site hook may have restored on image files',
-                'strip-ran --image-list',
+                f'WARNING: skipping site hook {hook}: no checksum is configured. After'
+                ' checking the file, set bastion-host.site_hook_sha256 to'
+                f' {digest} and redeploy the bastion (set it again after each edit)',
                 'reached-sshd',
             ],
         )
 
     def test_what_runs_is_the_content_whose_digest_was_logged(self):
-        for digest in (None, 'match'):
-            with self.subTest(digest=digest), tempfile.TemporaryDirectory() as tmp:
-                hook = self.write_hook(tmp, 'echo original\n')
-                logged = self.digest(hook)
-                result = self.run_block(tmp, digest=digest, swap='echo swapped\n')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                lines = result.stdout.splitlines()
-                self.assertIn('original', lines)
-                self.assertNotIn('swapped', lines)
-                self.assertIn(logged, lines[0])
-                self.assertEqual(hook.read_text(), 'echo swapped\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            hook = self.write_hook(tmp, 'echo original\n')
+            logged = self.digest(hook)
+            result = self.run_block(tmp, digest='match', swap='echo swapped\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertIn('original', lines)
+            self.assertNotIn('swapped', lines)
+            self.assertIn(logged, lines[0])
+            self.assertEqual(hook.read_text(), 'echo swapped\n')
 
     def test_the_checked_copy_runs_not_the_shared_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1395,7 +1407,6 @@ class CiInterpreter(unittest.TestCase):
         ).group(1)
         workflow = (ROOT / '.github/workflows/ideactl_checks.yaml').read_text()
         job = workflow[workflow.index('\n  bastion-sshd:') :]
-        job = job[: job.index('\n  private-parity:')]
         self.assertRegex(job, rf'dnf install -y .*\b{re.escape(python)}\b')
         runs = re.findall(r'(\S+) test_bastion_shell\.py', job)
         self.assertEqual(runs, [python, python])
@@ -1789,6 +1800,13 @@ class RealSshd(unittest.TestCase):
             # positive control: sshd really refuses the old check now; noted as the checks
             # note theirs, as sshd counts it
             self.assertNotEqual(self.keyscan(), 0)
+            # Ubuntu's 10.2 sshd (the 26.04 runner's) exits on the refusal ("child_register:
+            # accepted connection when all N child slots full"); the bastion's sshd and 10.6 refuse
+            # and keep serving, which the bastion-sshd job proves on the bastion's own build
+            if self.sshd.poll() is not None:
+                self.skipTest(
+                    f'this sshd exits when every startup slot is taken (exit {self.sshd.returncode})'
+                )
             # what follows reads the refusal the bastion's 9.9 sends; before 9.8 sshd answers
             # "Exceeded MaxStartups" instead, which the check does not read as a refusal
             version = subprocess.run(

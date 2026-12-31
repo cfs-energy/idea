@@ -4,7 +4,7 @@ import pytest
 
 from ideaclustermanager import AppContext
 from ideaclustermanager.app.api.accounts_api import AccountsAPI
-from ideadatamodel import errorcodes, exceptions
+from ideadatamodel import User, errorcodes, exceptions
 from ideasdk.api import ApiInvocationContext
 from ideasdk.auth.token_service import ApiAuthorization, ApiAuthorizationType
 from ideasdk.utils import GroupNameHelper
@@ -658,3 +658,301 @@ def test_ending_sessions_comes_before_deleting_tokens_everywhere(
     order.clear()
     accounts.disable_user(name)
     assert order[:2] == ['cutoff', 'delete']
+
+
+@pytest.mark.parametrize(
+    'namespace',
+    [
+        'Accounts.DisableUser',
+        'Accounts.EnableUser',
+        'Accounts.DeleteUser',
+        'Accounts.ResetPassword',
+        'Accounts.GlobalSignOut',
+    ],
+)
+@pytest.mark.parametrize('spelling', ['{name}', ' {name} ', '{upper}'])
+def test_a_manager_cannot_act_on_cluster_administrator_or_sudo_user(
+    context: AppContext, monkeypatch, namespace, spelling
+):
+    admin_name = context.config().get_string(
+        'cluster.administrator_username', required=True
+    )
+    monkeypatch.setattr(context.accounts, 'user_pool', Mock())
+    sudo_user = context.accounts.create_user(user=_user('sudotarget1'))
+    context.accounts.add_sudo_user(sudo_user.username)
+    try:
+        for target in (admin_name, sudo_user.username):
+            asked = spelling.format(name=target, upper=target.upper())
+            with pytest.raises(exceptions.SocaException) as refused:
+                call(context, MANAGER, namespace, {'username': asked})
+            assert refused.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
+        # sudo user remains enabled and untouched
+        assert context.accounts.get_user(sudo_user.username).enabled is True
+    finally:
+        context.accounts.remove_sudo_user(sudo_user.username)
+        context.accounts.delete_user(sudo_user.username)
+
+
+def test_a_manager_cannot_remove_or_disable_protected_groups_indirectly(
+    context: AppContext, monkeypatch
+):
+    admin_name = context.config().get_string(
+        'cluster.administrator_username', required=True
+    )
+    names = GroupNameHelper(context)
+    monkeypatch.setattr(context.accounts, 'user_pool', Mock())
+    sudo_user = context.accounts.create_user(user=_user('sudogroup1'))
+    context.accounts.add_sudo_user(sudo_user.username)
+    try:
+        protected_groups = [
+            names.get_cluster_administrators_group(),
+            names.get_user_group(admin_name),
+            sudo_user.group_name,
+            f' {sudo_user.group_name.upper()} ',
+        ]
+        for group_name in protected_groups:
+            for namespace, payload in (
+                (
+                    'Accounts.RemoveUserFromGroup',
+                    {'usernames': [sudo_user.username], 'group_name': group_name},
+                ),
+                ('Accounts.DisableGroup', {'group_name': group_name}),
+                ('Accounts.DeleteGroup', {'group_name': group_name}),
+            ):
+                with pytest.raises(exceptions.SocaException) as refused:
+                    call(context, MANAGER, namespace, payload)
+                assert refused.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
+    finally:
+        context.accounts.remove_sudo_user(sudo_user.username)
+        context.accounts.delete_user(sudo_user.username)
+
+
+def test_reconciliation_and_administrators_can_still_manage_sudo_users(
+    context: AppContext, monkeypatch
+):
+    monkeypatch.setattr(context.accounts, 'user_pool', Mock())
+    sudo_user = context.accounts.create_user(user=_user('sudoreconcile1'))
+    context.accounts.add_sudo_user(sudo_user.username)
+    try:
+        # direct service calls used by account reconciliation keep working
+        context.accounts.disable_user(sudo_user.username)
+        assert context.accounts.get_user(sudo_user.username).enabled is False
+        context.accounts.enable_user(sudo_user.username)
+        assert context.accounts.get_user(sudo_user.username).enabled is True
+
+        # an administrator still reaches these APIs for a sudo user
+        call(
+            context,
+            ADMINISTRATOR,
+            'Accounts.GlobalSignOut',
+            {'username': sudo_user.username},
+        )
+        call(
+            context,
+            ADMINISTRATOR,
+            'Accounts.DisableUser',
+            {'username': sudo_user.username},
+        )
+        assert context.accounts.get_user(sudo_user.username).enabled is False
+        call(
+            context,
+            ADMINISTRATOR,
+            'Accounts.EnableUser',
+            {'username': sudo_user.username},
+        )
+        assert context.accounts.get_user(sudo_user.username).enabled is True
+    finally:
+        context.accounts.remove_sudo_user(sudo_user.username)
+        context.accounts.delete_user(sudo_user.username)
+
+
+def test_initiate_auth_rate_limits_and_protects_break_glass_administrator(
+    context: AppContext, monkeypatch
+):
+    from ideaclustermanager.app.api.auth_api import AuthAPI
+    from ideadatamodel import InitiateAuthResult, AuthResult
+
+    accounts = context.accounts
+    accounts._password_refusals.clear()
+    pool = Mock()
+    pool.initiate_username_password_auth.side_effect = exceptions.unauthorized_access(
+        'Invalid username or password'
+    )
+    monkeypatch.setattr(accounts, 'user_pool', pool)
+
+    def invoke_login(username, address):
+        invocation = ApiInvocationContext(
+            context=context,
+            request={
+                'header': {'namespace': 'Auth.InitiateAuth'},
+                'payload': {
+                    'auth_flow': 'USER_PASSWORD_AUTH',
+                    'username': username,
+                    'password': 'wrong-password',
+                },
+            },
+            invocation_source='http',
+            group_name_helper=GroupNameHelper(context),
+            logger=Mock(),
+            client_address=address,
+        )
+        AuthAPI(context).invoke(invocation)
+        return invocation.response
+
+    allowed = accounts.PASSWORD_REFUSALS_ALLOWED
+    expected_message = exceptions.unauthorized_access(
+        'Invalid username or password'
+    ).message
+    # ordinary user: capped per client address, with identical error message
+    for _ in range(allowed + 3):
+        with pytest.raises(exceptions.SocaException) as refused:
+            invoke_login(' SampleUser ', '198.51.100.10')
+        assert refused.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
+        assert refused.value.message == expected_message
+    assert pool.initiate_username_password_auth.call_count == allowed
+
+    # a successful login from another address clears only that address's count
+    pool.initiate_username_password_auth.side_effect = None
+    pool.initiate_username_password_auth.return_value = InitiateAuthResult(
+        auth=AuthResult(access_token='tok')
+    )
+    invoke_login('sampleuser', '203.0.113.20')
+    assert pool.initiate_username_password_auth.call_count == allowed + 1
+
+    # the throttled address is still blocked after another address succeeded
+    with pytest.raises(exceptions.SocaException) as still_blocked:
+        invoke_login('sampleuser', '198.51.100.10')
+    assert still_blocked.value.error_code == errorcodes.UNAUTHORIZED_ACCESS
+    assert pool.initiate_username_password_auth.call_count == allowed + 1
+
+    # ordinary user, sprayed from many addresses, still signs in from their own
+    accounts._password_refusals.clear()
+    pool.initiate_username_password_auth.reset_mock()
+    pool.initiate_username_password_auth.side_effect = exceptions.unauthorized_access(
+        'Invalid username or password'
+    )
+    ceiling = accounts.PASSWORD_REFUSALS_PER_USERNAME
+    for i in range(ceiling + 5):
+        with pytest.raises(exceptions.SocaException):
+            invoke_login('sprayuser', f'198.51.100.{(i // allowed) + 1}')
+    assert pool.initiate_username_password_auth.call_count == ceiling + 5
+    pool.initiate_username_password_auth.side_effect = None
+    pool.initiate_username_password_auth.return_value = InitiateAuthResult(
+        auth=AuthResult(access_token='own-tok')
+    )
+    result = invoke_login('sprayuser', '203.0.113.50')
+    assert result['payload']['auth']['access_token'] == 'own-tok'
+
+    # break-glass cluster administrator: sprayed from many addresses, still signs in from own address
+    admin_name = context.config().get_string(
+        'cluster.administrator_username', required=True
+    )
+    accounts._password_refusals.clear()
+    pool.initiate_username_password_auth.reset_mock()
+    pool.initiate_username_password_auth.side_effect = exceptions.unauthorized_access(
+        'Invalid username or password'
+    )
+    for addr_index in range((ceiling // allowed) + 2):
+        for _ in range(allowed + 2):
+            with pytest.raises(exceptions.SocaException):
+                invoke_login(admin_name, f'192.0.2.{addr_index + 1}')
+    # each spraying address only reached the user pool `allowed` times
+    assert pool.initiate_username_password_auth.call_count == (
+        ((ceiling // allowed) + 2) * allowed
+    )
+    # administrator signing in from their own address is not locked out
+    pool.initiate_username_password_auth.side_effect = None
+    pool.initiate_username_password_auth.return_value = InitiateAuthResult(
+        auth=AuthResult(access_token='admin-tok')
+    )
+    result = invoke_login(admin_name, '203.0.113.99')
+    assert result['payload']['auth']['access_token'] == 'admin-tok'
+
+
+def test_made_up_usernames_cannot_grow_the_refusal_table_without_end(
+    context, monkeypatch
+):
+    accounts = context.accounts
+    accounts._password_refusals.clear()
+    monkeypatch.setattr(accounts, 'PASSWORD_REFUSALS_TRACKED', 20)
+    for i in range(200):
+        accounts._password_refused(f'made-up-{i}', '198.51.100.10', count=True)
+    assert len(accounts._password_refusals) <= 21
+    # the newest are kept, so a run of guesses at one account still reaches its limit
+    for _ in range(accounts.PASSWORD_REFUSALS_ALLOWED):
+        accounts._password_refused('sampleuser', '198.51.100.10', count=True)
+    assert accounts._password_refused('sampleuser', '198.51.100.10') is True
+    accounts._password_refusals.clear()
+
+
+def test_two_enabled_accounts_cannot_hold_one_email_with_single_sign_on(
+    context: AppContext, monkeypatch
+):
+    accounts = context.accounts
+    call(context, ADMINISTRATOR, 'Accounts.CreateUser', new_user('mailowner'))
+    call(context, ADMINISTRATOR, 'Accounts.CreateUser', new_user('mailother'))
+    monkeypatch.setattr(accounts, 'is_sso_enabled', lambda: True)
+    monkeypatch.setattr(accounts.user_pool, 'admin_link_idp_for_user', Mock())
+    taken = 'MailOwner@example.com'
+
+    with pytest.raises(exceptions.SocaException) as refused:
+        call(
+            context, MANAGER, 'Accounts.CreateUser', new_user('mailthief', email=taken)
+        )
+    assert refused.value.error_code == errorcodes.INVALID_PARAMS
+    # refused before anything was made
+    assert accounts.user_dao.get_user('mailthief') is None
+
+    with pytest.raises(exceptions.SocaException):
+        accounts.modify_user(User(username='mailother', email=taken))
+    assert accounts.user_dao.get_user('mailother')['email'] == 'mailother@example.com'
+
+    # a disabled account may hold it, and is refused when it is enabled
+    accounts.user_dao.update_user(
+        {'username': 'mailother', 'email': taken.lower(), 'enabled': False}
+    )
+    with pytest.raises(exceptions.SocaException):
+        accounts.enable_user('mailother')
+    assert accounts.user_dao.get_user('mailother')['enabled'] is False
+
+    # the cluster administrator may share a person's address, either way round
+    admin = context.config().get_string('cluster.administrator_username')
+    accounts._check_email_not_shared(admin, taken)
+
+    # without single sign-on nothing looks an account up by email
+    monkeypatch.setattr(accounts, 'is_sso_enabled', lambda: False)
+    accounts._check_email_not_shared('mailthief', taken)
+
+
+def test_every_new_account_can_open_the_portal(context: AppContext, monkeypatch):
+    accounts = context.accounts
+    monkeypatch.setattr(
+        accounts.user_pool, 'admin_remove_user_from_group', Mock(), raising=False
+    )
+    portal = GroupNameHelper(context).get_module_users_group(context.module_id())
+    entry = accounts.group_dao.get_group(portal)
+    if entry is None:
+        accounts.group_dao.create_group(
+            {
+                'group_name': portal,
+                'gid': 65001,
+                'group_type': 'module',
+                'enabled': True,
+            }
+        )
+    try:
+        for username, sudo, expected in (
+            ('portalcreate1', False, True),
+            ('portalcreate2', True, False),
+        ):
+            accounts.create_user(
+                User(username=username, email=f'{username}@example.com', sudo=sudo)
+            )
+            stored = accounts.user_dao.get_user(username)
+            assert (portal in stored['additional_groups']) is expected
+            members = accounts.group_members_dao.get_usernames_in_group(portal)
+            assert (username in members) is expected
+            accounts.delete_user(username)
+    finally:
+        if entry is None:
+            accounts.group_dao.delete_group(portal)

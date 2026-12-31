@@ -16,8 +16,8 @@ import {VirtualDesktopSchedule, VirtualDesktopSession, VirtualDesktopWeekSchedul
 import React, {Component, RefObject} from "react";
 import IdeaTimeRangeSlider from "../../../components/time-range-slider";
 import {IdeaFormField} from "../../../components/form-field";
-import moment from "moment";
-import {Alert, Box, Button, ColumnLayout, Form, Header, Modal, SpaceBetween, Link} from "@cloudscape-design/components";
+import {Alert, Box, Button, ColumnLayout, Form, Header, Modal, SpaceBetween, Link} from "../../../ui";
+import {clusterClock} from "../cluster-time";
 import {AppContext} from "../../../common";
 import Utils from "../../../common/utils";
 
@@ -132,7 +132,8 @@ interface VirtualDesktopScheduleModalState {
     session: VirtualDesktopSession | null
     errorMessage: string | null
     saveLoading: boolean,
-    currentTime: any
+    // the clock ticks once a second so the cluster time shown stays current
+    now: Date
     working_hours_start: string
     working_hours_end: string
     idle_autostop_delay?: number
@@ -168,7 +169,7 @@ class VirtualDesktopScheduleModal extends Component<VirtualDesktopScheduleModalP
             session: null,
             errorMessage: null,
             saveLoading: false,
-            currentTime: null,
+            now: new Date(),
             working_hours_start: '',
             working_hours_end: '',
             idle_autostop_delay: undefined,
@@ -187,9 +188,9 @@ class VirtualDesktopScheduleModal extends Component<VirtualDesktopScheduleModalP
             })
         })
         this.clockInterval = setInterval(() => {
-            this.setState({
-                currentTime: moment()
-            })
+            if (this.state.visible) {
+                this.setState({now: new Date()})
+            }
         }, 1000)
     }
 
@@ -200,6 +201,7 @@ class VirtualDesktopScheduleModal extends Component<VirtualDesktopScheduleModalP
     showSchedule(session: VirtualDesktopSession) {
         this.setState({
             visible: true,
+            now: new Date(),
             session: session,
             idle_autostop_delay: session.idle_autostop_delay
         })
@@ -293,7 +295,7 @@ class VirtualDesktopScheduleModal extends Component<VirtualDesktopScheduleModalP
 
                 <SpaceBetween size={"m"}>
                     <Alert>
-                        <SpaceBetween size="xxs"><Box variant="strong">Cluster Time: {this.state.currentTime.tz(AppContext.get().getClusterSettingsService().getClusterTimeZone()).format('LLL')} ({AppContext.get().getClusterSettingsService().getClusterTimeZone()})</Box><Box></Box></SpaceBetween>
+                        <Box variant="strong">Cluster time: <span className="mono">{clusterClock(AppContext.get().getClusterSettingsService().getClusterTimeZone(), this.state.now)}</span> ({AppContext.get().getClusterSettingsService().getClusterTimeZone()})</Box>
                     </Alert>
 
                     <Form errorText={this.state.errorMessage}>

@@ -35,6 +35,23 @@ it('keeps the old snapshot on failure and pauses polling while hidden', async ()
     expect(client.getCosts).toHaveBeenCalledTimes(2);
     close();
 });
+it('tells a subscriber that arrives after a failed read, and stops once a read succeeds', async () => {
+    vi.useFakeTimers();
+    const client = {getCosts: vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(snapshot)};
+    const cache = new PersonalCostsCache(client as unknown as MyCostsClient);
+    const first = vi.fn();
+    const closeA = cache.subscribe(vi.fn(), first);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first).toHaveBeenCalledOnce();
+    const late = vi.fn();
+    const closeB = cache.subscribe(vi.fn(), late);
+    expect(late).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60000);
+    const after = vi.fn();
+    const closeC = cache.subscribe(vi.fn(), after);
+    expect(after).not.toHaveBeenCalled();
+    closeA(); closeB(); closeC();
+});
 it('isolates caches by authenticated user even when the API client is reused', () => {
     const context = initTestAppContext();
     const identity = vi.spyOn(context.auth(), 'getUsername').mockReturnValue('user-a');

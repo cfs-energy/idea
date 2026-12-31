@@ -33,6 +33,7 @@ from ideasdk.utils import Utils
 
 from collections import Counter
 from typing import Dict, List, Optional, Set, Tuple
+import os
 import re
 import time
 
@@ -329,7 +330,10 @@ class CertificatesCollector(HealthCollector):
         return 'directory_ldap', pem_days_left(value.encode(), now)
 
     def _module_certificate(self, metrics, now: float):
-        path = self.context.config().get_string(
+        # the pair the container made for itself, or the files the settings name
+        path = os.environ.get(
+            'IDEA_TLS_CERTIFICATE_FILE'
+        ) or self.context.config().get_string(
             f'{self.context.module_id()}.server.tls_certificate_file'
         )
         if Utils.is_empty(path):

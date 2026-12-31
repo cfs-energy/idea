@@ -6,16 +6,22 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { vi } from 'vitest';
-import { ToastContainer } from 'react-toastify';
-import Uppy from '@uppy/core';
-import FileBrowser, { createUploader, describeUploadFailure, describeUploadOutcome } from './file-browser';
+import { Toasts, toast } from '../../ui';
+import FileBrowser, { describeDownloadFailure, describeUploadFailure, describeUploadOutcome, isJobScript } from './file-browser';
+import { addUploadItems, uploadBody, uploadName } from './upload-dialog';
 import { decodeFileContent, encodeFileContent } from '../../common/utils';
 import { FILE_BROWSER_PAGE_SIZE } from './file-browser-table';
-import { initTestAppContext } from '../../test-support';
+import { initTestAppContext, mockViewport } from '../../test-support';
+import { fileActivityStore } from '../../service/file-activity-store';
 
 // ---------------------------------------------------------------------------
 // jsdom environment
 // ---------------------------------------------------------------------------
+
+// jsdom has no layout for Range; the editor (CodeMirror) measures text with it after mount.
+const emptyRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+Range.prototype.getClientRects ??= emptyRects;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 // jsdom gives every element a 0x0 box, so a virtualizing list concludes the viewport is empty and
 // renders zero rows. Give the document a real viewport. A non-virtualizing replacement is unaffected.
@@ -64,9 +70,6 @@ function dir(name: string) {
 
 const PAGE_PROPS = {
     ideaPageId: 'file-browser',
-    toolsOpen: false,
-    tools: null,
-    onToolsChange: () => {},
     onPageChange: () => {},
     sideNavHeader: { text: 'IDEA', href: '#/' },
     sideNavItems: [],
@@ -123,7 +126,74 @@ function renderFileBrowser(options: HarnessOptions = {}) {
         downloadFiles: vi.spyOn(client, 'downloadFiles').mockResolvedValue({
             download_url: 'https://cluster.example/archive.zip'
         } as any),
-        checkFilesPermissions: vi.spyOn(client, 'checkFilesPermissions').mockResolvedValue({ results: [] } as any)
+        checkFilesPermissions: vi.spyOn(client, 'checkFilesPermissions').mockResolvedValue({ results: [] } as any),
+        trashFiles: vi.spyOn(client, 'trashFiles').mockImplementation(async ({ paths }) => ({
+            trashed: paths.map((path, index) => ({
+                id: `tr-${index + 1}`,
+                name: path.split('/').filter(Boolean).pop() ?? path,
+                original_path: path,
+                is_dir: path.endsWith('/reports'),
+                trashed_at: 1735372800,
+                empties_at: 1735977600,
+                bytes: null,
+                files: null
+            })),
+            refused: []
+        })),
+        listTrash: vi.spyOn(client, 'listTrash').mockResolvedValue({
+            entries: [],
+            retention_days: 7
+        }),
+        restoreTrash: vi.spyOn(client, 'restoreTrash').mockResolvedValue({
+            restored: [],
+            refused: []
+        }),
+        startOperation: vi.spyOn(client, 'startOperation').mockImplementation(async (request) => ({
+            operation: {
+                id: 'op-1',
+                kind: request.kind,
+                state: 'running',
+                title: `${request.kind} ${(request.sources ?? []).length} items`,
+                sources_count: (request.sources ?? []).length,
+                first_source: (request.sources ?? [''])[0],
+                destination: request.destination ?? null,
+                items_done: 0,
+                items_total: (request.sources ?? []).length,
+                bytes_done: 0,
+                bytes_total: null,
+                failures: [],
+                failures_count: 0,
+                created_at: 1735372800,
+                updated_at: 1735372801,
+                finished_at: null,
+                message: null,
+                download_path: null
+            }
+        })),
+        listOperations: vi.spyOn(client, 'listOperations').mockResolvedValue({ operations: [] }),
+        cancelOperation: vi.spyOn(client, 'cancelOperation').mockResolvedValue({
+            operation: {
+                id: 'op-1',
+                kind: 'delete',
+                state: 'cancelled',
+                title: 'Delete',
+                sources_count: 0,
+                first_source: '',
+                destination: null,
+                items_done: 0,
+                items_total: null,
+                bytes_done: 0,
+                bytes_total: null,
+                failures: [],
+                failures_count: 0,
+                created_at: 1735372800,
+                updated_at: 1735372801,
+                finished_at: 1735372801,
+                message: null,
+                download_path: null
+            }
+        }),
+        dismissOperation: vi.spyOn(client, 'dismissOperation').mockResolvedValue({})
     };
 
     if (options.listFailure != null) {
@@ -169,7 +239,7 @@ function renderFileBrowser(options: HarnessOptions = {}) {
     const rendered = render(
         <MemoryRouter initialEntries={[options.url ?? '/']}>
             <UrlProbe />
-            <ToastContainer />
+            <Toasts />
             <FileBrowser {...PAGE_PROPS} flashbarItems={flashbarItems} onFlashbarChange={onFlashbarChange} />
         </MemoryRouter>
     );
@@ -395,7 +465,7 @@ async function selectRangeTo(user: User, name: string) {
 /** Right-click an entry, without choosing anything. */
 async function openContextMenu(user: User, name: string) {
     await user.pointer({ target: requireRow(name), keys: '[MouseRight]' });
-    await waitFor(() => expect(openMenuItem('Delete files')).not.toBeNull(), { timeout: 10000 });
+    await waitFor(() => expect(openMenuItem('Move to trash')).not.toBeNull(), { timeout: 10000 });
 }
 
 /** Right-click an entry and choose a named action from its context menu. */
@@ -436,16 +506,39 @@ function showsEmptyState(): boolean {
     return browserText().includes('This folder is empty.');
 }
 
-/** Uppy mounts its dashboard outside the React tree; RTL cleanup misses it. */
-function removeLeakedUploadDialogs() {
-    document.querySelectorAll('.uppy-Root, .uppy-Dashboard, [data-uppy-theme]').forEach((node) => {
-        const top = node.closest('body > *');
-        if (top && top.parentElement === document.body) {
-            top.remove();
-        } else {
-            node.remove();
-        }
-    });
+/** The upload request the page sent, captured instead of going to the network. */
+class FakeUpload {
+    static sent: FakeUpload[] = [];
+    static answer = { status: 200, responseText: JSON.stringify({ success: true, payload: {} }) };
+    method = '';
+    url = '';
+    headers: Record<string, string> = {};
+    body: FormData | null = null;
+    status = 0;
+    responseText = '';
+    upload: { onprogress?: (event: { loaded: number; total: number }) => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    onabort?: () => void;
+    open(method: string, url: string) { this.method = method; this.url = url; }
+    setRequestHeader(name: string, value: string) { this.headers[name] = value; }
+    send(body: FormData) {
+        this.body = body;
+        FakeUpload.sent.push(this);
+        Object.assign(this, FakeUpload.answer);
+        queueMicrotask(() => this.onload?.());
+    }
+    abort() { this.onabort?.(); }
+}
+
+/** Opens the upload dialog, picks files and sends them. Returns the captured requests. */
+async function uploadThroughDialog(user: ReturnType<typeof userEvent.setup>, files: File[]) {
+    await user.click(requireToolbarButton('Upload files'));
+    const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+    await user.upload(within(dialog).getByLabelText('Choose files'), files);
+    await user.click(within(dialog).getByRole('button', { name: files.length > 1 ? `Upload ${files.length} files` : 'Upload' }));
+    await waitFor(() => expect(FakeUpload.sent).toHaveLength(files.length));
+    return { dialog, request: FakeUpload.sent[0], requests: [...FakeUpload.sent] };
 }
 
 // ===========================================================================
@@ -455,10 +548,12 @@ function removeLeakedUploadDialogs() {
 describe('file browser', () => {
     beforeEach(() => {
         localStorage.clear();
+        fileActivityStore.reset();
     });
 
     afterEach(() => {
-        removeLeakedUploadDialogs();
+        fileActivityStore.reset();
+        toast.dismiss();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
@@ -590,7 +685,7 @@ describe('file browser', () => {
 
             api.listFiles.mockClear();
             api.listFiles.mockResolvedValue({ cwd: HOME, listing: [dir('quarterly'), entry('notes.txt')] } as any);
-            await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+            await user.click(within(dialog).getByRole('button', { name: 'Create folder' }));
 
             await waitFor(() =>
                 expect(api.createFile).toHaveBeenCalledWith({ cwd: HOME, filename: 'quarterly', is_folder: true })
@@ -608,7 +703,7 @@ describe('file browser', () => {
             await user.click(requireToolbarButton('Create folder'));
             const dialog = await findDialogContaining('Create folder');
             await user.type(within(dialog).getByLabelText(/Folder name/i), 'quarterly');
-            await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+            await user.click(within(dialog).getByRole('button', { name: 'Create folder' }));
 
             expect(await within(dialog).findByText('Disk quota exceeded')).toBeInTheDocument();
         });
@@ -633,23 +728,24 @@ describe('file browser', () => {
 
             await waitForRow('notes.txt');
             await user.click(await screen.findByRole('tab', { name: 'File transfer' }));
-            await user.click((await screen.findAllByRole('button', { name: /Download key file \(\.pem/ }))[0]);
+            await user.click((await screen.findAllByRole('button', { name: /Key file for macOS and Linux/ }))[0]);
 
             expect(await screen.findByText(/Could not download your key: key service is down/)).toBeInTheDocument();
         });
 
-        it('shows the AWS Transfer setup only to administrators', async () => {
+        it('links administrators to the file transfer setup documentation', async () => {
             const { user, context } = renderFileBrowser({ bastion: BASTION });
             const isAdmin = vi.spyOn(context.auth(), 'isAdmin').mockReturnValue(false);
 
             await waitForRow('notes.txt');
             await user.click(await screen.findByRole('tab', { name: 'File transfer' }));
             expect((await screen.findAllByText('FileZilla')).length).toBeGreaterThan(0);
-            expect(screen.queryByText('AWS Transfer')).toBeNull();
+            expect(screen.queryByRole('link', { name: /administrator file transfer guide/i })).toBeNull();
 
             isAdmin.mockReturnValue(true);
             await user.click(screen.getByText('WinSCP'));
-            expect(screen.getAllByText('AWS Transfer').length).toBeGreaterThan(0);
+            const adminLink = screen.getByRole('link', { name: /administrator file transfer guide/i });
+            expect(adminLink.getAttribute('href')).toContain('#administrator-file-transfer');
         });
     });
 
@@ -682,79 +778,75 @@ describe('file browser', () => {
     });
 
     describe('uploading', () => {
-        it('offers an upload dialog that targets the current directory', async () => {
-            const useSpy = vi.spyOn(Uppy.prototype, 'use');
-            const { user } = renderFileBrowser({ cwd: '/data/projects' });
+        beforeEach(() => {
+            FakeUpload.sent = [];
+            FakeUpload.answer = { status: 200, responseText: JSON.stringify({ success: true, payload: {} }) };
+            vi.stubGlobal('XMLHttpRequest', FakeUpload);
+        });
+
+        it('sends each chosen file in its own PUT to the current directory, with a fresh token', async () => {
+            const { user, api } = renderFileBrowser({ cwd: '/data/projects' });
 
             await waitForRow('notes.txt');
-            await user.click(requireToolbarButton('Upload files'));
+            const { requests } = await uploadThroughDialog(user, [
+                new File(['a'], 'a.txt', { type: 'text/plain' }),
+                new File(['b'], 'b.txt', { type: 'text/plain' })
+            ]);
 
-            // The user gets a file-picking dialog...
-            await waitFor(() => expect(document.querySelector('.uppy-Dashboard')).not.toBeNull(), { timeout: 10000 });
-
-            // ...pointed at the upload endpoint for the directory they are
-            // looking at. Upload is Uppy, which a list-component swap does not
-            // touch; this pins the request, not the uploader.
-            const uploadOptions = useSpy.mock.calls
-                .map((call) => call[1] as any)
-                .filter((options) => options && options.endpoint);
-            expect(uploadOptions).toHaveLength(1);
-            expect(uploadOptions[0].endpoint).toBe(
-                'http://localhost:8080/cluster-manager/api/v1/upload?cwd=/data/projects'
-            );
-            expect(uploadOptions[0].method).toBe('PUT');
-            expect(uploadOptions[0].headers.Authorization).toBe('Bearer test-access-token');
+            expect(requests).toHaveLength(2);
+            expect(requests[0].method).toBe('PUT');
+            expect(requests[0].url).toBe('http://localhost:8080/cluster-manager/api/v1/upload?cwd=/data/projects');
+            expect(requests[0].headers.Authorization).toBe('Bearer test-access-token');
+            expect(requests.map((req) => (req.body!.getAll('files[]')[0] as File).name)).toEqual(['a.txt', 'b.txt']);
+            // the listing is read again so the new files show
+            await waitFor(() => expect(api.listFiles.mock.calls.length).toBeGreaterThan(1));
         });
 
         it('targets a folder whose name has special characters', async () => {
-            const useSpy = vi.spyOn(Uppy.prototype, 'use');
             const { user } = renderFileBrowser({ cwd: '/data/a&b' });
 
             await waitForRow('notes.txt');
-            await user.click(requireToolbarButton('Upload files'));
-            await waitFor(() => expect(document.querySelector('.uppy-Dashboard')).not.toBeNull(), { timeout: 10000 });
+            const { request } = await uploadThroughDialog(user, [new File(['a'], 'a.txt')]);
 
-            const options = useSpy.mock.calls.map((call) => call[1] as any).find((item) => item && item.endpoint);
-            expect(new URL(options.endpoint).searchParams.get('cwd')).toBe('/data/a&b');
+            expect(new URL(request.url).searchParams.get('cwd')).toBe('/data/a&b');
         });
 
         it('shows why an upload failed in the dialog', async () => {
-            const onSpy = vi.spyOn(Uppy.prototype, 'on');
-            const infoSpy = vi.spyOn(Uppy.prototype, 'info').mockImplementation(() => {});
+            FakeUpload.answer = { status: 403, responseText: JSON.stringify({ error_code: 'UNAUTHORIZED_ACCESS', message: 'Unauthorized Access' }) };
             const { user } = renderFileBrowser();
 
             await waitForRow('notes.txt');
-            await user.click(requireToolbarButton('Upload files'));
-            await waitFor(() => expect(onSpy.mock.calls.some((call) => call[0] === 'upload-error')).toBe(true));
+            const { dialog } = await uploadThroughDialog(user, [new File(['a'], 'a.txt')]);
 
-            // the last one registered is the page's: Uppy listens to its own events too
-            const handler = onSpy.mock.calls.filter((call) => call[0] === 'upload-error').pop()![1] as any;
-            handler({}, new Error('network'), { responseText: JSON.stringify({ error_code: 'UNAUTHORIZED_ACCESS', message: 'Unauthorized Access' }) });
-
-            expect(infoSpy).toHaveBeenCalledWith("You don't have permission to add files to this folder.", 'error', 15000);
+            expect(await within(dialog).findByText(/You don't have permission to add files to this folder\./)).toBeInTheDocument();
         });
 
         it('says when an upload was saved under another name', async () => {
-            const onSpy = vi.spyOn(Uppy.prototype, 'on');
-            const infoSpy = vi.spyOn(Uppy.prototype, 'info').mockImplementation(() => {});
+            FakeUpload.answer = { status: 200, responseText: JSON.stringify({ success: true, payload: {
+                files_renamed: [{ original_name: 'my data.csv', final_name: 'my_data.csv' }],
+                files_skipped: ['µ']
+            } }) };
+            const { user } = renderFileBrowser();
+
+            await waitForRow('notes.txt');
+            const { dialog } = await uploadThroughDialog(user, [new File(['a'], 'my data.csv')]);
+
+            expect(await within(dialog).findByText(
+                'Saved my data.csv as my_data.csv. Not saved: µ. The name or folder path could not be used: rename it and upload it again.'
+            )).toBeInTheDocument();
+        });
+
+        it('stays open on a stray click beside it, and closes on Back', async () => {
             const { user } = renderFileBrowser();
 
             await waitForRow('notes.txt');
             await user.click(requireToolbarButton('Upload files'));
-            await waitFor(() => expect(onSpy.mock.calls.some((call) => call[0] === 'complete')).toBe(true));
-            const handler = (name: string) => onSpy.mock.calls.filter((call) => call[0] === name).pop()![1] as any;
+            const dialog = await screen.findByRole('dialog', { name: 'Upload files' });
+            await user.click(dialog.parentElement!);
+            expect(screen.getByRole('dialog', { name: 'Upload files' })).toBeInTheDocument();
 
-            handler('upload-success')({}, { body: { payload: {
-                files_renamed: [{ original_name: 'my data.csv', final_name: 'my_data.csv' }],
-                files_skipped: ['µ']
-            } } });
-            handler('complete')({});
-
-            expect(infoSpy).toHaveBeenCalledWith(
-                'Saved my data.csv as my_data.csv. Not saved: µ. The name or folder path could not be used: rename it and upload it again.',
-                'warning',
-                15000
-            );
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Upload files' })).toBeNull());
         });
 
         it('says nothing when every file kept its name', () => {
@@ -772,7 +864,7 @@ describe('file browser', () => {
             const { user, fetchMock, anchorClicks, api } = renderFileBrowser();
 
             await waitForRow('notes.txt');
-            await chooseFromContextMenu(user, 'notes.txt', 'Download files');
+            await chooseFromContextMenu(user, 'notes.txt', 'Download');
 
             await waitFor(() => expect(fetchMock).toHaveBeenCalled());
             const [url, init] = fetchMock.mock.calls[0];
@@ -786,10 +878,11 @@ describe('file browser', () => {
             expect(anchorClicks[0].download).toBe('notes.txt');
 
             // A single small file is not an archive job.
+            expect(api.startOperation).not.toHaveBeenCalled();
             expect(api.downloadFiles).not.toHaveBeenCalled();
         });
 
-        it('asks the server to build an archive for several selected files', async () => {
+        it('starts a background archive operation for several selected files', async () => {
             const { api, user } = renderFileBrowser({
                 listing: [entry('a.txt', { size: 10 }), entry('b.txt', { size: 20 })]
             });
@@ -798,61 +891,46 @@ describe('file browser', () => {
             await selectEntry(user, 'a.txt');
             await addToSelection(user, 'b.txt');
 
-            await chooseFromContextMenu(user, 'b.txt', 'Download files');
+            await chooseFromContextMenu(user, 'b.txt', 'Download');
 
             await waitFor(() =>
-                expect(api.downloadFiles).toHaveBeenCalledWith({ files: [`${HOME}/a.txt`, `${HOME}/b.txt`] })
+                expect(api.startOperation).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        kind: 'archive',
+                        sources: [`${HOME}/a.txt`, `${HOME}/b.txt`]
+                    })
+                )
             );
+            expect(fileActivityStore.get().operations).toHaveLength(1);
+            expect(await screen.findByText(/Preparing archive for .* in Activity/)).toBeInTheDocument();
         });
 
-        it('asks the server to build an archive for a directory', async () => {
+        it('starts a background archive operation for a directory', async () => {
             const { api, user } = renderFileBrowser({ listing: [dir('reports')] });
 
             await waitForRow('reports');
-            await chooseFromContextMenu(user, 'reports', 'Download files');
+            await chooseFromContextMenu(user, 'reports', 'Download');
 
-            await waitFor(() => expect(api.downloadFiles).toHaveBeenCalledWith({ files: [`${HOME}/reports`] }));
-        });
-
-        it('tells the user an archive is being prepared, then that it is ready', async () => {
-            const { user, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
-
-            await waitForRow('reports');
-            await chooseFromContextMenu(user, 'reports', 'Download files');
-
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download ready'), {
-                timeout: 10000
-            });
-            const headers = flashbarSeen.map((item) => item.header);
-            expect(headers.indexOf('Preparing download')).toBeGreaterThanOrEqual(0);
-            expect(headers.indexOf('Preparing download')).toBeLessThan(headers.indexOf('Download ready'));
-        });
-
-        it('says when the zip is missing files that could not be read', async () => {
-            const { api, user, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
-
-            await waitForRow('reports');
-            api.downloadFiles.mockResolvedValue({ download_url: '/data/home/x/idea_downloads/a.zip', skipped_files: 3 } as any);
-            await chooseFromContextMenu(user, 'reports', 'Download files');
-
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download ready'));
-            expect(flashbarSeen.find((item) => item.header === 'Download ready')!.content).toBe(
-                'Your zip is ready. 3 files could not be read and are not in it.'
+            await waitFor(() =>
+                expect(api.startOperation).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        kind: 'archive',
+                        sources: [`${HOME}/reports`]
+                    })
+                )
             );
+            expect(fileActivityStore.get().operations[0].kind).toBe('archive');
         });
 
-        it('surfaces a failure to prepare the archive', async () => {
-            const { api, user, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
+        it('surfaces a failure to start preparing the archive', async () => {
+            const { api, user } = renderFileBrowser({ listing: [dir('reports')] });
 
             await waitForRow('reports');
-            api.downloadFiles.mockRejectedValue({ errorCode: 'GENERAL_ERROR', message: 'archive failed' });
+            api.startOperation.mockRejectedValue({ errorCode: 'GENERAL_ERROR', message: 'archive failed' });
 
-            await chooseFromContextMenu(user, 'reports', 'Download files');
+            await chooseFromContextMenu(user, 'reports', 'Download');
 
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download failed'), {
-                timeout: 10000
-            });
-            expect(flashbarSeen.find((item) => item.header === 'Download failed')!.content).toContain('archive failed');
+            expect(await screen.findByText(/archive failed/)).toBeInTheDocument();
         });
     });
 
@@ -868,7 +946,7 @@ describe('file browser', () => {
 
             await waitForRow('notes.txt');
             fetchMock.mockResolvedValue(refused());
-            await chooseFromContextMenu(user, 'notes.txt', 'Download files');
+            await chooseFromContextMenu(user, 'notes.txt', 'Download');
 
             expect(await screen.findByText(/You do not have access to notes\.txt/)).toBeInTheDocument();
             expect(anchorClicks).toHaveLength(0);
@@ -881,197 +959,113 @@ describe('file browser', () => {
 
             await waitForRow('big.dat');
             fetchMock.mockResolvedValue(refused());
-            await chooseFromContextMenu(user, 'big.dat', 'Download files');
+            await chooseFromContextMenu(user, 'big.dat', 'Download');
 
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download failed'));
-            await new Promise((resolve) => setTimeout(resolve, 600));
+            expect(await screen.findByText(/You do not have access to big\.dat/)).toBeInTheDocument();
             expect(flashbarSeen.map((item) => item.header)).not.toContain('Download ready');
             expect(anchorClicks).toHaveLength(0);
         });
 
-        it('reports an archive that was built but could not be handed over', async () => {
-            const { user, fetchMock, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
-
-            await waitForRow('reports');
-            fetchMock.mockResolvedValue(refused());
-            await chooseFromContextMenu(user, 'reports', 'Download files');
-
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download failed'));
-            expect(flashbarSeen.map((item) => item.header)).not.toContain('Download ready');
-        });
-
         it('says an archive that ran out of time is about size, not access', async () => {
-            const { api, user, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
+            const { api, user } = renderFileBrowser({ listing: [dir('reports')] });
 
             await waitForRow('reports');
-            api.downloadFiles.mockRejectedValue({ errorCode: 'FILE_OPERATION_TIMED_OUT', message: 'stopped' });
-            await chooseFromContextMenu(user, 'reports', 'Download files');
+            api.startOperation.mockRejectedValue({ errorCode: 'FILE_OPERATION_TIMED_OUT', message: 'stopped' });
+            await chooseFromContextMenu(user, 'reports', 'Download');
 
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download failed'));
-            expect(flashbarSeen.find((item) => item.header === 'Download failed')!.content).toMatch(/took too long to prepare.*SSH access page/);
+            expect(await screen.findByText(/took too long to prepare.*SSH access page/)).toBeInTheDocument();
         });
 
         it('never shows an error code', async () => {
-            const { api, user, flashbarSeen } = renderFileBrowser({ listing: [dir('reports')] });
+            const { api, user } = renderFileBrowser({ listing: [dir('reports')] });
 
             await waitForRow('reports');
-            api.downloadFiles.mockRejectedValue({ errorCode: 'GENERAL_ERROR', message: 'disk full' });
-            await chooseFromContextMenu(user, 'reports', 'Download files');
+            api.startOperation.mockRejectedValue({ errorCode: 'GENERAL_ERROR', message: 'disk full' });
+            await chooseFromContextMenu(user, 'reports', 'Download');
 
-            await waitFor(() => expect(flashbarSeen.map((item) => item.header)).toContain('Download failed'));
-            const failed = flashbarSeen.find((item) => item.header === 'Download failed')!;
-            expect(failed.content).toBe('Could not download reports: disk full');
+            expect(await screen.findByText("Couldn't download reports: disk full")).toBeInTheDocument();
         });
     });
 
     describe('deleting', () => {
-        it('says what could not be deleted and refreshes the list', async () => {
+        it('moves selected files to trash with an Undo toast and refreshes the list', async () => {
             const { api, user } = renderFileBrowser();
 
             await waitForRow('notes.txt');
-            api.deleteFiles.mockRejectedValue({
-                errorCode: 'DELETE_FAILED',
-                message: 'Could not delete 1 of 1: notes.txt (permission denied)'
-            });
-            await chooseFromContextMenu(user, 'notes.txt', 'Delete files');
-            const dialog = await findDialogContaining('This cannot be undone');
             const callsBefore = api.listFiles.mock.calls.length;
-            await user.click(within(dialog).getByRole('button', { name: /delete|confirm|yes|ok/i }));
+            await chooseFromContextMenu(user, 'notes.txt', 'Move to trash');
 
-            expect(await screen.findByText('Could not delete 1 of 1: notes.txt (permission denied)')).toBeInTheDocument();
+            await waitFor(() => expect(api.trashFiles).toHaveBeenCalledWith({ paths: [`${HOME}/notes.txt`] }));
             await waitFor(() => expect(api.listFiles.mock.calls.length).toBeGreaterThan(callsBefore));
+            expect(await screen.findByText(/Moved notes\.txt to trash\./)).toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: 'Undo' }));
+            await waitFor(() => expect(api.restoreTrash).toHaveBeenCalledWith({ ids: ['tr-1'] }));
         });
 
-        it('keeps the folder dialog open when part of the folder could not be deleted', async () => {
+        it('moves folders and mixed selections to trash in one click', async () => {
             const { api, user } = renderFileBrowser();
             await waitForRow('reports');
-            api.getStorageUsage.mockResolvedValue({
-                state: 'ready', home: HOME, measured_at: Date.now() / 1000,
-                folder: { identity: { device: '1', inode: '2' }, path: `${HOME}/reports`, name: 'reports', bytes: 1, files: 1, newest_mtime: null, oldest_mtime: null, unchanged_90_days_bytes: 0, partial: false }
-            } as any);
-            api.deleteFolder.mockRejectedValue({ errorCode: 'DELETE_FAILED', message: 'Could not delete 1 of 1' });
-
             await selectEntry(user, 'reports');
-            await chooseFromToolbarMenu(user, 'Delete folder');
-            const dialog = await findDialogContaining('Permanently delete');
-            await user.type(await within(dialog).findByLabelText(/Type reports to confirm/), 'reports');
-            await user.click(within(dialog).getByRole('button', { name: 'Delete folder' }));
-
-            expect(await within(dialog).findByText("Some of this folder could not be deleted. What's left is still there.")).toBeInTheDocument();
-        });
-
-        it('keeps the toolbar stable and enables Delete folder under Actions for one selected folder', async () => {
-            const {user} = renderFileBrowser();
-            await waitForRow('reports');
-            const toolbarButtons = () => {
-                // The toolbar row is the nearest ancestor of Actions that also holds Refresh.
-                let toolbar = screen.getByRole('button', {name: 'Actions'});
-                while (within(toolbar).queryByRole('button', {name: 'Refresh'}) == null) toolbar = toolbar.parentElement!;
-                return Array.from(toolbar.querySelectorAll('button')).map((button) => button.textContent);
-            };
-            const before = toolbarButtons();
-            expect(before).not.toContain('Delete folder');
-            const deleteFolderEnabled = async () => {
-                await user.click(screen.getByRole('button', {name: 'Actions'}));
-                await waitFor(() => expect(openMenuItem('Delete folder')).not.toBeNull());
-                const enabled = openMenuItem('Delete folder')!.getAttribute('aria-disabled') !== 'true';
-                await user.keyboard('{Escape}');
-                return enabled;
-            };
-            expect(await deleteFolderEnabled()).toBe(false);
-            await selectEntry(user, 'reports');
-            expect(toolbarButtons()).toEqual(before);
-            expect(await deleteFolderEnabled()).toBe(true);
             await addToSelection(user, 'notes.txt');
-            expect(toolbarButtons()).toEqual(before);
-            expect(await deleteFolderEnabled()).toBe(false);
+
+            await chooseFromContextMenu(user, 'notes.txt', 'Move to trash');
+            await waitFor(() =>
+                expect(api.trashFiles).toHaveBeenCalledWith({ paths: [`${HOME}/reports`, `${HOME}/notes.txt`] })
+            );
+            expect(await screen.findByText(/Moved 2 items to trash/)).toBeInTheDocument();
         });
 
-        it('requires the exact folder name and sends one delete even on a double click', async () => {
-            const {api, user} = renderFileBrowser();
-            const measured = Date.now() / 1000;
-            api.getStorageUsage.mockResolvedValue({
-                state: 'ready', home: HOME, measured_at: measured,
-                folder: {path: `${HOME}/reports`, name: 'reports', bytes: 1024, files: 2,
-                    newest_mtime: measured - 10 * 86400, oldest_mtime: measured - 100 * 86400,
-                    unchanged_90_days_bytes: 512, partial: false, identity: {device: '12', inode: '34'}}
-            });
-            let finishDelete: (value: any) => void = () => {};
-            api.deleteFolder.mockImplementation(() => new Promise(resolve => { finishDelete = resolve; }));
+        it('opens the permanent delete dialog when trash refuses items on another file system', async () => {
+            const { api, user } = renderFileBrowser({ cwd: '/scratch/run', listing: [dir('reports'), entry('notes.txt')] });
             await waitForRow('reports');
-            await chooseFromContextMenu(user, 'reports', 'Delete folder');
-            const dialog = await findDialogContaining('Permanently delete');
-            expect(await within(dialog).findByText('Size: 1 KiB in 2 files')).toBeInTheDocument();
-            expect(within(dialog).getByText(/Last changed: 10 days ago/)).toBeInTheDocument();
-            expect(api.getStorageUsage).toHaveBeenCalledWith({folder: `${HOME}/reports`, refresh: true});
-            const confirm = within(dialog).getByRole('button', {name: 'Delete folder'});
-            const input = within(dialog).getByRole('textbox', {name: 'Type reports to confirm deletion'});
+            api.trashFiles.mockResolvedValue({
+                trashed: [],
+                refused: [{ path: '/scratch/run/reports', reason: 'other_file_system', message: 'Cannot move to trash across file systems.' }]
+            });
+
+            await chooseFromContextMenu(user, 'reports', 'Move to trash');
+            const dialog = await findDialogContaining('Delete permanently');
+            expect(within(dialog).getByText(/can't go to trash because it is on another file system/i)).toBeInTheDocument();
+
+            const confirm = within(dialog).getByRole('button', { name: 'Delete permanently' });
+            const input = within(dialog).getByRole('textbox', { name: /Type reports to confirm/ });
             expect(confirm).toBeDisabled();
             await user.type(input, 'Reports');
             expect(confirm).toBeDisabled();
             await user.clear(input);
-            await user.type(input, 'reports ');
-            expect(confirm).toBeDisabled();
-            expect(api.deleteFolder).not.toHaveBeenCalled();
-            await user.clear(input);
             await user.type(input, 'reports');
             expect(confirm).toBeEnabled();
-            await user.dblClick(confirm);
-            expect(api.deleteFolder).toHaveBeenCalledTimes(1);
-            expect(api.deleteFolder).toHaveBeenCalledWith({path: `${HOME}/reports`, identity: {device: '12', inode: '34'}});
-            api.listFiles.mockClear();
-            finishDelete({});
-            await waitFor(() => expect(api.listFiles).toHaveBeenCalledWith({cwd: HOME}));
-            await waitFor(() => expect(dialogContaining('Permanently delete')).toBeNull());
+
+            await user.click(confirm);
+            await waitFor(() =>
+                expect(api.startOperation).toHaveBeenCalledWith(
+                    expect.objectContaining({ kind: 'delete', sources: ['/scratch/run/reports'] })
+                )
+            );
+            await waitFor(() => expect(dialogContaining('Delete permanently')).toBeNull());
         });
 
-        it('refuses folder deletion with partial usage and cancels without deleting', async () => {
-            const {api, user} = renderFileBrowser();
-            api.getStorageUsage.mockResolvedValue({state: 'ready', home: HOME, measured_at: Date.now() / 1000,
-                folder: {path: `${HOME}/reports`, name: 'reports', bytes: 10, files: 1,
-                    newest_mtime: null, oldest_mtime: null, unchanged_90_days_bytes: 0, partial: true}});
+        it('swaps the toolbar for the selection bar with Move, Copy, Download, Move to trash and Actions', async () => {
+            const { user } = renderFileBrowser();
             await waitForRow('reports');
-            await chooseFromContextMenu(user, 'reports', 'Delete folder');
-            const dialog = await findDialogContaining('Permanently delete');
-            await user.type(within(dialog).getByRole('textbox'), 'reports');
-            expect(within(dialog).getByRole('button', {name: 'Delete folder'})).toBeDisabled();
-            expect(within(dialog).getByText(/too large to measure/)).toBeInTheDocument();
-            await user.click(within(dialog).getByRole('button', {name: 'Cancel'}));
-            expect(api.deleteFolder).not.toHaveBeenCalled();
-        });
+            expect(toolbarButton('Upload files')).not.toBeNull();
 
-        it('does not allow mixed selections to bypass folder confirmation', async () => {
-            const {api, user} = renderFileBrowser();
-            await waitForRow('reports');
             await selectEntry(user, 'reports');
-            await addToSelection(user, 'notes.txt');
-            await user.pointer({target: requireRow('notes.txt'), keys: '[MouseRight]'});
-            await waitFor(() => expect(openMenuItem('Add to favorites')).not.toBeNull());
-            expect(openMenuItem('Delete files')).toBeNull();
-            expect(openMenuItem('Delete folder')).toBeNull();
-            expect(api.deleteFiles).not.toHaveBeenCalled();
+            const bar = screen.getByRole('toolbar', { name: 'Selection actions' });
+            expect(toolbarButton('Upload files')).toBeNull();
+            expect(within(bar).getByRole('button', { name: 'Move' })).toBeInTheDocument();
+            expect(within(bar).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+            expect(within(bar).getByRole('button', { name: 'Download' })).toBeInTheDocument();
+            expect(within(bar).getByRole('button', { name: 'Move to trash' })).toBeInTheDocument();
+            expect(within(bar).getByRole('button', { name: 'Actions' })).toBeInTheDocument();
+
+            await user.click(within(bar).getByRole('button', { name: 'Clear selection' }));
+            expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+            expect(toolbarButton('Upload files')).not.toBeNull();
         });
 
-        it('confirms with the user, names what will go, then deletes it', async () => {
-            const { api, user } = renderFileBrowser();
-
-            await waitForRow('notes.txt');
-            await chooseFromContextMenu(user, 'notes.txt', 'Delete files');
-
-            const dialog = await findDialogContaining('Delete these files?');
-            expect(within(dialog).getByText('Delete 1 file')).toBeInTheDocument();
-            expect(within(dialog).getByText('notes.txt')).toBeInTheDocument();
-
-            api.listFiles.mockClear();
-            api.listFiles.mockResolvedValue({ cwd: HOME, listing: [dir('reports')] } as any);
-            await user.click(within(dialog).getByRole('button', { name: 'Yes' }));
-
-            await waitFor(() => expect(api.deleteFiles).toHaveBeenCalledWith({ files: [`${HOME}/notes.txt`] }));
-            await waitFor(() => expect(api.listFiles).toHaveBeenCalledWith({ cwd: HOME }));
-            await waitForNoRow('notes.txt');
-        });
-
-        it('deletes everything the user selected', async () => {
+        it('moves every selected file to trash', async () => {
             const { api, user } = renderFileBrowser({
                 listing: [entry('a.txt', { size: 1 }), entry('b.txt', { size: 2 }), entry('c.txt', { size: 3 })]
             });
@@ -1080,48 +1074,30 @@ describe('file browser', () => {
             await selectEntry(user, 'a.txt');
             await addToSelection(user, 'c.txt');
 
-            await chooseFromContextMenu(user, 'c.txt', 'Delete files');
-            const dialog = await findDialogContaining('Delete these files?');
-            expect(within(dialog).getByText('a.txt')).toBeInTheDocument();
-            expect(within(dialog).getByText('c.txt')).toBeInTheDocument();
-            expect(within(dialog).queryByText('b.txt')).toBeNull();
-
-            await user.click(within(dialog).getByRole('button', { name: 'Yes' }));
+            await chooseFromContextMenu(user, 'c.txt', 'Move to trash');
 
             await waitFor(() =>
-                expect(api.deleteFiles).toHaveBeenCalledWith({ files: [`${HOME}/a.txt`, `${HOME}/c.txt`] })
+                expect(api.trashFiles).toHaveBeenCalledWith({ paths: [`${HOME}/a.txt`, `${HOME}/c.txt`] })
             );
         });
 
-        it('deletes nothing if the user backs out', async () => {
+        it('tells the user when the server refuses to trash a file', async () => {
             const { api, user } = renderFileBrowser();
 
             await waitForRow('notes.txt');
-            await chooseFromContextMenu(user, 'notes.txt', 'Delete files');
+            api.trashFiles.mockResolvedValue({
+                trashed: [],
+                refused: [{ path: `${HOME}/notes.txt`, reason: 'permission', message: 'Permission denied' }]
+            });
 
-            const dialog = await findDialogContaining('Delete these files?');
-            await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+            await chooseFromContextMenu(user, 'notes.txt', 'Move to trash');
 
-            await waitFor(() => expect(dialogContaining('Delete these files?')).toBeNull());
-            expect(api.deleteFiles).not.toHaveBeenCalled();
-        });
-
-        it('tells the user when the server refuses the delete', async () => {
-            const { api, user } = renderFileBrowser();
-
-            await waitForRow('notes.txt');
-            api.deleteFiles.mockRejectedValue({ errorCode: 'UNAUTHORIZED_ACCESS', message: 'not allowed' });
-
-            await chooseFromContextMenu(user, 'notes.txt', 'Delete files');
-            const dialog = await findDialogContaining('Delete these files?');
-            await user.click(within(dialog).getByRole('button', { name: 'Yes' }));
-
-            expect(await screen.findByText('Permission denied')).toBeInTheDocument();
+            expect(await screen.findByText(/notes\.txt.*permission/i)).toBeInTheDocument();
         });
     });
 
     describe('renaming', () => {
-        const RENAME_DIALOG = 'Enter new names for the selected';
+        const RENAME_DIALOG = /^Rename /;
 
         it('checks permissions for the selection before offering to rename', async () => {
             const { api, user } = renderFileBrowser();
@@ -1229,7 +1205,7 @@ describe('file browser', () => {
 
             await waitFor(() => expect(api.renameFile).toHaveBeenCalledTimes(1));
             expect(api.renameFile).toHaveBeenCalledWith({ file: `${HOME}/ok.txt`, new_name: 'fine.txt' });
-            expect(await screen.findByText(/2 protected or inaccessible item\(s\) were skipped/)).toBeInTheDocument();
+            expect(await screen.findByText(/Skipped 2 protected or inaccessible items/)).toBeInTheDocument();
         });
 
         it('refuses to submit a name the server would reject', async () => {
@@ -1282,7 +1258,7 @@ describe('file browser', () => {
             await waitFor(() =>
                 expect(api.saveFile).toHaveBeenCalledWith({ file: `${HOME}/notes.txt`, content: btoa('hello') })
             );
-            expect(await screen.findByText('File saved successfully')).toBeInTheDocument();
+            expect(await screen.findByText('Saved')).toBeInTheDocument();
         });
 
         it('reports a rejected save instead of pretending it worked', async () => {
@@ -1295,7 +1271,7 @@ describe('file browser', () => {
             api.saveFile.mockRejectedValue({ errorCode: 'UNAUTHORIZED_ACCESS', message: 'nope' });
             await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-            expect(await screen.findByText(/Failed to save file: Permission denied/)).toBeInTheDocument();
+            expect(await screen.findByText(/Not saved: Permission denied/)).toBeInTheDocument();
         });
 
         it('refuses to open a file too large to edit, and does not fetch it', async () => {
@@ -1309,7 +1285,7 @@ describe('file browser', () => {
             const dialog = await findDialogContaining('huge.log is 6.0 MB');
             expect(api.readFile).not.toHaveBeenCalled();
 
-            await user.click(within(dialog).getByRole('button', { name: 'Watch the end of the file' }));
+            await user.click(within(dialog).getByRole('button', { name: 'Watch end of file' }));
             await waitFor(() => expect(anchorClicks).toHaveLength(1));
             expect(anchorClicks[0].href).toContain(`/#/home/file-browser/tail?file=${HOME}/huge.log`);
         });
@@ -1453,11 +1429,11 @@ describe('file browser', () => {
             // The anchor from the old directory is not in this listing, so this Shift-click falls
             // through to a plain single click on 'z.txt' rather than resolving row index 1.
             await selectRangeTo(user, 'z.txt');
-            await chooseFromContextMenu(user, 'z.txt', 'Download files');
+            await chooseFromContextMenu(user, 'z.txt', 'Download');
 
             await waitFor(() => expect(anchorClicks).toHaveLength(1));
             expect(anchorClicks[0].download).toBe('z.txt');
-            expect(api.downloadFiles).not.toHaveBeenCalled();
+            expect(api.startOperation).not.toHaveBeenCalled();
         });
 
         it('does not carry a Shift-click range anchor past a filter that hides it', async () => {
@@ -1476,11 +1452,11 @@ describe('file browser', () => {
             // Shift-click must fall through to a plain single click on
             // 'item-d.txt' rather than sweeping in 'item-b.txt' and 'item-c.txt'.
             await selectRangeTo(user, 'item-d.txt');
-            await chooseFromContextMenu(user, 'item-d.txt', 'Download files');
+            await chooseFromContextMenu(user, 'item-d.txt', 'Download');
 
             await waitFor(() => expect(anchorClicks).toHaveLength(1));
             expect(anchorClicks[0].download).toBe('item-d.txt');
-            expect(api.downloadFiles).not.toHaveBeenCalled();
+            expect(api.startOperation).not.toHaveBeenCalled();
         });
     });
 
@@ -1671,6 +1647,8 @@ describe('file browser', () => {
             await new Promise((resolve) => setTimeout(resolve, 2100));
             expect(screen.getByText(/It does not exist/)).toBeInTheDocument();
 
+            // the folder stays selected after the failed open, and the selection bar has the toolbar's place
+            await user.click(requireToolbarButton('Clear selection'));
             await user.click(requireToolbarButton('Refresh'));
             await waitFor(() => expect(screen.queryByText(/It does not exist/)).toBeNull());
         });
@@ -1775,20 +1753,18 @@ describe('file browser', () => {
             expect(elapsed).toBeLessThan(20000);
         }, 120000);
 
-        it('deletes only the entries selected out of a large directory', async () => {
+        it('moves only the entries selected out of a large directory to trash', async () => {
             const { api, user } = renderFileBrowser({ listing: largeListing() });
 
             await waitForRow(name(0));
             await selectEntry(user, name(0));
             await addToSelection(user, name(2));
 
-            await chooseFromContextMenu(user, name(2), 'Delete files');
-            const dialog = await findDialogContaining('Delete these files?');
-            await user.click(within(dialog).getByRole('button', { name: 'Yes' }));
+            await chooseFromContextMenu(user, name(2), 'Move to trash');
 
             await waitFor(() =>
-                expect(api.deleteFiles).toHaveBeenCalledWith({
-                    files: [`${HOME}/${name(0)}`, `${HOME}/${name(2)}`]
+                expect(api.trashFiles).toHaveBeenCalledWith({
+                    paths: [`${HOME}/${name(0)}`, `${HOME}/${name(2)}`]
                 })
             );
         }, 120000);
@@ -1799,37 +1775,21 @@ describe('file browser', () => {
             return Array.from({ length: count }, (_, index) => entry(`file-${String(index).padStart(4, '0')}.txt`));
         }
 
-        it('says all pages are selected, and the delete dialog counts them without listing them all', async () => {
-            const count = FILE_BROWSER_PAGE_SIZE + 20;
-            const { user } = renderFileBrowser({ listing: manyEntries(count) });
-
-            await waitForRow('file-0000.txt');
-            await user.click(headerSelectAllCheckbox());
-            expect(browserText()).toContain(`All ${count} in this view are selected, not just this page.`);
-
-            await chooseFromContextMenu(user, 'file-0000.txt', 'Delete files');
-            const dialog = await findDialogContaining('Delete these files?');
-            expect(within(dialog).getByText(`Delete ${count} files`)).toBeInTheDocument();
-            expect(dialog.querySelectorAll('li')).toHaveLength(21);
-            expect(within(dialog).getByText(`and ${count - 20} more`)).toBeInTheDocument();
-        });
-
-        it('covers the whole directory from the header checkbox, not just the page on screen', async () => {
+        it('says all pages are selected, and Move to trash covers every selected page', async () => {
             const count = FILE_BROWSER_PAGE_SIZE + 20;
             const { api, user } = renderFileBrowser({ listing: manyEntries(count) });
 
             await waitForRow('file-0000.txt');
             await user.click(headerSelectAllCheckbox());
+            expect(browserText()).toContain(`All ${count} in this view are selected, not just this page.`);
 
             // The count reads against the whole directory rather than the page on screen.
             expect(browserText()).toMatch(new RegExp(`\\(${count}/${count}\\)`));
 
-            await chooseFromContextMenu(user, 'file-0000.txt', 'Delete files');
-            const dialog = await findDialogContaining('Delete these files?');
-            await user.click(within(dialog).getByRole('button', { name: 'Yes' }));
+            await chooseFromContextMenu(user, 'file-0000.txt', 'Move to trash');
 
             const expectedFiles = manyEntries(count).map((file) => `${HOME}/${file.name}`);
-            await waitFor(() => expect(api.deleteFiles).toHaveBeenCalledWith({ files: expectedFiles }));
+            await waitFor(() => expect(api.trashFiles).toHaveBeenCalledWith({ paths: expectedFiles }));
         });
 
         it('clears the whole selection from the header checkbox once everything is checked', async () => {
@@ -1901,15 +1861,15 @@ describe('file browser', () => {
                 await user.keyboard('{Escape}');
                 return result;
             };
-            const selectionActions = ['Open', 'Download files', 'Copy path', 'Rename', 'Add to favorites', 'Submit job',
-                'Watch end of file', 'Open in script editor', 'Delete files'];
+            const selectionActions = ['Open', 'Download', 'Move', 'Copy', 'Copy path', 'Rename', 'Add to favorites', 'Submit job',
+                'Watch end of file', 'Open in script editor', 'Move to trash'];
             expect(await enabledIn([...selectionActions, 'Show hidden files'])).toEqual([...selectionActions.map(() => false), true]);
 
             await selectEntry(user, 'notes.txt');
             expect(await enabledIn(selectionActions)).toEqual(selectionActions.map(() => true));
         });
 
-        it('shows date and time, a dash for folder sizes, and the count beside the title', async () => {
+        it('shows date and time, folder sizes when measured, a dash when unknown, and the count beside the title', async () => {
             renderFileBrowser({
                 listing: [dir('reports'), entry('notes.txt', { size: 2048, mod_date: '2026-01-02T03:04:05.000Z' })]
             });
@@ -1923,6 +1883,8 @@ describe('file browser', () => {
             expect(requireRow('reports').closest('tr')!.textContent).toContain('–');
             expect(browserText()).toMatch(/My files\s*\(2\)/);
             expect(screen.getByRole('tab', { name: 'My files' })).toBeInTheDocument();
+            expect(screen.getByRole('tab', { name: 'Free up space' })).toBeInTheDocument();
+            expect(screen.getByRole('tab', { name: 'Trash' })).toBeInTheDocument();
             expect(screen.getByRole('tab', { name: 'File transfer' })).toBeInTheDocument();
         });
 
@@ -1956,19 +1918,13 @@ describe('file browser', () => {
 });
 
 /* Not covered: grid view, sort and search as features in their own right (asserting row order is the
- * coupling this file avoids), Uppy transferring bytes, the File Transfer tab, dark mode, icons, drag
- * and drop (off today), and deleting at the filesystem root. Check those by hand. */
+ * coupling this file avoids), bytes reaching the server, the File Transfer tab, dark mode, icons, dropping
+ * a folder (jsdom has no webkitGetAsEntry), and deleting at the filesystem root. Check those by hand. */
 
 describe('the upload request', () => {
-    const sentNames = (files: {name: string, relativePath?: string | null}[]) => {
-        const uppy = createUploader('https://portal.example/upload?cwd=/home/marker', 'marker-token');
-        for (const file of files) {
-            uppy.addFile({name: file.name, type: 'text/plain', data: new Blob(['marker']), meta: {relativePath: file.relativePath ?? null}});
-        }
-        const xhr: any = uppy.getPlugin('XHRUpload');
-        const body: FormData = xhr.createBundledUpload(uppy.getFiles(), xhr.opts);
-        return body.getAll('files[]').map(part => (part as File).name);
-    };
+    const sentNames = (files: {name: string, relativePath?: string | null}[]) =>
+        uploadBody(files.map((file) => ({ file: new File(['marker'], file.name), name: uploadName(file.name, file.relativePath) })))
+            .getAll('files[]').map((part) => (part as File).name);
 
     it('sends each file of a chosen folder under its path from that folder', () => {
         expect(sentNames([
@@ -1978,6 +1934,10 @@ describe('the upload request', () => {
         ])).toEqual(['photos/2024/a.jpg', 'photos/2025/a.jpg', 'photos/notes.txt']);
     });
 
+    it('sends the files of a dropped folder under their path, without the leading slash', () => {
+        expect(sentNames([{name: 'a.jpg', relativePath: '/photos/a.jpg'}, {name: 'b.txt', relativePath: '/b.txt'}])).toEqual(['photos/a.jpg', 'b.txt']);
+    });
+
     it('sends a plain file under its own name, as before', () => {
         expect(sentNames([{name: 'report.pdf'}, {name: 'data.csv', relativePath: 'data.csv'}])).toEqual(['report.pdf', 'data.csv']);
     });
@@ -1985,6 +1945,230 @@ describe('the upload request', () => {
     it('lists every file the server did not save', () => {
         const skipped = Array.from({length: 12}, (_, i) => `photos/bad${i}`);
         expect(describeUploadOutcome({files_skipped: skipped})).toBe(`Not saved: ${skipped.slice(0, 10).join(', ')}, and 2 more. The name or folder path could not be used: rename it and upload it again.`);
+    });
+});
+
+describe('acting on a selection', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        fileActivityStore.reset();
+    });
+    afterEach(() => {
+        fileActivityStore.reset();
+        toast.dismiss();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const bar = () => screen.getByRole('toolbar', { name: 'Selection actions' });
+
+    it('shows the selection bar only while something is selected, and moves files to trash with Undo', async () => {
+        const { api, user } = renderFileBrowser();
+        await waitForRow('notes.txt');
+        expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).toBeNull();
+
+        await selectEntry(user, 'notes.txt');
+        expect(within(bar()).getByText('1 selected')).toBeInTheDocument();
+        await user.click(within(bar()).getByRole('button', { name: 'Move to trash' }));
+        await waitFor(() => expect(api.trashFiles).toHaveBeenCalledWith({ paths: [`${HOME}/notes.txt`] }));
+        expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    });
+
+    it('keeps Copy path in Actions so the selection bar stays on one row alongside the preview', async () => {
+        const restore = mockViewport(1440);
+        try {
+            const { user, clipboardWrites } = renderFileBrowser();
+            await waitForRow('notes.txt');
+            await selectEntry(user, 'notes.txt');
+            expect(within(bar()).queryByRole('button', { name: 'Copy path' })).toBeNull();
+            await chooseFromToolbarMenu(user, 'Copy path');
+            await waitFor(() => expect(clipboardWrites).toContain(`${HOME}/notes.txt`));
+        } finally {
+            restore();
+        }
+    });
+
+    it('keeps the selection intact and shows the server limit message when Move to trash is rejected', async () => {
+        const { api, user } = renderFileBrowser({
+            listing: [entry('a.txt', { size: 1 }), entry('b.txt', { size: 2 })]
+        });
+        await waitForRow('a.txt');
+        await selectEntry(user, 'a.txt');
+        await addToSelection(user, 'b.txt');
+        api.trashFiles.mockRejectedValueOnce({
+            errorCode: 'INVALID_PARAMS',
+            message: 'Invalid params: Too many items selected (max 500).'
+        });
+
+        await user.click(within(bar()).getByRole('button', { name: 'Move to trash' }));
+        expect(await screen.findByText('Too many items selected (max 500).')).toBeInTheDocument();
+        expect(within(bar()).getByText('2 selected')).toBeInTheDocument();
+    });
+
+    it('ignores stale out-of-order directory listings when navigating quickly', async () => {
+        const pending: {
+            resolveSlow: ((value: { cwd: string; listing: ReturnType<typeof entry>[] }) => void) | null;
+            resolveFast: ((value: { cwd: string; listing: ReturnType<typeof entry>[] }) => void) | null;
+        } = { resolveSlow: null, resolveFast: null };
+        const { api, user } = renderFileBrowser({
+            cwd: '/data/projects/alpha',
+            listing: [entry('run.log')]
+        });
+        await waitForRow('run.log');
+
+        api.listFiles.mockImplementation(({ cwd }) => {
+            if (cwd === '/data/projects') {
+                return new Promise((resolve) => { pending.resolveSlow = resolve; });
+            }
+            if (cwd === '/data') {
+                return new Promise((resolve) => { pending.resolveFast = resolve; });
+            }
+            return Promise.resolve({ cwd: cwd ?? HOME, listing: [] });
+        });
+
+        await user.click(breadcrumb('projects')!);
+        await user.click(breadcrumb('data')!);
+
+        pending.resolveFast?.({ cwd: '/data', listing: [entry('fast-only.txt')] });
+        await waitForRow('fast-only.txt');
+
+        pending.resolveSlow?.({ cwd: '/data/projects', listing: [entry('stale-only.txt')] });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(row('fast-only.txt')).not.toBeNull();
+        expect(row('stale-only.txt')).toBeNull();
+    });
+
+    it('reuses request_id on Empty trash retry and changes it when reopened', async () => {
+        const { api, user } = renderFileBrowser();
+        await waitForRow('notes.txt');
+        api.listTrash.mockResolvedValue({
+            entries: [
+                {
+                    id: 'tr-9',
+                    name: 'old.dat',
+                    original_path: `${HOME}/old.dat`,
+                    is_dir: false,
+                    trashed_at: 1735372800,
+                    empties_at: 1735977600,
+                    bytes: 1024,
+                    files: 1
+                }
+            ],
+            retention_days: 7
+        });
+        api.startOperation
+            .mockRejectedValueOnce({ message: 'Transient error' })
+            .mockRejectedValueOnce({ message: 'Still busy' });
+
+        await user.click(screen.getByRole('tab', { name: 'Trash' }));
+        await screen.findByText('old.dat');
+
+        await user.click(screen.getByRole('button', { name: 'Empty now' }));
+        const modal = await findDialogContaining('Empty trash');
+        await user.click(within(modal).getByRole('button', { name: 'Empty trash' }));
+        await within(modal).findByText('Transient error');
+        const firstId = api.startOperation.mock.calls[0][0].request_id;
+
+        // Plain retry keeps the same request_id.
+        await user.click(within(modal).getByRole('button', { name: 'Empty trash' }));
+        await within(modal).findByText('Still busy');
+        expect(api.startOperation.mock.calls[1][0].request_id).toBe(firstId);
+
+        // Closing and reopening starts a fresh request_id.
+        await user.click(within(modal).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Empty now' }));
+        const reopened = await findDialogContaining('Empty trash');
+        await user.click(within(reopened).getByRole('button', { name: 'Empty trash' }));
+        await waitFor(() => expect(api.startOperation).toHaveBeenCalledTimes(3));
+        expect(api.startOperation.mock.calls[2][0].request_id).not.toBe(firstId);
+    });
+
+    it('previews a selected text file, wrapped, and edits it from there', async () => {
+        const { api, user } = renderFileBrowser();
+        await waitForRow('notes.txt');
+        await selectEntry(user, 'notes.txt');
+
+        const preview = await screen.findByRole('complementary', { name: 'Preview of notes.txt' });
+        await waitFor(() => expect(within(preview).getByText('hello')).toBeInTheDocument());
+        expect(api.readFile).toHaveBeenCalledWith({ file: `${HOME}/notes.txt` });
+        await user.click(within(preview).getByRole('button', { name: 'Edit' }));
+        expect(await findDialogContaining(`${HOME}/notes.txt`)).toBeInTheDocument();
+    });
+
+    it('offers to submit only a job script as a job from the preview', async () => {
+        const { user } = renderFileBrowser({ schedulerDeployed: true, listing: [entry('README.md'), entry('run.sh')] });
+        await waitForRow('README.md');
+        await selectEntry(user, 'README.md');
+        const readme = await screen.findByRole('complementary', { name: 'Preview of README.md' });
+        expect(within(readme).queryByRole('button', { name: 'Submit as job' })).toBeNull();
+
+        await selectEntry(user, 'run.sh');
+        const script = await screen.findByRole('complementary', { name: 'Preview of run.sh' });
+        await user.click(within(script).getByRole('button', { name: 'Submit as job' }));
+        await waitFor(() => expect(urlQuery()).toBe(`?input_file=${HOME}/run.sh`));
+    });
+
+    it('knows a job script by its extension', () => {
+        expect(['run.sh', 'job.PBS', 'train.slurm', 'a.bash', 'x.job'].every(isJobScript)).toBe(true);
+        expect(['README.md', 'sh', '.sh', 'case.cas', 'run.sh.bak'].some(isJobScript)).toBe(false);
+    });
+
+    it('opens the Move dialog from the selection bar', async () => {
+        const { user } = renderFileBrowser();
+        await waitForRow('notes.txt');
+        await selectEntry(user, 'notes.txt');
+        await user.click(within(bar()).getByRole('button', { name: 'Move' }));
+        expect(await findDialogContaining('Move notes.txt')).toBeInTheDocument();
+    });
+
+    it('does not fetch a large file to preview it', async () => {
+        const { api, user } = renderFileBrowser({ listing: [entry('big.log', { size: 3 * 1024 * 1024 })] });
+        await waitForRow('big.log');
+        await selectEntry(user, 'big.log');
+
+        const preview = await screen.findByRole('complementary', { name: 'Preview of big.log' });
+        expect(within(preview).getByText(/3\.0 MB is over the 1\.0 MB preview limit/)).toBeInTheDocument();
+        expect(within(preview).getByRole('button', { name: 'Watch end of file' })).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(api.readFile).not.toHaveBeenCalled();
+    });
+});
+
+describe('on a phone', () => {
+    let restore: () => void = () => {};
+    beforeEach(() => {
+        localStorage.clear();
+        restore = mockViewport(375);
+    });
+    afterEach(() => {
+        restore();
+        vi.restoreAllMocks();
+    });
+
+    it('lists cards of name, then date and size, with Upload and one menu for the rest', async () => {
+        const { api, user } = renderFileBrowser({
+            listing: [dir('reports'), entry('notes.txt', { size: 2048, mod_date: '2025-11-29T12:00:00.000Z' })]
+        });
+        const notes = await screen.findByRole('button', { name: 'notes.txt' });
+        const card = notes.closest('li')!;
+        const day = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+            .format(new Date('2025-11-29T12:00:00.000Z'));
+        expect(card.textContent).toContain(`${day} \u00b7 2.0 KB`);
+        expect(within(card).getByRole('checkbox', { name: 'Select notes.txt' })).toBeInTheDocument();
+        expect(document.querySelector('table')).toBeNull();
+
+        expect(toolbarButton('Upload files')).not.toBeNull();
+        expect(toolbarButton('Create folder')).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'More actions' }));
+        await waitFor(() => expect(openMenuItem('Create folder')).not.toBeNull());
+        expect(openMenuItem('Refresh')).not.toBeNull();
+        await user.keyboard('{Escape}');
+
+        // a tap on a file selects it; a tap on a folder opens it
+        await user.click(notes);
+        expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'reports' }));
+        await waitFor(() => expect(api.listFiles).toHaveBeenCalledWith({ cwd: `${HOME}/reports` }));
     });
 });
 
@@ -2003,4 +2187,20 @@ describe('a folder listed only in part', () => {
         await screen.findByText('notes.txt');
         expect(screen.queryByText('This folder has more items than are shown')).not.toBeInTheDocument();
     });
+});
+
+describe('adding files to upload', () => {
+    it('skips a file already listed, by name, size and modified time', () => {
+        const item = (name: string, body: string, lastModified: number) => ({ file: new File([body], name, { lastModified }), name });
+        const first = item('a.txt', 'a', 1);
+        const list = addUploadItems([first], [item('a.txt', 'a', 1), item('a.txt', 'a', 2), item('a.txt', 'ab', 1), item('b.txt', 'b', 1), item('b.txt', 'b', 1)]);
+        expect(list.map(({ file, name }) => [name, file.size, file.lastModified])).toEqual([
+            ['a.txt', 1, 1], ['a.txt', 1, 2], ['a.txt', 2, 1], ['b.txt', 1, 1]
+        ]);
+    });
+});
+
+it('says what to do when a download fails, not the status code', () => {
+    expect(describeDownloadFailure('README.md', {errorCode: 'FILE_NOT_FOUND', message: 'the server answered 404'})).toBe("Couldn't download README.md. It may have moved; refresh the folder and try again.");
+    expect(describeDownloadFailure('README.md', {errorCode: 'HTTP_ERROR', message: 'the server answered 502'})).not.toMatch(/502/);
 });

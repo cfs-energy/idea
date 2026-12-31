@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "index_patterns": [
     "DYNAMIC_CONFIGURATION"
   ],
@@ -71,6 +71,21 @@
         }
       },
       "state": {
+        "type": "keyword"
+      },
+      "disposition": {
+        "type": "keyword"
+      },
+      "job_script_path": {
+        "type": "keyword"
+      },
+      "working_directory": {
+        "type": "keyword"
+      },
+      "output_path": {
+        "type": "keyword"
+      },
+      "error_path": {
         "type": "keyword"
       },
       "provisioned": {
@@ -276,9 +291,6 @@
           "enable_system_metrics": {
             "type": "boolean"
           },
-          "enable_anonymous_metrics": {
-            "type": "boolean"
-          },
           "licenses": {
             "type": "nested",
             "properties": {
@@ -372,9 +384,6 @@
             "type": "object",
             "enabled": false
           },
-          "anonymous_metrics_lambda_arn": {
-            "type": "keyword"
-          },
           "instance_types": {
             "properties": {
               "name": {
@@ -410,6 +419,15 @@
               },
               "ebs_optimized": {
                 "type": "boolean"
+              },
+              "architecture": {
+                "type": "keyword"
+              },
+              "gpu_count": {
+                "type": "integer"
+              },
+              "gpu_name": {
+                "type": "keyword"
               }
             }
           }

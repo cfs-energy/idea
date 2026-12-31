@@ -56,22 +56,11 @@ class EC2Instance:
         return ModelUtils.get_value_as_string('ReservationId', soca_custom_fields)
 
     @property
-    def requester_id(self) -> Optional[str]:
-        soca_custom_fields = ModelUtils.get_value_as_dict(
-            'SocaCustomFields', self.instance_data()
-        )
-        return ModelUtils.get_value_as_string('RequesterId', soca_custom_fields)
-
-    @property
     def owner_id(self) -> Optional[str]:
         soca_custom_fields = ModelUtils.get_value_as_dict(
             'SocaCustomFields', self.instance_data()
         )
         return ModelUtils.get_value_as_string('OwnerId', soca_custom_fields)
-
-    @property
-    def ami_launch_index(self) -> Optional[int]:
-        return ModelUtils.get_value_as_int('AmiLaunchIndex', self.instance_data())
 
     @property
     def image_id(self) -> Optional[str]:
@@ -86,10 +75,6 @@ class EC2Instance:
         return ModelUtils.get_value_as_string('InstanceType', self.instance_data())
 
     @property
-    def kernel_id(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('KernelId', self.instance_data())
-
-    @property
     def key_name(self) -> Optional[str]:
         return ModelUtils.get_value_as_string('KeyName', self.instance_data())
 
@@ -100,49 +85,14 @@ class EC2Instance:
         return arrow.get(self._instance.get('LaunchTime'))
 
     @property
-    def monitoring_state(self) -> Optional[str]:
-        monitoring = ModelUtils.get_value_as_dict('Monitoring', self.instance_data())
-        return ModelUtils.get_value_as_string('State', monitoring)
-
-    @property
     def placement_availability_zone(self) -> Optional[str]:
         placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
         return ModelUtils.get_value_as_string('AvailabilityZone', placement)
 
     @property
-    def placement_affinity(self) -> Optional[str]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_string('Affinity', placement)
-
-    @property
-    def placement_group_name(self) -> Optional[str]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_string('GroupName', placement)
-
-    @property
-    def placement_partition_number(self) -> Optional[int]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_int('PartitionNumber', placement)
-
-    @property
-    def placement_host_id(self) -> Optional[str]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_string('HostId', placement)
-
-    @property
     def placement_tenancy(self) -> Optional[str]:
         placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
         return ModelUtils.get_value_as_string('Tenancy', placement)
-
-    @property
-    def placement_spread_domain(self) -> Optional[str]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_string('SpreadDomain', placement)
-
-    @property
-    def placement_host_resource_group_arn(self) -> Optional[str]:
-        placement = ModelUtils.get_value_as_dict('Placement', self.instance_data())
-        return ModelUtils.get_value_as_string('HostResourceGroupArn', placement)
 
     @property
     def platform(self) -> Optional[str]:
@@ -198,20 +148,8 @@ class EC2Instance:
         return candidates
 
     @property
-    def product_codes(self) -> Optional[List[Dict]]:
-        return ModelUtils.get_value_as_list('ProductCodes', self.instance_data())
-
-    @property
     def public_dns_name(self) -> Optional[str]:
         return ModelUtils.get_value_as_string('PublicDnsName', self.instance_data())
-
-    @property
-    def public_ip_address(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('PublicIpAddress', self.instance_data())
-
-    @property
-    def ramdisk_id(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('RamdiskId', self.instance_data())
 
     @property
     def state(self) -> Optional[str]:
@@ -219,35 +157,8 @@ class EC2Instance:
         return ModelUtils.get_value_as_string('Name', state)
 
     @property
-    def state_code(self) -> Optional[int]:
-        """
-        :return: state code int value
-            0 : pending
-            16 : running
-            32 : shutting-down
-            48 : terminated
-            64 : stopping
-            80 : stopped
-            You can ignore the high byte value by zeroing out all of the bits above 2^8 or 256 in decimal.
-        """
-        state = ModelUtils.get_value_as_dict('State', self.instance_data())
-        return ModelUtils.get_value_as_int('Code', state)
-
-    @property
     def is_running(self) -> bool:
         return self.state == 'running'
-
-    @property
-    def is_pending(self) -> bool:
-        return self.state == 'pending'
-
-    @property
-    def is_stopped(self) -> bool:
-        return self.state in ('stopping', 'stopped')
-
-    @property
-    def is_terminated(self) -> bool:
-        return self.state in ('shutting-down', 'terminated')
 
     @property
     def state_transition_reason(self) -> Optional[str]:
@@ -272,27 +183,12 @@ class EC2Instance:
         return ModelUtils.get_value_as_list('BlockDeviceMappings', self.instance_data())
 
     @property
-    def client_token(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('ClientToken', self.instance_data())
-
-    @property
     def ebs_optimized(self) -> Optional[bool]:
         return ModelUtils.get_value_as_bool('EbsOptimized', self.instance_data())
 
     @property
-    def ena_support(self) -> Optional[bool]:
-        return ModelUtils.get_value_as_bool('EnaSupport', self.instance_data())
-
-    @property
     def hypervisor(self) -> Optional[str]:
         return ModelUtils.get_value_as_string('Hypervisor', self.instance_data())
-
-    @property
-    def iam_instance_profile_arn(self) -> Optional[str]:
-        instance_profile = ModelUtils.get_value_as_dict(
-            'IamInstanceProfile', self.instance_data()
-        )
-        return ModelUtils.get_value_as_string('Arn', instance_profile)
 
     @property
     def iam_instance_profile_id(self) -> Optional[str]:
@@ -309,100 +205,24 @@ class EC2Instance:
         return ModelUtils.get_value_as_string('InstanceLifecycle', self.instance_data())
 
     @property
-    def elastic_gpu_associations(self) -> Optional[List[Dict]]:
-        # todo - expand this further after testing GPU based use cases
-        return ModelUtils.get_value_as_list(
-            'ElasticGpuAssociations', self.instance_data()
-        )
-
-    @property
-    def elastic_inference_accelerator_associations(self) -> Optional[List[Dict]]:
-        # todo - expand this further after testing inference accelerator based use cases
-        return ModelUtils.get_value_as_list(
-            'ElasticInferenceAcceleratorAssociations', self.instance_data()
-        )
-
-    @property
     def network_interfaces(self) -> Optional[List[Dict]]:
         # todo - this needs to be revisited for container based workloads using ECS/EKS
         #  as there is a potential for 100s of network interfaces attached to a single instance
         return ModelUtils.get_value_as_list('NetworkInterfaces', self.instance_data())
 
     @property
-    def outpost_arn(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('OutpostArn', self.instance_data())
-
-    @property
     def root_device_name(self) -> Optional[str]:
         return ModelUtils.get_value_as_string('RootDeviceName', self.instance_data())
-
-    @property
-    def root_device_type(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string('RootDeviceType', self.instance_data())
 
     @property
     def security_groups(self) -> Optional[List[Dict]]:
         return ModelUtils.get_value_as_list('SecurityGroups', self.instance_data())
 
     @property
-    def source_dest_check(self) -> Optional[bool]:
-        return ModelUtils.get_value_as_bool('SourceDestCheck', self.instance_data())
-
-    @property
     def spot_instance_request_id(self) -> Optional[str]:
         return ModelUtils.get_value_as_string(
             'SpotInstanceRequestId', self.instance_data()
         )
-
-    @property
-    def sriov_net_support(self) -> Optional[str]:
-        """
-        Specifies whether enhanced networking with the Intel 82599 Virtual Function interface is enabled.
-        """
-        return ModelUtils.get_value_as_string('SriovNetSupport', self.instance_data())
-
-    @property
-    def state_reason_code(self) -> Optional[str]:
-        state_reason = ModelUtils.get_value_as_dict('StateReason', self.instance_data())
-        return ModelUtils.get_value_as_string('Code', state_reason)
-
-    @property
-    def state_reason_message(self) -> Optional[str]:
-        """
-        The message for the state change.
-
-        Server.InsufficientInstanceCapacity
-            There was insufficient capacity available to satisfy the launch request.
-        Server.InternalError
-            An internal error caused the instance to terminate during launch.
-        Server.ScheduledStop
-            The instance was stopped due to a scheduled retirement.
-        Server.SpotInstanceShutdown
-            The instance was stopped because the number of Spot requests with a maximum price equal to or higher than
-            the Spot price exceeded available capacity or because of an increase in the Spot price.
-        Server.SpotInstanceTermination
-            The instance was terminated because the number of Spot requests with a maximum price equal to or higher
-            than the Spot price exceeded available capacity or because of an increase in the Spot price.
-        Client.InstanceInitiatedShutdown
-            The instance was shut down using the shutdown -h command from the instance.
-        Client.InstanceTerminated
-            The instance was terminated or rebooted during AMI creation.
-        Client.InternalError
-            A client error caused the instance to terminate during launch.
-        Client.InvalidSnapshot.NotFound
-            The specified snapshot was not found.
-        Client.UserInitiatedHibernate
-            Hibernation was initiated on the instance.
-        Client.UserInitiatedShutdown
-            The instance was shut down using the Amazon EC2 API.
-        Client.VolumeLimitExceeded
-            The limit on the number of EBS volumes or total storage was exceeded. Decrease usage or request an
-            increase in your account limits.
-
-        :return: message for code listed above
-        """
-        state_reason = ModelUtils.get_value_as_dict('StateReason', self.instance_data())
-        return ModelUtils.get_value_as_string('Message', state_reason)
 
     @property
     def tags(self) -> Optional[Dict[str, str]]:
@@ -417,134 +237,19 @@ class EC2Instance:
         return result
 
     @property
-    def virtualization_type(self) -> Optional[str]:
-        return ModelUtils.get_value_as_string(
-            'VirtualizationType', self.instance_data()
-        )
-
-    @property
-    def cpu_options_core_count(self) -> Optional[int]:
-        cpu_options = ModelUtils.get_value_as_dict('CpuOptions', self.instance_data())
-        return ModelUtils.get_value_as_int('CoreCount', cpu_options)
-
-    @property
-    def cpu_options_threads_per_core(self) -> Optional[int]:
-        cpu_options = ModelUtils.get_value_as_dict('CpuOptions', self.instance_data())
-        return ModelUtils.get_value_as_int('ThreadsPerCore', cpu_options)
-
-    @property
     def capacity_reservation_id(self) -> Optional[str]:
         return ModelUtils.get_value_as_string(
             'CapacityReservationId', self.instance_data()
         )
 
     @property
-    def capacity_reservation_preference(self) -> Optional[str]:
-        """
-        open
-            The instance can run in any open Capacity Reservation that has matching attributes
-            (instance type, platform, Availability Zone).
-        none
-            The instance avoids running in a Capacity Reservation even if one is available.
-            The instance runs in On-Demand capacity.
-        :return: preference value
-        """
-        spec = ModelUtils.get_value_as_dict(
-            'CapacityReservationSpecification', self.instance_data()
-        )
-        return ModelUtils.get_value_as_string('CapacityReservationPreference', spec)
-
-    @property
-    def capacity_reservation_target_id(self) -> Optional[str]:
-        spec = ModelUtils.get_value_as_dict(
-            'CapacityReservationSpecification', self.instance_data()
-        )
-        target = ModelUtils.get_value_as_dict('CapacityReservationTarget', spec)
-        return ModelUtils.get_value_as_string('CapacityReservationId', target)
-
-    @property
-    def capacity_reservation_target_resource_group_arn(self) -> Optional[str]:
-        spec = ModelUtils.get_value_as_dict(
-            'CapacityReservationSpecification', self.instance_data()
-        )
-        target = ModelUtils.get_value_as_dict('CapacityReservationTarget', spec)
-        return ModelUtils.get_value_as_string(
-            'CapacityReservationResourceGroupArn', target
-        )
-
-    @property
-    def hibernation_options_configured(self) -> Optional[bool]:
-        options = ModelUtils.get_value_as_dict(
-            'HibernationOptions', self.instance_data()
-        )
-        return ModelUtils.get_value_as_bool('Configured', options)
-
-    @property
     def licenses(self) -> Optional[List[Dict]]:
         return ModelUtils.get_value_as_list('Licenses', self.instance_data())
-
-    @property
-    def metadata_options_state(self) -> Optional[str]:
-        options = ModelUtils.get_value_as_dict('MetadataOptions', self.instance_data())
-        return ModelUtils.get_value_as_string('State', options)
-
-    @property
-    def metadata_options_http_tokens(self) -> Optional[str]:
-        options = ModelUtils.get_value_as_dict('MetadataOptions', self.instance_data())
-        return ModelUtils.get_value_as_string('HttpTokens', options)
-
-    @property
-    def metadata_options_http_put_response_hop_limit(self) -> Optional[int]:
-        options = ModelUtils.get_value_as_dict('MetadataOptions', self.instance_data())
-        return ModelUtils.get_value_as_int('HttpPutResponseHopLimit', options)
-
-    @property
-    def metadata_options_http_endpoint(self) -> Optional[str]:
-        """
-        Indicates whether the HTTP metadata endpoint on your instances is enabled or disabled.
-        """
-        options = ModelUtils.get_value_as_dict('MetadataOptions', self.instance_data())
-        return ModelUtils.get_value_as_string('HttpEndpoint', options)
-
-    @property
-    def metadata_options_http_protocol_ipv6(self) -> Optional[str]:
-        options = ModelUtils.get_value_as_dict('MetadataOptions', self.instance_data())
-        return ModelUtils.get_value_as_string('HttpProtocolIpv6', options)
-
-    @property
-    def enclave_options_enabled(self) -> Optional[bool]:
-        options = ModelUtils.get_value_as_dict('EnclaveOptions', self.instance_data())
-        return ModelUtils.get_value_as_bool('Enabled', options)
 
     @property
     def boot_mode(self) -> Optional[str]:
         # see https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ami-boot.html for more info
         return ModelUtils.get_value_as_string('BootMode', self.instance_data())
-
-    @property
-    def platform_details(self) -> Optional[str]:
-        """
-        The platform details associated with the billing code of the AMI. For example, Red Hat Enterprise Linux.
-        see: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/billing-info-fields.html for more info
-        """
-        return ModelUtils.get_value_as_string('PlatformDetails', self.instance_data())
-
-    @property
-    def usage_operation(self) -> Optional[str]:
-        """
-        The operation of the Amazon EC2 instance and the billing code that is associated with the AMI.
-        For example, RunInstances:0010.
-        Usage operation corresponds to the lineitem/Operation column on your AWS Cost and
-        Usage Report (CUR) and in the AWS Price List API.
-        see: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/billing-info-fields.html for more info
-        """
-        return ModelUtils.get_value_as_string('UsageOperation', self.instance_data())
-
-    @property
-    def usage_operation_update_time(self) -> Optional[arrow.Arrow]:
-        if 'UsageOperationUpdateTime' not in self._instance:
-            return None
-        return arrow.get(self._instance.get('UsageOperationUpdateTime'))
 
     def as_dict(self) -> Dict[str, Any]:
         # todo - deep copy? let's verify use-cases and then implement.
@@ -569,16 +274,8 @@ class EC2Instance:
         return self.get_tag(constants.AWS_TAG_AUTOSCALING_GROUP_NAME)
 
     @property
-    def aws_cloudformation_stack_name(self):
-        return self.get_tag(constants.AWS_TAG_CFN_STACK_NAME)
-
-    @property
     def aws_cloudformation_stack_id(self):
         return self.get_tag(constants.AWS_TAG_CFN_STACK_ID)
-
-    @property
-    def aws_cloudformation_logical_id(self):
-        return self.get_tag(constants.AWS_TAG_CFN_LOGICAL_ID)
 
     # begin soca custom properties and operations
 
@@ -601,14 +298,6 @@ class EC2Instance:
     @property
     def soca_job_group(self) -> Optional[str]:
         return self.get_tag(constants.IDEA_TAG_JOB_GROUP)
-
-    @property
-    def soca_job_name(self) -> Optional[str]:
-        return self.get_tag(constants.IDEA_TAG_JOB_NAME)
-
-    @property
-    def soca_job_owner(self) -> Optional[str]:
-        return self.get_tag(constants.IDEA_TAG_JOB_OWNER)
 
     @property
     def soca_job_queue(self) -> Optional[str]:
@@ -643,28 +332,8 @@ class EC2Instance:
         return True
 
     @property
-    def soca_fsx(self) -> Optional[bool]:
-        value = self.get_tag(constants.IDEA_TAG_FSX)
-        return ModelUtils.get_as_bool(value)
-
-    @property
     def soca_compute_stack(self) -> Optional[str]:
         return self.get_tag(constants.IDEA_TAG_COMPUTE_STACK)
-
-    @property
-    def soca_created_from(self) -> Optional[str]:
-        return self.get_tag(constants.IDEA_TAG_CREATED_FROM)
-
-    @property
-    def soca_created_on(self) -> Optional[arrow.Arrow]:
-        value = self.get_tag(constants.IDEA_TAG_CREATED_ON)
-        if value is None:
-            return None
-        return arrow.get(value)
-
-    @property
-    def soca_backup_plan(self) -> Optional[str]:
-        return self.get_tag(constants.IDEA_TAG_BACKUP_PLAN)
 
     @property
     def soca_scaling_mode(self) -> Optional[str]:

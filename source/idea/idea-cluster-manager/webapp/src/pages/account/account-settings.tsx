@@ -12,13 +12,14 @@
  */
 
 import ApiTokens from './api-tokens'
+import ChangePasswordDialog from './change-password'
 import React, {Component, RefObject} from "react";
 
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
-import {Alert, Box, Button, ButtonDropdown, ColumnLayout, Container, FormField, Header, Select, SpaceBetween, StatusIndicator, Table, Tabs} from "@cloudscape-design/components";
-import {TableProps} from "@cloudscape-design/components/table";
-import {KeyValue, KeyValueGroup} from "../../components/key-value";
-import {CopyToClipBoard, ProjectBedrockModels} from "../../components/common";
+import {Alert, Box, Button, ButtonDropdown, Container, FormField, Header, Select, SpaceBetween, StatusIndicator, Table, Tabs, Toggle} from "../../ui";
+import {applyTheme} from "../../common/theme";
+import type {TableProps} from "../../ui";
+import {ProjectBedrockModels} from "../../components/common";
 import {AuthClient, ProjectsClient} from "../../client";
 import {AppContext} from "../../common";
 import {AuthService} from "../../service";
@@ -27,14 +28,19 @@ import IdeaForm from "../../components/form";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
 import Utils from "../../common/utils";
-import dot from "dot-object";
+import * as dot from "../../common/dot";
 import {Constants} from "../../common/constants";
+import {formatDateTime} from "../../common/dates";
+import "./account-settings.css";
 
 export interface AccountSettingsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
 }
 
 export interface AccountSettingsState {
+    changingPassword?: boolean
+    darkMode?: boolean
+    compactMode?: boolean
     user: User | null
     userError: boolean
     usersInGroup: User[] | null
@@ -53,8 +59,8 @@ const MY_PROJECTS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>
     },
     {
         id: 'name',
-        header: 'Project Code',
-        cell: project => project.name
+        header: 'Project code',
+        cell: project => <span className="mono">{project.name}</span>
     },
     {
         id: 'description',
@@ -76,11 +82,12 @@ const MY_PROJECTS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<Project>
 
 const LANDING_OPTIONS = [
     {label: 'Cluster default', value: ''},
+    {label: 'Home', value: 'home'},
     {label: 'My jobs', value: 'my-jobs'},
     {label: 'My desktops', value: 'my-desktops'},
     {label: 'Files', value: 'files'},
     {label: 'My costs', value: 'my-costs'},
-    {label: 'Reports', value: 'reports'}
+    {label: 'Dashboards', value: 'reports'}
 ]
 
 const landingOptions = () => LANDING_OPTIONS.filter(option => option.value !== 'reports' || AppContext.get().getClusterSettingsService().isCustomDashboardEnabled());
@@ -89,20 +96,34 @@ const landingOptions = () => LANDING_OPTIONS.filter(option => option.value !== '
 // component as the script workbench.
 const MY_PROJECTS_BEDROCK_COLUMN_DEFINITION: TableProps.ColumnDefinition<Project> = {
     id: 'bedrock-models',
-    header: 'AI Models',
+    header: 'AI models',
     minWidth: 260,
     cell: project => <ProjectBedrockModels project={project}/>
 }
 
+/** label, value, and whether the value is long (an email, a path, a list), so it takes a whole row on a phone */
+type Field = [string, React.ReactNode, boolean?]
+
+/** Label over value, in a grid: short values pair up two to a row on a phone, long ones take the row. */
+const Fields = ({items}: {items: Field[]}) => <dl className="acct-fields">
+    {items.map(([label, value, wide]) => <div key={label} className={wide ? 'ui-kv__pair acct-fields__wide' : 'ui-kv__pair'}>
+        <dt className="ui-kv__label">{label}</dt>
+        <dd className="ui-kv__value">{value}</dd>
+    </div>)}
+</dl>
+
+const createdOn = (value?: string | number) => {
+    const date = value == null ? null : new Date(value)
+    return date && !Number.isNaN(date.getTime()) ? formatDateTime(date) : '—'
+}
+
 class AccountSettings extends Component<AccountSettingsProps, AccountSettingsState> {
 
-    changePasswordForm: RefObject<IdeaForm | null>
     addUserToGroupForm: RefObject<IdeaForm | null>
     removeUserFromGroupForm: RefObject<IdeaForm | null>
 
     constructor(props: AccountSettingsProps) {
         super(props);
-        this.changePasswordForm = React.createRef()
         this.addUserToGroupForm = React.createRef()
         this.removeUserFromGroupForm = React.createRef()
         this.state = {
@@ -160,9 +181,6 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
         })
     }
 
-    getChangePasswordForm(): IdeaForm {
-        return this.changePasswordForm.current!
-    }
 
     getAddUserToGroupForm(): IdeaForm {
         return this.addUserToGroupForm.current!
@@ -327,56 +345,12 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
             ]}/>
     }
 
-    buildChangePasswordForm() {
-        return <IdeaForm
-            ref={this.changePasswordForm}
-            name="change-password"
-            title="Change Password"
-            modal={true}
-            modalSize="medium"
-            onSubmit={() => {
-                if (!this.getChangePasswordForm().validate()) {
-                    return Promise.resolve(false)
-                }
-                let values: any = this.getChangePasswordForm().getValues()
-
-                return this.getAuthClient().changePassword(values).then(() => {
-                    return this.getAuthClient().globalSignOut({}).then(() => {
-                        this.getChangePasswordForm().hideModal()
-                        return AppContext.get().auth().logout().then(() => {
-                            return true
-                        })
-                    }).catch(error => {
-                        this.getChangePasswordForm().setError(error.errorCode, error.message)
-                        return false
-                    })
-                }).catch(error => {
-                    this.getChangePasswordForm().setError(error.errorCode, error.message)
-                    return false
-                })
-            }}
-            params={[
-                {
-                    name: 'old_password',
-                    title: 'Old Password',
-                    description: 'Enter your current password',
-                    param_type: 'password',
-                    data_type: 'str',
-                    validate: {
-                        required: true
-                    }
-                },
-                {
-                    name: 'new_password',
-                    title: 'New Password',
-                    description: 'Enter your new password',
-                    param_type: 'new-password',
-                    data_type: 'str',
-                    validate: {
-                        required: true
-                    }
-                }
-            ]}/>
+    /** The same switches as Preferences in the account menu, which reads them afresh when it opens. */
+    setTheme(darkMode: boolean, compactMode: boolean) {
+        AppContext.get().setDarkMode(darkMode)
+        AppContext.get().setCompactMode(compactMode)
+        applyTheme(darkMode, compactMode)
+        this.setState({darkMode, compactMode})
     }
 
     render() {
@@ -394,7 +368,7 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
                     return `1 day`
                 }
             }
-            return 'Password Expired'
+            return 'Expired'
         }
 
         const getUsersInGroup = () => {
@@ -413,25 +387,13 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                tools={this.props.tools}
-                toolsOpen={this.props.toolsOpen}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
                 onSideNavChange={this.props.onSideNavChange}
                 onFlashbarChange={this.props.onFlashbarChange}
                 flashbarItems={this.props.flashbarItems}
-                breadcrumbItems={[
-                    {
-                        text: 'IDEA',
-                        href: '#/'
-                    },
-                    {
-                        text: 'My account',
-                        href: '#'
-                    }
-                ]}
+                breadcrumbItems={[{text: 'My account', href: ''}]}
                 header={
                     <Header
                         variant="h1"
@@ -454,67 +416,80 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
                                             id: 'remove-user-from-group',
                                             text: 'Remove someone from my group'
                                         }
-                                    ]}>Actions</ButtonDropdown>
+                                    ]}>My group</ButtonDropdown>
                                 {/* with single sign-on the password belongs to the identity provider */}
-                                {!Utils.isSsoEnabled() && <Button variant="primary" onClick={() => {
-                                    this.getChangePasswordForm().showModal()
-                                }}>Change Password</Button>}
+                                {/* occasional, so a normal button: copper is for the page's task, and this page has none */}
+                                {!Utils.isSsoEnabled() && <Button onClick={() => this.setState({changingPassword: true})}>Change password</Button>}
                             </SpaceBetween>
                         }
-                    > My account</Header>}
+                    >My account</Header>}
                 contentType={"default"}
                 content={
                     <div>
-                        {this.buildChangePasswordForm()}
+                        <ChangePasswordDialog visible={!!this.state.changingPassword} onClose={() => this.setState({changingPassword: false})}/>
                         {this.buildAddUserToGroupForm()}
                         {this.buildRemoveUserFromGroupForm()}
-                        <ColumnLayout columns={1}>
+                        <div className="acct-page">
                             <Container>
                                 <Tabs
                                     tabs={[
                                         {
                                             id: 'profile',
-                                            label: 'My Profile',
+                                            label: 'Profile',
                                             content: this.state.userError ? (
                                                 <Alert type="error" action={<Button onClick={() => this.loadProfile()}>Retry</Button>}>Could not load your profile.</Alert>
                                             ) : (
-                                                this.state.user &&
-                                                <ColumnLayout columns={2}>
-                                                    <KeyValueGroup title="My Profile">
-                                                        <KeyValue title="Username" value={this.state.user?.username}/>
-                                                        <KeyValue title="Email" value={this.state.user?.email}/>
-                                                        <KeyValue title="Home Directory" value={this.state.user?.home_dir}/>
-                                                        <KeyValue title="Shell" value={this.state.user?.login_shell}/>
-                                                        <KeyValue title="Administrator" value={this.state.user?.sudo} type="boolean"/>
-                                                        <KeyValue title="Created On" value={new Date(this.state.user?.created_on!).toLocaleString()}/>
-                                                        {isPasswordRotationApplicable() && <KeyValue title="Password Expires In" value={getPasswordExpiresIn()}/>}
-                                                    </KeyValueGroup>
-                                                    <FormField label="Landing page" description="Choose where the portal opens after sign-in.">
-                                                        <Select
-                                                            selectedOption={landingOptions().find(option => option.value === (this.state.user?.landing_page === 'home' ? 'my-costs' : this.state.user?.landing_page || '')) ?? LANDING_OPTIONS[0]}
-                                                            onChange={event => this.updateLandingPage(event.detail.selectedOption.value ?? '')}
-                                                            options={landingOptions()}
-                                                            disabled={this.state.savingLandingPage}
-                                                        />
-                                                    </FormField>
-                                                    <KeyValueGroup title="Linux account">
-                                                        <KeyValue title="User ID" value={this.state.user?.uid}/>
-                                                        <KeyValue title="Group ID" value={this.state.user?.gid}/>
-                                                        <KeyValue title="Group" value={this.state.user.group_name}/>
-                                                        <KeyValue title="Other people in my group" value={this.state.usersInGroupError ? 'Could not load group members.' : getUsersInGroup()}/>
-                                                    </KeyValueGroup>
-                                                </ColumnLayout>
+                                                this.state.user && <div className="acct-profile">
+                                                    <Fields items={[
+                                                        // short values pair up on a phone; the long ones (and the date) take a row
+                                                        ['Username', <span className="mono">{this.state.user.username}</span>],
+                                                        ['Administrator', this.state.user.sudo ? 'Yes' : 'No'],
+                                                        ['Email', this.state.user.email || '—', true],
+                                                        ['Home directory', <span className="mono">{this.state.user.home_dir || '—'}</span>, true],
+                                                        ['Shell', <span className="mono">{this.state.user.login_shell || '—'}</span>],
+                                                        ...(isPasswordRotationApplicable() ? [['Password expires in', <span className="mono">{getPasswordExpiresIn()}</span>] as Field] : []),
+                                                        ['Created', <span className="mono">{createdOn(this.state.user.created_on)}</span>, true]
+                                                    ]}/>
+                                                    <section className="acct-section" aria-labelledby="acct-linux">
+                                                        <h3 id="acct-linux" className="acct-section__title">Linux account</h3>
+                                                        <Fields items={[
+                                                            ['User ID', <span className="mono">{this.state.user.uid ?? '—'}</span>],
+                                                            ['Group ID', <span className="mono">{this.state.user.gid ?? '—'}</span>],
+                                                            ['Group', <span className="mono">{this.state.user.group_name || '—'}</span>],
+                                                            ['Other people in my group', this.state.usersInGroupError ? 'Could not load group members.'
+                                                                : this.state.usersInGroup == null ? 'Reading…' : getUsersInGroup().join(', ') || 'None', true]
+                                                        ]}/>
+                                                    </section>
+                                                    <section className="acct-section" aria-labelledby="acct-preferences">
+                                                        <h3 id="acct-preferences" className="acct-section__title acct-section__title--caption">Preferences</h3>
+                                                        <p className="acct-section__caption">Dark mode and compact mode are saved in this browser.</p>
+                                                        <div className="acct-landing">
+                                                            <FormField label="Landing page" description="Where the portal opens after you sign in.">
+                                                                <Select
+                                                                    selectedOption={landingOptions().find(option => option.value === (this.state.user?.landing_page || '')) ?? LANDING_OPTIONS[0]}
+                                                                    onChange={event => this.updateLandingPage(event.detail.selectedOption.value ?? '')}
+                                                                    options={landingOptions()}
+                                                                    disabled={this.state.savingLandingPage}
+                                                                />
+                                                            </FormField>
+                                                            <Toggle checked={this.state.darkMode ?? AppContext.get().isDarkMode()} description="Dark is the default. Light is for bright rooms."
+                                                                onChange={event => this.setTheme(event.detail.checked, this.state.compactMode ?? AppContext.get().isCompactMode())}>Dark mode</Toggle>
+                                                            <Toggle checked={this.state.compactMode ?? AppContext.get().isCompactMode()} description="Shorter table rows and tighter panels."
+                                                                onChange={event => this.setTheme(this.state.darkMode ?? AppContext.get().isDarkMode(), event.detail.checked)}>Compact mode</Toggle>
+                                                        </div>
+                                                    </section>
+                                                </div>
                                             )
                                         },
                                         {
                                             id: 'projects',
-                                            label: 'My Projects',
+                                            label: 'Projects',
                                             content: (
                                                 <Table
                                                     variant="embedded"
                                                     items={this.state.projects ?? []}
                                                     loading={this.state.projects === null}
-                                                    loadingText="Retrieving your projects ..."
+                                                    loadingText="Reading your projects"
                                                     columnDefinitions={(this.state.bedrockEnabled) ? [...MY_PROJECTS_TABLE_COLUMN_DEFINITIONS, MY_PROJECTS_BEDROCK_COLUMN_DEFINITION] : MY_PROJECTS_TABLE_COLUMN_DEFINITIONS}
                                                     empty={this.state.projectsError
                                                         ? <Box textAlign="center" color="inherit">
@@ -533,7 +508,7 @@ class AccountSettings extends Component<AccountSettingsProps, AccountSettingsSta
                                 />
                             </Container>
                             <ApiTokens/>
-                        </ColumnLayout>
+                        </div>
                     </div>
                 }/>
         )

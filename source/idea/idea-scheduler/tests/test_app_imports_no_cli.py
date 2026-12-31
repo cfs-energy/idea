@@ -1,6 +1,5 @@
 """
-App code must never import cli modules. prettytable is a scheduler runtime dependency (the
-OpenPBS invocation context uses it), so only the module boundary is asserted here, plus an
+App code must never import cli modules: the module boundary is asserted here, plus an
 import smoke test of the image service.
 """
 

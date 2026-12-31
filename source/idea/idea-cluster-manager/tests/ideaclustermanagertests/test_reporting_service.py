@@ -1706,7 +1706,9 @@ def test_period_bounded_read_gives_the_same_insights_as_the_full_read(monkeypatc
     from ideaclustermanager.app.reporting.insights_service import InsightsService
     from ideaclustermanager.app.costs.my_costs_service import MyCostsService
 
-    monkeypatch.setattr(MyCostsService, '_ondemand_price', lambda self, kind: 0.1)
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, kind, base_os=None: 0.1
+    )
     monkeypatch.setattr(
         MyCostsService, '_prefetch_running_hours', lambda self, *args: None
     )
@@ -1808,7 +1810,9 @@ def test_a_wrong_period_filter_changes_the_report_and_insights(monkeypatch, wron
     from ideaclustermanager.app.reporting.insights_service import InsightsService
     from ideaclustermanager.app.costs.my_costs_service import MyCostsService
 
-    monkeypatch.setattr(MyCostsService, '_ondemand_price', lambda self, kind: 0.1)
+    monkeypatch.setattr(
+        MyCostsService, '_ondemand_price', lambda self, kind, base_os=None: 0.1
+    )
     monkeypatch.setattr(
         MyCostsService, '_prefetch_running_hours', lambda self, *args: None
     )
@@ -1934,3 +1938,35 @@ def test_unprocessed_heads_are_retried_and_never_read_as_missing(monkeypatch):
     batch.side_effect = lambda RequestItems: dict(UnprocessedKeys=RequestItems)
     with pytest.raises(RuntimeError):
         store.batch_heads(['a'])
+
+
+def test_project_job_spend_is_the_billed_spend_tagged_with_the_project():
+    value = data()
+    value['projects'] = {'project-id': 'Project title'}
+    value['project_names'] = {'Research Team': 'project-id'}
+    value['jobs'] = [job(project='Research Team')]
+    value['bills'] = dict(
+        storage={},
+        compute={
+            period().start_date: {
+                'rows': [
+                    ['scheduler', 'research_team', 'former', 4.0],
+                    ['scheduler', 'gone', 'former', 1.0],
+                    ['scheduler', 'unknown', 'former', 2.0],
+                    # the scheduler host: no owner, no project's spend
+                    ['scheduler', 'research_team', 'unknown', 50.0],
+                    ['vdc', 'research_team', 'former', 9.0],
+                ]
+            }
+        },
+        billed_through=period().start_date,
+        modules={'jobs': 'scheduler'},
+    )
+    tables, _, _, _ = build(value)
+    spend = {row['key']: row['spend_by_facet']['jobs'] for row in tables['project']}
+    assert spend['project-id'] == 4
+    assert spend['!historical-name:gone'] == 1
+    assert spend['!unassigned'] == 2
+    row = next(row for row in tables['project'] if row['key'] == 'project-id')
+    assert row['spend_total'] == 4
+    assert row['coverage']['jobs']['status'] == 'partial'

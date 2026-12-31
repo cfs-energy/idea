@@ -11,87 +11,22 @@
  * and limitations under the License.
  */
 
-import {Box, Button, Header, Modal, Tabs} from "@cloudscape-design/components";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {faDownload, faExternalLinkAlt} from "@fortawesome/free-solid-svg-icons";
-import React from "react";
+import {Box, Button, Header, Modal, Select, SpaceBetween, Tabs, TextContent, usePhone} from "../../../ui";
+import React, {useState} from "react";
 import {VirtualDesktopSession} from "../../../client/data-model";
 import {AppContext} from "../../../common";
 
-function downloadDcvClient(os: string) {
-    try {
-        const client_settings = AppContext.get()?.getClusterSettingsService()?.globalSettings?.package_config?.dcv?.clients;
-        if (!client_settings) {
-            console.warn('DCV client settings not available');
-            return;
-        }
-
-        if (os === 'windows-zip' && client_settings.windows?.zip?.url) {
-            window.open(client_settings.windows.zip.url);
-        } else if (os === 'windows-msi' && client_settings.windows?.msi?.url) {
-            window.open(client_settings.windows.msi.url);
-        } else if (os === 'macos-m1' && client_settings.macos?.m1?.url) {
-            window.open(client_settings.macos.m1.url);
-        } else if (os === 'macos-intel' && client_settings.macos?.intel?.url) {
-            window.open(client_settings.macos.intel.url);
-        } else if (os === 'linux-rhel_centos7' && client_settings.linux?.rhel_centos7?.url) {
-            window.open(client_settings.linux.rhel_centos7.url);
-        } else if (os === 'linux-rhel_centos_rocky8' && client_settings.linux?.rhel_centos_rocky8?.url) {
-            window.open(client_settings.linux.rhel_centos_rocky8.url);
-        } else if (os === 'linux-rhel_centos_rocky9' && client_settings.linux?.rhel_centos_rocky9?.url) {
-            window.open(client_settings.linux.rhel_centos_rocky9.url);
-        } else if (os === 'linux-suse15' && client_settings.linux?.suse15?.url) {
-            window.open(client_settings.linux.suse15.url);
-        } else if (os === 'ubuntu-ubuntu2004' && client_settings.linux?.ubuntu2004?.url) {
-            window.open(client_settings.linux.ubuntu2004.url);
-        } else if (os === 'ubuntu-ubuntu2204' && client_settings.linux?.ubuntu2204?.url) {
-            window.open(client_settings.linux.ubuntu2204.url);
-        } else if (os === 'ubuntu-ubuntu2404' && client_settings.linux?.ubuntu2404?.url) {
-            window.open(client_settings.linux.ubuntu2404.url);
-        }
-    } catch (error) {
-        console.error('Error downloading DCV client:', error);
-    }
+// package_config.dcv.clients.<group>.<flavor>.{url,label}; the label falls back to these
+const CLIENTS: {[os: string]: [string, string, string][]} = {
+    windows: [['windows', 'zip', 'Windows (ZIP)'], ['windows', 'msi', 'Windows (MSI)']],
+    mac: [['macos', 'm1', 'macOS (Apple Silicon)'], ['macos', 'intel', 'macOS (Intel)']],
+    linux: [['linux', 'rhel_centos7', 'RHEL/CentOS 7'], ['linux', 'rhel_centos_rocky8', 'RHEL/CentOS/Rocky 8'], ['linux', 'rhel_centos_rocky9', 'RHEL/CentOS/Rocky 9'], ['linux', 'suse15', 'SUSE 15']],
+    ubuntu: [['linux', 'ubuntu2004', 'Ubuntu 20.04'], ['linux', 'ubuntu2204', 'Ubuntu 22.04'], ['linux', 'ubuntu2404', 'Ubuntu 24.04']],
 }
 
-function getDCVClientLabelForOSFlavor(os: string): string {
-    try {
-        const client_settings = AppContext.get()?.getClusterSettingsService()?.globalSettings?.package_config?.dcv?.clients;
-
-        if (!client_settings) {
-            console.warn('DCV client settings not available');
-            return os; // Return the OS name as fallback
-        }
-
-        // Safe property access with optional chaining
-        if (os === 'windows-zip') {
-            return client_settings.windows?.zip?.label || 'Windows (ZIP)';
-        } else if (os === 'windows-msi') {
-            return client_settings.windows?.msi?.label || 'Windows (MSI)';
-        } else if (os === 'macos-m1') {
-            return client_settings.macos?.m1?.label || 'macOS (Apple Silicon)';
-        } else if (os === 'macos-intel') {
-            return client_settings.macos?.intel?.label || 'macOS (Intel)';
-        } else if (os === 'linux-rhel_centos7') {
-            return client_settings.linux?.rhel_centos7?.label || 'RHEL/CentOS 7';
-        } else if (os === 'linux-rhel_centos_rocky8') {
-            return client_settings.linux?.rhel_centos_rocky8?.label || 'RHEL/CentOS/Rocky 8';
-        } else if (os === 'linux-rhel_centos_rocky9') {
-            return client_settings.linux?.rhel_centos_rocky9?.label || 'RHEL/CentOS/Rocky 9';
-        } else if (os === 'linux-suse15') {
-            return client_settings.linux?.suse15?.label || 'SUSE 15';
-        } else if (os === 'ubuntu-ubuntu2004') {
-            return client_settings.linux?.ubuntu2004?.label || 'Ubuntu 20.04';
-        } else if (os === 'ubuntu-ubuntu2204') {
-            return client_settings.linux?.ubuntu2204?.label || 'Ubuntu 22.04';
-        } else if (os === 'ubuntu-ubuntu2404') {
-            return client_settings.linux?.ubuntu2404?.label || 'Ubuntu 24.04';
-        }
-        return os; // Return the OS name as fallback
-    } catch (error) {
-        console.error('Error getting DCV client label:', error);
-        return os; // Return the OS name as fallback
-    }
+function clientDownload(group: string, flavor: string, fallback: string): {label: string, url?: string} {
+    const entry = AppContext.get()?.getClusterSettingsService()?.globalSettings?.package_config?.dcv?.clients?.[group]?.[flavor]
+    return {label: entry?.label || fallback, url: entry?.url || undefined}
 }
 
 export interface DcvClientHelpModalProps {
@@ -102,140 +37,63 @@ export interface DcvClientHelpModalProps {
     visible: boolean
 }
 
+// the tab for the computer the person is on; the browser tab is the one that always works
+function platformTab(): string {
+    const platform = typeof navigator === 'undefined' ? '' : `${navigator.platform} ${navigator.userAgent}`
+    if (/Win/i.test(platform)) return 'dcv-native-windows'
+    if (/Mac/i.test(platform)) return 'dcv-native-mac-os'
+    if (/Linux|X11/i.test(platform)) return 'dcv-native-linux'
+    return 'web-browser'
+}
+
 export function DcvClientHelpModal(props: DcvClientHelpModalProps) {
+    const [tab, setTab] = useState(platformTab)
+    const phone = usePhone()
+    const ready = props.session.state === 'READY'
+    const native = (os: string, name: string) => <SpaceBetween size="s">
+        <TextContent><p><strong>Step 1.</strong> Download the DCV {name} client.</p></TextContent>
+        <SpaceBetween size="xs" direction="horizontal">
+            {CLIENTS[os].map(([group, flavor, fallback]) => {
+                const client = clientDownload(group, flavor, fallback)
+                return <Button key={flavor} variant="link" iconName="download" href={client.url} target="_blank"
+                               disabled={!client.url} disabledReason="This cluster has no download for it.">{client.label}</Button>
+            })}
+        </SpaceBetween>
+        <TextContent><p><strong>Step 2.</strong> Install the DCV client on your computer.</p></TextContent>
+        <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+            <TextContent><p><strong>Step 3.</strong> Download this desktop's connection file (.dcv).</p></TextContent>
+            <Button disabled={!ready} disabledReason="You can download it when the desktop is ready." variant="link" iconName="download"
+                    onClick={() => props.onDownloadDcvSessionFile(props.session).finally()}>Download</Button>
+            {!ready && <span className="vd-quiet">Available when the desktop is ready</span>}
+        </SpaceBetween>
+        <TextContent><p><strong>Step 4.</strong> Open the .dcv file with the DCV client.</p></TextContent>
+    </SpaceBetween>
+    const tabs = [
+                {label: 'Windows', id: 'dcv-native-windows', content: native('windows', 'Windows')},
+                {label: 'macOS', id: 'dcv-native-mac-os', content: native('mac', 'macOS')},
+                {label: 'Linux', id: 'dcv-native-linux', content: native('linux', 'Linux')},
+                {label: 'Ubuntu', id: 'dcv-native-ubuntu', content: native('ubuntu', 'Ubuntu')},
+                {
+                    label: 'Browser', id: 'web-browser', content: <SpaceBetween size="s">
+                        <Box>Open it in this browser tab. Nothing to install.</Box>
+                        <Box><Button disabled={!ready} disabledReason="You can connect when the desktop is ready." variant="primary" iconName="external"
+                                     onClick={() => props.onLaunchSession(props.session).finally()}>Connect</Button></Box>
+                    </SpaceBetween>
+                }
+    ]
     return (
         <Modal visible={props.visible}
                onDismiss={props.onDismiss}
                size="large"
-               header={
-                   <Header>How to connect to your Virtual Desktop?</Header>
-               }
-               footer={
-                   <Box float="right">
-                       <Button variant="primary" onClick={props.onDismiss}>Close</Button>
-                   </Box>
-               }
-        >
-
-            <Tabs tabs={[
-                {
-                    label: 'Windows',
-                    id: 'dcv-native-windows',
-                    content: (
-                        <div>
-                            <p>
-                                <strong>Step 1)</strong> Download DCV Windows Client.
-                            </p>
-                            <p>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('windows-zip')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('windows-zip')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('windows-msi')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('windows-msi')}</Button>
-                            </p>
-                            <p>
-                                <strong>Step 2)</strong> Install the DCV client on your computer.
-                            </p>
-                            <p>
-                                <strong>Step 3)</strong> Download your virtual desktop connection file. (DCV Session File)
-                                <Button disabled={props.session.state !== 'READY'} variant={"link"} onClick={() => props.onDownloadDcvSessionFile(props.session).finally()}><FontAwesomeIcon icon={faDownload}/> Download</Button>
-                            </p>
-                            <p>
-                                <strong>Step 4)</strong> Open your .dcv (DCV Session File) with DCV viewer client.
-                            </p>
-                        </div>
-                    )
-                },
-                {
-                    label: 'Mac OS',
-                    id: 'dcv-native-mac-os',
-                    content: (
-                        <div>
-                            <p>
-                                <strong>Step 1)</strong> Download DCV MacOS Client.
-                            </p>
-                            <p>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('macos-m1')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('macos-m1')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('macos-intel')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('macos-intel')}</Button>
-                            </p>
-                            <p>
-                                <strong>Step 2)</strong> Install the DCV client on your computer.
-                            </p>
-                            <p>
-                                <strong>Step 3)</strong> Download your virtual desktop connection file. (DCV Session File)
-                                <Button disabled={props.session.state !== 'READY'} variant={"link"} onClick={() => props.onDownloadDcvSessionFile(props.session).finally()}><FontAwesomeIcon icon={faDownload}/> Download</Button>
-                            </p>
-                            <p>
-                                <strong>Step 4)</strong> Open your .dcv (DCV Session File) with DCV viewer client.
-                            </p>
-                        </div>
-                    )
-                },
-                {
-                    label: 'Linux',
-                    id: 'dcv-native-linux',
-                    content: (
-                        <div>
-                            <p>
-                                <strong>Step 1)</strong> Download DCV Linux Client.
-                            </p>
-                            <p>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('linux-rhel_centos7')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('linux-rhel_centos7')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('linux-rhel_centos_rocky8')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('linux-rhel_centos_rocky8')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('linux-rhel_centos_rocky9')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('linux-rhel_centos_rocky9')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('linux-suse15')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('linux-suse15')}</Button>
-                            </p>
-                            <p>
-                                <strong>Step 2)</strong> Install the DCV client on your computer.
-                            </p>
-                            <p>
-                                <strong>Step 3)</strong> Download your virtual desktop connection file. (DCV Session File)
-                                <Button disabled={props.session.state !== 'READY'} variant={"link"} onClick={() => props.onDownloadDcvSessionFile(props.session).finally()}><FontAwesomeIcon icon={faDownload}/> Download</Button>
-                            </p>
-                            <p>
-                                <strong>Step 4)</strong> Open your .dcv (DCV Session File) with DCV viewer client.
-                            </p>
-                        </div>
-                    )
-                },
-                {
-                    label: 'Ubuntu',
-                    content: (
-                        <div>
-                            <p>
-                                <strong>Step 1)</strong> Download DCV Ubuntu Client.
-                            </p>
-                            <p>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('ubuntu-ubuntu2004')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('ubuntu-ubuntu2004')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('ubuntu-ubuntu2204')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('ubuntu-ubuntu2204')}</Button>
-                                <Button variant={"link"} onClick={() => downloadDcvClient('ubuntu-ubuntu2404')}><FontAwesomeIcon icon={faDownload}/> {getDCVClientLabelForOSFlavor('ubuntu-ubuntu2404')}</Button>
-                            </p>
-                            <p>
-                                <strong>Step 2)</strong> Install the DCV client on your computer.
-                            </p>
-                            <p>
-                                <strong>Step 3)</strong> Download your virtual desktop connection file. (DCV Session File)
-                                <Button disabled={props.session.state !== 'READY'} variant={"link"} onClick={() => props.onDownloadDcvSessionFile(props.session).finally()}><FontAwesomeIcon icon={faDownload}/> Download</Button>
-                            </p>
-                            <p>
-                                <strong>Step 4)</strong> Open your .dcv (DCV Session File) with DCV viewer client.
-                            </p>
-                        </div>
-                    ),
-                    id: 'dcv-native-ubuntu'
-                },
-                {
-                    label: 'Web Browser',
-                    id: 'web-browser',
-                    content: (
-                        <div>
-                            <p>
-                                Connect using your Web Browser (One-Click).
-                            </p>
-                            <p>
-                                <Button disabled={props.session.state !== 'READY'} variant="primary" onClick={() => props.onLaunchSession(props.session).finally()}><FontAwesomeIcon icon={faExternalLinkAlt}/> Connect</Button>
-                            </p>
-                        </div>
-                    )
-                }
-            ]}/>
+               header={<Header>{`Connect to ${props.session.name}`}</Header>}
+               footer={<Box float="right"><Button variant="normal" onClick={props.onDismiss}>Close</Button></Box>}>
+            {phone
+                ? <SpaceBetween size="s">
+                    <Select ariaLabel="Client" selectedOption={tabs.find(t => t.id === tab)!} onChange={({detail}) => setTab(detail.selectedOption.value!)}
+                            options={tabs.map(t => ({label: t.label, value: t.id}))}/>
+                    {tabs.find(t => t.id === tab)!.content}
+                </SpaceBetween>
+                : <Tabs activeTabId={tab} onChange={({detail}) => setTab(detail.activeTabId)} tabs={tabs}/>}
         </Modal>
     )
 }

@@ -107,10 +107,6 @@ class CloudWatchAgentLogFileOptions(SocaBaseModel):
     # Specifies what to use as the log group name in CloudWatch Logs.
     log_group_name: str
     log_stream_name: str
-    # shortcut: kept so existing callers still validate, never rendered; drop it once none set it
-    # Hosts may not set retention: the deploy and the scheduler set it when they create the
-    # group, so an agent asking for it only logs a refused call.
-    retention_in_days: Optional[int] = Field(default=None)
     auto_removal: Optional[bool] = Field(default=None)
     filters: Optional[List[CloudWatchAgentLogFileFilter]] = Field(default=None)
     # valid values are UTC and Local
@@ -278,14 +274,11 @@ class CloudWatchAgentConfig:
                 options.logs.force_flush_interval,
                 self.DEFAULT_LOGS_FORCE_FLUSH_INTERVAL,
             )
-            collected_log_files = []
-            # Only process files if they exist
-            if Utils.is_not_empty(options.logs.files):
-                for file_config in options.logs.files:
-                    entry = Utils.to_dict(file_config)
-                    entry.pop('retention_in_days', None)
-                    collected_log_files.append(entry)
-            self.collected_log_files = collected_log_files
+            # Hosts never ask for retention: the deploy and the scheduler set it when they
+            # create the group, so an agent asking for it would only log a refused call.
+            self.collected_log_files = [
+                Utils.to_dict(file_config) for file_config in options.logs.files or []
+            ]
 
     def build(self) -> Dict:
         context = {

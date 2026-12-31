@@ -172,6 +172,16 @@ def started_on_item(record: ImageBuildRecord) -> Optional[int]:
     return ImageBuildRecordsDB.to_item(record).get('started_on')
 
 
+def _stack_is_launchable(stack: VirtualDesktopSoftwareStack) -> bool:
+    """a stack is eligible for automatic rebuilds only when enabled and allowed to launch"""
+    if stack.enabled is False:
+        return False
+    base_os = getattr(stack.base_os, 'value', stack.base_os) or ''
+    if base_os in constants.SUNSET_BASEOS and not stack.allow_sunset_os:
+        return False
+    return True
+
+
 class DesktopImagePipeline:
     def __init__(
         self,
@@ -796,10 +806,30 @@ class DesktopImagePipeline:
         if record.status in ACTIVE:
             self._start(record, blocking=blocking)
 
+    def _has_launchable_target(
+        self,
+        record: ImageBuildRecord,
+        stacks: List[VirtualDesktopSoftwareStack],
+    ) -> bool:
+        """true when at least one stack this row serves is enabled and allowed for new desktops"""
+        targets = self.targets_for(record, stacks)
+        if not targets:
+            # GPU rows can exist for a non-base GPU stack alongside a CPU base stack
+            variant = variant_of(record)
+            targets = [
+                s
+                for s in stacks
+                if (getattr(s.base_os, 'value', s.base_os) or '') == record.base_os
+                and self._stack_arch(s) == record.architecture
+                and self._stack_variant(s) == variant
+            ]
+        return any(_stack_is_launchable(s) for s in targets)
+
     def _release_trigger(self):
         config = self.context.config()
         baked = config.get_string(BAKED_RELEASE_KEY, default=None)
-        rows = self.seed_rows()
+        stacks = self._all_stacks()
+        rows = self.seed_rows(stacks)
         # a row baked today waits for tomorrow's tick; the release stays unsettled till then
         waiting = False
         for record in rows:
@@ -808,6 +838,7 @@ class DesktopImagePipeline:
                 and not record.pinned
                 and not record.rollback_hold
                 and not record.is_in_flight()
+                and self._has_launchable_target(record, stacks)
             ):
                 if self.queue(record, ImageBuildTrigger.RELEASE)[0] == 'baked_today':
                     waiting = True
@@ -845,8 +876,11 @@ class DesktopImagePipeline:
         if not self._claim_config(LAST_RUN_KEY, last_ms, int(now.timestamp() * 1000)):
             return
         queued = []
-        for record in self.seed_rows():
+        stacks = self._all_stacks()
+        for record in self.seed_rows(stacks):
             if record.pinned or record.rollback_hold or record.is_in_flight():
+                continue
+            if not self._has_launchable_target(record, stacks):
                 continue
             # every row, changed or not: repositories move between vendor images, and an image
             # only carries their fixes by being baked again. one row failing must not skip the rest

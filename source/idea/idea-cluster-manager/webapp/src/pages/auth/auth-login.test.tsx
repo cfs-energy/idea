@@ -23,7 +23,7 @@ it.each(['FAIL', 'SUCCESS', undefined])('shows login when automatic SSO stops wi
     const initiate = vi.spyOn(context.auth(), 'initiateSso').mockImplementation(() => new Promise(() => {}));
     render(<MemoryRouter><IdeaAuthLogin/></MemoryRouter>);
     await act(async () => {});
-    const button = screen.getByRole('button', {name: 'Login with SSO'});
+    const button = screen.getByRole('button', {name: 'Sign in with SSO'});
     expect(initiate).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(initiate).toHaveBeenCalledTimes(1);
@@ -88,8 +88,70 @@ describe('sign-in messages', () => {
         const fill = async (label: RegExp, value: string) => fireEvent.change((await screen.findByLabelText(label)).querySelector('input') ?? screen.getByLabelText(label), {target: {value}});
         await fill(/username/i, 'someone');
         await fill(/password/i, 'secret');
-        fireEvent.click(screen.getByRole('button', {name: 'Sign In'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
         expect(await screen.findByText(message)).toBeInTheDocument();
         expect(screen.getByLabelText(/password/i)).toHaveValue(password);
+    });
+});
+
+describe('administrator sign-in and forgot password visibility', () => {
+    it('shows the password form at administrator sign-in even when single sign-on is on, with no hint about the window', async () => {
+        vi.useRealTimers();
+        const context = initTestAppContext();
+        window.idea.app.sso = true;
+        window.idea.app.forgot_password_enabled = false;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        const login = vi.spyOn(context.auth(), 'login').mockRejectedValue({
+            errorCode: 'UNAUTHORIZED_ACCESS',
+            message: 'Invalid username or password'
+        });
+
+        const {container} = render(<MemoryRouter initialEntries={['/auth/administrator']}><IdeaAuthLogin administrator={true}/></MemoryRouter>);
+        const username = await screen.findByLabelText(/username/i);
+        const password = screen.getByLabelText(/password/i);
+        expect(screen.getByRole('heading', {level: 1, name: 'Administrator sign-in'})).toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'Sign in with SSO'})).not.toBeInTheDocument();
+        expect(screen.queryByText(/window|open_until|break glass/i)).not.toBeInTheDocument();
+        expect(container.textContent?.toLowerCase()).not.toMatch(/window|open_until|break glass/);
+
+        fireEvent.change(username, {target: {value: 'clusteradmin'}});
+        fireEvent.change(password, {target: {value: 'wrong-pass'}});
+        fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
+        expect(await screen.findByText('The username or password is not correct.')).toBeInTheDocument();
+        expect(login).toHaveBeenCalledWith('clusteradmin', 'wrong-pass');
+        expect(password).toHaveValue('');
+    });
+
+    it('never links to administrator sign-in from the regular sign-in page', async () => {
+        const context = initTestAppContext();
+        window.idea.app.sso = true;
+        window.idea.app.forgot_password_enabled = false;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        const {container} = render(<MemoryRouter initialEntries={['/auth/login']}><IdeaAuthLogin/></MemoryRouter>);
+        await act(async () => {});
+        expect(container.querySelector('a[href*="administrator"]')).toBeNull();
+        expect(screen.queryByText(/administrator sign-in/i)).not.toBeInTheDocument();
+    });
+
+    it('hides Forgot password in the idea state and shows the administrator instruction instead', async () => {
+        const context = initTestAppContext();
+        window.idea.app.sso = false;
+        window.idea.app.forgot_password_enabled = false;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        render(<MemoryRouter><IdeaAuthLogin/></MemoryRouter>);
+        await act(async () => {});
+        expect(screen.queryByRole('link', {name: 'Forgot password?'})).not.toBeInTheDocument();
+        expect(screen.getByText('Forgot your password? Ask an administrator to set a new one.')).toBeInTheDocument();
+    });
+
+    it('shows the Forgot password link when the user pool issues tokens', async () => {
+        const context = initTestAppContext();
+        window.idea.app.sso = false;
+        window.idea.app.forgot_password_enabled = true;
+        vi.spyOn(context.auth(), 'isLoggedIn').mockResolvedValue(false);
+        render(<MemoryRouter><IdeaAuthLogin/></MemoryRouter>);
+        await act(async () => {});
+        expect(screen.getByRole('link', {name: 'Forgot password?'})).toHaveAttribute('href', '#/auth/forgot-password');
+        expect(screen.queryByText(/Ask an administrator to set a new one/)).not.toBeInTheDocument();
     });
 });

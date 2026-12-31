@@ -11,7 +11,6 @@
 
 from openapi_pydantic import (
     Tag,
-    ExternalDocumentation,
     Schema,
     OpenAPI,
     Paths,
@@ -35,7 +34,7 @@ import logging
 
 from ideasdk.utils import Utils
 from typing import Dict, Type, Optional, List
-from pydantic import BaseModel, AnyHttpUrl
+from pydantic import BaseModel
 
 
 logger = logging.getLogger(__name__)
@@ -53,18 +52,16 @@ class OpenAPITool:
         entries: List[IdeaOpenAPISpecEntry],
         api_doc: Optional[Dict],
         enable_file_transfer_entries: bool = False,
-        module_id: str = None,
         module_version: str = None,
-        server_url: str = None,
     ):
         self.entries = entries
 
         # dynamic variables rendered by SocaServer at run time based on request.
-        self.module_id = Utils.get_as_string(module_id, '{{ module_id }}')
+        self.module_id = '{{ module_id }}'
         self.module_version = Utils.get_as_string(
             module_version, '{{ module_version }}'
         )
-        self.server_url = Utils.get_as_string(server_url, '{{ server_url }}')
+        self.server_url = '{{ server_url }}'
 
         self.enable_file_transfer_entries = Utils.get_as_bool(
             enable_file_transfer_entries, False
@@ -80,18 +77,6 @@ class OpenAPITool:
         doc_tags = Utils.get_value_as_list('tags', self.api_doc_spec, [])
         for doc_tag in doc_tags:
             spec_tag = Tag(name=doc_tag['name'], description=doc_tag['description'])
-            external_docs = Utils.get_value_as_dict('external_docs', doc_tag)
-            if external_docs is not None:
-                external_doc_url = external_docs['url']
-                external_doc_description = Utils.get_value_as_string(
-                    'description', external_docs
-                )
-                spec_tag.externalDocs = ExternalDocumentation(
-                    url=AnyHttpUrl(
-                        url=external_doc_url, scheme=external_doc_url.split(':')[0]
-                    ),
-                    description=external_doc_description,
-                )
             self.spec_tags.append(spec_tag)
 
         # initialize doc entries as a map

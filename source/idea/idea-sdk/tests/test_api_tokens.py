@@ -166,6 +166,31 @@ def test_create_response_is_not_logged_with_payload_tracing(env):
     assert not invocation.is_payload_tracing_enabled()
 
 
+@pytest.mark.parametrize(
+    'namespace, body',
+    [
+        ('Auth.GetUserPrivateKey', {'key_material': 'marker-value'}),
+        ('Auth.InitiateAuth', {'authorization_code': 'marker-value'}),
+        ('Auth.ConfirmForgotPassword', {'confirmation_code': 'marker-value'}),
+        ('Auth.RespondToAuthChallenge', {'session': 'marker-value'}),
+    ],
+)
+def test_sign_in_bodies_are_not_logged_with_payload_tracing(env, namespace, body):
+    env.context.config().get_bool = Mock(return_value=True)
+    logger = Mock()
+    # the setting is on: another namespace is traced
+    other = api_token_invocation(env, 'Accounts.GetUser')
+    assert other.is_payload_tracing_enabled()
+    invocation = api_token_invocation(env, namespace)
+    invocation._logger = logger
+    invocation.response = {'success': True, 'payload': body}
+    invocation.log_request({'payload': body})
+    invocation.log_response()
+    lines = ' '.join(str(call) for call in logger.info.call_args_list)
+    assert namespace in lines
+    assert 'marker-value' not in lines
+
+
 def test_table_is_initialized_using_cluster_table_conventions(env):
     env.context.aws_util().dynamodb_check_table_exists.return_value = False
     env.service.initialize_api_tokens()
@@ -388,3 +413,24 @@ def test_a_token_minted_while_its_owners_tokens_were_deleted_is_refused(env):
     env.service._api_token_cache.clear()
     with pytest.raises(exceptions.SocaException):
         api_token_invocation(env, 'Auth.GetUser').get_authorization()
+
+
+def test_payload_tracing_masks_credentials_wherever_they_are_nested(env):
+    logger = Mock()
+    invocation = api_token_invocation(env, 'Auth.GetUser')
+    invocation._logger = logger
+    invocation.is_payload_tracing_enabled = lambda: True
+    invocation.response = {
+        'success': True,
+        'payload': {
+            'auth': {'access_token': 'at-1', 'refresh_token': 'rt-1'},
+            'items': [{'client_secret': 's-1', 'token_id': 'tid-1'}],
+            'key': {'key_material': 'km-1'},
+        },
+    }
+    invocation.log_request({'payload': {'username': 'user-a', 'password': 'hunter2'}})
+    invocation.log_response()
+    lines = ' '.join(str(call) for call in logger.info.call_args_list)
+    for secret in ('hunter2', 'at-1', 'rt-1', 's-1', 'km-1'):
+        assert secret not in lines
+    assert 'user-a' in lines and 'tid-1' in lines

@@ -2,7 +2,7 @@ import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {vi} from 'vitest';
 import {initTestAppContext} from '../../test-support';
-import IdeaAuthenticatedRoute from './auth-route';
+import IdeaAuthenticatedRoute, {mayOpen} from './auth-route';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -22,7 +22,7 @@ describe.each(['/soca/active-jobs', '/soca/settings'])('access loading at %s', p
         const client = context.client().auth();
         vi.spyOn(client, 'isLoggedIn').mockResolvedValue(true);
         const claims = {
-            username: 'user', groups: [] as string[], issued_at: 1, expires_at: 2,
+            username: 'user', groups: ['cluster-manager-users-module-group'], issued_at: 1, expires_at: 2,
             auth_time: 1, scope: [], email: '', cluster_name: 'test',
             aws_region: 'us-east-1', email_verified: true
         };
@@ -164,4 +164,31 @@ it('cancels pending retries and ignores checks that settle after unmount', async
         await vi.advanceTimersByTimeAsync(30000);
     });
     expect(pending.check).toHaveBeenCalledTimes(2);
+});
+
+describe('pages outside the task map', () => {
+    it('checks account settings and the terminal like any other page', () => {
+        const context = initTestAppContext();
+        const access = vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(false);
+        expect(mayOpen('/home/account-settings', '')).toBe(false);
+        expect(mayOpen('/home/terminal', '')).toBe(false);
+        access.mockReturnValue(true);
+        expect(mayOpen('/home/account-settings', '')).toBe(true);
+        expect(mayOpen('/home/terminal', '')).toBe(true);
+        window.idea.app.web_terminal_enabled = false;
+        expect(mayOpen('/home/terminal', '')).toBe(false);
+    });
+});
+
+it('tells a signed-in person whose account has no access what to do, with no link that comes back here', async () => {
+    const context = initTestAppContext();
+    vi.spyOn(context.auth(), 'isAccessLoaded').mockReturnValue(true);
+    vi.spyOn(context.auth(), 'hasModuleAccess').mockReturnValue(false);
+    vi.spyOn(context.auth(), 'isModuleAdmin').mockReturnValue(false);
+    const logout = vi.spyOn(context.auth(), 'logout').mockResolvedValue(true);
+    render(<MemoryRouter initialEntries={['/home']}><IdeaAuthenticatedRoute isLoggedIn><p>Protected page</p></IdeaAuthenticatedRoute></MemoryRouter>);
+    expect(screen.getByText('Your account is not set up yet')).toBeInTheDocument();
+    expect(screen.queryByRole('link', {name: 'Go to home'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'Sign out'}));
+    expect(logout).toHaveBeenCalledOnce();
 });

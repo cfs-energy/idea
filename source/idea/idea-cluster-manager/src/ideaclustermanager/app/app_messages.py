@@ -80,7 +80,7 @@ DEV_MODE_INDEX_PAGE = """
     <p class="greeting">Happy Coding!</p>
   </main>
   <footer>
-    Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+    Copyright Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc. or its affiliates.
   </footer>
 </div>
 </body>

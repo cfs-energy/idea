@@ -13,6 +13,8 @@ import sys
 import datetime
 import traceback
 
+from ideasdk.logging.redaction import redact
+
 
 class ConsoleLogger:
     """
@@ -32,7 +34,7 @@ class ConsoleLogger:
     def _log(self, level, message):
         try:
             print(
-                f'[{datetime.datetime.now()}] [{level}] [{self._tag}] {message}',
+                f'[{datetime.datetime.now()}] [{level}] [{self._tag}] {redact(str(message))}',
                 flush=True,
             )
         except:  # noqa

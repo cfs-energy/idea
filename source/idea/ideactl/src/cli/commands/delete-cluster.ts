@@ -426,6 +426,22 @@ async function deleteIdentityProviderStacks(
   await deleteStackGroup(deps, options, identityStacks, retryState);
 }
 
+export const BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY =
+  "cluster.backups.backup_vault.allow_manual_delete";
+
+function isAccessDeniedError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AccessDeniedException" || error.name === "AccessDenied") return true;
+  return /access denied|not authorized|explicit deny/i.test(error.message);
+}
+
+function backupVaultLiftHint(clusterName: string): string {
+  return (
+    `Backup vault ${clusterName}-cluster-backup-vault blocks manual deletion by default. ` +
+    `Set ${BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY} to true and deploy the cluster module before deleting recovery points.`
+  );
+}
+
 /**
  * Purges the cluster's backup vault.
  *
@@ -457,7 +473,14 @@ async function deleteBackups(deps: DeleteClusterDeps, clusterName: string): Prom
       continue;
     }
     deps.out(`deleting recovery point: ${point.arn} ...`);
-    await deps.deleteRecoveryPoint({ backupVaultName: vaultName, recoveryPointArn: point.arn });
+    try {
+      await deps.deleteRecoveryPoint({ backupVaultName: vaultName, recoveryPointArn: point.arn });
+    } catch (error) {
+      if (isAccessDeniedError(error)) {
+        deps.err(backupVaultLiftHint(clusterName));
+      }
+      throw error;
+    }
     await deps.sleep(100);
   }
 }
@@ -604,6 +627,14 @@ export async function deleteCluster(deps: DeleteClusterDeps, options: DeleteClus
   const config = await deps.loadConfig(options);
   const modules = config?.modules() ?? [];
   if (config === undefined) deps.out("no cluster settings tables found. using generated resource names.");
+  if (
+    shouldDelete(options, "Backups") &&
+    config?.getBool("cluster.backups.enabled", false) === true &&
+    !config.getBool(BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY, false)
+  ) {
+    // Refuse before anything is deleted: the setting takes a deploy, which a half-removed cluster cannot do.
+    throw new Error(backupVaultLiftHint(options.clusterName));
+  }
   deps.out(`searching for EC2 instances tagged ${CLUSTER_NAME_TAG}=${options.clusterName} ...`);
   const instances = await deps.findInstances({
     filters: [{ name: `tag:${CLUSTER_NAME_TAG}`, values: [options.clusterName] }],
@@ -772,10 +803,14 @@ export function registerDeleteClusterCommands(program: Command, deps: DeleteClus
     .option("--aws-profile <aws-profile>", "AWS Profile Name")
     .option("--delete-bootstrap", "Delete Bootstrap and S3 bucket")
     .option("--delete-databases", "Delete Databases")
-    .option("--delete-backups", "Delete Backups")
+    .option("--delete-backups", `Delete Backups (requires ${BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY}=true on the cluster module)`)
     .option("--delete-cloudwatch-logs", "Delete CloudWatch Logs")
     .option("--delete-all", "Delete all")
     .option("--force", "Skip confirmation prompts")
+    .addHelpText(
+      "after",
+      `\nBackup vault protection: set ${BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY} to true and deploy the cluster module before using --delete-backups.\n`,
+    )
     .action(async (options: DeleteClusterOptions) => {
       await deleteCluster(await resolveDeps(options, "delete-cluster"), options);
     });
@@ -787,6 +822,10 @@ export function registerDeleteClusterCommands(program: Command, deps: DeleteClus
     .requiredOption("--aws-region <aws-region>", "AWS Region")
     .option("--aws-profile <aws-profile>", "AWS Profile Name")
     .option("--force", "Skip confirmation prompts")
+    .addHelpText(
+      "after",
+      `\nBackup vault protection: set ${BACKUP_VAULT_ALLOW_MANUAL_DELETE_KEY} to true and deploy the cluster module before deleting recovery points.\n`,
+    )
     .action(async (options: DeleteClusterOptions) => {
       await deleteBackupsCommand(await resolveDeps(options, "delete-backups"), options);
     });

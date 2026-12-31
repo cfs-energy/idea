@@ -31,6 +31,9 @@ import {
 
 export const MODULE_BASTION_HOST = 'bastion-host';
 
+const SCRATCH_PATHS = ['/tmp', '/var/tmp'];
+const SCRATCH_MIB = 1024;
+
 export class BastionHostStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   clusterDnsRecordSet!: route53.RecordSet;
@@ -112,6 +115,7 @@ export class BastionHostStack extends IdeaBaseStack {
       taskRole.addToPolicy(new iam.PolicyStatement({
         actions: ['kms:Decrypt', 'kms:GenerateDataKey'],
         resources: [new ArnBuilder(this.context.config).kmsDynamodbKeyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.stack.region}.${this.stack.urlSuffix}` } },
       }));
     }
     const terminalTableArn = this.stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: `${this.clusterName}.cluster-manager.terminal` });
@@ -162,8 +166,8 @@ export class BastionHostStack extends IdeaBaseStack {
     environment['IDEA_SSH_CLIENT_CIDRS'] = [...new Set(config.getList<string>('cluster.network.ssh_client_ip', [])
       .filter((ip) => !isEmpty(ip)).map((ip) => (ip.includes('/') ? ip : `${ip}/32`)))].join(',');
     environment['IDEA_DATA_DIR'] = config.getString('shared-storage.data.mount_dir', undefined, { required: true }) as string;
-    // Set, the site hook runs only when its SHA-256 matches (roles/bastion.sh); unset, it runs as
-    // before and the task log warns with the digest to set.
+    // The site hook runs only when its SHA-256 matches (roles/bastion.sh); unset, it is skipped and
+    // the task log warns with the digest to set.
     checkSiteHookSettings(config, this.stack, ['bastion-host.site_hook_sha256']);
     environment['IDEA_SITE_HOOK_SHA256'] = siteHookDigest(config, 'bastion-host.site_hook_sha256');
     // the site hook lives under the cluster home on /apps, as the compute and desktop hooks do
@@ -202,12 +206,20 @@ export class BastionHostStack extends IdeaBaseStack {
       }));
     }
     const task = buildTaskDefinition(scope, 'bastion-task-definition', { executionRole, taskRole });
+    // Without a limit, /tmp is the host's own root disk: one person could fill it for every task there.
+    const linuxParameters = new ecs.LinuxParameters(this.stack, 'bastion-linux-parameters', { initProcessEnabled: true });
+    for (const containerPath of SCRATCH_PATHS) {
+      linuxParameters.addTmpfs({ containerPath, size: SCRATCH_MIB, mountOptions: [ecs.TmpfsMountOption.NOSUID, ecs.TmpfsMountOption.NODEV] });
+    }
     const container = task.addContainer('bastion', {
       ...applicationContainerSettings('bastion-host'),
-      image: containerImage(scope), cpu: sizing.cpu, memoryLimitMiB: sizing.memory,
+      image: containerImage(scope), cpu: sizing.cpu,
+      // Scratch files count as the task's memory. The host still sets aside only the configured
+      // size, and full scratch folders leave that much for sessions.
+      memoryReservationMiB: sizing.memory, memoryLimitMiB: sizing.memory + SCRATCH_PATHS.length * SCRATCH_MIB,
       environment, secrets, dockerLabels: dockerLabels(scope, 'bastion-host'),
       logging: adoptedLogDriver(scope, 'bastion-log-group', `/${this.clusterName}/${this.moduleId}`, 'sshd'),
-      linuxParameters: new ecs.LinuxParameters(this.stack, 'bastion-linux-parameters', { initProcessEnabled: true }),
+      linuxParameters,
       systemControls: [
         { namespace: 'net.ipv4.tcp_rmem', value: '4096 87380 16777216' },
         { namespace: 'net.ipv4.tcp_wmem', value: '4096 65536 16777216' },

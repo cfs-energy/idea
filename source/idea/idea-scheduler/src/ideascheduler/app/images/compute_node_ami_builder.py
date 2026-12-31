@@ -3,7 +3,7 @@ Compute node AMI builder.
 
 Lives under app/ because the scheduler runs it for SchedulerAdmin.BuildComputeImage;
 ideactl ami-builder wraps it with the confirmation table and the prompt. Nothing here may
-import cli modules or cli-only packages (prettytable, click).
+import cli modules or cli-only packages (click).
 """
 
 from ideasdk.utils import EnvironmentUtils, Utils

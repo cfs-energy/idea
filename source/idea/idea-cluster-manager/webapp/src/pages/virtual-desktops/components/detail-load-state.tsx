@@ -11,7 +11,7 @@
  * and limitations under the License.
  */
 
-import {Alert, Button, StatusIndicator} from "@cloudscape-design/components";
+import {Alert, Button, StatusIndicator} from "../../../ui";
 
 export type DetailLoadStatus = 'loading' | 'error' | 'ready'
 

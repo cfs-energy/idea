@@ -10,4 +10,3 @@
 #  and limitations under the License.
 
 from .api_model import *
-from .logging import DebugLoggingPayload

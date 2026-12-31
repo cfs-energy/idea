@@ -428,8 +428,7 @@ class JobRow:
     @property
     def flags(self) -> str:
         flags = f'Metrics: {os.linesep}'
-        flags += f'- System: {self.job.params.enable_system_metrics}{os.linesep}'
-        flags += f'- Anonymous: {self.job.params.enable_anonymous_metrics}'
+        flags += f'- System: {self.job.params.enable_system_metrics}'
         if self.job.notifications:
             flags += f'{os.linesep}{os.linesep}'
             flags += (

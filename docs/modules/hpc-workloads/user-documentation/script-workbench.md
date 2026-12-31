@@ -1,99 +1,50 @@
-# Script Workbench
+# Write script
 
 {% hint style="info" %}
-The Script Workbench is a web-based tool for creating, validating, and submitting PBS job scripts directly without needing to connect to a cluster node via SSH or a virtual desktop.
+Write script lets you edit, check, save, and submit PBS job scripts directly in the web portal without connecting over SSH or a virtual desktop.
 {% endhint %}
 
-## Overview
+## Accessing Write script
 
-The Script Workbench provides a convenient interface for working with PBS job scripts, offering features like:
+1. Sign in to the IDEA web portal.
+2. Open **My jobs** → **Write script**.
 
-* A code editor with syntax highlighting for shell scripts
-* Real-time script validation through "dry run" functionality
-* Cost estimation for jobs before submission
-* Simplified job submission directly from the web interface
-* File upload capability for existing scripts
+## Starting a script
 
-This tool is particularly useful for users who are familiar with PBS directives and prefer to write their own job scripts rather than using form-based job submission interfaces.
+When the editor opens, choose how you want to start:
 
-## Accessing the Script Workbench
+* **Start from a past job**: pick one of your recent jobs that has a saved script and load it into the editor.
+* **Open from Files**: browse your cluster storage in place without leaving the editor.
+* **Upload from computer**: load a script from your local machine.
+* **Insert sample script**: generate a starter script using your own project, an allowed queue, and a standard x86 machine size.
+* **From Files**: right-click a text script in **Files** and choose **Open in script editor**.
 
-You can access the Script Workbench from the IDEA web interface:
+## Editing with the side panel
 
-1. Log in to your IDEA cluster web interface
-2. Navigate to **My jobs** → **Write script**
+Beside the editor, **What this job needs** stays synced with the `#PBS` header in your script:
 
-## Using the Script Workbench
+* **Project**, **Queue**, **Machine size**, **Nodes**, and **Walltime** read from the script and edit only the matching `#PBS` line when you change them.
+* The rest of the script stays unchanged, including comments, indentation, and line endings.
+* Machine sizes show vCPUs, memory, GPUs when present, and hourly price first, with the EC2 type in parentheses. ARM / Graviton sizes are marked as needing ARM software and are never auto-selected.
+* Directives using complex forms (such as `-l select=...`, fallback instance lists joined with `+`, or duplicate directives) are shown as **Set in the script** and are never overwritten by the panel.
 
-### Required PBS Directives
+## Live check and submitting
 
-The Script Workbench interface displays which PBS directives are required / optional for your job script. As you edit your script, the UI will indicate in real time (with color coding) whether each required directive is present or missing.
+As you edit the script (once a `#PBS -P` project line is present), IDEA checks the script automatically after a short pause:
 
-{% hint style="warning" %}
-If any required directive is missing, the Script Workbench will display a validation error and prevent you from submitting the job.
-{% endhint %}
+* **Will it run**: verifies project access, queue access, machine size, node limits, and service quotas, showing every refusal reason together if the job cannot queue.
+* **Estimated cost**: shows the estimated total cost for the requested walltime, plus project budget impact when configured. Unknown prices display as **Price not available** rather than `$0`.
 
-### Creating a Script
+Click **Submit job** at any time. If the script has changed since the last check, IDEA checks it first and submits only when the check passes. Submitted scripts are saved in your home directory under `~/jobs`.
 
-You can create a script in several ways:
+## Saving and draft recovery
 
-1. **Write from scratch** - Type directly in the code editor
-2. **Use a template** - Click "Insert sample PBS script" to start with a basic template
-3. **Upload file** - Import an existing script from your local machine
-4. **Browse files** - Open the file browser to select an existing script from your IDEA storage
-5. **Right-click context menu** - In the file browser, right-click on any script file and select "Open in Script Workbench" from the context menu
+* Use **Save** or **Save as** to write scripts back to your cluster storage without leaving the editor.
+* Unsaved edits are preserved in your browser per account and can be restored if you leave or reload the page.
 
-The interface provides buttons for these options directly below the editor.
+## Related documentation
 
-### Code Editor Features
-
-The Script Workbench includes a full-featured code editor with:
-
-* Syntax highlighting for shell scripts
-* Line numbers
-* Error and warning indicators
-* Dark/light theme support (automatically matches your interface theme)
-* Status bar showing cursor position
-
-### Validating Your Script (Dry Run)
-
-Before submitting your job, validate it using the Dry Run feature:
-
-1. Enter your PBS script in the editor
-2. Click the **Dry Run** button at the bottom of the editor
-3. Review the validation results displayed below the editor
-
-The Dry Run will check for:
-- Missing or incorrect PBS directives
-- Permission issues (project access, queue access)
-- Resource availability
-- Service quota limits
-
-{% hint style="info" %}
-The Dry Run also provides a cost estimate based on your script's walltime and resource requests, helping you understand potential costs before submission.
-{% endhint %}
-
-### Submitting Your Job
-
-Once your script passes validation:
-
-1. Click the **Submit Job** button
-2. Review the job details provided after submission
-3. Your job will be submitted to the scheduler and will appear in your active jobs list
-
-After successful submission, you'll receive:
-- A job ID for tracking
-- Summary of job parameters
-- Cost estimate for the job
-- Link to view all active jobs
-
-{% hint style="success" %}
-Your submitted script is automatically saved in your home directory under `~/jobs` for future reference.
-{% endhint %}
-
-## Related Documentation
-
-- [Submit a job](submit-a-job.md)
-- [Control my jobs](control-my-jobs.md)
-- [Supported EC2 parameters](supported-ec2-parameters.md)
-- [Job Storage](job-storage.md)
+* [Submit a job](submit-a-job.md)
+* [Control my jobs](control-my-jobs.md)
+* [Supported EC2 parameters](supported-ec2-parameters.md)
+* [Job storage](job-storage.md)

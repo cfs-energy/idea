@@ -113,7 +113,7 @@ class OpenLDAPClient(AbstractLDAPClient):
             ('uid', [Utils.to_bytes(username)]),
             ('uidNumber', [Utils.to_bytes(str(uid))]),
             ('gidNumber', [Utils.to_bytes(str(gid))]),
-            ('mail', [Utils.to_bytes(email)]),
+            *([('mail', [Utils.to_bytes(email)])] if Utils.is_not_empty(email) else []),
             ('cn', [Utils.to_bytes(username)]),
             ('sn', [Utils.to_bytes(username)]),
             ('loginShell', [Utils.to_bytes(login_shell)]),

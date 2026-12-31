@@ -8,7 +8,7 @@ paths=()
 while IFS= read -r -d '' entry; do
   path=${entry#./}
   case "$path" in
-    source/idea/ideactl/package-lock.json | source/idea/idea-cluster-manager/webapp/yarn.lock) ;;
+    source/idea/ideactl/package-lock.json | source/idea/idea-cluster-manager/webapp/package-lock.json) ;;
     requirements/*.txt)
       name=${path#requirements/}
       if [[ "$name" == */* || ! -f "$checkout/requirements/${name%.txt}.in" ]]; then

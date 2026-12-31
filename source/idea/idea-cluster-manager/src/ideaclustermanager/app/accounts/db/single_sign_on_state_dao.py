@@ -14,8 +14,15 @@ from ideadatamodel import exceptions, AuthResult
 from ideasdk.context import SocaContext
 
 from typing import Optional, Dict
+import base64
+import hashlib
+import json
+
 from boto3.dynamodb.conditions import Attr
 import botocore.exceptions
+from cryptography.fernet import Fernet
+
+TOKEN_FIELDS = ('access_token', 'refresh_token', 'id_token', 'expires_in', 'token_type')
 
 
 class SingleSignOnStateDAO:
@@ -50,16 +57,21 @@ class SingleSignOnStateDAO:
         self.table = self.context.aws().dynamodb_table().Table(self.get_table_name())
 
     @staticmethod
-    def convert_from_db(sso_state: Dict) -> AuthResult:
-        return AuthResult(
-            **{
-                'access_token': Utils.get_value_as_string('access_token', sso_state),
-                'refresh_token': Utils.get_value_as_string('refresh_token', sso_state),
-                'id_token': Utils.get_value_as_string('id_token', sso_state),
-                'expires_in': Utils.get_value_as_int('expires_in', sso_state),
-                'token_type': Utils.get_value_as_string('token_type', sso_state),
-            }
-        )
+    def _token_cipher(browser_key: str) -> Fernet:
+        # the browser alone holds the key: the row has another hash of it, which opens nothing
+        digest = hashlib.sha256(f'idea-sso-tokens:{browser_key}'.encode()).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def convert_from_db(cls, sso_state: Dict, browser_key: str) -> AuthResult:
+        sealed = Utils.get_value_as_string('sealed_tokens', sso_state)
+        if sealed is None:
+            # finished by a replica of the release before, still running during an upgrade
+            tokens = {name: sso_state.get(name) for name in TOKEN_FIELDS}
+        else:
+            opened = cls._token_cipher(browser_key).decrypt(sealed.encode())
+            tokens = json.loads(opened)
+        return AuthResult(**tokens)
 
     def create_sso_state(self, sso_state: Dict) -> Dict:
         state = Utils.get_value_as_string('state', sso_state)
@@ -78,42 +90,83 @@ class SingleSignOnStateDAO:
         )
         return created_state
 
-    def update_sso_state(self, sso_state: Dict) -> Dict:
-        state = Utils.get_value_as_string('state', sso_state)
-        if Utils.is_empty(state):
-            raise exceptions.invalid_params('state is required')
-
-        sso_state['updated_on'] = Utils.current_time_ms()
-
-        update_expression_tokens = []
-        expression_attr_names = {}
-        expression_attr_values = {}
-
-        for key, value in sso_state.items():
-            if key in ('state', 'created_on'):
-                continue
-            update_expression_tokens.append(f'#{key} = :{key}')
-            expression_attr_names[f'#{key}'] = key
-            expression_attr_values[f':{key}'] = value
-
-        result = self.table.update_item(
+    def save_tokens(self, state: str, browser_key: str, auth: AuthResult) -> None:
+        """
+        Keeps a finished sign-in's tokens until the browser redeems them, encrypted with the
+        browser's own key: reading the table gives no one a session.
+        """
+        tokens = json.dumps({name: getattr(auth, name) for name in TOKEN_FIELDS})
+        self.table.update_item(
             Key={'state': state},
             ConditionExpression=Attr('state').eq(state),
-            UpdateExpression='SET ' + ', '.join(update_expression_tokens),
-            ExpressionAttributeNames=expression_attr_names,
-            ExpressionAttributeValues=expression_attr_values,
-            ReturnValues='ALL_NEW',
+            UpdateExpression='SET sealed_tokens = :tokens, updated_on = :now',
+            ExpressionAttributeValues={
+                ':tokens': self._token_cipher(browser_key)
+                .encrypt(tokens.encode())
+                .decode(),
+                ':now': Utils.current_time_ms(),
+            },
         )
-
-        updated_sso_state = result['Attributes']
-        updated_sso_state['state'] = state
-        return updated_sso_state
 
     def get_sso_state(self, state: str) -> Optional[Dict]:
         if Utils.is_empty(state):
             raise exceptions.invalid_params('state is required')
         result = self.table.get_item(Key={'state': state})
         return Utils.get_value_as_dict('Item', result)
+
+    def claim_sso_state(self, state: str, browser_key_hash: str) -> Optional[Dict]:
+        """
+        Takes the one-time values out of a started sign-in and returns the row as it was,
+        once: only when it holds them, has not expired and was started by the browser whose
+        key hashes to browser_key_hash.
+        :return: None when any of those is not so, or another request claimed it first
+        """
+        try:
+            result = self.table.update_item(
+                Key={'state': state},
+                ConditionExpression=Attr('browser_key_hash').eq(browser_key_hash)
+                & Attr('nonce').exists()
+                & Attr('code_verifier').exists()
+                & Attr('ttl').gt(Utils.current_time()),
+                UpdateExpression='REMOVE nonce, code_verifier',
+                ReturnValues='ALL_OLD',
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                return None
+            raise
+        return Utils.get_value_as_dict('Attributes', result)
+
+    def claim_hosted_sso_state(
+        self, state: str, browser_key_hash: str
+    ) -> Optional[Dict]:
+        """
+        Marks a hosted sign-in state as used and returns the row as it was, once:
+        only when it is not a direct OIDC state, has not already been claimed or
+        completed, has not expired, and was started by the browser whose key
+        hashes to browser_key_hash.
+        :return: None when any of those is not so, or another request claimed it first
+        """
+        if Utils.is_empty(state) or Utils.is_empty(browser_key_hash):
+            return None
+        try:
+            result = self.table.update_item(
+                Key={'state': state},
+                ConditionExpression=Attr('browser_key_hash').eq(browser_key_hash)
+                & Attr('direct').not_exists()
+                & Attr('claimed').not_exists()
+                & Attr('access_token').not_exists()
+                & Attr('sealed_tokens').not_exists()
+                & Attr('ttl').gt(Utils.current_time()),
+                UpdateExpression='SET claimed = :claimed',
+                ExpressionAttributeValues={':claimed': True},
+                ReturnValues='ALL_OLD',
+            )
+        except botocore.exceptions.ClientError as e:
+            if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                return None
+            raise
+        return Utils.get_value_as_dict('Attributes', result)
 
     def redeem_sso_state(self, state: str, browser_key_hash: str) -> Optional[Dict]:
         """
@@ -127,7 +180,7 @@ class SingleSignOnStateDAO:
             result = self.table.delete_item(
                 Key={'state': state},
                 ConditionExpression=Attr('browser_key_hash').eq(browser_key_hash)
-                & Attr('access_token').exists()
+                & (Attr('sealed_tokens').exists() | Attr('access_token').exists())
                 & Attr('ttl').gt(Utils.current_time()),
                 ReturnValues='ALL_OLD',
             )

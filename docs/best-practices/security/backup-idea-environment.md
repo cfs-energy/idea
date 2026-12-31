@@ -77,9 +77,19 @@ This will open a new window with additional information about this resource (eit
 
 This will open a regular EC2 launch instance or EFS wizard. Specify the parameters (VPC, Subnet, Security Group, IAM role ...) you want to use and click "Restore Backup"
 
-#### How to delete a backup ? <a href="#how-to-delete-a-backup" id="how-to-delete-a-backup"></a>
+#### How to delete a backup? <a href="#how-to-delete-a-backup" id="how-to-delete-a-backup"></a>
 
-Select your vault, choose which recovery point you want to remove under the "Backups" section then click "Delete".
+By default, the backup vault carries an access policy that denies manual recovery point deletion (`backup:DeleteRecoveryPoint`, `backup:UpdateRecoveryPointLifecycle`, `backup:DisassociateRecoveryPoint`) and vault modification. Scheduled lifecycle expiration from the backup plan still runs.
+
+To allow manual deletion before tearing down a cluster, set `cluster.backups.backup_vault.allow_manual_delete` to `true` and deploy the `cluster` module:
+
+```bash
+ideactl config set --cluster-name <cluster-name> --aws-region <aws-region> \
+  'Key=cluster.backups.backup_vault.allow_manual_delete,Type=bool,Value=true'
+ideactl deploy cluster --cluster-name <cluster-name> --aws-region <aws-region>
+```
+
+Once the vault policy is lifted, run `ideactl delete-backups` (or `ideactl delete-cluster --delete-backups`), or remove recovery points from the AWS Backup console under the vault's **Backups** section.
 
 ![Delete a AWS backup](../../.gitbook/assets/bp\_sec\_backup\_delete.webp)
 
@@ -91,4 +101,4 @@ On the left sidebar, check "Jobs" to verify if your backup jobs are running corr
 
 #### What happen if you delete your CloudFormation stack? <a href="#what-happen-if-you-delete-your-cloudformation-stack" id="what-happen-if-you-delete-your-cloudformation-stack"></a>
 
-Your backup vault won't be deleted if you have active backups in it. In case of accidental termination of your primary CloudFormation template, you will still be able to recover your data by restoring the EFS and/or EC2. To delete your AWS Backup entry, you first need to manually remove all backups present in your vault.
+Your backup vault will not be deleted while it holds recovery points. In case of accidental termination of your primary CloudFormation stack, you can still recover data by restoring EFS, DynamoDB, or EC2 backups. To delete the vault during teardown, first set `cluster.backups.backup_vault.allow_manual_delete` to `true`, deploy the `cluster` module, and delete the recovery points.

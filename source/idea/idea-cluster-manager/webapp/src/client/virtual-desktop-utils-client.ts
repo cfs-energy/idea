@@ -14,6 +14,8 @@
 import {
     ListSupportedOSRequest,
     ListSupportedOSResponse,
+    GetLaunchProgressRequest,
+    GetLaunchProgressResponse,
     ListAllowedInstanceTypesRequest,
     ListAllowedInstanceTypesResponse,
     ListAllowedInstanceTypesForSessionResponse,
@@ -44,6 +46,13 @@ class VirtualDesktopUtilsClient extends IdeaBaseClient<VirtualDesktopUtilsClient
     listSupportedGPUs(req: ListSupportedGPURequest): Promise<ListSupportedGPUResponse> {
         return this.apiInvoker.invoke_alt<ListSupportedGPURequest, ListSupportedGPUResponse>(
             'VirtualDesktopUtils.ListSupportedGPU',
+            req
+        )
+    }
+
+    getLaunchProgress(req: GetLaunchProgressRequest): Promise<GetLaunchProgressResponse> {
+        return this.apiInvoker.invoke_alt<GetLaunchProgressRequest, GetLaunchProgressResponse>(
+            'VirtualDesktopUtils.GetLaunchProgress',
             req
         )
     }

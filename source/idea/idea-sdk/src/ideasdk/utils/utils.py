@@ -26,17 +26,17 @@ from datetime import datetime, timezone
 from typing import Optional, Union, List, Set, Dict, Any, Mapping, TypeVar
 
 import arrow
-import shortuuid
 import yaml
 from pydantic import BaseModel
 from decimal import Decimal
 import botocore.session
 import boto3
 
-import ideasdk
 from ideadatamodel import exceptions, constants
 from ideadatamodel.model_utils import ModelUtils
 from ideasdk.utils import EnvironmentUtils
+
+SHORT_UUID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 
 T = TypeVar('T')
 TRUE_VALUES = ('true', 'yes', 'y', '1')
@@ -58,6 +58,25 @@ PASSWORD_SPECIAL_CHARS = '!#%^&*(),.-_+=<>?'
 
 # noinspection InsecureHash
 class Utils:
+    @staticmethod
+    def ascii_table(columns: List[str], rows: List[List[Any]]) -> str:
+        """
+        rows under a header, left aligned and boxed in ASCII, for a terminal or a qsub message
+        """
+        import io
+        from rich import box
+        from rich.console import Console
+        from rich.table import Table
+
+        table = Table(*columns, box=box.ASCII, show_edge=True, header_style=None)
+        for row in rows:
+            table.add_row(*(str(cell) for cell in row))
+        output = io.StringIO()
+        Console(file=output, width=1000, color_system=None, legacy_windows=False).print(
+            table
+        )
+        return output.getvalue().rstrip('\n')
+
     @staticmethod
     def scan_all(table, scan_request: Optional[Dict] = None) -> List[Dict]:
         """every item of a DynamoDB scan. one response stops at 1 MB, before any filter."""
@@ -293,10 +312,6 @@ class Utils:
         return ModelUtils.walltime_to_seconds(walltime)
 
     @staticmethod
-    def format_currency(amount: float, currency='$'):
-        return currency + '{:,.2f}'.format(amount)
-
-    @staticmethod
     def get_retry_backoff_interval(
         current_retry=0, max_retries: Optional[int] = None, backoff_in_seconds=1
     ) -> float:
@@ -353,7 +368,13 @@ class Utils:
 
     @staticmethod
     def short_uuid() -> str:
-        return shortuuid.uuid()
+        # shortuuid's form: a uuid4 in base 57 (no 0, 1, I, O, l), 22 characters
+        number = uuid.uuid4().int
+        digits = []
+        for _ in range(22):
+            number, digit = divmod(number, 57)
+            digits.append(SHORT_UUID_ALPHABET[digit])
+        return ''.join(reversed(digits))
 
     @staticmethod
     def generate_password(
@@ -416,21 +437,6 @@ class Utils:
         return hashlib.sha384(data.encode('utf-8')).hexdigest()
 
     @staticmethod
-    def compute_checksum_for_dir(dir_path: str) -> str:
-        return Utils.compute_checksum_for_dirs([dir_path])
-
-    @staticmethod
-    def compute_checksum_for_dirs(dir_paths: List[str]) -> str:
-        checksum = ''
-        for dir_path in dir_paths:
-            for file_path in pathlib.Path(dir_path).glob('**/*'):
-                file_path = str(file_path.absolute())
-                if Utils.is_file(file_path):
-                    checksum = f'{checksum}{Utils.compute_checksum_for_file(file_path)}'
-
-        return Utils.sha256(checksum)
-
-    @staticmethod
     def compute_checksum_for_file(file_path: str) -> str:
         hash_sha256 = hashlib.sha256()
         with open(file_path, 'rb') as f:
@@ -489,10 +495,6 @@ class Utils:
     @staticmethod
     def url_encode(data: str, encoding: str = constants.DEFAULT_ENCODING) -> str:
         return urllib.parse.quote(data, encoding=encoding)
-
-    @staticmethod
-    def url_decode(data: str, encoding: str = constants.DEFAULT_ENCODING) -> str:
-        return urllib.parse.unquote(data, encoding=encoding)
 
     @staticmethod
     def encode_basic_auth(username: str, password: str) -> str:
@@ -592,25 +594,12 @@ class Utils:
         return filename
 
     @staticmethod
-    def ec2_hostname_to_ipv4(hostname: str):
-        if Utils.is_empty(hostname):
-            return ''
-
-        return hostname.replace('ip-', '').replace('-', '.')
-
-    @staticmethod
     def ipv4_to_ec2_hostname(private_ip: str):
         if Utils.is_empty(private_ip):
             return ''
 
         transformed_ip = private_ip.replace('.', '-')
         return f'ip-{transformed_ip}'
-
-    @staticmethod
-    def build_package_download_url(
-        cluster_s3_bucket: str, module_name: str, module_version: str
-    ):
-        return f's3://{cluster_s3_bucket}/idea/releases/idea-{module_name}-{module_version}.tar.gz'
 
     @staticmethod
     def check_and_convert_decimal_value(value: Any) -> Any:
@@ -705,16 +694,12 @@ class Utils:
         """
         creates a botocore session
         central place throughout the code base to create a botocore session
-        ensures the solution id is available in all API calls for metrics collection
 
         :param aws_region: name of the aws region
         :param aws_profile: name of the aws profile
         :return: boto3.Session
         """
         botocore_session = botocore.session.Session(profile=aws_profile)
-        botocore_session.user_agent_extra = (
-            f'AwsSolution/{constants.AWS_SOLUTION_ID}/{ideasdk.__version__}'
-        )
         return boto3.Session(botocore_session=botocore_session, region_name=aws_region)
 
     @staticmethod

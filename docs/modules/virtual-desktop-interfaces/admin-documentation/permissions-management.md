@@ -24,3 +24,7 @@ Then select what permission(s) you want to apply by using the toggle buttons
 <figure><img src="../../../.gitbook/assets/mods_vdi_admin_permissions_new.webp" alt=""><figcaption><p>Create a new permission profile</p></figcaption></figure>
 
 Once done, click "**Submit**" button. The profile will then be available to use by the users (refer to [permissions-management.md](permissions-management.md "mention") for more details)
+
+### Update a permission profile
+
+Updating a permission profile does not change the permissions of running sessions; the new permissions apply the next time the session starts.

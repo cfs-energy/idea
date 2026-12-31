@@ -8,6 +8,10 @@ IDEA will offers you two ways to establish an SSH connection. Follow the instruc
 
 <figure><img src="../../.gitbook/assets/ftu_access_ssh_example.webp" alt=""><figcaption><p>Follow the instructions to configure your SSH client</p></figcaption></figure>
 
+## Session Manager
+
+AWS Systems Manager Session Manager is enabled on the cluster. A user with access to the AWS console can open a shell on any cluster EC2 instance over SSM: in the EC2 console, select the instance, choose **Connect**, then the **Session Manager** tab. SSH over TCP/22 needs port 22 open on the corporate firewall.
+
 ## Who can SSH to a host
 
 Everyone can SSH to the bastion. A Linux desktop accepts SSH only from its owner, cluster administrators and the image's local accounts. A compute node launched for one job accepts SSH only from that job's owner, cluster administrators and local accounts, so the owner's multi-node jobs still reach each node over SSH. Cluster administrators are the users sudo admits on the host: members of the directory's sudoers group (`directoryservice.sudoers.group_name`) on Active Directory, or users with an LDAP sudo rule on OpenLDAP. Local accounts (root, the image's default user such as `ec2-user`, `rocky` or `ubuntu`, and `ssm-user`) keep the access they had. Session Manager, DCV sessions, desktop sharing and the browser terminal for the owner are unaffected.
@@ -18,7 +22,7 @@ The rule is a PAM account check in `/etc/pam.d/sshd` that runs `/usr/local/libex
 
 ## Post-quantum key exchange
 
-On supported Linux hosts, the SSH configuration puts supported post-quantum key exchange algorithms ahead of the existing algorithms. Hybrid ML-KEM is included when the installed SSH software supports it. Older servers that offer no supported post-quantum algorithm keep their existing configuration.
+On supported Linux hosts, the SSH configuration puts supported post-quantum key exchange algorithms ahead of the existing algorithms. Hybrid ML-KEM is included when the installed SSH software supports it. Older servers that offer no supported post-quantum algorithm keep their existing configuration. Amazon Linux 2023, RHEL 9 (9.8 and later), and Rocky Linux 9 (9.9) ship OpenSSH 9.9 with `mlkem768x25519-sha256`; Ubuntu 22.04 ships OpenSSH 8.9 with `sntrup761x25519-sha512@openssh.com`; RHEL 8 and Rocky Linux 8 ship OpenSSH 8.0 with no supported post-quantum key exchange.
 
 For running desktops, the controller checks every six hours and attempts at most five refreshes per pass. Only READY Linux desktops with a server instance and no recorded successful refresh are eligible. Larger fleets take multiple passes; stopped desktops are skipped until READY. The SSH service restarts after the new configuration passes validation. Open SSH sessions stay connected.
 

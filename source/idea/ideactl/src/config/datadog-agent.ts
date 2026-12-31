@@ -11,10 +11,10 @@
  * To move the default: `docker buildx imagetools inspect public.ecr.aws/datadog/agent:<version>`
  * and copy the top-level `Digest`.
  */
-export const DATADOG_AGENT_VERSION = "7.83.2";
+export const DATADOG_AGENT_VERSION = "7.86.3";
 
 export const DATADOG_AGENT_IMAGE =
-  "public.ecr.aws/datadog/agent@sha256:29baa94e0a1abcadf43b2b2a002ad4406b3c05a46b8cae29ae1803a663795b59";
+  "public.ecr.aws/datadog/agent@sha256:812f79018cac95a50f9975b5e91731da40b173f31a26df05c785acb47b83d628";
 
 const DIGEST_PINNED_IMAGE = /^[a-z0-9][a-z0-9._-]*(?::[0-9]+)?(?:\/[a-z0-9][a-z0-9._-]*)+@sha256:[0-9a-f]{64}$/;
 

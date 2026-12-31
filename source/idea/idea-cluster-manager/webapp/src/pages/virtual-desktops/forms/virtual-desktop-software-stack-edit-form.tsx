@@ -16,8 +16,9 @@ import {VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, Project, VirtualDeskt
 import IdeaForm from "../../../components/form";
 import {ProjectsClient} from "../../../client";
 import {AppContext} from "../../../common";
-import Utils from "../../../common/utils";
+import Utils, {isSunsetBaseOs, sunsetReplacementTitle} from "../../../common/utils";
 import VirtualDesktopUtilsClient from "../../../client/virtual-desktop-utils-client";
+import {asInstanceTypes, sortSizes} from "../desktop-sizes";
 
 export interface VirtualDesktopSoftwareStackEditFormProps {
     softwareStack: VirtualDesktopSoftwareStack
@@ -36,7 +37,8 @@ export interface VirtualDesktopSoftwareStackEditFormProps {
         min_ram?: number,
         min_storage?: number,
         owner?: string,
-        expiry?: {expires_on?: string, clear_expires_on?: boolean}
+        expiry?: {expires_on?: string, clear_expires_on?: boolean},
+        allow_sunset_os?: boolean
     ) => Promise<boolean>
 }
 
@@ -146,20 +148,13 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
             })
         })
 
-        // Fetch available instance types
+        // Fetch available instance types ordered by the shared newest-first rule
         this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({}).then((result) => {
-            const instanceTypeOptions: SocaUserInputChoice[] = [];
-            if (result.listing) {
-                // Simple array transformation without any complex filtering
-                result.listing.forEach((instance: any) => {
-                    if (instance.instance_type) {
-                        instanceTypeOptions.push({
-                            title: instance.instance_type,
-                            value: instance.instance_type
-                        });
-                    }
-                });
-            }
+            const sorted = sortSizes(asInstanceTypes(result.listing), () => undefined);
+            const instanceTypeOptions: SocaUserInputChoice[] = sorted.map((instance) => ({
+                title: instance.InstanceType,
+                value: instance.InstanceType,
+            }));
 
             this.setState({
                 availableInstanceTypes: instanceTypeOptions
@@ -168,7 +163,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     listing: this.state.availableInstanceTypes
                 });
             });
-        }).catch((error: any) => {
+        }).catch((error: unknown) => {
             console.error("Failed to fetch instance types:", error);
         });
     }
@@ -191,7 +186,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                 name="edit-software-stack"
                 modal={true}
                 modalSize="medium"
-                title={`Edit Software Stack: ${this.props.softwareStack.name}`}
+                title={`Edit software stack: ${this.props.softwareStack.name}`}
+                primaryCtaTitle="Save changes"
                 values={{
                     ...this.props.softwareStack,
                     launch_tenancy: this.props.softwareStack.launch_tenancy || 'default',
@@ -245,7 +241,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                         min_ram,
                         min_storage,
                         (values.owner ?? '').trim(),
-                        expiryChange(values.expires_on, this.props.softwareStack?.expires_on)
+                        expiryChange(values.expires_on, this.props.softwareStack?.expires_on),
+                        isSunsetBaseOs(base_os) ? Utils.asBoolean(values.allow_sunset_os, false) : undefined
                     ).then(result => {
                         this.hideForm()
                         return Promise.resolve(result)
@@ -268,8 +265,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                 params={[
                     {
                         name: 'name',
-                        title: 'Stack Name',
-                        description: 'Enter a name for the Software Stack',
+                        title: 'Name',
+                        description: 'What people see when they pick a stack',
                         data_type: 'str',
                         param_type: 'text',
                         default: this.props.softwareStack?.name,
@@ -280,7 +277,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'description',
                         title: 'Description',
-                        description: 'Enter a user friendly description for the software stack',
+                        description: 'One line users see when they pick it',
                         data_type: 'str',
                         param_type: 'text',
                         default: this.props.softwareStack?.description,
@@ -288,6 +285,14 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                             required: true
                         }
                     },
+                    ...(isSunsetBaseOs(this.props.softwareStack?.base_os) ? [{
+                        name: 'allow_sunset_os',
+                        title: 'Allow new desktops on this older system',
+                        description: `${Utils.getOsTitle(this.props.softwareStack.base_os)} is being retired in favor of ${sunsetReplacementTitle(this.props.softwareStack.base_os)}; turning this off stops new desktops without affecting existing ones.`,
+                        data_type: 'bool',
+                        param_type: 'confirm' as const,
+                        default: Boolean(this.props.softwareStack?.allow_sunset_os)
+                    }] : []),
                     {
                         name: 'owner',
                         title: 'Owner',
@@ -315,7 +320,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'ami_id',
                         title: 'AMI ID',
-                        description: 'Update the AMI ID for this software stack',
+                        description: 'Starts with ami-',
                         help_text: 'AMI ID must start with ami-xxx',
                         data_type: 'str',
                         param_type: 'text',
@@ -323,8 +328,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'min_ram',
-                        title: 'Min. RAM (GB)',
-                        description: 'Enter the min. RAM for your virtual desktop in GBs',
+                        title: 'Minimum memory (GiB)',
+                        description: 'Smallest memory a desktop from this stack may have',
                         data_type: 'int',
                         param_type: 'text',
                         default: this.props.softwareStack?.min_ram?.value,
@@ -334,8 +339,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'min_storage',
-                        title: 'Min. Storage Size (GB)',
-                        description: 'Enter the min. storage size for your virtual desktop in GBs. This must be greater or equal to the root volume size of the AMI.',
+                        title: 'Minimum storage (GiB)',
+                        description: 'At least the root volume size of the AMI',
                         data_type: 'int',
                         param_type: 'text',
                         default: this.props.softwareStack?.min_storage?.value,
@@ -346,7 +351,7 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     {
                         name: 'projects',
                         title: 'Projects',
-                        description: 'Select applicable projects for the software stack',
+                        description: 'Projects that can launch this stack',
                         data_type: 'str',
                         param_type: 'select',
                         multiple: true,
@@ -357,8 +362,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'launch_tenancy',
-                        title: 'Instance Launch Tenancy',
-                        description: 'Instance Launch Tenancy',
+                        title: 'Launch tenancy',
+                        description: 'Where the instance runs',
                         data_type: 'str',
                         param_type: 'select',
                         choices: this.state.tenancyChoices,
@@ -369,8 +374,8 @@ class VirtualDesktopSoftwareStackEditForm extends Component<VirtualDesktopSoftwa
                     },
                     {
                         name: 'allowed_instance_types',
-                        title: 'Allowed Instance Families/Types',
-                        description: 'Enter the instance families or specific types to allow with this software stack',
+                        title: 'Allowed instance families and types',
+                        description: 'Limit which sizes this stack can use',
                         data_type: 'str',
                         param_type: 'text',
                         multiple: true,

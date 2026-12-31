@@ -11,7 +11,6 @@
  * and limitations under the License.
  */
 
-import {v4 as uuid} from "uuid"
 import {AuthService, LocalStorageService} from "../service";
 import IdeaException from "../common/exceptions";
 import JobTemplatesService from "../service/job-templates-service";
@@ -21,6 +20,7 @@ import {Constants} from "./constants";
 import {IdeaAuthenticationContext} from "./authentication-context";
 import {IdeaClients, ReportingClient} from "../client";
 import AppLogger from "./app-logger";
+import {uuid} from "./uuid";
 
 export interface AppContextProps {
     httpEndpoint: string
@@ -32,6 +32,7 @@ export interface AppContextProps {
 
 export interface AppData {
     sso: boolean
+    forgot_password_enabled?: boolean
     version: string
     title: string
     subtitle?: string
@@ -130,7 +131,7 @@ class AppContext {
             clients: this.clients
         })
 
-        new Set([...this.clients.getClients(), this.clients.scheduler(), this.clients.virtualDesktopAdmin(), this.reportingClient]).forEach(client => {
+        this.guardedClients().forEach(client => {
             const invoke = client.apiInvoker.invoke.bind(client.apiInvoker)
             // quiet and the request timeout are passed on: reconcile asks for a long timeout, error reports for quiet
             client.apiInvoker.invoke = async (request, isPublic = false, ...rest) => {
@@ -304,15 +305,27 @@ class AppContext {
         return window.idea.context
     }
 
+    // every client gets the login guard and the session hooks
+    private guardedClients() {
+        return [...this.clients.getClients(), this.reportingClient]
+    }
+
     setHooks(onLogin: () => Promise<boolean>, onLogout: () => Promise<boolean>) {
         this.onLogin = onLogin
         this.onLogout = onLogout
+        let logoutPending: Promise<boolean> | null = null
         const clearAndLogout = () => {
+            if (logoutPending) {
+                return logoutPending
+            }
             this.authService.clearSession()
-            return onLogout()
+            logoutPending = onLogout().finally(() => {
+                logoutPending = null
+            })
+            return logoutPending
         }
         this.authService.setHooks(onLogin, clearAndLogout)
-        new Set([...this.clients.getClients(), this.clients.scheduler(), this.clients.virtualDesktopAdmin(), this.reportingClient]).forEach(client => {
+        this.guardedClients().forEach(client => {
             client.setHooks(onLogin, clearAndLogout)
         })
     }
@@ -369,7 +382,7 @@ class AppContext {
         if (this.props.app.copyright_text) {
             return this.props.app.copyright_text
         } else {
-            return `Copyright ${new Date().getFullYear()} Amazon.com, Inc. or its affiliates. All Rights Reserved.`
+            return `Copyright ${new Date().getFullYear()} Commonwealth Fusion Systems. Portions copyright Amazon.com, Inc. or its affiliates.`
         }
     }
 

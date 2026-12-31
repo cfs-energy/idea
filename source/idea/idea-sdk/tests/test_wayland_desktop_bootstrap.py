@@ -570,7 +570,7 @@ DCV_TARBALL = {
     'rhel10': 'nice-dcv-el10',
     'rocky10': 'nice-dcv-el10',
     # unsigned .debs: a versioned archive whose SHA-256 is pinned in settings
-    'ubuntu2604': '2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604',
+    'ubuntu2604': '2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604',
 }
 AGENT = {
     'rhel10': 'nice-dcv-session-manager-agent-el10',

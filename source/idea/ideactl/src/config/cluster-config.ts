@@ -249,7 +249,7 @@ export class ClusterConfig {
     if (!isEmpty(options.moduleId)) this.setModuleId(options.moduleId as string);
   }
 
-  /** Raw `aws dynamodb scan` output for the two tables, as captured by the parity fixtures. */
+  /** Raw `aws dynamodb scan` output for the two tables, as the test fixtures hold it. */
   static fromFile(scanJson: string, modulesJson?: string, options: ClusterConfigOptions = {}): ClusterConfig {
     const scan = JSON.parse(scanJson) as { Items?: Array<Record<string, AttributeValue>> };
     const entries = (scan.Items ?? []).map((item) => toConfigEntry(unmarshallItem(item)));

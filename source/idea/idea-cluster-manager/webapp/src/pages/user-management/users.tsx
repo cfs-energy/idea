@@ -12,22 +12,24 @@
  */
 
 import {IdeaFormValidate} from "../../components/form-field/form-field";
-import React, {Component, RefObject} from "react";
+import React, {Component, RefObject, useRef, useState} from "react";
 import {USERNAME_PATTERN, USERNAME_RULE} from "../../common/form-patterns";
 
 import {AppContext} from "../../common";
 import IdeaForm from "../../components/form";
-import IdeaListView from "../../components/list-view";
-import {TableProps} from "@cloudscape-design/components/table";
+import IdeaListView, {IdeaListViewColumn} from "../../components/list-view";
 import {GetParamChoicesRequest, GetParamChoicesResult, SocaFilter, SocaUserInputChoice, User} from "../../client/data-model";
 import {AccountsClient} from "../../client";
 import Utils from "../../common/utils";
 import IdeaConfirm from "../../components/modals";
-import {StatusIndicator, Box, Button, FormField, Modal, Multiselect, SpaceBetween} from "@cloudscape-design/components";
-import {MultiselectProps} from "@cloudscape-design/components/multiselect";
+import {Alert, StatusIndicator, Badge, Box, Button, FormField, Input, Modal, Multiselect, MultiselectProps, SpaceBetween} from "../../ui";
+import {PasswordStrengthCheck} from "../../components/password-strength-check";
+import {PASSWORD_MISMATCH} from "../auth/auth-interfaces";
+import {GroupCell, groupsExport, ListDate, TaskFailureStatus} from "./group-cell";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
 import {withRouter} from "../../navigation/navigation-utils";
+import {moduleTitle} from "../cluster-admin/cluster-services";
 
 export interface UsersProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -40,6 +42,8 @@ export interface UsersState {
     // the create user form does not have any dynamic options and hence not required.
     showAddUserToGroupForm: boolean
     showRemoveUserFromGroupForm: boolean
+    showSetPasswordModal: boolean
+    setPasswordUsername: string
     showInstanceTypeExceptionsModal: boolean
     instanceTypeExceptionOptions: ReadonlyArray<MultiselectProps.Option>
     selectedInstanceTypeExceptions: ReadonlyArray<MultiselectProps.Option>
@@ -47,24 +51,143 @@ export interface UsersState {
     savingInstanceTypeExceptions: boolean
 }
 
-export const USER_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<User>[] = [
+interface SetPasswordDialogProps {
+    username: string;
+    onClose: () => void;
+    onSaved: (username: string) => void;
+}
+
+/**
+ * Sets a new password for a user in the IDEA token state while single sign-on is off.
+ * Shows password rules immediately before the administrator starts typing.
+ */
+function SetPasswordDialog({username, onClose, onSaved}: SetPasswordDialogProps): React.JSX.Element {
+    const [nextPassword, setNextPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [strong, setStrong] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const rulesRef = useRef<PasswordStrengthCheck>(null);
+    const mismatch = confirmPassword !== "" && confirmPassword !== nextPassword;
+    const ready = strong && nextPassword === confirmPassword && !busy;
+
+    const dismiss = () => {
+        if (busy) {
+            return;
+        }
+        onClose();
+    };
+
+    const submit = async () => {
+        if (!ready) {
+            return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+            await AppContext.get().client().accounts().resetPassword({
+                username,
+                password: nextPassword
+            });
+            onSaved(username);
+        } catch (failure: unknown) {
+            const message = failure instanceof Error
+                ? failure.message
+                : (typeof failure === "object" && failure !== null && "message" in failure && typeof failure.message === "string")
+                    ? failure.message
+                    : "Could not set password. Try again.";
+            setError(message);
+            setBusy(false);
+        }
+    };
+
+    const onKeyDown = (event: {detail: {key: string}}) => {
+        if (event.detail.key === "Enter") {
+            void submit();
+        }
+    };
+
+    return (
+        <Modal
+            visible={true}
+            header="Set password"
+            closeAriaLabel="Close"
+            onDismiss={dismiss}
+            footer={
+                <Box float="right">
+                    <SpaceBetween direction="horizontal" size="xs">
+                        <Button disabled={busy} onClick={dismiss}>Cancel</Button>
+                        <Button
+                            variant="primary"
+                            loading={busy}
+                            loadingText="Setting password"
+                            disabled={!ready}
+                            onClick={() => void submit()}
+                        >
+                            Set password
+                        </Button>
+                    </SpaceBetween>
+                </Box>
+            }
+        >
+            <SpaceBetween size="m">
+                <Box variant="p">
+                    Set a new password for <Box variant="strong" display="inline">{username}</Box>. This signs them out and revokes their API tokens.
+                </Box>
+                {error && <Alert type="error">{error}</Alert>}
+                <FormField label="New password">
+                    <Input
+                        type="password"
+                        value={nextPassword}
+                        autoComplete={false}
+                        autoFocus
+                        disabled={busy}
+                        onKeyDown={onKeyDown}
+                        onChange={(event) => {
+                            const value = event.detail.value;
+                            setNextPassword(value);
+                            setStrong(rulesRef.current?.checkPassword(value) ?? false);
+                        }}
+                    />
+                </FormField>
+                <PasswordStrengthCheck ref={rulesRef} title="The password needs"/>
+                <FormField label="Confirm new password" errorText={mismatch ? PASSWORD_MISMATCH : undefined}>
+                    <Input
+                        type="password"
+                        value={confirmPassword}
+                        autoComplete={false}
+                        disabled={busy}
+                        onKeyDown={onKeyDown}
+                        onChange={(event) => setConfirmPassword(event.detail.value)}
+                    />
+                </FormField>
+            </SpaceBetween>
+        </Modal>
+    );
+}
+
+export const USER_TABLE_COLUMN_DEFINITIONS: IdeaListViewColumn<User>[] = [
     {
         id: 'username',
         header: 'Username',
-        cell: e => e.username,
+        // an administrator is the exception, so it is a tag on the name, not a Yes/No column of mostly No
+        cell: e => e.sudo ? <span className="admin-inline">{e.username}<Badge>Admin</Badge></span> : e.username,
         sortingField: 'username'
     },
     {
         id: 'uid',
         header: 'UID',
-        cell: e => e.uid,
-        sortingField: 'uid'
+        cell: e => <span className="mono">{e.uid}</span>,
+        sortingField: 'uid',
+        // ids step aside first on a mid-size screen, so status, groups and dates stay in view
+        hideBelow: 900
     },
     {
         id: 'gid',
         header: 'GID',
-        cell: e => e.gid,
-        sortingField: 'gid'
+        cell: e => <span className="mono">{e.gid}</span>,
+        sortingField: 'gid',
+        hideBelow: 900
     },
     {
         id: 'email',
@@ -74,7 +197,9 @@ export const USER_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<User>[] 
     },
     {
         id: 'sudo',
-        header: 'Is Admin?',
+        header: 'Admin',
+        // shown as the tag on the username; kept for the CSV export
+        hiddenByDefault: true,
         cell: e => (e.sudo) ? 'Yes' : 'No',
         sortingComparator: (a, b) => {
             const valueA = a.sudo ? 1 : 0;
@@ -85,11 +210,10 @@ export const USER_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<User>[] 
     {
         id: 'enabled',
         header: 'Status',
-        cell: e => e.last_task_failure ?
-            <StatusIndicator type="error" iconAriaLabel="Error">
-                {e.last_task_failure.task}: {e.last_task_failure.message} ({new Date(e.last_task_failure.at).toLocaleString()})
-            </StatusIndicator> : (e.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-            <StatusIndicator type="stopped">Disabled</StatusIndicator>,
+        width: 140,
+        cardLabel: false,
+        cell: e => e.last_task_failure ? <TaskFailureStatus failure={e.last_task_failure}/>
+            : e.enabled ? <StatusIndicator type="success">Enabled</StatusIndicator> : <StatusIndicator type="stopped">Disabled</StatusIndicator>,
         sortingComparator: (a, b) => {
             const valueA = a.enabled ? 1 : 0;
             const valueB = b.enabled ? 1 : 0;
@@ -99,21 +223,10 @@ export const USER_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<User>[] 
     {
         id: 'groups',
         header: 'Groups',
-        cell: (user) => {
-            if (user.additional_groups) {
-                return (
-                    <div>
-                        {
-                            user.additional_groups.map((group, index) => {
-                                return <li key={index}>{group}</li>
-                            })
-                        }
-                    </div>
-                )
-            } else {
-                return '-'
-            }
-        },
+        // the list sorts by Created, so the group count is what steps aside on a mid-size screen
+        hideBelow: 800,
+        cell: user => <GroupCell groups={user.additional_groups}/>,
+        exportValue: user => groupsExport(user.additional_groups),
         sortingComparator: (a, b) => {
             const aGroups = a.additional_groups || [];
             const bGroups = b.additional_groups || [];
@@ -122,8 +235,9 @@ export const USER_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<User>[] 
     },
     {
         id: 'created_on',
-        header: 'Created On',
-        cell: e => new Date(e.created_on!).toLocaleString(),
+        header: 'Created',
+        nowrap: true,
+        cell: e => <ListDate value={e.created_on}/>,
         sortingComparator: (a, b) => {
             const dateA = a.created_on ? new Date(a.created_on).getTime() : 0;
             const dateB = b.created_on ? new Date(b.created_on).getTime() : 0;
@@ -155,6 +269,8 @@ class Users extends Component<UsersProps, UsersState> {
             userSelected: false,
             showAddUserToGroupForm: false,
             showRemoveUserFromGroupForm: false,
+            showSetPasswordModal: false,
+            setPasswordUsername: "",
             showInstanceTypeExceptionsModal: false,
             instanceTypeExceptionOptions: [],
             selectedInstanceTypeExceptions: [],
@@ -199,67 +315,26 @@ class Users extends Component<UsersProps, UsersState> {
     buildCreateUserForm() {
 
         const getPermissionChoices = () => {
-            const result = [
-                {
-                    title: 'Administrator',
-                    description: 'Administrators have access to all modules + root access to the file system',
-                    value: 'cluster:administrators'
-                },
-                {
-                    title: 'Manager',
-                    description: 'Managers are like administrators, but without root access to file system',
-                    value: 'cluster:managers'
-                },
-                {
-                    title: 'Module Administrator (cluster-manager)',
-                    description: 'Administrators of ModuleId: cluster-manager',
-                    value: 'module:administrators:cluster-manager'
-                },
-                {
-                    title: 'Module User (cluster-manager)',
-                    description: 'Users of ModuleId: cluster-manager',
-                    value: 'module:users:cluster-manager'
-                }
+            const module = (moduleId: string, name: string) => [
+                {title: `${moduleTitle(name)} administrator`, description: `Administers the ${moduleId} module`, value: `module:administrators:${moduleId}`},
+                {title: `${moduleTitle(name)} user`, description: `Uses the ${moduleId} module`, value: `module:users:${moduleId}`},
             ]
-
             const clusterSettingsService = AppContext.get().getClusterSettingsService()
-            if (clusterSettingsService.isSchedulerDeployed()) {
-                result.push(...[
-                    {
-                        title: 'Module Administrator (Scale-Out Computing)',
-                        description: 'Administrators of ModuleId: scheduler',
-                        value: 'module:administrators:scheduler'
-                    },
-                    {
-                        title: 'Module User (Scale-Out Computing)',
-                        description: 'Users of ModuleId: scheduler',
-                        value: 'module:users:scheduler'
-                    }
-                ])
-            }
-            if (clusterSettingsService.isVirtualDesktopDeployed()) {
-                result.push(...[
-                    {
-                        title: 'Module Administrator (eVDI)',
-                        description: 'Administrators of ModuleId: vdc',
-                        value: 'module:administrators:vdc'
-                    },
-                    {
-                        title: 'Module User (eVDI)',
-                        description: 'Users of ModuleId: vdc',
-                        value: 'module:users:vdc'
-                    }
-                ])
-            }
-
-            return result
+            return [
+                {title: 'Administrator', description: 'Every module, with root on the shared file systems', value: 'cluster:administrators'},
+                {title: 'Manager', description: 'Every module, without root on the file systems', value: 'cluster:managers'},
+                ...module('cluster-manager', 'cluster-manager'),
+                ...(clusterSettingsService.isSchedulerDeployed() ? module('scheduler', 'scheduler') : []),
+                ...(clusterSettingsService.isVirtualDesktopDeployed() ? module('vdc', 'virtual-desktop-controller') : []),
+            ]
         }
 
         return (
             <IdeaForm ref={this.createUserForm}
                       name="create-user"
                       modal={true}
-                      title="Create New User"
+                      title="Create user"
+                      primaryCtaTitle="Create user"
                       onSubmit={() => {
                           if (!this.getCreateUserForm().validate()) {
                               return
@@ -305,7 +380,7 @@ class Users extends Component<UsersProps, UsersState> {
                                   items: [
                                       {
                                           type: 'success',
-                                          content: 'User created successfully.',
+                                          content: `Created user ${values.username}.`,
                                           dismissible: true
                                       }
                                   ]
@@ -323,7 +398,6 @@ class Users extends Component<UsersProps, UsersState> {
                           {
                               name: 'username',
                               title: 'Username',
-                              description: 'Enter the username of the account to be created',
                               data_type: 'str',
                               param_type: 'text',
                               validate: {
@@ -335,7 +409,6 @@ class Users extends Component<UsersProps, UsersState> {
                           {
                               name: 'email',
                               title: 'Email',
-                              description: 'Enter the email address of the account to be created.',
                               data_type: 'str',
                               param_type: 'text',
                               validate: {
@@ -344,8 +417,8 @@ class Users extends Component<UsersProps, UsersState> {
                           },
                           {
                               name: 'email_verified',
-                              title: 'Is Email Verified?',
-                              description: 'If email is not verified, an email will be sent to the email address with a verification code.',
+                              title: 'Email verified',
+                              description: 'Off: IDEA emails a verification code to this address.',
                               data_type: 'bool',
                               param_type: 'text',
                               validate: {
@@ -356,8 +429,7 @@ class Users extends Component<UsersProps, UsersState> {
                           {
                               name: 'password',
                               title: 'Password',
-                              description: 'Enter password for the account.',
-                              help_text: 'Password is required when email is verified',
+                              description: 'Needed because the email is already verified.',
                               data_type: 'str',
                               param_type: 'new-password',
                               validate: {
@@ -371,19 +443,18 @@ class Users extends Component<UsersProps, UsersState> {
                           {
                               name: 'permissions',
                               title: 'Permissions',
-                              description: 'Select applicable permissions for the user',
                               data_type: 'str',
                               param_type: 'select',
                               multiple: true,
                               choices: getPermissionChoices(),
                               validate: {
-                                  required: true
-                              }
+                                  required: true,
+                                  message: 'Choose at least one permission.'
+                              } as IdeaFormValidate
                           },
                           {
                               name: 'login_shell',
-                              title: 'Login Shell',
-                              description: 'Select the login shell for the user:',
+                              title: 'Login shell',
                               data_type: 'str',
                               param_type: 'select',
                               choices: [
@@ -451,7 +522,8 @@ class Users extends Component<UsersProps, UsersState> {
     buildAddUserToGroupForm() {
         return <IdeaForm ref={this.addUserToGroupForm}
                          name="add-user-to-group"
-                         title="Add User to Group"
+                         title="Add to group"
+                         primaryCtaTitle="Add to group"
                          modal={true}
                          onCancel={() => {
                              this.hideAddUserToGroupForm()
@@ -470,12 +542,13 @@ class Users extends Component<UsersProps, UsersState> {
                                      items: [
                                          {
                                              type: 'success',
-                                             content: `User: ${username} was successfully added to group: ${values.group_name}`,
+                                             content: `Added ${username} to ${values.group_name}.`,
                                              dismissible: true
                                          }
                                      ]
                                  })
                                  this.hideAddUserToGroupForm()
+                                 this.getListing().fetchRecords()
                              }).catch(error => {
                                  this.getAddUserToGroupForm().setError(error.errorCode, error.message)
                              })
@@ -503,7 +576,7 @@ class Users extends Component<UsersProps, UsersState> {
                              {
                                  name: 'group_name',
                                  title: 'Group',
-                                 description: 'Please select a group to add user',
+                                 description: 'The group to add this person to.',
                                  data_type: 'str',
                                  param_type: 'autocomplete',
                                  validate: {
@@ -530,7 +603,8 @@ class Users extends Component<UsersProps, UsersState> {
     buildRemoveUserFromGroupForm() {
         return <IdeaForm ref={this.removeUserFromGroupForm}
                          name="remove-user-from-group"
-                         title="Remove User from Group"
+                         title="Remove from group"
+                         primaryCtaTitle="Remove from group"
                          modal={true}
                          onCancel={() => {
                              this.hideRemoveUserFromGroupForm()
@@ -549,12 +623,13 @@ class Users extends Component<UsersProps, UsersState> {
                                      items: [
                                          {
                                              type: 'success',
-                                             content: `User: ${username} was successfully removed from group: ${values.group_name}`,
+                                             content: `Removed ${username} from ${values.group_name}.`,
                                              dismissible: true
                                          }
                                      ]
                                  })
                                  this.hideRemoveUserFromGroupForm()
+                                 this.getListing().fetchRecords()
                              }).catch(error => {
                                  this.getRemoveUserFromGroupForm().setError(error.errorCode, error.message)
                              })
@@ -582,7 +657,7 @@ class Users extends Component<UsersProps, UsersState> {
                              {
                                  name: 'group_name',
                                  title: 'Group',
-                                 description: 'Please select a group to remove user',
+                                 description: 'The group to remove this person from.',
                                  data_type: 'str',
                                  param_type: 'autocomplete',
                                  validate: {
@@ -609,13 +684,14 @@ class Users extends Component<UsersProps, UsersState> {
     buildToggleAdminUserConfirmModal() {
         let message
         if (this.isSelectedUserAdmin()) {
-            message = 'Are you sure you want to revoke admin rights from: '
+            message = 'They lose root on the shared file systems and admin pages. Remove admin rights from '
         } else {
-            message = 'Are you sure you want to grant admin rights to: '
+            message = 'They get root on the shared file systems and every admin page. Make an admin of '
         }
         return (
             <IdeaConfirm ref={this.toggleAdminUserConfirmModal}
-                         title={(this.isSelectedUserAdmin()) ? 'Revoke Admin Rights' : 'Grant Admin Rights'}
+                         title={(this.isSelectedUserAdmin()) ? 'Remove admin rights' : 'Make admin'}
+                         confirmLabel={this.isSelectedUserAdmin() ? 'Remove admin rights' : 'Make admin'}
                          onConfirm={() => {
                              const username = this.getSelectedUser()?.username
                              if (this.isSelectedUserAdmin()) {
@@ -623,22 +699,22 @@ class Users extends Component<UsersProps, UsersState> {
                                      username: username
                                  }).then(_ => {
                                      this.getListing().fetchRecords()
-                                     this.setFlashMessage(`Admin rights were revoked from User: ${username}.`, 'success')
+                                     this.setFlashMessage(`${username} is no longer an admin.`, 'success')
                                  }).catch(error => {
-                                     this.setFlashMessage(`Failed to revoke admin rights: ${error.message}`, 'error')
+                                     this.setFlashMessage(`Could not revoke admin rights: ${error.message}`, 'error')
                                  })
                              } else {
                                  this.authAdmin().addSudoUser({
                                      username: username
                                  }).then(_ => {
                                      this.getListing().fetchRecords()
-                                     this.setFlashMessage(`User: ${username} was successfully granted admin rights.`, 'success')
+                                     this.setFlashMessage(`${username} is now an admin.`, 'success')
                                  }).catch(error => {
-                                     this.setFlashMessage(`Failed to grant admin rights: ${error.message}`, 'error')
+                                     this.setFlashMessage(`Could not grant admin rights: ${error.message}`, 'error')
                                  })
                              }
                          }}>
-                {message} <Box variant="strong">{this.getSelectedUser()?.username}</Box> ?
+                {message}<Box variant="strong">{this.getSelectedUser()?.username}</Box>?
             </IdeaConfirm>
         )
     }
@@ -646,13 +722,13 @@ class Users extends Component<UsersProps, UsersState> {
     buildToggleUserEnabledConfirmModal() {
         let message
         if (this.isSelectedUserEnabled()) {
-            message = 'Are you sure you want to disable user: '
+            message = 'They can no longer sign in. Disable '
         } else {
-            message = 'Are you sure you want to enable user: '
+            message = 'They can sign in again. Enable '
         }
         return (
             <IdeaConfirm ref={this.toggleUserEnabledConfirmModal}
-                         title={(this.isSelectedUserEnabled()) ? 'Disable User' : 'Enable User'}
+                         title={(this.isSelectedUserEnabled()) ? 'Disable user' : 'Enable user'}
                          onConfirm={() => {
                              const username = this.getSelectedUser()?.username
                              if (this.isSelectedUserEnabled()) {
@@ -660,22 +736,22 @@ class Users extends Component<UsersProps, UsersState> {
                                      username: username
                                  }).then(_ => {
                                      this.getListing().fetchRecords()
-                                     this.setFlashMessage(`User: ${username} disabled successfully.`, 'success')
+                                     this.setFlashMessage(`Disabled ${username}.`, 'success')
                                  }).catch(error => {
-                                     this.setFlashMessage(`Failed to disable user: ${error.message}`, 'error')
+                                     this.setFlashMessage(`Could not disable user: ${error.message}`, 'error')
                                  })
                              } else {
                                  this.authAdmin().enableUser({
                                      username: username
                                  }).then(_ => {
                                      this.getListing().fetchRecords()
-                                     this.setFlashMessage(`User: ${username} enabled successfully.`, 'success')
+                                     this.setFlashMessage(`Enabled ${username}.`, 'success')
                                  }).catch(error => {
-                                     this.setFlashMessage(`Failed to enable user: ${error.message}`, 'error')
+                                     this.setFlashMessage(`Could not enable user: ${error.message}`, 'error')
                                  })
                              }
                          }}>
-                {message} <Box variant="strong">{this.getSelectedUser()?.username}</Box> ?
+                {message}<Box variant="strong">{this.getSelectedUser()?.username}</Box>?
             </IdeaConfirm>
         )
     }
@@ -683,7 +759,7 @@ class Users extends Component<UsersProps, UsersState> {
     buildResetPasswordConfirmModal() {
         return (
             <IdeaConfirm ref={this.resetPasswordConfirmModal}
-                         title="Reset Password"
+                         title="Reset password"
                          onConfirm={() => {
                              const username = this.getSelectedUser()!.username!
                              this.authAdmin().resetPassword({
@@ -692,7 +768,7 @@ class Users extends Component<UsersProps, UsersState> {
                                  this.getListing().fetchRecords()
                                  this.setFlashMessage(`Reset email sent to ${username}. Their API tokens were revoked.`, 'success')
                              }).catch(error => {
-                                 this.setFlashMessage(`Failed to reset password for user: ${error.message}`, 'error')
+                                 this.setFlashMessage(`Could not reset password for user: ${error.message}`, 'error')
                              })
                          }}
             >
@@ -723,7 +799,7 @@ class Users extends Component<UsersProps, UsersState> {
             })
         }).catch(error => {
             this.setState({loadingInstanceTypeExceptions: false})
-            this.setFlashMessage(`Failed to load instance types: ${error.message}`, 'error')
+            this.setFlashMessage(`Could not load instance types: ${error.message}`, 'error')
         })
     }
 
@@ -747,7 +823,7 @@ class Users extends Component<UsersProps, UsersState> {
             this.setFlashMessage(`Instance type exceptions for ${username} were saved.`, 'success')
         }).catch(error => {
             this.setState({savingInstanceTypeExceptions: false})
-            this.setFlashMessage(`Failed to save instance type exceptions: ${error.message}`, 'error')
+            this.setFlashMessage(`Could not save instance type exceptions: ${error.message}`, 'error')
         })
     }
 
@@ -843,7 +919,7 @@ class Users extends Component<UsersProps, UsersState> {
                 csvFilename={`idea_users_export_${new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').split('Z')[0]}.csv`}
                 primaryAction={{
                     id: 'create-user',
-                    text: 'Create User',
+                    text: 'Create user',
                     onClick: () => {
                         this.getCreateUserForm().showModal()
                     }
@@ -852,44 +928,58 @@ class Users extends Component<UsersProps, UsersState> {
                 secondaryActions={[
                     {
                         id: 'add-user-to-group',
-                        text: 'Add user to Group',
+                        text: 'Add user to group',
                         onClick: () => {
                             this.showAddUserToGroupForm()
                         }
                     },
                     {
                         id: 'remove-user-from-group',
-                        text: 'Remove user from Group',
+                        text: 'Remove user from group',
                         onClick: () => {
                             this.showRemoveUserFromGroupForm()
                         }
                     },
                     {
                         id: 'toggle-sudo-user',
-                        text: (this.isSelectedUserAdmin()) ? 'Remove as Admin User' : 'Set as Admin User',
+                        text: (this.isSelectedUserAdmin()) ? 'Remove admin rights' : 'Make admin',
                         onClick: () => {
                             this.getToggleAdminUserConfirmModal().show()
                         }
                     },
-                    {
-                        id: 'toggle-user-enabled',
-                        text: (this.isSelectedUserEnabled()) ? 'Disable User' : 'Enable User',
-                        onClick: () => {
-                            this.getToggleUserEnabledConfirmModal().show()
-                        }
-                    },
-                    {
-                        id: 'reset-password',
-                        text: 'Reset Password',
-                        onClick: () => {
-                            this.getResetPasswordConfirmModal().show()
-                        }
-                    },
+                    ...(Utils.isForgotPasswordEnabled()
+                        ? [{
+                            id: 'reset-password',
+                            text: 'Reset password',
+                            onClick: () => {
+                                this.getResetPasswordConfirmModal().show()
+                            }
+                        }]
+                        : (!Utils.isSsoEnabled()
+                            ? [{
+                                id: 'reset-password',
+                                text: 'Set password',
+                                onClick: () => {
+                                    const username = this.getSelectedUser()?.username ?? "";
+                                    if (username.length > 0) {
+                                        this.setState({showSetPasswordModal: true, setPasswordUsername: username});
+                                    }
+                                }
+                            }]
+                            : [])),
                     {
                         id: 'set-instance-type-exceptions',
                         text: 'Set virtual desktop instance types',
                         onClick: () => {
                             this.showInstanceTypeExceptionsModal()
+                        }
+                    },
+                    // the consequential one goes last
+                    {
+                        id: 'toggle-user-enabled',
+                        text: (this.isSelectedUserEnabled()) ? 'Disable user' : 'Enable user',
+                        onClick: () => {
+                            this.getToggleUserEnabledConfirmModal().show()
                         }
                     }
                 ]}
@@ -938,6 +1028,7 @@ class Users extends Component<UsersProps, UsersState> {
                     })
                 }}
                 columnDefinitions={USER_TABLE_COLUMN_DEFINITIONS}
+                cardColumns={['username', 'email', 'enabled']}
             />
         )
     }
@@ -946,9 +1037,6 @@ class Users extends Component<UsersProps, UsersState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -961,7 +1049,7 @@ class Users extends Component<UsersProps, UsersState> {
                         href: '#/'
                     },
                     {
-                        text: 'Cluster Management',
+                        text: 'Cluster management',
                         href: '#/cluster/status'
                     },
                     {
@@ -976,7 +1064,18 @@ class Users extends Component<UsersProps, UsersState> {
                         {this.state.showRemoveUserFromGroupForm && this.buildRemoveUserFromGroupForm()}
                         {this.buildToggleAdminUserConfirmModal()}
                         {this.buildToggleUserEnabledConfirmModal()}
-                        {this.buildResetPasswordConfirmModal()}
+                        {Utils.isForgotPasswordEnabled() && this.buildResetPasswordConfirmModal()}
+                        {this.state.showSetPasswordModal && (
+                            <SetPasswordDialog
+                                username={this.state.setPasswordUsername}
+                                onClose={() => this.setState({showSetPasswordModal: false, setPasswordUsername: ""})}
+                                onSaved={(username) => {
+                                    this.setState({showSetPasswordModal: false, setPasswordUsername: ""});
+                                    this.getListing().fetchRecords();
+                                    this.setFlashMessage(`Password set for ${username}. Their sessions and API tokens were revoked.`, "success");
+                                }}
+                            />
+                        )}
                         {this.buildInstanceTypeExceptionsModal()}
                         {this.buildListing()}
                     </div>

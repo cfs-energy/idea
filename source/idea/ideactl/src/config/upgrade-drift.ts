@@ -49,7 +49,7 @@ export function isLiveModuleSetRow(key: string, generated: { has(key: string): b
 /** Keys whose Phase 3 write moves a row from an old template default to the new one. */
 export function isTemplateDefaultKey(key: string): boolean {
   return key.endsWith(".metrics.cost.interval_hours") || key.endsWith(".metrics.cost.lookback_days") || key.startsWith("global-settings.package_config.dcv.")
-    || key.endsWith(".ssl_policy");
+    || key.endsWith(".ssl_policy") || key.endsWith(".web_portal.default_landing_page");
 }
 
 /** One current table row, including the metadata the preview is allowed to print. */
@@ -75,6 +75,7 @@ export interface StackSettingsPlan {
 /** Complete, read-only input needed to model an upgrade. */
 export interface UpgradeDriftInput {
   blockingFindings?: readonly string[];
+  notices?: readonly string[];
   current: readonly CurrentConfigRow[];
   generated: readonly ConfigEntry[];
   phase3?: readonly ConfigEntry[];
@@ -105,6 +106,7 @@ export interface UpgradeDriftFinding {
 /** Findings are sorted by action and then key for deterministic terminal output. */
 export interface UpgradeDriftReport {
   blockingFindings?: readonly string[];
+  notices?: readonly string[];
   findings: UpgradeDriftFinding[];
   totals: Readonly<Record<UpgradeDriftEffect, number>>;
   changedRowsDifferingFromGenerated: string[];
@@ -421,6 +423,7 @@ export function compareUpgradeDrift(input: UpgradeDriftInput): UpgradeDriftRepor
   return {
     findings: sorted,
     blockingFindings: input.blockingFindings,
+    notices: input.notices,
     totals,
     changedRowsDifferingFromGenerated: sorted
       .filter((row) => row.effect === "CHANGE" && row.differsFromGenerated && row.routineUpdate === undefined)
@@ -436,6 +439,7 @@ export function renderUpgradeDrift(report: UpgradeDriftReport): string {
   ];
 
   for (const message of report.blockingFindings ?? []) lines.push(`  BLOCKING: ${message}`);
+  for (const message of report.notices ?? []) lines.push(`  NOTICE: ${message}`);
 
   for (const action of UPGRADE_DRIFT_ACTIONS) {
     const rows = report.findings.filter((row) => row.action === action);

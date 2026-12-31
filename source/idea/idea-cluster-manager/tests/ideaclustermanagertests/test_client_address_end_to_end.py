@@ -82,7 +82,6 @@ def sign_in_server(context: AppContext, running_server, monkeypatch, tmp_path):
         (CognitoUserPoolPasswordPolicy(minimum_length=1), time.monotonic() + 1e9),
         raising=False,
     )
-    monkeypatch.setattr(context.accounts, 'ds_automation_dir', str(tmp_path))
     monkeypatch.setattr(context.accounts, '_next_password_secret_sweep', 0.0)
     fake = context.aws().secretsmanager()
     for name, value in (

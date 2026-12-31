@@ -193,11 +193,8 @@ export class SecurityGroup extends ec2.SecurityGroup {
   }
 
   addActiveDirectoryRules(): void {
-    this.addIngressRule(
-      ec2.Peer.ipv4(this.vpc.vpcCidrBlock),
-      ec2.Port.udpRange(0, 1024),
-      'Allow UDP Traffic from VPC. Required for Directory Service',
-    );
+    // Directory clients only initiate outbound UDP flows (DNS, Kerberos, CLDAP, NTP); AWS
+    // security groups are stateful and allow the return traffic without an inbound rule.
     this.addEgressRule(
       ec2.Peer.ipv4('0.0.0.0/0'),
       ec2.Port.udpRange(0, 1024),
@@ -251,8 +248,9 @@ export class BastionHostSecurityGroup extends SecurityGroup {
       'Allow SSH access from Cluster Prefix List to Bastion Host',
     );
 
-    // entries are not checked for emptiness here, unlike the external load balancer's
+    // an empty entry would become a rule with no source, which CloudFormation rejects
     for (const prefixListId of this.ctx.config.getList<string>('cluster.network.prefix_list_ids', [])) {
+      if (isEmpty(prefixListId)) continue;
       this.addIngressRule(
         ec2.Peer.prefixList(prefixListId),
         ec2.Port.tcp(22),

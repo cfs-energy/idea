@@ -1,12 +1,12 @@
-import {render, screen} from '@testing-library/react';
+import {render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter} from 'react-router-dom';
 import Projects from './projects';
 import {initTestAppContext} from '../../test-support';
 import {AppContext} from '../../common';
 
-const BEDROCK_ENABLE_LABEL = 'Do you want to enable Amazon Bedrock for this project?';
-const TITLE_FIELD_DESCRIPTION = 'Enter a user friendly project title';
+const BEDROCK_ENABLE_LABEL = 'Allow Amazon Bedrock';
+const TITLE_FIELD_DESCRIPTION = 'Members of these groups work in the project.';
 
 const stubClusterManagerSettings = (context: AppContext, settings: any) => {
     vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue(settings);
@@ -18,9 +18,6 @@ const renderProjectsPage = () => {
         <MemoryRouter>
             <Projects
                 ideaPageId="projects"
-                toolsOpen={false}
-                tools={null}
-                onToolsChange={() => {}}
                 onPageChange={() => {}}
                 sideNavHeader={{text: 'IDEA', href: '#/'}}
                 sideNavItems={[]}
@@ -47,7 +44,7 @@ describe('projects page bedrock controls', () => {
             }
         });
         renderProjectsPage();
-        await userEvent.click(await screen.findByRole('button', {name: 'Create Project'}));
+        await userEvent.click(await screen.findByRole('button', {name: 'Create project'}));
         expect(await screen.findByText(BEDROCK_ENABLE_LABEL)).toBeInTheDocument();
     });
 
@@ -61,7 +58,7 @@ describe('projects page bedrock controls', () => {
         });
         vi.spyOn(context.client().projects(), 'listProjects').mockResolvedValue({listing: []});
         renderProjectsPage();
-        await userEvent.click(await screen.findByRole('button', {name: 'Create Project'}));
+        await userEvent.click(await screen.findByRole('button', {name: 'Create project'}));
         expect(await screen.findByText(TITLE_FIELD_DESCRIPTION)).toBeInTheDocument();
         expect(screen.queryByText(BEDROCK_ENABLE_LABEL)).toBeNull();
     });
@@ -75,7 +72,7 @@ describe('projects page bedrock controls', () => {
             }
         });
         renderProjectsPage();
-        await userEvent.click(await screen.findByRole('button', {name: 'Create Project'}));
+        await userEvent.click(await screen.findByRole('button', {name: 'Create project'}));
         expect(await screen.findByText(TITLE_FIELD_DESCRIPTION)).toBeInTheDocument();
         expect(screen.queryByText(BEDROCK_ENABLE_LABEL)).toBeNull();
     });
@@ -126,6 +123,15 @@ describe('projects page bedrock usage column', () => {
         expect(screen.queryByText('bob: 20,000')).toBeNull();
     });
 
+    it('explains the column in a popover on its header, beside the sort button', async () => {
+        const context = initTestAppContext();
+        withProjects(context, [{project_id: 'p-1', name: 'research', title: 'Research', enabled: true, bedrock: {enabled: true, model_ids: ['vendor.model-a']}}]);
+        renderProjectsPage();
+        const header = await screen.findByRole('columnheader', {name: /AI usage/});
+        await userEvent.setup().click(within(header).getByRole('button', {name: 'About AI usage'}));
+        expect(screen.getByRole('dialog', {name: 'AI usage, last 30 days'})).toHaveTextContent(/Amazon Bedrock model invocation logging/);
+    });
+
     it('reports an unpriced project as zero and an unreadable one as unavailable', async () => {
         const context = initTestAppContext();
         withProjects(context, [{
@@ -144,7 +150,7 @@ describe('projects page bedrock usage column', () => {
             bedrock_usage: {window: 'last_30_days', invocations: 1, total_tokens: 20, spend_is_unavailable: true}
         }]);
         renderProjectsPage();
-        expect(await screen.findByText('10 tokens, $0.00 (30d)')).toBeInTheDocument();
+        expect(await screen.findByText('10 tokens, $0 (30d)')).toBeInTheDocument();
         expect(await screen.findByText('20 tokens, cost unavailable')).toBeInTheDocument();
     });
 
@@ -268,7 +274,7 @@ describe('projects page bedrock usage column', () => {
         });
         renderProjectsPage();
         expect(await screen.findByText('Plain')).toBeInTheDocument();
-        expect(screen.queryByText('AI Usage')).toBeNull();
+        expect(screen.queryByText(/AI usage/i)).toBeNull();
         expect(screen.queryByText('99 tokens, cost unavailable')).toBeNull();
     });
 });
@@ -302,7 +308,7 @@ describe('update project form prefill', () => {
         // select the row, then open the update form from the actions menu
         await userEvent.click(document.querySelector('input[type="radio"]') as HTMLElement);
         await userEvent.click(await screen.findByRole('button', {name: /Actions/i}));
-        await userEvent.click(await screen.findByText('Edit Project'));
+        await userEvent.click(await screen.findByText('Edit project'));
         return await screen.findByText(BEDROCK_ENABLE_LABEL);
     };
 
@@ -350,11 +356,73 @@ describe('editing a project', () => {
         await screen.findByText('Marker Project');
         await user.click(screen.getAllByRole('radio')[0]);
         await user.click(screen.getByRole('button', {name: 'Actions'}));
-        await user.click(await screen.findByText('Edit Project'));
+        await user.click(await screen.findByText('Edit project'));
         await screen.findByDisplayValue('ab');
-        const buttons = screen.getAllByRole('button', {name: /^(Save|Update Project|Submit|Update)$/});
+        const buttons = screen.getAllByRole('button', {name: /^(Save changes)$/});
         await user.click(buttons[buttons.length - 1]);
         await vi.waitFor(() => expect(update).toHaveBeenCalled());
         expect(update.mock.calls[0][0].project?.name).toBe('ab');
+    });
+});
+
+describe('project actions', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const project = {project_id: 'p-1', name: 'research', title: 'Research', enabled: true, tags: [{key: 'team', value: 'hpc'}]};
+    const setup = () => {
+        const context = initTestAppContext();
+        vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({});
+        const list = vi.spyOn(context.client().projects(), 'listProjects').mockResolvedValue({listing: [project]} as any);
+        return {projects: context.client().projects(), list};
+    };
+    const select = async () => userEvent.click(within((await screen.findByText('Research')).closest('tr')!).getByRole('radio'));
+    const pick = async (name: string) => {
+        await userEvent.click(screen.getByRole('button', {name: 'Actions'}));
+        await userEvent.click(await screen.findByRole('menuitem', {name}));
+    };
+
+    it('hides Actions once a refetch has cleared the row', async () => {
+        const {projects, list} = setup();
+        vi.spyOn(projects, 'disableProject').mockResolvedValue({} as any);
+        renderProjectsPage();
+        await select();
+        expect(screen.getByRole('button', {name: 'Actions'})).toBeEnabled();
+        await pick('Disable project');
+        await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(screen.queryByRole('button', {name: 'Actions'})).toBeNull());
+    });
+
+    it('says when tags were not saved and keeps the draft open', async () => {
+        const {projects} = setup();
+        const update = vi.spyOn(projects, 'updateProject').mockRejectedValue({message: 'denied'});
+        renderProjectsPage();
+        await select();
+        await pick('Update tags');
+        const dialog = within(screen.getByRole('dialog'));
+        await userEvent.click(dialog.getByRole('button', {name: 'Submit'}));
+        await waitFor(() => expect(update).toHaveBeenCalledWith({project: {project_id: 'p-1', tags: [{key: 'team', value: 'hpc'}]}}));
+        expect(await dialog.findByText('Tags were not saved: denied')).toBeInTheDocument();
+        expect(dialog.getByDisplayValue('hpc')).toBeInTheDocument();
+    });
+});
+
+describe('budget cell', () => {
+    it('reads spend of limit and the share on one line, with the forecast only when it crosses the limit', async () => {
+        const {render, screen} = await import('@testing-library/react');
+        const {BudgetCell} = await import('./projects');
+        const usd = (amount: number) => ({amount, unit: 'USD'});
+        const {rerender} = render(<BudgetCell budget={{budget_name: 'b', actual_spend: usd(25200), budget_limit: usd(40000), forecasted_spend: usd(29736)} as any}/>);
+        expect(screen.getByText('63%')).toBeInTheDocument();
+        expect(screen.getByText('$25,200', {exact: false})).toBeInTheDocument();
+        expect(screen.queryByText(/over the limit/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/for budget/)).not.toBeInTheDocument();
+        rerender(<BudgetCell budget={{budget_name: 'b', actual_spend: usd(33600), budget_limit: usd(30000), forecasted_spend: usd(39648)} as any}/>);
+        // past the limit the line leads with the overrun; the forecast is named as the AWS Budgets one, not the Costs pace
+        expect(screen.getByText(/^Over by/).textContent).toBe('Over by $3,600 · AWS Budgets forecast $39,648');
+        expect(screen.getByText(/^Over by/)).toHaveClass('admin-budget__forecast--over');
+        expect(screen.getByText('112%')).toBeInTheDocument();
+        rerender(<BudgetCell budget={{budget_name: 'b', actual_spend: usd(28000), budget_limit: usd(30000), forecasted_spend: usd(39648)} as any}/>);
+        expect(screen.getByText(/over the limit/).textContent).toBe('AWS Budgets forecast $39,648, over the limit');
+        // a forecast alone is a warning; the danger tone is for spend already past the limit
+        expect(screen.getByText(/over the limit/)).not.toHaveClass('admin-budget__forecast--over');
     });
 });

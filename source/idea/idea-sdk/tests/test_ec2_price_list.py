@@ -169,6 +169,57 @@ def test_rows_for_anything_other_than_a_shared_linux_instance_hour_are_skipped()
     assert 'c5.xlarge' not in prices
 
 
+def test_the_windows_license_included_rate_is_kept_apart_from_linux():
+    windows = {}
+    rows = OFFER_ROWS + [
+        row(sku='W1', operating_system='Windows', price='0.2130000000'),
+        row(
+            sku='W2',
+            operating_system='Windows',
+            term_type='Reserved',
+            price='0.1700000000',
+            lease='1yr',
+            purchase='No Upfront',
+            offering='standard',
+        ),
+        # windows with bundled sql server is not what a desktop runs
+        row(sku='W3', operating_system='Windows', preinstalled='SQL Std', price='1.1'),
+    ]
+    linux = parse_ec2_offer_csv(OFFER_PREAMBLE + [HEADER] + rows, REGION, None, windows)
+
+    assert linux['m6i.large'].ondemand == 0.121
+    assert windows['m6i.large'].ondemand == 0.213
+    assert windows['m6i.large'].reserved == 0.17
+    assert windows['m6i.large'].ondemand > linux['m6i.large'].ondemand
+    # a type with only a linux row has no windows rate, not the linux one
+    assert 'm6g.large' not in windows
+
+
+def test_a_bring_your_own_license_windows_row_is_skipped():
+    windows = {}
+    header = HEADER + ',"License Model"'
+    lines = OFFER_PREAMBLE + [
+        header,
+        row(sku='W1', operating_system='Windows', price='0.12')
+        + ',"Bring your own license"',
+    ]
+    parse_ec2_offer_csv(lines, REGION, None, windows)
+    assert windows == {}
+
+
+def test_the_price_list_answers_by_operating_system():
+    windows = {}
+    rows = OFFER_ROWS + [row(sku='W1', operating_system='Windows', price='0.213')]
+    linux = parse_ec2_offer_csv(OFFER_PREAMBLE + [HEADER] + rows, REGION, None, windows)
+    price_list = EC2PriceList(REGION, StubLogger())
+    price_list._prices, price_list._windows_prices = linux, windows
+    price_list._loaded_at = time.time()
+
+    assert price_list.get('m6i.large').ondemand == 0.121
+    assert price_list.get('m6i.large', 'Windows').ondemand == 0.213
+    assert price_list.get('m6g.large', 'Windows') is None
+
+
 def test_an_empty_offer_file_parses_to_an_empty_map():
     assert parse_ec2_offer_csv(OFFER_PREAMBLE + [HEADER], REGION) == {}
 

@@ -228,6 +228,7 @@ function upgradeHarness(answer: boolean): UpgradeHarness {
   const base = baseDeps(events);
   const deps: UpgradeDeps = {
     ...base,
+    copySsoProvider: async () => {},
     async scan(input) {
       events.push(`read:${input.TableName}`);
       return { Items: tables[input.TableName] ?? [] };

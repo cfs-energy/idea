@@ -4,6 +4,7 @@ usable driver aborts the bootstrap instead of joining the cluster driverless.
 """
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -689,3 +690,52 @@ def test_fail_on_missing_driver_disabled_continues(context, tmp_path):
         assert 'fail_on_missing_driver is disabled' in result.stdout
     finally:
         config.put('global-settings.gpu_settings.fail_on_missing_driver', True)
+
+
+@pytest.mark.parametrize('base_os', ['rhel10', 'rocky9', 'rocky10'])
+def test_nouveau_is_disabled_on_the_entries_the_host_boots(context, tmp_path, base_os):
+    """grub2-mkconfig leaves boot loader entries alone: the option has to go through grubby"""
+    env = Jinja2Utils.env_using_file_system_loader(IDEA_BOOTSTRAP_DIR)
+    block = env.get_template('_templates/linux/disable_nouveau_drivers.jinja2').render(
+        context=build_bootstrap_context(
+            context.config(), base_os=base_os, instance_type='g4dn.xlarge'
+        )
+    )
+    block = block.replace('/etc/modprobe.d', str(tmp_path))
+    cmdline = tmp_path / 'cmdline'
+    cmdline.write_text('root=UUID=1 quiet\n')
+    calls = tmp_path / 'calls'
+    script = f"""
+log_info() {{ :; }}; log_error() {{ echo "$1"; }}
+set_reboot_required() {{ echo reboot >> "{calls}"; }}
+grubby() {{ echo "grubby $*" >> "{calls}"; }}
+command() {{ return 1; }}
+PROC_CMDLINE="{cmdline}"
+{block}
+"""
+    for _ in range(2):
+        subprocess.run([BASH, '-ec', script], check=True, capture_output=True)
+    grubby = 'grubby --update-kernel=ALL --args=rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
+    assert calls.read_text().splitlines() == [grubby, 'reboot'] * 2
+    assert (tmp_path / 'blacklist.conf').read_text().count('blacklist nouveau') == 1
+    # booted with it: nothing left to do
+    cmdline.write_text('root=UUID=1 modprobe.blacklist=nouveau\n')
+    calls.unlink()
+    subprocess.run([BASH, '-ec', script], check=True, capture_output=True)
+    assert not calls.exists()
+
+
+def test_the_driver_stays_out_of_the_initramfs(context, tmp_path):
+    """an initramfs has no NVIDIA firmware: a driver loaded from it finds no GPU until reboot"""
+    text = render_gpu_drivers(context.config(), instance_type='g4dn.xlarge')
+    for name in ('install_nvidia_grid_drivers', 'install_nvidia_public_drivers'):
+        body = re.split(rf'function {name} ?\(\) \{{', text)[1].split('\n}\n', 1)[0]
+        assert body.index('keep_nvidia_out_of_initramfs') < body.index('--dkms')
+    helper = re.search(
+        r'^function keep_nvidia_out_of_initramfs .*?^}$', text, re.M | re.S
+    )[0]
+    script = f'DRACUT_CONF_DIR="{tmp_path}"\n{helper}\nkeep_nvidia_out_of_initramfs'
+    subprocess.run([BASH, '-ec', script], check=True)
+    conf = (tmp_path / 'idea-nvidia.conf').read_text()
+    # dracut needs the padding spaces to join entries from several files
+    assert re.fullmatch(r'omit_drivers\+=" nvidia( nvidia-\w+)+ "\n', conf)

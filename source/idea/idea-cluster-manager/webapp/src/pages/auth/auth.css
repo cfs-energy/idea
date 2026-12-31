@@ -1,0 +1,123 @@
+/*
+ * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"). You may not use this file except in compliance
+ * with the License. A copy of the License is located at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * or in the 'license' file accompanying this file. This file is distributed on an 'AS IS' BASIS, WITHOUT WARRANTIES
+ * OR CONDITIONS OF ANY KIND, express or implied. See the License for the specific language governing permissions
+ * and limitations under the License.
+ */
+
+/* Tokens only: the sign-in card follows data-theme like every other page. */
+.idea-auth {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+
+    /* the card sits at the optical centre: the extra bottom padding lifts it about 2.5vh above true middle */
+    .idea-auth__main {
+        flex: 1;
+        display: grid;
+        place-items: center;
+        padding: var(--space-7) var(--space-4) calc(var(--space-7) + 5vh);
+    }
+
+    .auth-content-wrapper {
+        width: 100%;
+        max-width: 400px;
+    }
+
+    /* the card carries the logo, the one heading, the form and its actions */
+    .idea-auth__card {
+        padding: var(--space-7) var(--space-6) var(--space-6);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-panel);
+        background: var(--surface);
+        box-shadow: 0 1px 2px rgb(0 0 0 / 8%), 0 12px 32px -16px rgb(0 0 0 / 30%);
+    }
+
+    .idea-auth__logo {
+        display: block;
+        width: 40px;
+        height: 40px;
+        object-fit: contain;
+        margin: 0 auto var(--space-5);
+    }
+
+    .auth-content {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+
+        .title {
+            margin: 0;
+            font-size: 24px;
+            font-weight: 400;
+            letter-spacing: -0.01em;
+            line-height: 1.25;
+            text-align: center;
+            text-wrap: balance;
+        }
+        .subtitle {
+            margin: calc(-1 * var(--space-3)) 0 0;
+            font-family: var(--font-mono);
+            font-size: 12px;
+            color: var(--text-2);
+            text-align: center;
+        }
+        .description {
+            margin: calc(-1 * var(--space-2)) 0 var(--space-1);
+            color: var(--text-2);
+            text-align: center;
+            text-wrap: balance;
+        }
+        .actions {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: var(--space-3);
+            margin-top: var(--space-1);
+        }
+        .actions .ui-btn--primary {
+            width: 100%;
+            justify-content: center;
+        }
+        .auth-help {
+            margin: 0;
+            font-size: 12px;
+            color: var(--text-2);
+            text-align: center;
+            text-wrap: balance;
+        }
+        /* links read as links at rest, with the same quiet underline as the kit's */
+        .auth-link {
+            font-size: 13px;
+            color: var(--text-2);
+            text-decoration: underline;
+            text-decoration-color: var(--line-hover);
+            text-underline-offset: 3px;
+            border-radius: 4px;
+        }
+        .auth-link:hover, .auth-help .auth-link { color: var(--text); }
+        .auth-link:hover { text-decoration-color: currentColor; }
+    }
+
+    .copyright {
+        margin-top: var(--space-4);
+        color: var(--text-3);
+        font-size: 12px;
+        text-align: center;
+    }
+}
+
+@media (max-width: 640px) {
+    .idea-auth .idea-auth__main { padding: var(--space-5) var(--space-4) calc(var(--space-5) + 6vh); }
+    .idea-auth .idea-auth__card { padding: var(--space-6) var(--space-5) var(--space-5); }
+    /* 44px tap targets; the text keeps its size (kit links get theirs from ui.css) */
+    .idea-auth .auth-content .actions > .auth-link { display: inline-flex; align-items: center; min-height: 44px; }
+}

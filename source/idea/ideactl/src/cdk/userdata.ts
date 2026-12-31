@@ -245,7 +245,7 @@ chmod +x /root/bootstrap/download_bootstrap.sh
         `;
 
 // The same text as the Windows branch of idea-sdk bootstrap_userdata_builder.py, byte for byte
-// (bootstrap-userdata-parity.test.ts compares both with the fixture rendered by the SDK builder): a
+// (bootstrap-userdata-golden.test.ts compares both with the committed reference output): a
 // failed download or extraction logs, tags the instance with the failure status Linux uses and
 // stops before the install commands, and a package left by the desktop an image was taken from is
 // cleared first so its scripts never run here.

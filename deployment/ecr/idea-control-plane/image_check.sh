@@ -152,6 +152,11 @@ if [[ "$(grep -cxF "${hook}" "${pam}")" == 1 ]]; then
 else
   fail "the tmux hook line is missing or repeated"
 fi
+if grep -Eq '^session +include +password-auth' "${pam}" && grep -Eq '^session .*pam_limits.so' /etc/pam.d/password-auth && [[ -d /etc/security/limits.d ]]; then
+  pass "logins get the process limit through password-auth"
+else
+  fail "sshd logins no longer reach pam_limits.so through password-auth, so bastion.sh's process limit does nothing"
+fi
 if grep -q pam_loginuid.so "${pam}"; then fail "pam_loginuid is still in the stack"; fi
 [[ "$(tail -n 1 "${pam}")" == "${hook}" ]] || fail "the tmux hook is not the last session line"
 ls /usr/lib64/security/pam_exec.so >/dev/null || fail "pam_exec.so is not at /usr/lib64/security; find it with rpm -ql pam | grep pam_exec and compare with the module path in /etc/pam.d/sshd"
@@ -212,6 +217,51 @@ for each in /usr/local/node/bin/npm /usr/local/node/bin/npx /usr/local/node/bin/
   if [[ -e "${each}" || -L "${each}" ]]; then npm_left+=" ${each}"; fi
 done
 if [[ -z "${npm_left}" ]]; then pass "npm, npx and corepack are absent"; else fail "still in the image:${npm_left}"; fi
+
+echo "== broker command line keeps its trust store"
+broker_env="$(JAVA_TOOL_OPTIONS=-Dprobe=1 sudo -n -u dcvsmbroker env)"
+other_env="$(JAVA_TOOL_OPTIONS=-Dprobe=1 sudo -n -u nobody env)"
+if [[ "${broker_env}" == *JAVA_TOOL_OPTIONS=-Dprobe=1* && -n "${other_env}" && "${other_env}" != *JAVA_TOOL_OPTIONS* ]]; then
+  pass "sudo passes JAVA_TOOL_OPTIONS to the broker's account only"
+else
+  fail "sudo drops JAVA_TOOL_OPTIONS for dcvsmbroker, or keeps it for another account"
+fi
+
+echo "== OpenSSL post-quantum TLS groups"
+openssl_cfg=/etc/crypto-policies/back-ends/opensslcnf.config
+if grep -Eq '^Groups = .*X25519MLKEM768' "${openssl_cfg}"; then
+  pass "${openssl_cfg} enables X25519MLKEM768"
+else
+  fail "${openssl_cfg} omits X25519MLKEM768 from Groups"
+fi
+pq_dir="$(mktemp -d)"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "${pq_dir}/key.pem" -out "${pq_dir}/cert.pem" -days 1 -subj "/CN=localhost" 2>/dev/null
+python3.13 -c "
+import socket, ssl, sys
+ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', 0))
+s.listen(1)
+open(sys.argv[3], 'w').write(str(s.getsockname()[1]))
+conn, _ = s.accept()
+with ctx.wrap_socket(conn, server_side=True) as tls:
+    tls.recv(1)
+s.close()
+" "${pq_dir}/cert.pem" "${pq_dir}/key.pem" "${pq_dir}/port" &
+pq_srv=$!
+for _ in $(seq 1 40); do [[ -s "${pq_dir}/port" ]] && break; sleep 0.05; done
+pq_port="$(cat "${pq_dir}/port" 2>/dev/null || true)"
+pq_out="$(openssl s_client -connect "127.0.0.1:${pq_port:-0}" -groups X25519MLKEM768:x25519 </dev/null 2>&1 || true)"
+if [[ "${pq_out}" == *'Negotiated TLS1.3 group: X25519MLKEM768'* ]]; then
+  pass "Python 3.13 default SSLContext negotiates X25519MLKEM768"
+else
+  fail "Python 3.13 default SSLContext did not negotiate X25519MLKEM768"
+fi
+wait "${pq_srv}" 2>/dev/null || true
+rm -rf "${pq_dir}"
 
 if (( failed )); then
   echo "image check failed"

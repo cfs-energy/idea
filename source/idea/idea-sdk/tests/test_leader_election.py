@@ -22,7 +22,7 @@ class Leases:
             def acquire(self, key):
                 with store.changed:
                     if store.holder not in (None, name):
-                        from python_dynamodb_lock.python_dynamodb_lock import (
+                        from ideasdk.distributed_lock.dynamodb_lock import (
                             DynamoDBLockError,
                         )
 

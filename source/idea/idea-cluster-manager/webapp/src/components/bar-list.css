@@ -1,0 +1,39 @@
+/* Bar list and stacked status bar. Colors come only from the kit tokens (src/ui/tokens.css). */
+/* one grid for the whole list, so every bar starts at the same x: the label column is as wide as the
+   longest label (labels win over bars, a bar keeps at least 64px), the count is last; the share is in the tooltip */
+.bar-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, max-content) minmax(64px, 1fr) auto; column-gap: var(--space-3); row-gap: 2px; }
+.bar-list > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.bar-list__row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 32px;
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-control);
+    color: var(--text);
+    text-decoration: none;
+}
+.bar-list__row--link:hover { background: var(--hover); }
+.bar-list__row--link:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.bar-list__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-list__track { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.bar-list__bar { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: var(--series-1); }
+.bar-list__count { text-align: end; font-variant-numeric: tabular-nums; }
+.bar-list__empty { margin: 0; color: var(--text-3); }
+
+.status-bar { display: grid; gap: var(--space-3); }
+.status-bar__track { display: flex; gap: 2px; height: 16px; border-radius: 4px; overflow: hidden; }
+.status-bar__segment { flex-basis: 0; min-width: 4px; background: var(--tone); }
+.status-bar__legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.status-bar__item { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; }
+a.status-bar__item:hover { text-decoration: underline; }
+.status-bar__swatch { width: 10px; height: 10px; border-radius: 2px; background: var(--tone); }
+.status-bar__segment.status-bar--hatch, .status-bar__swatch.status-bar--hatch { background: repeating-linear-gradient(135deg, var(--tone) 0 3px, color-mix(in srgb, var(--tone) 40%, transparent) 3px 6px); }
+.status-bar__swatch.status-bar--hatch { background: repeating-linear-gradient(135deg, var(--tone) 0 2px, color-mix(in srgb, var(--tone) 40%, transparent) 2px 4px); }
+.status-bar__count { font-variant-numeric: tabular-nums; }
+/* a linked row is a whole tap target on touch */
+@media (pointer: coarse), (max-width: 640px) {
+    .bar-list__row--link { min-height: 44px; }
+}

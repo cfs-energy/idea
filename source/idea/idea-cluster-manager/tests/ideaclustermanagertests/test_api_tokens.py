@@ -302,6 +302,22 @@ def test_global_sign_out_and_reset_record_when_sessions_ended(context_free_accou
     assert all(w['sessions_revoked_on'] > 0 for w in written)
 
 
+def test_sign_out_and_reset_act_only_on_a_username_with_an_account(
+    context_free_accounts,
+):
+    # the user pool also answers to an email address, which the administrator check on
+    # these calls cannot match to an account
+    accounts, written = context_free_accounts
+    accounts.user_dao.get_user.return_value = None
+    for call in (accounts.global_sign_out, accounts.reset_password):
+        with pytest.raises(exceptions.SocaException) as refused:
+            call('person@example.com')
+        assert refused.value.error_code == 'AUTH_USER_NOT_FOUND'
+    assert written == []
+    accounts.user_pool.admin_global_sign_out.assert_not_called()
+    accounts.user_pool.admin_reset_password.assert_not_called()
+
+
 @pytest.fixture
 def context_free_accounts():
     from unittest.mock import Mock

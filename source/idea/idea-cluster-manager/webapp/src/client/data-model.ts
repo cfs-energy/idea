@@ -189,6 +189,9 @@ export interface AwsProjectBudget {
   actual_spend?: SocaAmount;
   forecasted_spend?: SocaAmount;
   is_missing?: boolean;
+  time_unit?: string;
+  time_period_start?: string;
+  time_period_end?: string;
 }
 export interface SocaAmount {
   amount: number;
@@ -300,12 +303,14 @@ export interface VirtualDesktopSoftwareStack {
   launch_tenancy?: VirtualDesktopTenancy;
   allowed_instance_types?: string[];
   image_pinned?: boolean;
+  allow_sunset_os?: boolean;
   owner?: string;
   expires_on?: string;
   clear_expires_on?: boolean;
   effective_expires_on?: string;
   expiry_state?: string;
   expiry_warning?: string;
+  sunset_state?: string;
 }
 export interface Project {
   last_task_failure?: {
@@ -519,6 +524,10 @@ export interface CheckHpcLicenseResourceAvailabilityRequest {
 export interface CheckHpcLicenseResourceAvailabilityResult {
   available_count?: number;
 }
+export interface CloseLocalSignInRequest {}
+export interface CloseLocalSignInResult {
+  closed?: boolean;
+}
 export interface ClusterService {
   name: string;
   desired?: number;
@@ -706,6 +715,7 @@ export interface SocaUserInputChoice {
   options?: SocaUserInputChoice[];
   description?: string;
   availability?: string;
+  availability_confirmed?: boolean;
   suggestion?: string;
 }
 export interface SocaUserInputParamCondition {
@@ -817,6 +827,7 @@ export interface HpcQueueProfile {
   queue_management_params?: SocaQueueManagementParams;
   default_job_params?: SocaJobParams;
   image_pinned?: boolean;
+  allow_sunset_os?: boolean;
   created_on?: string;
   updated_on?: string;
   status?: string;
@@ -866,7 +877,6 @@ export interface SocaJobParams {
   enable_ht_support?: boolean;
   enable_placement_group?: boolean;
   enable_system_metrics?: boolean;
-  enable_anonymous_metrics?: boolean;
   licenses?: SocaJobLicenseAsk[];
   compute_stack?: string;
   stack_id?: string;
@@ -919,6 +929,7 @@ export interface CreateQueuesResult {}
 export interface CreateSessionRequest {
   session?: VirtualDesktopSession;
   admin_custom_instance_type?: boolean;
+  launch_id?: string;
 }
 export interface CreateSessionResponse {
   session?: VirtualDesktopSession;
@@ -1226,6 +1237,19 @@ export interface SocaInstanceTypeOptions {
   threads_per_core?: number;
   memory?: SocaMemory;
   ebs_optimized?: boolean;
+  architecture?: string;
+  gpu_count?: number;
+  gpu_name?: string;
+}
+export interface GetInstanceTypeRatesRequest {
+  instance_types?: string[];
+  base_os?: string;
+}
+export interface GetInstanceTypeRatesResult {
+  currency?: string;
+  rates?: {
+    [k: string]: number;
+  };
 }
 export interface GetJobRequest {
   job_id?: string;
@@ -1276,6 +1300,10 @@ export interface SocaJob {
   notifications?: SocaJobNotifications;
   scratch_removed_at?: string;
   scratch_partly_removed_at?: string;
+  job_script_path?: string;
+  working_directory?: string;
+  output_path?: string;
+  error_path?: string;
 }
 /**
  * how one subjob of an array ended, read from PBS history when the array finished. An array
@@ -1321,7 +1349,6 @@ export interface SocaJobProvisioningOptions {
   tags?: {
     [k: string]: string;
   };
-  anonymous_metrics_lambda_arn?: string;
   instance_types?: SocaInstanceTypeOptions[];
 }
 export interface SocaJobEstimatedBudgetUsage {
@@ -1385,6 +1412,16 @@ export interface SocaJobNotifications {
   job_started_email_template?: string;
   job_completed_email_template?: string;
 }
+export interface GetLaunchProgressRequest {
+  launch_id?: string;
+}
+export interface GetLaunchProgressResponse {
+  zones?: LaunchZoneProgress[];
+}
+export interface LaunchZoneProgress {
+  zone?: string;
+  status?: string;
+}
 export interface GetModuleInfoRequest {}
 export interface GetModuleInfoResult {
   module?: ModuleInfo;
@@ -1432,6 +1469,7 @@ export interface MyCostsMonth {
   ai: MyCostsAmount;
   disks?: MyCostsDisk[];
   storage?: MyCostsStorageShare[];
+  fallback_estimate?: boolean;
   details?: GetMyCostsSummaryResult;
 }
 export interface MyCostsAmount {
@@ -1495,6 +1533,7 @@ export interface GetMyCostsSummaryResult {
   ai?: MyCostsAi;
   jobs?: MyCostsJobs;
   desktops?: MyCostsDesktops;
+  fallback_estimate?: boolean;
 }
 export interface MyCostsAi {
   invocations?: number;
@@ -1576,7 +1615,11 @@ export interface MyCostsDesktopSession {
   price_unavailable?: boolean;
   usage_unknown?: boolean;
 }
-export interface GetMyCostsSummaryRequest {}
+export interface GetMyCostsSummaryRequest {
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
+}
 export interface GetParamChoicesRequest {
   paginator?: SocaPaginator;
   sort_by?: SocaSortBy;
@@ -1805,6 +1848,9 @@ export interface GetUserApplicationsResult {
 }
 export interface GetUserCostsSummaryRequest {
   username?: string;
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
 }
 export interface GetUserPrivateKeyRequest {
   key_format?: string;
@@ -1862,6 +1908,17 @@ export interface InitiateAuthResult {
   };
   auth?: AuthResult;
 }
+export interface IssueServiceTokenRequest {
+  client_id?: string;
+  client_secret?: string;
+  scopes?: string[];
+}
+export interface IssueServiceTokenResult {
+  access_token?: string;
+  expires_in?: number;
+  token_type?: string;
+  scope?: string;
+}
 export interface JobGroupMetrics {
   total?: JobMetrics;
   jobs?: {
@@ -1910,6 +1967,7 @@ export interface ListAllowedInstanceTypesForSessionResponse {
   listing?: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
   current?: unknown;
+  denied?: string[];
 }
 export interface ListAllowedInstanceTypesRequest {
   hibernation_support?: boolean;
@@ -1921,6 +1979,7 @@ export interface ListAllowedInstanceTypesResponse {
   date_range?: SocaDateRange;
   listing: (SocaBaseModel | unknown)[];
   filters?: SocaFilter[];
+  denied?: string[];
 }
 export interface ListApiTokensRequest {
   username?: string;
@@ -2172,7 +2231,6 @@ export interface SocaComputeNode {
   enable_efa_support?: boolean;
   force_reserved_instances?: boolean;
   enable_system_metrics?: boolean;
-  enable_anonymous_metrics?: boolean;
   fsx_lustre?: SocaFSxLustreConfig;
   resources_available?: SocaComputeNodeResources;
   resources_assigned?: SocaComputeNodeResources;
@@ -2414,7 +2472,11 @@ export interface ListSupportedOSResponse {
   listing?: string[];
   filters?: SocaFilter[];
 }
-export interface ListUserCostsRequest {}
+export interface ListUserCostsRequest {
+  period?: ("this_month" | "last_month" | "last_30_days" | "custom") | null;
+  start_date?: string;
+  end_date?: string;
+}
 export interface ListUserCostsResult {
   window?: string;
   start_date?: string;
@@ -2424,6 +2486,7 @@ export interface ListUserCostsResult {
   ai_unavailable?: boolean;
   jobs_unavailable?: boolean;
   desktops_unavailable?: boolean;
+  fallback_estimate?: boolean;
   storage_unavailable?: boolean;
   storage_disabled?: boolean;
   storage_configuration_status?: ("disabled" | "not_configured" | "unsupported" | "enabled") | null;
@@ -2454,6 +2517,7 @@ export interface UserCosts {
   storage_cost_period?: string;
   total_cost?: number;
   total_cost_excludes_storage?: boolean;
+  fallback_estimate?: boolean;
 }
 export interface ListUsersInGroupRequest {
   paginator?: SocaPaginator;
@@ -2505,6 +2569,15 @@ export interface Notification {
   };
   subject?: string;
   body?: string;
+}
+export interface OpenLocalSignInRequest {
+  hours?: number;
+  public_key?: string;
+}
+export interface OpenLocalSignInResult {
+  username?: string;
+  open_until?: number;
+  readonly_directory?: boolean;
 }
 export interface OpenPBSInfo {
   name?: string;
@@ -2652,6 +2725,7 @@ export interface RepairHomeOwnershipResult {
 }
 export interface ResetPasswordRequest {
   username?: string;
+  password?: string;
 }
 export interface ResetPasswordResult {}
 export interface RespondToAuthChallengeRequest {

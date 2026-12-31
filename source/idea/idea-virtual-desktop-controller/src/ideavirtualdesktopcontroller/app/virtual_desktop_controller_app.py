@@ -21,7 +21,12 @@ from ideadatamodel import ImageKind
 from ideasdk.aws.image_builds import ImageRowsCollector
 from ideasdk.metrics.health import CollectorRunner
 from ideasdk.utils import Utils, GroupNameHelper
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import (
+    TokenService,
+    TokenServiceOptions,
+    is_idea_token_issuer,
+    service_token_options,
+)
 from ideasdk.server import SocaServerOptions
 
 import ideavirtualdesktopcontroller
@@ -30,7 +35,9 @@ from ideavirtualdesktopcontroller.app.sessions.virtual_desktop_session_utils imp
 )
 from ideavirtualdesktopcontroller.app.api import VirtualDesktopApiInvoker
 from ideavirtualdesktopcontroller.app import instance_availability
+from ideavirtualdesktopcontroller.app.sessions import launch_progress
 from ideavirtualdesktopcontroller.app.virtual_desktop_controller_utils import (
+    VirtualDesktopControllerUtils,
     preferred_subnet_pin_warning,
     switch_dcv_broker_tables_to_on_demand,
 )
@@ -168,6 +175,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
             self.context.logger('virtual-desktop-controller-app').error(
                 f'the desktop cleanup receipt table could not be initialized: {e}'
             )
+        try:
+            launch_progress.initialize_table(self.context)
+        except Exception as e:
+            # launches work without it; the portal just cannot show the zones
+            self.context.logger('virtual-desktop-controller-app').error(
+                f'the launch progress table could not be initialized: {e}'
+            )
         self._initialize_image_builds()
 
     def _initialize_image_builds(self):
@@ -290,11 +304,12 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
 
     def _initialize_clients(self):
         group_name_helper = GroupNameHelper(self.context)
+        cognito_required = not is_idea_token_issuer(self.context.config())
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         administrators_group_name = group_name_helper.get_cluster_administrators_group()
         managers_group_name = group_name_helper.get_cluster_managers_group()
@@ -303,10 +318,10 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         )
 
         client_id = self.context.config().get_secret(
-            'virtual-desktop-controller.client_id', required=True
+            'virtual-desktop-controller.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'virtual-desktop-controller.client_secret', required=True
+            'virtual-desktop-controller.client_secret', required=cognito_required
         )
 
         self.context.token_service = TokenService(
@@ -322,8 +337,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
                 ],
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                **service_token_options(
+                    self.context.config(),
+                    constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER,
+                ),
             ),
         )
+        self.context.token_service.check_service_token()
 
         internal_endpoint = self.context.config().get_cluster_internal_endpoint()
         self.context.projects_client = ProjectsClient(
@@ -390,6 +410,13 @@ class VirtualDesktopControllerApp(ideasdk.app.SocaApp):
         while not self._bootstrap_exit.is_set():
             # Reuse the minute loop so a later election or failover still rebuilds once.
             self._reindex_software_stacks()
+            # on every replica, so the first person to pick a desktop size does not wait for EC2
+            try:
+                VirtualDesktopControllerUtils(self.context).warm_instance_types()
+            except Exception as e:
+                self.context.logger('virtual-desktop-controller-app').warning(
+                    f'Instance type read failed: {" ".join(str(e).splitlines())}'
+                )
             try:
                 if time.monotonic() >= next_refresh and self.context.is_leader():
                     next_refresh = time.monotonic() + 6 * 60 * 60

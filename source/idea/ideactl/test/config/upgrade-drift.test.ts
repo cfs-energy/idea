@@ -33,3 +33,23 @@ test("the preview keeps another module set's rows for live modules and deletes t
   assert.equal(byKey.get("global-settings.module_sets.secondary.retired-module.module_id"), "DELETE");
   assert.equal(byKey.get("global-settings.module_sets.default.retired-module.module_id"), "DELETE");
 });
+
+test("upgrade preserves an existing cluster's stored EFS mount_options instead of silently switching to TLS", () => {
+  const existingNfs4 = "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0";
+  const defaultTls = "efs _netdev,noresvport,tls 0 0";
+  const report = compareUpgradeDrift({
+    current: [
+      { key: "shared-storage.apps.mount_options", value: existingNfs4, source: "template" },
+      { key: "shared-storage.data.mount_options", value: existingNfs4, source: "template" },
+    ],
+    generated: [
+      { key: "shared-storage.apps.mount_options", value: defaultTls },
+      { key: "shared-storage.data.mount_options", value: defaultTls },
+    ],
+    replaceGlobalSettings: true,
+  });
+  for (const key of ["shared-storage.apps.mount_options", "shared-storage.data.mount_options"]) {
+    const finding = report.findings.find((row) => row.key === key);
+    assert.equal(finding?.effect, "PRESERVE", `${key} is never overwritten silently on upgrade`);
+  }
+});

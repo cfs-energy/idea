@@ -10,7 +10,6 @@
 #  and limitations under the License.
 
 from ideasdk.metrics.fast_write_counter import FastWriteCounter
-from ideasdk.metrics.metric_timer import MetricTimer
 from ideasdk.metrics.base_accumulator import BaseAccumulator
 from ideasdk.metrics.base_metrics import BaseMetrics
 from ideasdk.metrics.cloudwatch import *

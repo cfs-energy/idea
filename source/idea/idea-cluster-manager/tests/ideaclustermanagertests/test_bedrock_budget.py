@@ -11,7 +11,6 @@ from ideaclustermanager.app.projects.db.projects_dao import ProjectsDAO
 
 from ideadatamodel import (
     constants,
-    locale,
     AwsProjectBudget,
     Project,
     ProjectBedrockConfig,
@@ -47,13 +46,7 @@ CONFIG_VALUES = {
 }
 
 
-@pytest.fixture(autouse=True)
-def initialized_locale():
-    # SocaAmount reads the currency code the app context normally initializes.
-    try:
-        locale.get_currency_code()
-    except Exception:
-        locale.init('C')
+pytestmark = pytest.mark.usefixtures('initialized_locale')
 
 
 class FakeConfig:

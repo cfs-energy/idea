@@ -40,6 +40,8 @@ class ClusterManagerAppContext(SocaContext):
 
         self.token_service: Optional[TokenService] = None
         self.personal_costs_store = None
+        self.file_operations_store = None
+        self.file_operations = None
         self.terminal = None
         self.storage_metrics: Optional[StorageMetricsService] = None
         self.projects: Optional[ProjectsService] = None

@@ -212,17 +212,8 @@ class SocaConfig:
         logged(config)
         return tool.HOCONConverter().to_yaml(config)
 
-    def as_json(self):
-        return tool.HOCONConverter().to_json(self._config)
-
-    def as_properties(self):
-        return tool.HOCONConverter().to_properties(self._config)
-
     def as_dict(self):
         return self._config.as_plain_ordered_dict()
-
-    def as_hocon(self):
-        return tool.HOCONConverter().to_hocon(self._config)
 
     def raw(self) -> ConfigTree:
         return self._config

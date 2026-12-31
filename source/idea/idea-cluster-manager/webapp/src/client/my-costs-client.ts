@@ -2,6 +2,8 @@ import {
     GetMyCostsResult,
     GetCostTickerRequest,
     GetCostTickerResult,
+    GetInstanceTypeRatesRequest,
+    GetInstanceTypeRatesResult,
     GetMyCostsSummaryRequest,
     GetMyCostsSummaryResult,
     GetUserCostsSummaryRequest,
@@ -10,6 +12,9 @@ import {
 } from './data-model'
 import IdeaBaseClient, {IdeaBaseClientProps} from "./base-client";
 import {ReportingInsights, ReportingPeriodRequest} from './reporting-model';
+
+// the most sizes MyCosts.GetInstanceTypeRates answers for at once
+const RATES_PER_CALL = 200
 
 export interface MyCostsClientProps extends IdeaBaseClientProps {
 }
@@ -36,6 +41,24 @@ class MyCostsClient extends IdeaBaseClient<MyCostsClientProps> {
             'MyCosts.GetSummary',
             req
         )
+    }
+
+    /** On-demand prices for any number of sizes. A size with no price is undefined; a size whose
+     *  request failed is left out, so the caller can ask again. */
+    async listRates(instanceTypes: Iterable<string>, baseOs?: string): Promise<Map<string, number | undefined>> {
+        const types = [...new Set(instanceTypes)]
+        const listed = new Map<string, number | undefined>()
+        for (let i = 0; i < types.length; i += RATES_PER_CALL) {
+            const batch = types.slice(i, i + RATES_PER_CALL)
+            const rates = await this.getInstanceTypeRates({instance_types: batch, base_os: baseOs}).then(result => result.rates ?? {}).catch(() => undefined)
+            if (rates) batch.forEach(type => listed.set(type, rates[type] > 0 ? rates[type] : undefined))
+        }
+        return listed
+    }
+
+    // Any user: public list rates by size, priced as a recorded desktop hour is.
+    getInstanceTypeRates(req: GetInstanceTypeRatesRequest): Promise<GetInstanceTypeRatesResult> {
+        return this.apiInvoker.invoke_alt<GetInstanceTypeRatesRequest, GetInstanceTypeRatesResult>('MyCosts.GetInstanceTypeRates', req)
     }
 
     // Admin only, enforced by the server. One row per user with a measured cost in the window.

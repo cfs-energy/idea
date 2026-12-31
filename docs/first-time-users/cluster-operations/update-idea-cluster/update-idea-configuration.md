@@ -151,3 +151,21 @@ You can now re-run the `./idea-admin.sh config show` command to validate the con
 Alternatively, you can validate this setting via the web interface under "**Administration**" > "**Settings**" and config the integration with AWS Backup is now disabled.
 
 ![](../../../.gitbook/assets/ftu\_ops\_update\_backup\_dis.webp)
+
+## Moving a cluster to another directory domain
+
+After you change `directoryservice.name`, replace the container hosts and the login node together. The running login node still names the old domain and cannot start on a host joined to the new one, so the host replacement waits for it.
+
+1. Start the host replacement:
+
+```bash
+./idea-admin.sh deploy ecs --upgrade --refresh-hosts --cluster-name <cluster-name> --aws-region <aws-region>
+```
+
+2. When the first new host has joined, deploy the login node from a second terminal. The host replacement then finishes:
+
+```bash
+./idea-admin.sh deploy bastion-host --upgrade --cluster-name <cluster-name> --aws-region <aws-region>
+```
+
+Desktops that already exist stay joined to the old domain until you join them again or replace them.

@@ -1,0 +1,184 @@
+/* Shared desktop card for Home (compact) and My desktops / Shared (full). Tokens only. */
+
+.vd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: var(--space-4); list-style: none; margin: 0; padding: 0; }
+.vd-grid--compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: var(--space-3); }
+.vd-grid > li { container-type: inline-size; min-width: 0; }
+.vd-grid:has(.vd-card--info) { align-items: start; }
+.vd-grid[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms; }
+
+/* Base (phone / narrow): one column, same 16:9 screen slot in every state. */
+.vd-card { display: flex; flex-direction: column; gap: var(--space-3); height: 100%; box-sizing: border-box; padding: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.vd-card:hover { border-color: var(--line-hover); }
+.vd-card--compact { padding: var(--space-4); background: var(--surface-2); border-radius: var(--radius-control); }
+
+/* 16:9 screen slot: solid resting, pending, failed, and live states share one geometry. */
+.vd-card__preview { position: relative; aspect-ratio: 16 / 9; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
+.vd-card__preview--rest { background: var(--bg-sunken); }
+.vd-card__preview--failed { background: var(--bg-sunken); }
+.vd-card__preview--info { aspect-ratio: auto; max-height: 360px; background: var(--surface-2); }
+.vd-card__shot { height: 100%; }
+.vd-card__shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.vd-card__live { position: absolute; top: 8px; left: 8px; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 2px 7px; border-radius: 4px; background: var(--surface); border: 1px solid var(--line); color: var(--ok); pointer-events: none; }
+.vd-card__live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+/* Clickable live and resting screens are real buttons with hover and keyboard focus. */
+.vd-card__connect { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color 120ms, color 120ms; }
+.vd-card__connect:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; border-radius: calc(var(--radius-control) - 1px); }
+.vd-card__connect--rest:hover { background: var(--hover); }
+.vd-card__connect--rest:hover .vd-card__idle .ui-icon { color: var(--accent-text); }
+.vd-card__connect--rest:hover .vd-card__idle-main { color: var(--text); }
+
+.vd-card__placeholder { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; box-sizing: border-box; font-size: 13px; color: var(--text-2); }
+.vd-card__placeholder-body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: var(--space-3) var(--space-4); text-align: center; }
+
+.vd-card__idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 100%; padding: var(--space-3) var(--space-4); box-sizing: border-box; text-align: center; }
+.vd-card__idle .ui-icon { color: var(--text-3); margin-bottom: 2px; transition: color 120ms; }
+.vd-card__idle-main { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.vd-card__idle-hint { font-size: 12px; color: var(--text-3); }
+
+.vd-card__failure { display: flex; flex-direction: column; justify-content: safe center; gap: var(--space-2); height: 100%; padding: var(--space-3) var(--space-4); box-sizing: border-box; font-size: 13px; overflow-y: auto; }
+.vd-card__reason { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.45; overflow-wrap: break-word; }
+.vd-card--compact .vd-card__failure { justify-content: flex-start; gap: 4px; padding: var(--space-2) var(--space-3); font-size: 12px; overflow: hidden; }
+.vd-card--compact .vd-card__reason { font-size: 11px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vd-card__info { padding: var(--space-3); height: 100%; overflow: auto; box-sizing: border-box; }
+
+/* Identity header: name carries the card's weight, followed by status, OS/size/project, schedule. */
+.vd-card__head { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vd-card__title-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.vd-card__name { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--text); overflow-wrap: break-word; min-width: 0; }
+.vd-card--compact .vd-card__name { font-size: 16px; }
+.vd-card__rate { flex: none; color: var(--accent-text); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.vd-card__status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); font-size: 13px; }
+.vd-card__spec-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); min-width: 0; }
+.vd-card__spec { display: inline-flex; flex-wrap: wrap; align-items: baseline; color: var(--text-2); font-size: 13px; min-width: 0; }
+.vd-card__dot { padding: 0 5px; color: var(--text-3); }
+.vd-card__spec .mono { font-size: 12px; }
+.vd-card__muted { color: var(--text-3); font-size: 12px; }
+.vd-card__soon { color: var(--warn); }
+
+.vd-card__schedule { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2); }
+.vd-card__schedule .ui-popover__trigger { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; text-align: start; }
+.vd-card__schedule .ui-popover__trigger:hover, .vd-card__schedule .ui-popover__trigger:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.vd-card__schedule .ui-popover__trigger .ui-icon { flex: none; color: var(--text-3); }
+.vd-card__countdown { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); white-space: nowrap; }
+
+/* Hairline-separated telemetry strip: copyable addresses + monthly spend / expiry. */
+.vd-card__strip { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--line); min-width: 0; }
+.vd-card__conn { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px var(--space-3); margin: 0; font-size: 12px; min-width: 0; }
+.vd-card__conn-row { display: contents; }
+.vd-card__conn dt { color: var(--text-3); }
+.vd-card__conn dd { display: flex; align-items: center; margin: 0; min-width: 0; color: var(--text); }
+.vd-card__conn .ui-copy { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.vd-card__conn .ui-copy__text { overflow-wrap: anywhere; }
+.vd-card__month { font-size: 12px; line-height: 20px; color: var(--text-2); white-space: nowrap; }
+.vd-card__money { color: var(--accent-text); font-weight: 500; }
+
+/* Action rail: flat equal-height controls, aligned column edges when two rows are needed. */
+.vd-card__actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: auto; padding-top: var(--space-1); min-width: 0; }
+.vd-card__strip + .vd-card__actions { margin-top: 0; }
+.vd-card__actions .ui-btn { min-height: 40px; font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: none; }
+.vd-card__pair { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.vd-card__pair > .vd-card__key { flex: 1 1 0; min-width: 0; }
+.vd-card__pair > .vd-card__key:has(+ .vd-card__key--half) { flex-grow: 2; }
+.vd-card__pair > .vd-card__key--half { min-width: max-content; }
+.vd-card__pair > .vd-card__waiting { flex: 1 1 0; margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.35; }
+.vd-card__pair > .ui-dropdown, .vd-card__pair > :not(.vd-card__key, .vd-card__waiting) { flex: none; }
+.vd-card__pair > .vd-card__manage { margin-inline-start: auto; }
+.vd-card__actions .ui-btn--icon-only { min-width: 40px; width: 40px; }
+.vd-card__key .ui-icon { width: 16px; height: 16px; }
+.vd-card__key:disabled, .vd-card__key[aria-disabled="true"] { opacity: 1; background: var(--surface-2); border-color: var(--line-strong); color: var(--text-3); }
+.vd-card--compact .vd-card__key:disabled, .vd-card--compact .vd-card__key[aria-disabled="true"] { background: var(--surface); }
+
+/* Second row matches the exact left and right edges of the first row. */
+.vd-card__row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.vd-card__row > span:empty { display: none; }
+.vd-card__row > .ui-btn { flex: 1 1 0; min-width: 0; }
+.vd-card__tools { display: flex; align-items: center; gap: var(--space-2); flex: 2 1 0; min-width: 0; }
+.vd-card__tools > .ui-btn { flex: 1 1 0; min-width: max-content; }
+.vd-card__row:has(> span:empty) > .vd-card__tools { flex: 1 1 0; }
+
+/* Compact narrow cards (<500px): stack OS over size without a dangling middle dot. */
+@container (max-width: 500px) {
+    .vd-card--compact .vd-card__spec { flex-direction: column; gap: 1px; }
+    .vd-card--compact .vd-card__dot { display: none; }
+}
+
+/* Compact landscape (Home 2-col at 820, 3-col at 1440, 3/4-col at 2311/3840). */
+@container (min-width: 325px) {
+    .vd-card--compact { display: grid; grid-template: "preview head" 1fr "actions actions" auto / minmax(0, min(46%, 480px)) minmax(0, 1fr); gap: var(--space-3) var(--space-4); }
+    .vd-card--compact > .vd-card__preview { grid-area: preview; align-self: start; }
+    .vd-card--compact > .vd-card__head { grid-area: head; }
+    .vd-card--compact > .vd-card__actions { grid-area: actions; margin-top: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); }
+    .vd-card--compact .vd-card__actions .ui-btn { padding: 0 11px; }
+}
+
+/* Compact wide (Home with 1-2 desktops at 1440/2311/3840): actions move beside the screen so nothing sits empty under it. */
+@container (min-width: 560px) {
+    .vd-card--compact { grid-template: "preview head" auto "preview actions" 1fr / minmax(0, min(50%, 480px)) minmax(0, 1fr); gap: var(--space-3) var(--space-5); }
+    .vd-card--compact > .vd-card__actions { align-self: end; padding-top: var(--space-3); border-top: 1px solid var(--line); }
+    .vd-card--compact .vd-card__actions .ui-btn { padding: 0 14px; }
+}
+
+/* Full landscape (480px-859px: 2-col at 1440, 3-col at 2311, 6-col at 3840): one aligned row of actions at the bottom. */
+@container (min-width: 480px) {
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) { display: grid; grid-template: "preview head" auto "strip strip" auto "actions actions" 1fr / minmax(0, min(48%, 480px)) minmax(0, 1fr); gap: var(--space-3) var(--space-5); }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__preview { grid-area: preview; align-self: start; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__head { grid-area: head; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__strip { grid-area: strip; align-self: end; margin-top: 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { grid-area: actions; align-self: end; flex-direction: row; align-items: center; padding-top: 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair { flex: 1 1 auto; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key { max-width: 280px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key--half { max-width: 140px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .ui-dropdown { margin-inline-start: auto; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__row { flex: none; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__row > .ui-btn,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools > .ui-btn { flex: none; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__actions .ui-btn:not(.ui-btn--icon-only) { padding: 0 11px; }
+}
+
+/* Full wide (860px+: 2-up at 2311, solo at 1440/2311/3840, 2-up/3-up at 3840): screen fills up to 1120px beside details and actions. */
+@container (min-width: 860px) {
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) { grid-template: "preview head" auto "preview strip" auto "preview actions" 1fr / minmax(0, min(56%, 1120px)) minmax(0, 1fr); gap: var(--space-3) var(--space-6); }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__head,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__strip,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { max-width: 860px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__strip { align-self: start; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { flex-direction: column; align-items: stretch; }
+    /* beside a card with two rows of actions, the copper buttons share a line */
+    .vd-grid:has(.vd-card__row) .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { justify-content: flex-start; min-height: 88px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair { flex: none; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key--half { max-width: none; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .ui-dropdown { margin-inline-start: 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__row { flex: none; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__row > .ui-btn { flex: 1 1 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools { flex: 2 1 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools > .ui-btn { flex: 1 1 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__actions .ui-btn:not(.ui-btn--icon-only) { padding: 0 14px; }
+}
+
+/* Ultra-wide solo/2-up (1360px+): right column is >=600px, so all actions fit cleanly on one row. */
+@container (min-width: 1360px) {
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { flex-direction: row; align-items: center; }
+    .vd-grid:has(.vd-card__row) .vd-card:not(.vd-card--compact):not(.vd-card--info) > .vd-card__actions { min-height: 0; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair { flex: 1 1 auto; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key { max-width: 280px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .vd-card__key--half { max-width: 140px; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__pair > .ui-dropdown { margin-inline-start: auto; }
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__row > .ui-btn,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools,
+    .vd-card:not(.vd-card--compact):not(.vd-card--info) .vd-card__tools > .ui-btn { flex: none; }
+}
+
+/* Phone: 44px tap targets and comfortable padding. */
+@media (max-width: 640px) {
+    .vd-card { padding: var(--space-4); }
+    .vd-card__actions .ui-btn, .vd-card__actions .ui-btn--icon-only { min-height: 44px; }
+    .vd-card__actions .ui-btn--icon-only { min-width: 44px; width: 44px; }
+    .vd-card--compact .vd-card__actions .ui-btn { padding: 0 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vd-grid[aria-busy="true"], .vd-card__connect, .vd-card__idle .ui-icon { transition: none; }
+}

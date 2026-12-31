@@ -124,7 +124,7 @@ start_endpoint() {
     -e AWS_ACCOUNT_ID="${ACCOUNT}" -e AWS_REGION_NAME="${REGION}" \
     python:3.13-slim python /work/iam-endpoint.py >/dev/null
   for _ in $(seq 1 30); do
-    if d logs "${TAG}-iam" 2>&1 | grep -q 'listening on'; then return 0; fi
+    if grep -q 'listening on' < <(d logs "${TAG}-iam" 2>&1); then return 0; fi
     sleep 1
   done
   echo "the endpoint did not start" >&2
@@ -155,7 +155,7 @@ run_scheduler() {
     "${IMAGE}" >/dev/null
   local deadline=$((SECONDS + ${SCHED_TIMEOUT:-360}))
   while (( SECONDS < deadline )); do
-    if d logs "${TAG}-sched" 2>&1 | grep -q "${MARKER}"; then
+    if grep -q "${MARKER}" < <(d logs "${TAG}-sched" 2>&1); then
       echo "reached"
       return 0
     fi
@@ -165,7 +165,7 @@ run_scheduler() {
       # before calling it never reached.
       sleep 2
       for _ in 1 2; do
-        if d logs "${TAG}-sched" 2>&1 | grep -q "${MARKER}"; then
+        if grep -q "${MARKER}" < <(d logs "${TAG}-sched" 2>&1); then
           echo "reached"
           return 0
         fi
@@ -194,11 +194,7 @@ echo "  certificate material left on the applications volume:"
 # shellcheck disable=SC2016  # the quoted script runs inside the container
 d run --rm -v "${TAG}-apps":/apps -e C="${CLUSTER}" --entrypoint bash "${IMAGE}" -c '
 set -euo pipefail
-ls -ld "/apps/${C}/certs"
-ls -l "/apps/${C}/certs"
-openssl x509 -noout -subject -enddate -in "/apps/${C}/certs/idea.crt"
-echo -n "certificate modulus "; openssl x509 -noout -modulus -in "/apps/${C}/certs/idea.crt" | sha256sum
-echo -n "private key modulus "; openssl rsa -noout -modulus -in "/apps/${C}/certs/idea.key" | sha256sum
+ls -l "/apps/${C}/certs" 2>&1 || echo "none"
 ' 2>&1 | sed 's/^/    /'
 
 echo
@@ -213,7 +209,7 @@ SCHED_LOG="$(d logs "${TAG}-sched" 2>&1)"
 IAM_LOG="$(d logs "${TAG}-iam" 2>&1)"
 
 echo
-echo "===== RUN 3: two module roles starting together on one applications volume ====="
+echo "===== RUN 3: two module roles starting together, each with its own certificate pair ====="
 start_endpoint "${POLICY_GRANT}"
 for ROLE in cluster-manager vdc; do
   case "${ROLE}" in
@@ -242,13 +238,7 @@ RACE_LOG="$(d logs "${TAG}-cluster-manager" 2>&1; d logs "${TAG}-vdc" 2>&1)"
 GENERATED="$(grep -c 'generated the application certificate pair' <<< "${RACE_LOG}" || true)"
 echo "  roles that generated the pair: ${GENERATED}"
 grep -E 'entrypoint. (generated|no application)' <<< "${RACE_LOG}" | sed 's/^/  race | /' || true
-# shellcheck disable=SC2016  # the quoted script runs inside the container
-d run --rm -v "${TAG}-apps2":/apps -e C="${CLUSTER}" --entrypoint bash "${IMAGE}" -c '
-set -euo pipefail
-ls -l "/apps/${C}/certs"
-echo -n "certificate modulus "; openssl x509 -noout -modulus -in "/apps/${C}/certs/idea.crt" | sha256sum
-echo -n "private key modulus "; openssl rsa -noout -modulus -in "/apps/${C}/certs/idea.key" | sha256sum
-' 2>&1 | tee "${WORK}/race-certs.txt" | sed 's/^/    /'
+SHARED="$(d run --rm -v "${TAG}-apps2":/apps --entrypoint bash "${IMAGE}" -c 'find /apps -name "idea.*"')"
 
 echo
 check "$([[ "${OUTCOME_GRANT}" == "reached" ]] && echo yes || echo no)" \
@@ -261,12 +251,8 @@ check "$(yn "! grep -q '${MARKER}' <<< \"\${SCHED_LOG}\"")" \
   "run 2 never reached '${MARKER}'"
 check "$([[ "${OUTCOME_NO_GRANT}" == exited* && "${OUTCOME_NO_GRANT}" != "exited 0" ]] && echo yes || echo no)" \
   "run 2 ${OUTCOME_NO_GRANT}"
-check "$([[ "${GENERATED}" == "1" ]] && echo yes || echo no)" \
-  "run 3 had exactly one of the two roles generate the pair (${GENERATED} generated)"
-check "$(yn "! grep -q 'no application certificate pair' <<< \"\${RACE_LOG}\"")" \
-  "run 3 left neither role without a pair"
-CERT_MOD="$(awk '/^certificate modulus/ {print $3}' "${WORK}/race-certs.txt")"
-KEY_MOD="$(awk '/^private key modulus/ {print $4}' "${WORK}/race-certs.txt")"
-check "$([[ -n "${CERT_MOD}" && "${CERT_MOD}" == "${KEY_MOD}" ]] && echo yes || echo no)" \
-  "run 3 published a certificate and key with one modulus (${CERT_MOD:-none})"
+check "$([[ "${GENERATED}" == "2" ]] && echo yes || echo no)" \
+  "run 3 had each role generate its own pair (${GENERATED} generated)"
+check "$([[ -z "${SHARED}" ]] && echo yes || echo no)" \
+  "run 3 left no key on the applications volume"
 exit "${FAILED}"

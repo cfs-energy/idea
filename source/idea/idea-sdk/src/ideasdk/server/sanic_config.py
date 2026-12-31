@@ -51,13 +51,13 @@ SANIC_LOGGING_CONFIG = dict(
         'sanic_generic': {
             'format': '%(asctime)s [%(levelname)s] [%(name)s] %(message)s',
             'datefmt': '[%Y-%m-%d %H:%M:%S %z]',
-            'class': 'logging.Formatter',
+            'class': 'ideasdk.logging.redaction.RedactingFormatter',
         },
         'sanic_access': {
             'format': '%(asctime)s - (%(name)s)[%(levelname)s][%(host)s]: '
             + '%(request)s %(message)s %(status)d %(byte)d',
             'datefmt': '[%Y-%m-%d %H:%M:%S %z]',
-            'class': 'logging.Formatter',
+            'class': 'ideasdk.logging.redaction.RedactingFormatter',
         },
     },
 )

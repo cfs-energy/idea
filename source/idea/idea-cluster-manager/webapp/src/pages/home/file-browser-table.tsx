@@ -1,26 +1,9 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
-import {Box, Button, Header, Input, Pagination, Table} from "@cloudscape-design/components";
-import {TableProps} from "@cloudscape-design/components/table";
-import {useCollection} from "@cloudscape-design/collection-hooks";
-import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
-import {IconDefinition} from "@fortawesome/fontawesome-svg-core";
-import {
-    faFile,
-    faFileAudio,
-    faFileCode,
-    faFileCsv,
-    faFileExcel,
-    faFileImage,
-    faFileLines,
-    faFilePdf,
-    faFilePowerpoint,
-    faFileVideo,
-    faFileWord,
-    faFileZipper,
-    faFolder
-} from "@fortawesome/free-solid-svg-icons";
+import {Box, Button, Header, Icon, Input, Pagination, Table, useCollection, usePhone} from "../../ui";
+import type {IconName, TableProps} from "../../ui";
+import {storageSize} from "./storage-usage";
 
-/** A directory listing rendered as a Cloudscape table. ListFiles returns a whole directory in one
+/** A directory listing rendered as a kit table. ListFiles returns a whole directory in one
  * response, so the row count is bounded by client-side pagination rather than virtualization:
  * filtering and sorting still run over every entry, only a page of them reaches the DOM. */
 
@@ -37,6 +20,12 @@ export interface FileBrowserEntry {
     isHidden?: boolean
     modDate?: string
     size?: number
+    /** True when a folder's size comes from a partial scan (lower bound). */
+    sizePartial?: boolean
+    /** True when a folder's size is an analytics estimate rather than a live walk. */
+    sizeEstimated?: boolean
+    /** True when the folder cannot be read to compute its size. */
+    sizeUnreadable?: boolean
     path?: string
 }
 
@@ -63,41 +52,43 @@ export interface FileBrowserTableProps {
     emptyText?: string
     /** What an empty list is called. */
     emptyLabel?: string
+    /** What to do about an empty list, under its label. */
+    emptyAction?: React.ReactNode
     filterLabel?: string
     /** The folder on show. Search text belongs to one folder and is dropped when this changes. */
     filterScope?: string
     onShowHiddenFiles?: () => void
 }
 
-const ICONS_BY_EXTENSION: {[extension: string]: IconDefinition} = {
-    bash: faFileCode, c: faFileCode, cfg: faFileCode, conf: faFileCode, cpp: faFileCode, cs: faFileCode,
-    css: faFileCode, go: faFileCode, h: faFileCode, hpp: faFileCode, html: faFileCode, ini: faFileCode,
-    java: faFileCode, js: faFileCode, json: faFileCode, jsx: faFileCode, php: faFileCode, pl: faFileCode,
-    py: faFileCode, r: faFileCode, rb: faFileCode, rs: faFileCode, sh: faFileCode, sql: faFileCode,
-    toml: faFileCode, ts: faFileCode, tsx: faFileCode, xml: faFileCode, yaml: faFileCode, yml: faFileCode,
-    log: faFileLines, md: faFileLines, rst: faFileLines, txt: faFileLines,
-    csv: faFileCsv, tsv: faFileCsv,
-    xls: faFileExcel, xlsx: faFileExcel,
-    doc: faFileWord, docx: faFileWord,
-    ppt: faFilePowerpoint, pptx: faFilePowerpoint,
-    pdf: faFilePdf,
-    bmp: faFileImage, gif: faFileImage, jpeg: faFileImage, jpg: faFileImage, png: faFileImage,
-    svg: faFileImage, tif: faFileImage, tiff: faFileImage, webp: faFileImage,
-    '7z': faFileZipper, bz2: faFileZipper, gz: faFileZipper, rar: faFileZipper, tar: faFileZipper,
-    tgz: faFileZipper, xz: faFileZipper, zip: faFileZipper,
-    aac: faFileAudio, flac: faFileAudio, mp3: faFileAudio, ogg: faFileAudio, wav: faFileAudio,
-    avi: faFileVideo, mkv: faFileVideo, mov: faFileVideo, mp4: faFileVideo, webm: faFileVideo
+const ICONS_BY_EXTENSION: {[extension: string]: IconName} = {
+    bash: 'file-code', c: 'file-code', cfg: 'file-code', conf: 'file-code', cpp: 'file-code', cs: 'file-code',
+    css: 'file-code', go: 'file-code', h: 'file-code', hpp: 'file-code', html: 'file-code', ini: 'file-code',
+    java: 'file-code', js: 'file-code', json: 'file-code', jsx: 'file-code', php: 'file-code', pl: 'file-code',
+    py: 'file-code', r: 'file-code', rb: 'file-code', rs: 'file-code', sh: 'file-code', sql: 'file-code',
+    toml: 'file-code', ts: 'file-code', tsx: 'file-code', xml: 'file-code', yaml: 'file-code', yml: 'file-code',
+    log: 'file-lines', md: 'file-lines', rst: 'file-lines', txt: 'file-lines',
+    csv: 'file-csv', tsv: 'file-csv',
+    xls: 'file-excel', xlsx: 'file-excel',
+    doc: 'file-word', docx: 'file-word',
+    ppt: 'file-powerpoint', pptx: 'file-powerpoint',
+    pdf: 'file-pdf',
+    bmp: 'file-image', gif: 'file-image', jpeg: 'file-image', jpg: 'file-image', png: 'file-image',
+    svg: 'file-image', tif: 'file-image', tiff: 'file-image', webp: 'file-image',
+    '7z': 'file-zipper', bz2: 'file-zipper', gz: 'file-zipper', rar: 'file-zipper', tar: 'file-zipper',
+    tgz: 'file-zipper', xz: 'file-zipper', zip: 'file-zipper',
+    aac: 'file-audio', flac: 'file-audio', mp3: 'file-audio', ogg: 'file-audio', wav: 'file-audio',
+    avi: 'file-video', mkv: 'file-video', mov: 'file-video', mp4: 'file-video', webm: 'file-video'
 }
 
-export function entryIcon(entry: FileBrowserEntry): IconDefinition {
+export function entryIcon(entry: FileBrowserEntry): IconName {
     if (entry.isDir) {
-        return faFolder
+        return 'folder'
     }
     const dot = entry.name.lastIndexOf('.')
     if (dot <= 0 || dot === entry.name.length - 1) {
-        return faFile
+        return 'file'
     }
-    return ICONS_BY_EXTENSION[entry.name.substring(dot + 1).toLowerCase()] ?? faFile
+    return ICONS_BY_EXTENSION[entry.name.substring(dot + 1).toLowerCase()] ?? 'file'
 }
 
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
@@ -128,8 +119,70 @@ export function formatModifiedDate(modDate?: string): string {
     return Number.isNaN(parsed.getTime()) ? '' : MODIFIED_FORMAT.format(parsed)
 }
 
-/** Folders have no meaningful size of their own. */
-export const NO_SIZE = '\u2013'
+// a phone card's second line: the day this year, the year added before that, the time today
+const SHORT_DAY = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric'})
+const SHORT_DATE = new Intl.DateTimeFormat(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
+const SHORT_TIME = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'})
+
+export function formatShortModified(modDate?: string, now: Date = new Date()): string {
+    if (modDate == null) {
+        return ''
+    }
+    const parsed = new Date(modDate)
+    if (Number.isNaN(parsed.getTime())) {
+        return ''
+    }
+    if (parsed.toDateString() === now.toDateString()) {
+        return SHORT_TIME.format(parsed)
+    }
+    return (parsed.getFullYear() === now.getFullYear() ? SHORT_DAY : SHORT_DATE).format(parsed)
+}
+
+/** Shown when a folder's size has not been measured yet. */
+export const NO_SIZE = "\u2013"
+
+/**
+ * Formats the displayed size text for a file or folder entry.
+ * Folders with unknown size show NO_SIZE; partial and estimated folder sizes note it briefly.
+ */
+export function formatEntrySize(entry: FileBrowserEntry): string {
+    if (!entry.isDir) {
+        return formatFileSize(entry.size)
+    }
+    if (entry.sizeUnreadable) {
+        return "No access"
+    }
+    if (entry.size == null) {
+        return NO_SIZE
+    }
+    const formatted = storageSize(entry.size)
+    if (entry.sizePartial) {
+        return `At least ${formatted}`
+    }
+    if (entry.sizeEstimated) {
+        return `~${formatted}`
+    }
+    return formatted
+}
+
+function sizeTitle(entry: FileBrowserEntry): string | undefined {
+    if (!entry.isDir) {
+        return undefined
+    }
+    if (entry.sizeUnreadable) {
+        return "You do not have permission to read this folder's size"
+    }
+    if (entry.size == null) {
+        return "Folder size not measured yet"
+    }
+    if (entry.sizePartial) {
+        return `Partial scan: at least ${storageSize(entry.size)}`
+    }
+    if (entry.sizeEstimated) {
+        return `Estimated from storage analytics: about ${storageSize(entry.size)}`
+    }
+    return undefined
+}
 
 function modifiedTime(entry: FileBrowserEntry): number {
     if (entry.modDate == null) {
@@ -164,7 +217,7 @@ const COLUMN_DEFINITIONS: TableProps.ColumnDefinition<FileBrowserEntry>[] = [
         sortingComparator: compareNames,
         cell: (entry) => (
             <span className="soca-file-browser-name">
-                <FontAwesomeIcon icon={entryIcon(entry)} fixedWidth={true}/>
+                <Icon name={entryIcon(entry)}/>
                 <span className="soca-file-browser-name-text">{entry.name}</span>
             </span>
         )
@@ -172,16 +225,34 @@ const COLUMN_DEFINITIONS: TableProps.ColumnDefinition<FileBrowserEntry>[] = [
     {
         id: 'modDate',
         header: 'Last modified',
+        width: 220,
         sortingComparator: (a, b) => modifiedTime(a) - modifiedTime(b),
-        cell: (entry) => formatModifiedDate(entry.modDate)
+        cell: (entry) => <span className="mono">{formatModifiedDate(entry.modDate)}</span>
     },
     {
-        id: 'size',
-        header: 'Size',
-        sortingComparator: (a, b) => (a.size ?? 0) - (b.size ?? 0),
-        cell: (entry) => <Box textAlign="right">{entry.isDir ? NO_SIZE : formatFileSize(entry.size)}</Box>
+        id: "size",
+        header: "Size",
+        width: 140,
+        nowrap: true,
+        sortingComparator: (a, b) => (a.size ?? -1) - (b.size ?? -1),
+        align: "end",
+        cell: (entry) => (
+            <span className="mono" title={sizeTitle(entry)}>
+                {formatEntrySize(entry)}
+            </span>
+        )
     }
 ]
+
+const TABLE_COLUMNS = COLUMN_DEFINITIONS.map((column) => column.id ?? "")
+
+/** The second line of a phone card: when, and how big (including measured folder sizes). */
+export function cardDetail(entry: FileBrowserEntry): string {
+    const sizeText = entry.isDir
+        ? (entry.size != null || entry.sizeUnreadable ? formatEntrySize(entry) : "")
+        : formatFileSize(entry.size)
+    return [formatShortModified(entry.modDate), sizeText].filter(Boolean).join(" \u00b7 ")
+}
 
 /** Directories first, then files, and inside each group whichever column the user chose. The grouping
  * is applied before the column comparator and is not reversed by a descending sort, so folders stay
@@ -210,6 +281,7 @@ export function sortEntries(
 
 function FileBrowserTable(props: FileBrowserTableProps) {
 
+    const phone = usePhone()
     const [menuPosition, setMenuPosition] = useState<{x: number, y: number} | null>(null)
     const menuRef = useRef<HTMLDivElement | null>(null)
     // onRowClick carries no native event, so the modifier state is read off the
@@ -279,10 +351,31 @@ function FileBrowserTable(props: FileBrowserTableProps) {
                 </Box>
             )
         }
-        return <Box textAlign="center" color="inherit">{props.emptyLabel ?? 'This folder is empty.'}</Box>
+        return <Box textAlign="center" color="inherit">
+            <Box padding={props.emptyAction ? {bottom: 'xs'} : undefined} color="inherit">{props.emptyLabel ?? 'This folder is empty.'}</Box>
+            {props.emptyAction && <div className="idea-files-empty-actions">{props.emptyAction}</div>}
+        </Box>
     }
 
     const closeMenu = useCallback(() => setMenuPosition(null), [])
+
+    // A phone shows cards with no row to click: tapping a name opens a folder or selects a file.
+    // The card-only columns are never among the table's visible columns.
+    const columnDefinitions: TableProps.ColumnDefinition<FileBrowserEntry>[] = [
+        ...COLUMN_DEFINITIONS,
+        {
+            id: 'cardName',
+            header: 'Name',
+            cell: (entry) => (
+                <button type="button" className="soca-file-browser-name soca-file-browser-card-open"
+                        onClick={() => (entry.isDir ? props.onOpen(entry) : props.onSelectionChange([entry]))}>
+                    <Icon name={entryIcon(entry)}/>
+                    <span className="soca-file-browser-name-text">{entry.name}</span>
+                </button>
+            )
+        },
+        {id: 'cardDetail', header: 'Details', cell: cardDetail}
+    ]
 
     useEffect(() => {
         if (menuPosition == null) {
@@ -355,7 +448,7 @@ function FileBrowserTable(props: FileBrowserTableProps) {
     }
 
     /** Widens a header checkbox event to the whole filtered directory. The header checkbox and a row
-     * checkbox arrive through the same event and Cloudscape does not distinguish them: a row checkbox
+     * checkbox arrive through the same event and the table does not distinguish them: a row checkbox
      * flips one item, while the header checkbox flips every item it rendered (`items`, the current
      * page) at once. An event that completes or empties an already fully selected page is therefore
      * treated as the header control. A single click that happens to complete or empty a full page
@@ -412,7 +505,9 @@ function FileBrowserTable(props: FileBrowserTableProps) {
                 empty={emptyContent()}
                 trackBy={entryKey}
                 items={items}
-                columnDefinitions={COLUMN_DEFINITIONS}
+                columnDefinitions={columnDefinitions}
+                visibleColumns={TABLE_COLUMNS}
+                cardColumns={phone ? ['cardName', 'cardDetail'] : undefined}
                 sortingColumn={sorting.column}
                 sortingDescending={sorting.isDescending}
                 onSortingChange={(event) => {
@@ -423,6 +518,7 @@ function FileBrowserTable(props: FileBrowserTableProps) {
                     actions.setCurrentPage(1)
                 }}
                 selectionType="multi"
+                phoneSelectionBar
                 selectedItems={props.selectedEntries}
                 onSelectionChange={(event) => onCheckboxSelectionChange([...event.detail.selectedItems])}
                 onRowClick={(event) => onRowClick(event.detail.item, event.detail.rowIndex)}

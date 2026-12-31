@@ -69,30 +69,33 @@ runpy.run_path(str(setup))
   }
 });
 
-test('a key left without its certificate is cleared, and the next start publishes a new pair', async () => {
-  const { readFileSync, existsSync, mkdirSync } = await import('node:fs');
+test('a module makes its own certificate pair outside /apps, and leaves a site-named one alone', async () => {
+  const { readFileSync, existsSync, statSync } = await import('node:fs');
   const source = readFileSync(entrypoint, 'utf8');
   const start = source.indexOf('ensure_app_certs() {');
   const body = source.slice(start, source.indexOf('\n}\n', start) + 3);
-  const home = mkdtempSync(join(tmpdir(), 'ideactl-certs-'));
-  mkdirSync(join(home, 'certs'), { mode: 0o700 });
-  // an earlier writer published its key and stopped before its certificate
-  writeFileSync(join(home, 'certs/idea.key'), 'stale key');
   const script = `set -euo pipefail
-setting() { case "$1" in cluster.home_dir) echo "$HOME_DIR";; *) echo example.invalid;; esac; }
-openssl() { while (( $# )); do case "$1" in -keyout) echo key > "$2"; shift;; -out) echo crt > "$2"; shift;; esac; shift; done; }
-sleep() { :; }
+setting() { case "$1" in cluster.home_dir) echo "$HOME_DIR";; vdc.server.tls_certificate_file) echo "$CONFIGURED";; *) echo example.invalid;; esac; }
 ${body}
-ensure_app_certs`;
-  const once = () => {
-    try {
-      execFileSync('bash', ['-c', script], { env: { PATH: '/usr/bin:/bin', HOME_DIR: home }, encoding: 'utf8', stdio: 'pipe' });
-      return 0;
-    } catch (e) { return (e as { status: number }).status; }
-  };
-  assert.notEqual(once(), 0);
-  assert.ok(!existsSync(join(home, 'certs/idea.key')), 'the orphaned key is removed');
-  assert.equal(once(), 0);
-  assert.equal(readFileSync(join(home, 'certs/idea.key'), 'utf8'), 'key\n');
-  assert.equal(readFileSync(join(home, 'certs/idea.crt'), 'utf8'), 'crt\n');
+ensure_app_certs
+echo "file=\${IDEA_TLS_CERTIFICATE_FILE:-} key=\${IDEA_TLS_KEY_FILE:-}"`;
+  const start_ = (configured: string, home: string, tls: string) => execFileSync('bash', ['-c', script], {
+    env: { PATH: process.env.PATH, HOME_DIR: home, CONFIGURED: configured, IDEA_MODULE_ID: 'vdc', IDEA_TLS_DIR: tls }, encoding: 'utf8', stdio: 'pipe',
+  });
+  const home = mkdtempSync(join(tmpdir(), 'ideactl-certs-'));
+  const tls = join(home, 'task');
+  for (const configured of [`${home}/certs/idea.crt`, 'None']) {
+    assert.match(start_(configured, home, tls), new RegExp(`file=${tls}/idea.crt key=${tls}/idea.key`));
+  }
+  assert.ok(!existsSync(join(home, 'certs')), 'nothing is written to the shared folder');
+  assert.equal(statSync(join(tls, 'idea.key')).mode & 0o777, 0o600);
+  // the key belongs to the certificate, and a restart makes another
+  const pub = (args: string[]) => execFileSync('openssl', args, { encoding: 'utf8' });
+  const certificateKey = pub(['x509', '-noout', '-pubkey', '-in', join(tls, 'idea.crt')]);
+  assert.equal(certificateKey, pub(['pkey', '-pubout', '-in', join(tls, 'idea.key')]));
+  start_('None', home, tls);
+  assert.notEqual(pub(['x509', '-noout', '-pubkey', '-in', join(tls, 'idea.crt')]), certificateKey);
+  const own = join(home, 'own');
+  assert.match(start_('/etc/site/own.crt', home, own), /^file= key=$/m);
+  assert.ok(!existsSync(own));
 });

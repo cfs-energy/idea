@@ -368,11 +368,3 @@ _Default to False_
 {% hint style="danger" %}
 Enabling system\_metrics generate a lot of data (especially if you are tracking 1000s of nodes). If needed, [you can add more storage to your AWS OpenSearch (formerly Elasticsearch) cluster](https://aws.amazon.com/premiumsupport/knowledge-center/add-storage-elasticsearch/)
 {% endhint %}
-
-#### **anonymous\_metrics**
-
-_Default to the value specified during SOCA installation_
-
-* Description: [Send anonymous operational metrics to AWS](https://docs.aws.amazon.com/solutions/latest/scale-out-computing-on-aws/appendix-d.html)
-* Allowed Values: `yes` `true` `no` `false` (case insensitive)
-* Example: `-l anonymous_metrics=True`

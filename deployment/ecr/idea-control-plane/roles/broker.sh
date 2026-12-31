@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Render broker settings, register the authorization server, and run the broker.
+# Render broker settings, register the authorization server(s), and run the broker.
 #
 # Required: IDEA_CLUSTER_NAME, IDEA_MODULE_ID (the virtual desktop module id, for the
 #           DynamoDB table prefix), AWS_DEFAULT_REGION, and one of
@@ -8,7 +8,9 @@
 #           module sets it), IDEA_BROKER_DISCOVERY_ADDRESSES (host:port list) or
 #           IDEA_BROKER_CLIENT_TARGET_GROUP_ARN (the target group the client port is
 #           registered in; finds EC2 instance targets only)
-# Optional: IDEA_COGNITO_PROVIDER_URL (read from the cluster settings when unset),
+# Optional: IDEA_ISSUER, IDEA_COGNITO_PROVIDER_URL (when neither is set, both are read from
+#           cluster-settings), IDEA_INTERNAL_ALB_CERTIFICATE_PEM (added to the broker's own
+#           trust store, IDEA_BROKER_TRUST_STORE, so it can load the IDEA key set),
 #           IDEA_BROKER_CONF_FILE (where the rendered broker properties are written),
 #           DCV_BROKER_LOG_LEVEL (info; the root level, trace|debug|info|warn|error),
 #           IDEA_BROKER_LOGBACK_FILE (the broker's logback.xml)
@@ -22,6 +24,19 @@ set -euo pipefail
 log() { echo "[entrypoint] $*"; }
 
 : "${IDEA_CLUSTER_NAME:?}" "${IDEA_MODULE_ID:?}" "${AWS_DEFAULT_REGION:?}"
+
+# The broker reads the key set from the cluster's internal load balancer, whose certificate is not a
+# CA certificate: update-ca-trust drops it without an error. Give the virtual machine its own trust
+# store instead, the public roots (the Cognito key set needs them) plus that one certificate.
+if [ -n "${IDEA_INTERNAL_ALB_CERTIFICATE_PEM:-}" ]; then
+  TRUST_STORE="${IDEA_BROKER_TRUST_STORE:-/run/idea-truststore}"
+  cp "${IDEA_JAVA_CACERTS:-/etc/pki/ca-trust/extracted/java/cacerts}" "${TRUST_STORE}"
+  chmod 644 "${TRUST_STORE}"
+  # changeit is the published password of every Java trust store; it protects nothing
+  keytool -importcert -noprompt -alias idea-internal-alb -keystore "${TRUST_STORE}" -storepass changeit \
+    <<< "${IDEA_INTERNAL_ALB_CERTIFICATE_PEM}"
+  export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Djavax.net.ssl.trustStore=${TRUST_STORE}"
+fi
 
 # Use service discovery for tasks registered by IP.
 IDEA_BROKER_DISCOVERY_ADDRESSES="${IDEA_BROKER_DISCOVERY_ADDRESSES:-${IDEA_SERVICE_DISCOVERY_NAME:+${IDEA_SERVICE_DISCOVERY_NAME}:47500}}"
@@ -59,8 +74,26 @@ GATEWAY_PORT="$(setting "${IDEA_MODULE_ID}.dcv_broker.gateway_communication_port
 TOKEN_MINUTES="$(setting "${IDEA_MODULE_ID}.dcv_broker.session_token_validity" 1440)"
 RCU="$(setting "${IDEA_MODULE_ID}.dcv_broker.dynamodb_table.read_capacity.min_units" 5)"
 WCU="$(setting "${IDEA_MODULE_ID}.dcv_broker.dynamodb_table.write_capacity.min_units" 5)"
-PROVIDER_URL="${IDEA_COGNITO_PROVIDER_URL:-$(setting identity-provider.cognito.provider_url "")}"
-: "${PROVIDER_URL:?identity-provider.cognito.provider_url is not set}"
+
+if [ -z "${IDEA_ISSUER+x}" ] && [ -z "${IDEA_COGNITO_PROVIDER_URL+x}" ]; then
+  IDEA_ISSUER="$(setting identity-provider.idea.issuer "")"
+  COGNITO_PROVIDER_URL="$(setting identity-provider.cognito.provider_url "")"
+else
+  IDEA_ISSUER="${IDEA_ISSUER:-}"
+  COGNITO_PROVIDER_URL="${IDEA_COGNITO_PROVIDER_URL:-}"
+fi
+
+AUTH_SERVER_URLS=()
+if [ -n "${IDEA_ISSUER}" ]; then
+  AUTH_SERVER_URLS+=("${IDEA_ISSUER%/}")
+fi
+if [ -n "${COGNITO_PROVIDER_URL}" ] && [ "${COGNITO_PROVIDER_URL%/}" != "${IDEA_ISSUER%/}" ]; then
+  AUTH_SERVER_URLS+=("${COGNITO_PROVIDER_URL%/}")
+fi
+if [ "${#AUTH_SERVER_URLS[@]}" -eq 0 ]; then
+  log "ERROR: neither identity-provider.idea.issuer nor identity-provider.cognito.provider_url is set"
+  exit 1
+fi
 
 CONF="${IDEA_BROKER_CONF_FILE:-/etc/dcv-session-manager-broker/session-manager-broker.properties}"
 cat > "${CONF}" <<EOF
@@ -132,23 +165,36 @@ else
 fi
 
 # register-auth-server talks to a running broker (cli-to-broker-port), so it can only succeed after
-# the exec below; run it in the background until the broker accepts it. Without the registration the
-# broker rejects every controller call ("The provided jwt is not valid") and no desktop leaves provisioning.
-# It keeps trying for the life of the task: every 5 seconds for 5 minutes, then every minute.
+# the exec below; run it in the background until the broker accepts every configured URL. During
+# migration run 1 both the IDEA issuer and the Cognito provider are registered so tokens from
+# either issuer are verified. Each URL is retried independently so one transient failure does not
+# delay the other.
 (
   tries=0
   interval="${IDEA_BROKER_REGISTER_INTERVAL:-5}"
-  until dcv-session-manager-broker register-auth-server --url "${PROVIDER_URL}/.well-known/jwks.json" 2>&1 | grep -q "registered"; do
+  pending=("${AUTH_SERVER_URLS[@]}")
+  while [ "${#pending[@]}" -gt 0 ]; do
+    next_pending=()
+    for url in "${pending[@]}"; do
+      if grep -q "registered" < <(dcv-session-manager-broker register-auth-server --url "${url}/.well-known/jwks.json" 2>&1); then
+        log "registered ${url} as the authorization server"
+      else
+        next_pending+=("${url}")
+      fi
+    done
+    if [ "${#next_pending[@]}" -eq 0 ]; then
+      break
+    fi
+    pending=("${next_pending[@]}")
     tries=$((tries + 1))
     if (( tries == 60 )); then
-      log "ERROR: could not register ${PROVIDER_URL} as the authorization server in 5 minutes; retrying every minute"
+      log "ERROR: could not register ${pending[*]} as authorization server(s) in 5 minutes; retrying every minute"
       interval="${IDEA_BROKER_REGISTER_RETRY_INTERVAL:-60}"
     elif (( tries > 60 && tries % 10 == 0 )); then
-      log "ERROR: still unable to register ${PROVIDER_URL} as the authorization server (${tries} attempts)"
+      log "ERROR: still unable to register ${pending[*]} as authorization server(s) (${tries} attempts)"
     fi
     sleep "${interval}"
   done
-  log "registered ${PROVIDER_URL} as the authorization server"
 ) &
 
 log "starting the broker on ${CLIENT_PORT}/${AGENT_PORT}/${GATEWAY_PORT}"

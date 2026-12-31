@@ -207,14 +207,12 @@
       "groupSlug": "all-dependencies"
     },
     {
-      "description": "Platform major and minor pins move by hand: Node, Python, the base image, CI runners and JDK. Other patches flow automatically; Node patches require separate dashboard approval and checksum verification.",
+      "description": "Platform major and minor pins move by hand: Node, Python, the base image and CI runners. Other patches flow automatically; Node patches require separate dashboard approval and checksum verification.",
       "matchDepNames": [
         "node",
         "python",
         "public.ecr.aws/amazonlinux/amazonlinux",
-        "ubuntu",
-        "java",
-        "java-jdk"
+        "ubuntu"
       ],
       "matchUpdateTypes": [
         "major",
@@ -271,13 +269,6 @@
       "allowedVersions": "<1.44"
     },
     {
-      "description": "Cloudscape components 3.0.1410 gave Toggle role switch, which 3.0.1411 reverted",
-      "matchPackageNames": [
-        "@cloudscape-design/components"
-      ],
-      "allowedVersions": "!/^3\\.0\\.1410$/"
-    },
-    {
       "description": "Scanner updates await Dependency Dashboard approval: take SCANNER_SHA256 from the release's trivy_<version>_checksums.txt (Linux-ARM64) in the same PR",
       "matchDepNames": [
         "aquasecurity/trivy"
@@ -289,6 +280,14 @@
       "description": "PowerShell updates await Dependency Dashboard approval: take both Linux lines of the release's hashes.sha256 and the Check PowerShell version in the same PR",
       "matchDepNames": [
         "PowerShell/PowerShell"
+      ],
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "description": "asyncssh is pinned exactly in requirements/runtime.in: updates await Dependency Dashboard approval",
+      "matchPackageNames": [
+        "asyncssh"
       ],
       "dependencyDashboardApproval": true,
       "automerge": false

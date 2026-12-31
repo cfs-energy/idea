@@ -16,17 +16,22 @@ import React, {Component, RefObject} from "react";
 import IdeaListView from "../../components/list-view";
 import {ProjectsClient, VirtualDesktopAdminClient} from '../../client'
 import {AppContext} from "../../common";
-import {TableProps} from "@cloudscape-design/components/table";
+import {TableProps} from "../../ui";
+import {formatSize} from "../../ui";
+import {clusterDateTime} from "./cluster-time";
+import "./desktops.css";
+import {ListSummary} from "./components/list-summary";
 import IdeaForm from "../../components/form";
 import {Project, SocaUserInputChoice, VirtualDesktopBaseOS, VirtualDesktopSoftwareStack, BaseSoftwareStackAmiRefreshResult, VirtualDesktopTenancy} from '../../client/data-model'
-import Utils from "../../common/utils";
+import Utils, {isSunsetBaseOs, SUNSET_BASE_OS_LIST, sunsetReplacementTitle} from "../../common/utils";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
-import {Box, Button, Link, Modal, StatusIndicator, Table, SpaceBetween} from "@cloudscape-design/components";
+import {Box, Button, Link, Modal, StatusIndicator, Table, SpaceBetween} from "../../ui";
 import VirtualDesktopSoftwareStackEditForm from "./forms/virtual-desktop-software-stack-edit-form";
 import {withRouter} from "../../navigation/navigation-utils";
 import VirtualDesktopUtilsClient from "../../client/virtual-desktop-utils-client";
 import IdeaConfirm from "../../components/modals";
+import {asInstanceTypes, sortSizes} from "./desktop-sizes";
 
 export interface VirtualDesktopSoftwareStacksProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
 
@@ -53,17 +58,86 @@ export interface VirtualDesktopSoftwareStacksState {
     clonedSoftwareStack: VirtualDesktopSoftwareStack | undefined
     refreshResults: BaseSoftwareStackAmiRefreshResult[] | undefined
     showRefreshResultsModal: boolean
+    listed?: VirtualDesktopSoftwareStack[]
 }
 
 /** The date is a day, stored as midnight UTC: in the viewer's zone it would be the day before. */
 export function expiryDay(value: string): string {
-    return new Date(value).toLocaleDateString(undefined, {timeZone: 'UTC'})
+    return new Date(value).toISOString().slice(0, 10)
 }
 
 /** A stack the monthly rebuild feeds, or whose image is exempt, has no date. */
 /** Base stacks are the stock images every build starts from; their ids are ss-base-<os>-<arch>. */
 export function isBaseStack(stack?: VirtualDesktopSoftwareStack): boolean {
     return stack?.stack_id?.startsWith('ss-base-') ?? false
+}
+
+/** Why the selected stacks can't be deleted, or undefined when they can: every row is checked, not only the first. */
+export function deleteBlockedReason(stacks: VirtualDesktopSoftwareStack[]): string | undefined {
+    if (stacks.length === 0) return 'Select a stack first.'
+    const base = stacks.filter(isBaseStack)
+    if (base.length === 0) return undefined
+    return base.length === stacks.length
+        ? 'Base stacks are rebuilt from, so they can\'t be deleted.'
+        : `Unselect the base stack${base.length > 1 ? 's' : ''} (${base.map(stack => stack.stack_id).join(', ')}), they can't be deleted.`
+}
+
+export function isSunsetBlocked(stack: VirtualDesktopSoftwareStack): boolean {
+    if (stack.sunset_state !== undefined) return stack.sunset_state === 'blocked'
+    return isSunsetBaseOs(stack.base_os) && !stack.allow_sunset_os
+}
+
+export function isSunsetAllowed(stack: VirtualDesktopSoftwareStack): boolean {
+    if (stack.sunset_state !== undefined) return stack.sunset_state === 'allowed'
+    return isSunsetBaseOs(stack.base_os) && Boolean(stack.allow_sunset_os)
+}
+
+export function describeStackStatus(stack: VirtualDesktopSoftwareStack) {
+    if (stack.enabled === false) {
+        return <StatusIndicator type="stopped">Disabled</StatusIndicator>
+    }
+    if (isSunsetBlocked(stack)) {
+        return <StatusIndicator type="warning">No new desktops (being retired)</StatusIndicator>
+    }
+    if (isSunsetAllowed(stack)) {
+        return <StatusIndicator type="success">Enabled (older OS allowed)</StatusIndicator>
+    }
+    return <StatusIndicator type="success">Enabled</StatusIndicator>
+}
+
+export function allowSunsetBlockedReason(stacks: VirtualDesktopSoftwareStack[]): string | undefined {
+    if (stacks.length === 0) return 'Select a stack first.'
+    if (stacks.some(stack => !isSunsetBaseOs(stack.base_os))) {
+        return 'Select only stacks on an operating system being retired.'
+    }
+    if (stacks.every(stack => Boolean(stack.allow_sunset_os))) {
+        return 'New desktops are already allowed on the selected stacks.'
+    }
+    return undefined
+}
+
+export function stopSunsetBlockedReason(stacks: VirtualDesktopSoftwareStack[]): string | undefined {
+    if (stacks.length === 0) return 'Select a stack first.'
+    if (stacks.some(stack => !isSunsetBaseOs(stack.base_os))) {
+        return 'Select only stacks on an operating system being retired.'
+    }
+    if (stacks.every(stack => !stack.allow_sunset_os)) {
+        return 'New desktops are already stopped on the selected stacks.'
+    }
+    return undefined
+}
+
+export function describeSunsetConfirmation(stacks: VirtualDesktopSoftwareStack[]): string {
+    const seen = new Set<string>()
+    const pairs: string[] = []
+    for (const stack of stacks) {
+        const os = stack.base_os
+        if (os && !seen.has(os) && isSunsetBaseOs(os)) {
+            seen.add(os)
+            pairs.push(`${Utils.getOsTitle(os)} is being retired in favor of ${sunsetReplacementTitle(os)}.`)
+        }
+    }
+    return pairs.join(' ')
 }
 
 export function describeExpiry(stack: VirtualDesktopSoftwareStack) {
@@ -81,20 +155,25 @@ export function describeExpiry(stack: VirtualDesktopSoftwareStack) {
     }
 }
 
-const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<VirtualDesktopSoftwareStack>[] = [
+const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.ColumnDefinition<VirtualDesktopSoftwareStack>[
+    ] = [
     {
         id: 'name',
         header: 'Name',
-        cell: e => <Link href={`/#/virtual-desktop/software-stacks/${e.stack_id}`}>{e.name}</Link>,
+        isRowHeader: true,
+        cell: e => <a className="vd-row-link" href={`/#/virtual-desktop/software-stacks/${e.stack_id}`}>{e.name}</a>,
         sortingField: 'name'
     },
     {
+        id: 'os',
+        header: 'Operating system',
+        cell: e => Utils.getOsTitle(e.base_os),
+        sortingComparator: (a, b) => (a.base_os || '').localeCompare(b.base_os || '')
+    },
+    {
         id: 'enabled',
-        header: 'Enabled',
-        cell: e => {
-            return (e.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-                <StatusIndicator type="stopped">Disabled</StatusIndicator>
-        },
+        header: 'Status',
+        cell: e => describeStackStatus(e),
         sortingComparator: (a, b) => {
             const valueA = a.enabled ? 1 : 0;
             const valueB = b.enabled ? 1 : 0;
@@ -102,47 +181,15 @@ const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.Colum
         }
     },
     {
-        id: 'description',
-        header: 'Description',
-        cell: e => e.description,
-        sortingField: 'description'
-    },
-    {
-        id: 'owner',
-        header: 'Owner',
-        cell: e => e.owner || '-'
-    },
-    {
         id: 'expires',
         header: 'Expires',
-        cell: e => describeExpiry(e)
-    },
-    {
-        id: 'ami_id',
-        header: 'AMI ID',
-        cell: e => e.ami_id,
-        sortingField: 'ami_id'
-    },
-    {
-        id: 'os',
-        header: 'Base OS',
-        cell: e => Utils.getOsTitle(e.base_os),
-        sortingComparator: (a, b) => (a.base_os || '').localeCompare(b.base_os || '')
-    },
-    {
-        id: 'root_volume_size',
-        header: 'Root Volume Size',
-        cell: e => Utils.getFormattedMemory(e.min_storage),
-        sortingComparator: (a, b) => {
-            const valueA = a.min_storage?.value || 0;
-            const valueB = b.min_storage?.value || 0;
-            return valueA - valueB;
-        }
+        cell: e => e.effective_expires_on ? <span className="mono">{describeExpiry(e)}</span> : <span className="vd-quiet">Never</span>
     },
     {
         id: 'min_ram',
-        header: 'Min RAM',
-        cell: e => Utils.getFormattedMemory(e.min_ram),
+        header: 'Minimum memory',
+        align: 'end',
+        cell: e => formatSize(e.min_ram?.value, e.min_ram?.unit),
         sortingComparator: (a, b) => {
             const valueA = a.min_ram?.value || 0;
             const valueB = b.min_ram?.value || 0;
@@ -150,23 +197,52 @@ const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.Colum
         }
     },
     {
+        id: 'root_volume_size',
+        cardHidden: true,
+        header: 'Root volume',
+        align: 'end',
+        cell: e => formatSize(e.min_storage?.value, e.min_storage?.unit),
+        sortingComparator: (a, b) => {
+            const valueA = a.min_storage?.value || 0;
+            const valueB = b.min_storage?.value || 0;
+            return valueA - valueB;
+        }
+    },
+    {
+        id: 'description',
+        cardHidden: true,
+        header: 'Description',
+        cell: e => <span className="vd-clip" title={e.description}>{e.description}</span>,
+        sortingField: 'description'
+    },
+    {
+        id: 'ami_id',
+        cardHidden: true,
+        header: 'AMI ID',
+        cell: e => <span className="mono">{e.ami_id}</span>,
+        sortingField: 'ami_id'
+    },
+    {
+        id: 'owner',
+        cardHidden: true,
+        header: 'Owner',
+        hiddenByDefault: true,
+        cell: e => e.owner || <span className="vd-quiet">—</span>
+    },
+    {
         id: 'launch_tenancy',
-        header: 'Launch Tenancy',
+        cardHidden: true,
+        header: 'Tenancy',
+        hiddenByDefault: true,
         cell: e => Utils.getFormattedTenancy(e.launch_tenancy),
         sortingComparator: (a, b) => (a.launch_tenancy || '').localeCompare(b.launch_tenancy || '')
     },
-/*    {
-        id: 'pool_enabled',
-        header: 'Pool Enabled',
-        cell: e => {
-            return (e.pool_enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-                <StatusIndicator type="stopped">Disabled</StatusIndicator>
-        }
-    },*/
     {
         id: 'created_on',
-        header: 'Created On',
-        cell: e => new Date(e.created_on!).toLocaleString(),
+        cardHidden: true,
+        hiddenByDefault: true,
+        header: 'Created',
+        cell: e => <span className="mono">{clusterDateTime(e.created_on)}</span>,
         sortingField: 'created_on',
         sortingComparator: (a, b) => {
             const dateA = a.created_on ? new Date(a.created_on).getTime() : 0;
@@ -175,6 +251,13 @@ const VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS: TableProps.Colum
         }
     }
 ]
+
+// expired and expiring images first, disabled ones last, so what needs a decision leads the page
+export function stackRank(stack: VirtualDesktopSoftwareStack): number {
+    if (stack.expiry_state === 'expired') return 0
+    if (stack.expiry_state === 'expiring') return 1
+    return stack.enabled === false ? 3 : 2
+}
 
 export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwareStacksProps, VirtualDesktopSoftwareStacksState> {
 
@@ -246,25 +329,18 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
             })
         })
 
-        // Fetch available instance types
+        // Fetch available instance types ordered by the shared newest-first rule
         this.getVirtualDesktopUtilsClient().listAllowedInstanceTypes({}).then((result) => {
-            const instanceTypeOptions: SocaUserInputChoice[] = [];
-            if (result.listing) {
-                // Simple array transformation without any complex filtering
-                result.listing.forEach((instance: any) => {
-                    if (instance.instance_type) {
-                        instanceTypeOptions.push({
-                            title: instance.instance_type,
-                            value: instance.instance_type
-                        });
-                    }
-                });
-            }
+            const sorted = sortSizes(asInstanceTypes(result.listing), () => undefined);
+            const instanceTypeOptions: SocaUserInputChoice[] = sorted.map((instance) => ({
+                title: instance.InstanceType,
+                value: instance.InstanceType,
+            }));
 
             this.setState({
                 availableInstanceTypes: instanceTypeOptions
             });
-        }).catch((error: any) => {
+        }).catch((error: unknown) => {
             console.error("Failed to fetch instance types:", error);
         });
     }
@@ -339,6 +415,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     form.getFormField('description')?.setValue(selectedStack.description);
                     form.getFormField('ami_id')?.setValue(selectedStack.ami_id);
                     form.getFormField('base_os')?.setValue(selectedStack.base_os);
+                    form.getFormField('gpu')?.setValue(selectedStack.gpu ?? 'NO_GPU');
                     form.getFormField('root_storage_size')?.setValue(selectedStack.min_storage?.value);
                     form.getFormField('ram_size')?.setValue(selectedStack.min_ram?.value);
                     form.getFormField('projects')?.setValue(selectedStack.projects?.map(p => p.project_id) || []);
@@ -354,7 +431,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
             ref={this.createSoftwareStackForm}
             name="create-software-stack"
             modal={true}
-            title={this.state.clonedSoftwareStack ? "Clone Software Stack" : "Register new Software Stack"}
+            title={this.state.clonedSoftwareStack ? "Clone software stack" : "Create software stack"}
+            primaryCtaTitle={this.state.clonedSoftwareStack ? "Clone stack" : "Create stack"}
             modalSize="medium"
             onSubmit={() => {
                 this.getCreateSoftwareStackForm().clearError()
@@ -362,6 +440,13 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     return
                 }
                 const values = this.getCreateSoftwareStackForm().getValues()
+                if (isSunsetBaseOs(values.base_os) && !Utils.asBoolean(values.allow_sunset_os, false)) {
+                    this.getCreateSoftwareStackForm().setError(
+                        'INVALID_PARAMS',
+                        `${Utils.getOsTitle(values.base_os)} is being retired. Choose ${sunsetReplacementTitle(values.base_os)}, or turn on "Allow new desktops on this older system" to create this stack.`
+                    )
+                    return
+                }
                 let projects: Project[] = []
                 values.projects.forEach((project_id: string) => {
                     projects.push({
@@ -377,7 +462,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                             description: values.description,
                             ami_id: values.ami_id.toLowerCase().trim(),
                             base_os: values.base_os,
-                            gpu: 'NO_GPU',
+                            allow_sunset_os: isSunsetBaseOs(values.base_os) ? Utils.asBoolean(values.allow_sunset_os, false) : undefined,
+                            gpu: values.gpu,
                             min_storage: {
                                 value: values.root_storage_size,
                                 unit: 'gb'
@@ -422,7 +508,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 {
                     name: 'name',
                     title: 'Name',
-                    description: 'Enter a name for the software stack',
+                    description: 'What people see when they pick a stack',
                     data_type: 'str',
                     param_type: 'text',
                     validate: {
@@ -432,7 +518,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 {
                     name: 'description',
                     title: 'Description',
-                    description: 'Enter a user friendly description for the software stack',
+                    description: 'One line users see when they pick it',
                     data_type: 'str',
                     param_type: 'text',
                     validate: {
@@ -442,7 +528,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 {
                     name: 'ami_id',
                     title: 'AMI ID',
-                    description: 'Enter the AMI ID',
+                    description: 'Starts with ami-',
                     help_text: 'AMI ID must start with ami-xxx',
                     data_type: 'str',
                     param_type: 'text',
@@ -452,8 +538,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 },
                 {
                     name: 'base_os',
-                    title: 'Operating System',
-                    description: 'Select the operating system for the software stack',
+                    title: 'Operating system',
+                    description: 'Operating system of the AMI',
                     data_type: 'str',
                     param_type: 'select',
                     validate: {
@@ -463,9 +549,21 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     choices: this.state.supportedOsChoices
                 },
                 {
+                    name: 'allow_sunset_os',
+                    title: 'Allow new desktops on this older system',
+                    description: 'This operating system is being retired; turn this on only if new desktops still need to launch from this stack.',
+                    data_type: 'bool',
+                    param_type: 'confirm',
+                    default: false,
+                    when: {
+                        param: 'base_os',
+                        in: [...SUNSET_BASE_OS_LIST]
+                    }
+                },
+                {
                     name: 'root_storage_size',
-                    title: 'Min. Storage Size (GB)',
-                    description: 'Enter the min. storage size for your virtual desktop in GBs',
+                    title: 'Minimum storage (GiB)',
+                    description: 'At least the root volume size of the AMI',
                     data_type: 'int',
                     param_type: 'text',
                     default: 10,
@@ -475,8 +573,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 },
                 {
                     name: 'ram_size',
-                    title: 'Min. RAM (GB)',
-                    description: 'Enter the min. ram for your virtual desktop in GBs',
+                    title: 'Minimum memory (GiB)',
+                    description: 'Smallest memory a desktop from this stack may have',
                     data_type: 'int',
                     param_type: 'text',
                     default: 4,
@@ -487,7 +585,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 {
                     name: 'projects',
                     title: 'Projects',
-                    description: 'Select applicable projects for the software stack',
+                    description: 'Projects that can launch this stack',
                     data_type: 'str',
                     param_type: 'select',
                     multiple: true,
@@ -498,8 +596,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 },
                 {
                     name: 'launch_tenancy',
-                    title: 'Launch Tenancy',
-                    description: 'Select Launch Tenancy',
+                    title: 'Launch tenancy',
+                    description: 'Where the instance runs',
                     data_type: 'str',
                     param_type: 'select',
                     multiple: false,
@@ -510,9 +608,21 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     }
                 },
                 {
+                    name: 'gpu',
+                    title: 'GPU',
+                    description: 'Sets whether desktops from this stack use GPU sizes. Choose None for CPU-only desktops.',
+                    data_type: 'str',
+                    param_type: 'select',
+                    validate: {
+                        required: true
+                    },
+                    default: 'NO_GPU',
+                    choices: this.state.supportedGPUChoices
+                },
+                {
                     name: 'allowed_instance_types',
-                    title: 'Allowed Instance Families/Types',
-                    description: 'Enter the instance families or specific types to allow with this software stack',
+                    title: 'Allowed instance families and types',
+                    description: 'Limit which sizes this stack can use',
                     data_type: 'str',
                     param_type: 'text',
                     multiple: true,
@@ -616,7 +726,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 <Table
                     items={rows}
                     columnDefinitions={[
-                        {id: 'stack_id', header: 'Stack', cell: row => row.stack_id},
+                        {id: 'stack_id', header: 'Stack', cell: row => <span className="mono">{row.stack_id}</span>},
                         {id: 'old_ami', header: 'Old AMI', cell: row => row.old_ami ?? '-'},
                         {id: 'new_ami', header: 'New AMI', cell: row => row.new_ami ?? '-'},
                         {id: 'new_base_ami', header: 'New base', cell: row => row.new_base_ami ?? '-'},
@@ -647,6 +757,9 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
 
     deleteSoftwareStack = () => {
         const selectedSoftwareStacks = this.getSelectedSoftwareStacks();
+        if (deleteBlockedReason(selectedSoftwareStacks) !== undefined) {
+            return
+        }
         if (selectedSoftwareStacks.length === 0) {
             return;
         }
@@ -798,7 +911,8 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     min_ram?: number,
                     min_storage?: number,
                     owner?: string,
-                    expiry?: {expires_on?: string, clear_expires_on?: boolean}
+                    expiry?: {expires_on?: string, clear_expires_on?: boolean},
+                    allow_sunset_os?: boolean
                 ) => {
                     return this.getVirtualDesktopAdminClient().updateSoftwareStack({
                             software_stack: {
@@ -814,6 +928,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                                 ami_id: ami_id,
                                 owner: owner,
                                 ...expiry,
+                                ...(allow_sunset_os !== undefined ? {allow_sunset_os} : {}),
                                 min_ram: min_ram ? {
                                     value: min_ram,
                                     unit: 'gb'
@@ -865,14 +980,14 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
         return (
             <IdeaListView
                 ref={this.listing}
-                title="Desktop images"
+                title="Software stacks"
                 preferencesKey={'software-stack'}
                 showPreferences={true}
-                description="Manage your Virtual Desktop Software Stacks"
+                description="What desktops launch from: an operating system image, its software and the smallest size it needs."
                 selectionType="multi"
                 primaryAction={{
                     id: 'create-software-stack',
-                    text: 'Create Software Stack',
+                    text: 'Create software stack',
                     onClick: () => {
                         this.showCreateSoftwareStackForm()
                     }
@@ -881,12 +996,12 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                 secondaryActions={[
                     {
                         id: 'refresh-base-stack-amis',
-                        text: 'Refresh Base Stack AMIs',
+                        text: 'Refresh base stack AMIs',
                         onClick: this.refreshBaseStackAmis
                     },
                     {
                         id: 'edit-software-stack',
-                        text: 'Edit Stack',
+                        text: 'Edit stack',
                         disabled: !this.isSelected() || this.getSelectedSoftwareStacks().length > 1,
                         disabledReason: this.getSelectedSoftwareStacks().length > 1 ? 'Select only one stack to edit' : undefined,
                         onClick: () => {
@@ -900,14 +1015,14 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     },
                     {
                         id: 'extend-software-stack',
-                        text: 'Extend Expiry',
+                        text: 'Extend expiry',
                         disabled: this.getSelectedSoftwareStacks().length !== 1 || !this.getSelectedSoftwareStack()?.effective_expires_on,
                         disabledReason: 'Select one stack that has an expiry date',
                         onClick: this.extendSoftwareStack
                     },
                     {
                         id: 'clone-software-stack',
-                        text: 'Clone Stack',
+                        text: 'Clone stack',
                         disabled: !this.isSelected() || this.getSelectedSoftwareStacks().length > 1,
                         disabledReason: this.getSelectedSoftwareStacks().length > 1 ? 'Select only one stack to clone' : undefined,
                         onClick: this.cloneSoftwareStack
@@ -919,9 +1034,24 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                         onClick: this.toggleSoftwareStackEnabled
                     },
                     {
+                        id: 'allow-sunset-desktops',
+                        text: 'Allow new desktops',
+                        disabled: allowSunsetBlockedReason(this.getSelectedSoftwareStacks()) !== undefined,
+                        disabledReason: allowSunsetBlockedReason(this.getSelectedSoftwareStacks()),
+                        onClick: this.allowSunsetNewDesktops
+                    },
+                    {
+                        id: 'stop-sunset-desktops',
+                        text: 'Stop new desktops',
+                        disabled: stopSunsetBlockedReason(this.getSelectedSoftwareStacks()) !== undefined,
+                        disabledReason: stopSunsetBlockedReason(this.getSelectedSoftwareStacks()),
+                        onClick: this.stopSunsetNewDesktops
+                    },
+                    {
                         id: 'delete-software-stack',
                         text: this.getDeleteActionText(),
-                        disabled: !this.isSelected() || isBaseStack(this.getSelectedSoftwareStack()),
+                        disabled: deleteBlockedReason(this.getSelectedSoftwareStacks()) !== undefined,
+                        disabledReason: deleteBlockedReason(this.getSelectedSoftwareStacks()),
                         onClick: this.deleteSoftwareStack
                     }
                 ]}
@@ -937,7 +1067,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                         name: 'base_os',
                         choices: [
                             {
-                                title: 'All Operating Systems',
+                                title: 'Any OS',
                                 value: ''
                             },
                             {
@@ -1015,13 +1145,18 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                     })
                 }}
                 onFetchRecords={() => {
+                    const sortBy = this.getListing().getSortBy()
                     return this.getVirtualDesktopAdminClient().listSoftwareStacks({
                         disabled_also: true,
                         filters: this.getListing().getFilters(),
                         paginator: this.getListing().getPaginator(),
-                        sort_by: this.getListing().getSortBy()
+                        sort_by: sortBy
+                    }).then(result => {
+                        if (!sortBy || sortBy.order !== 'asc') result.listing = [...(result.listing ?? [])].sort((a, b) => stackRank(a) - stackRank(b))
+                        return result
                     })
                 }}
+                onRecordsFetched={listing => this.setState({listed: listing})}
                 columnDefinitions={VIRTUAL_DESKTOP_SOFTWARE_STACKS_TABLE_COLUMN_DEFINITIONS}
             />
         )
@@ -1118,6 +1253,74 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
         return `${action} Stack${plural}`;
     }
 
+    applySunsetOverride = (selectedSoftwareStacks: VirtualDesktopSoftwareStack[], allow: boolean) => {
+        const plural = selectedSoftwareStacks.length > 1;
+        const promises = selectedSoftwareStacks.map(softwareStack => {
+            return this.getVirtualDesktopAdminClient().updateSoftwareStack({
+                // status only: the controller changes nothing else
+                software_stack: {
+                    stack_id: softwareStack.stack_id,
+                    base_os: softwareStack.base_os,
+                    allow_sunset_os: allow
+                }
+            });
+        });
+
+        Promise.all(promises)
+            .then(() => {
+                this.setFlashMessage(
+                    allow
+                        ? <>Allowed new desktops on {selectedSoftwareStacks.length} software stack{plural ? 's' : ''}</>
+                        : <>Stopped new desktops on {selectedSoftwareStacks.length} software stack{plural ? 's' : ''}</>,
+                    'success'
+                );
+                this.setState({
+                    softwareStackSelected: false
+                }, () => {
+                    this.refreshSoon();
+                });
+            })
+            .catch(error => {
+                this.setFlashMessage(
+                    <>Error updating software stack{plural ? 's' : ''}: {error.message}</>,
+                    'error'
+                );
+            });
+    }
+
+    allowSunsetNewDesktops = () => {
+        const selectedSoftwareStacks = this.getSelectedSoftwareStacks();
+        if (allowSunsetBlockedReason(selectedSoftwareStacks) !== undefined) {
+            return;
+        }
+        const plural = selectedSoftwareStacks.length > 1;
+        const stackNames = selectedSoftwareStacks.map(stack => stack.name).join(', ');
+        const osSummary = describeSunsetConfirmation(selectedSoftwareStacks);
+        this.setState({
+            confirmAction: {
+                actionTitle: 'Allow new desktops',
+                actionText: (
+                    <SpaceBetween size="s">
+                        <Box>{osSummary}</Box>
+                        <Box>Allow new desktops on {plural ? 'these software stacks' : 'this software stack'}: <strong>{stackNames}</strong>?</Box>
+                    </SpaceBetween>
+                ),
+                onConfirm: () => this.applySunsetOverride(selectedSoftwareStacks, true),
+                onCancel: () => {}
+            }
+        }, () => {
+            this.getActionConfirmModal().show();
+        });
+    }
+
+    stopSunsetNewDesktops = () => {
+        const selectedSoftwareStacks = this.getSelectedSoftwareStacks();
+        if (stopSunsetBlockedReason(selectedSoftwareStacks) !== undefined) {
+            return;
+        }
+        this.applySunsetOverride(selectedSoftwareStacks, false);
+    }
+
     getDeleteActionText(): string {
         const selectedStacks = this.getSelectedSoftwareStacks();
         if (selectedStacks.length === 0) {
@@ -1132,9 +1335,6 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -1151,7 +1351,7 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                         href: '#/virtual-desktop/software-stacks'
                     },
                     {
-                        text: 'Desktop images',
+                        text: 'Software stacks',
                         href: ''
                     }
                 ]}
@@ -1161,6 +1361,13 @@ export class VirtualDesktopSoftwareStacks extends Component<VirtualDesktopSoftwa
                         {this.state.showEditSoftwareStackForm && this.buildEditSoftwareStackForm()}
                         {this.buildActionConfirmModal()}
                         {this.buildRefreshResultsModal()}
+                        {this.state.listed && this.state.listed.length > 0 && <ListSummary label="Software stacks" parts={[
+                            {label: 'Expired', tone: 'danger', count: this.state.listed.filter(stack => stack.expiry_state === 'expired').length},
+                            {label: 'Expiring soon', tone: 'warn', count: this.state.listed.filter(stack => stack.expiry_state === 'expiring').length},
+                            // enabled is only news when something is not
+                            {label: 'Enabled', tone: 'ok', count: this.state.listed.some(stack => stack.enabled === false) ? this.state.listed.filter(stack => stack.enabled !== false).length : 0},
+                            {label: 'Disabled', tone: 'muted', count: this.state.listed.filter(stack => stack.enabled === false).length}
+                        ]}/>}
                         {this.buildListing()}
                     </div>
                 }/>

@@ -24,15 +24,23 @@ it('prefers the signed-in user override', async () => {
     vi.spyOn(context.auth(), 'getUser').mockResolvedValue({username: 'user-a', landing_page: 'my-costs'});
     vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({web_portal: {default_landing_page: 'files'}});
     open();
-    expect(await screen.findByText('/home/my-costs')).toBeInTheDocument();
+    expect(await screen.findByText('/costs')).toBeInTheDocument();
 });
 
-it('falls back to My costs when landing settings cannot be loaded', async () => {
+it('opens Home when neither the user nor the cluster chose a landing page', async () => {
+    const context = initTestAppContext();
+    vi.spyOn(context.auth(), 'getUser').mockResolvedValue({username: 'user-a'});
+    vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({});
+    open();
+    expect(await screen.findByText('/home')).toBeInTheDocument();
+});
+
+it('falls back to Home when landing settings cannot be loaded', async () => {
     const context = initTestAppContext();
     vi.spyOn(context.auth(), 'getUser').mockRejectedValue(new Error('Unavailable'));
     vi.spyOn(context.getClusterSettingsService(), 'getModuleSettings').mockResolvedValue({});
     open();
-    expect(await screen.findByText('/home/my-costs')).toBeInTheDocument();
+    expect(await screen.findByText('/home')).toBeInTheDocument();
 });
 
 it('has no Home breadcrumb pointing to the portal root in any page', () => {
@@ -44,8 +52,9 @@ it('has no Home breadcrumb pointing to the portal root in any page', () => {
 });
 
 describe('a reports landing choice with no dashboard', () => {
-    it('goes to My costs instead of an empty page', () => {
-        expect(resolveLandingPath('reports', undefined, false)).toBe('/home/my-costs');
+    it('goes to Home instead of an empty page', () => {
+        expect(resolveLandingPath('reports', undefined, false)).toBe('/home');
+        expect(resolveLandingPath('reports', 'files', false)).toBe('/home/file-browser');
         expect(resolveLandingPath('reports', undefined, true)).toBe('/home/custom-dashboard');
     });
 });

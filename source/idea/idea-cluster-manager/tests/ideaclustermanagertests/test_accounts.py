@@ -2471,3 +2471,96 @@ def test_without_an_address_only_the_per_username_bound_applies(sign_in_page):
     assert user_pool.confirm_forgot_password.call_count == (
         accounts.PASSWORD_REFUSALS_ALLOWED + 2
     )
+
+
+def test_operations_group_is_created_in_the_user_pool_on_every_boot(reporting_accounts):
+    """new clusters, GovCloud and upgrades: the identity provider stack never makes it"""
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    assert [
+        call.args[0] for call in accounts.user_pool.ensure_group.call_args_list
+    ] == [
+        name,
+        name,
+    ]
+    assert accounts.operations_leads_configuration_status['status'] == 'ready'
+    accounts.user_pool.ensure_group.side_effect = RuntimeError('throttled')
+    accounts.create_defaults()
+    status = accounts.operations_leads_configuration_status
+    assert status['status'] == 'configuration_required' and name in status['reason']
+
+
+def test_ensure_group_leaves_an_existing_pool_group_alone():
+    from ideaclustermanager.app.accounts.cognito_user_pool import CognitoUserPool
+
+    pool = object.__new__(CognitoUserPool)
+    cognito = Mock()
+    pool._context = Mock()
+    pool._context.aws().cognito_idp.return_value = cognito
+    pool.options = Mock(user_pool_id='pool-1')
+    pool.ensure_group('readers', 'Readers')
+    cognito.create_group.assert_called_once_with(
+        UserPoolId='pool-1', GroupName='readers', Description='Readers'
+    )
+    cognito.create_group.side_effect = client_error(
+        'GroupExistsException', 'CreateGroup'
+    )
+    pool.ensure_group('readers', 'Readers')
+    cognito.create_group.side_effect = client_error(
+        'AccessDeniedException', 'CreateGroup'
+    )
+    with pytest.raises(botocore.exceptions.ClientError):
+        pool.ensure_group('readers', 'Readers')
+
+
+def test_add_to_group_writes_nothing_when_the_user_pool_refuses(reporting_accounts):
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    user = {'username': 'reporting-user', 'enabled': True, 'additional_groups': []}
+    accounts.user_dao.get_user.return_value = user
+    accounts.user_pool.admin_add_user_to_group.side_effect = client_error(
+        'ResourceNotFoundException', 'AdminAddUserToGroup'
+    )
+    with pytest.raises(botocore.exceptions.ClientError):
+        accounts.add_users_to_group([user['username']], name)
+    accounts.user_dao.update_user.assert_not_called()
+    accounts.group_members_dao.create_membership.assert_not_called()
+    # a failed local write takes the user back out of the pool group
+    accounts.user_pool.admin_add_user_to_group.side_effect = None
+    accounts.group_members_dao.create_membership.side_effect = RuntimeError('ddb')
+    with pytest.raises(RuntimeError):
+        accounts.add_users_to_group([user['username']], name)
+    accounts.user_pool.admin_remove_user_from_group.assert_called_once_with(
+        username='reporting-user', group_name=name
+    )
+
+
+def test_a_failed_repeat_add_leaves_a_member_in_place(reporting_accounts):
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    user = {'username': 'reporting-user', 'enabled': True, 'additional_groups': [name]}
+    accounts.user_dao.get_user.return_value = user
+    accounts.user_dao.update_user.side_effect = RuntimeError('ddb')
+    with pytest.raises(RuntimeError):
+        accounts.add_users_to_group([user['username']], name)
+    accounts.user_pool.admin_remove_user_from_group.assert_not_called()
+
+
+def test_a_failed_membership_write_restores_the_users_groups(reporting_accounts):
+    accounts, _ = reporting_accounts
+    accounts.create_defaults()
+    name = accounts.group_name_helper.get_cluster_operations_leads_group()
+    user = {'username': 'reporting-user', 'enabled': True, 'additional_groups': ['a']}
+    accounts.user_dao.get_user.return_value = user
+    accounts.group_members_dao.create_membership.side_effect = RuntimeError('ddb')
+    with pytest.raises(RuntimeError):
+        accounts.add_users_to_group([user['username']], name)
+    written = [
+        call.args[0]['additional_groups']
+        for call in accounts.user_dao.update_user.call_args_list
+    ]
+    assert written == [['a', name], ['a']]

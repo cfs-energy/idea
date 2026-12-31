@@ -12,7 +12,7 @@
 from ideasdk.utils import Utils
 
 from typing import Optional, Dict, List
-from passlib.hash import sha512_crypt
+from ideaclustermanager.app.accounts.ldapclient.sha512_crypt import hash_password
 
 
 class LdapUtils:
@@ -52,28 +52,11 @@ class LdapUtils:
         return Utils.get_as_int(Utils.from_bytes(value_bytes))
 
     @staticmethod
-    def get_int_list(key: str, ldap_object: Dict) -> Optional[List[int]]:
-        """
-        utility method to extract int list value from ldap object
-        """
-        value_list = Utils.get_value_as_list(key, ldap_object)
-        if Utils.is_empty(value_list):
-            return None
-        result = []
-        for value_bytes in value_list:
-            value = Utils.from_bytes(value_bytes)
-            int_value = Utils.get_as_int(value)
-            if int_value is None:
-                continue
-            result.append(int_value)
-        return result
-
-    @staticmethod
     def encrypt_password(password: str) -> str:
         """
         utility method to encrypt user password
         used during: create user, change password, respond to auth challenge flows
         :return: encrypted user password suitable for OpenLDAP userPassword attribute
         """
-        crypt_string = sha512_crypt.using(rounds=10000).hash(password)
+        crypt_string = hash_password(password, rounds=10000)
         return f'{{CRYPT}}{crypt_string}'

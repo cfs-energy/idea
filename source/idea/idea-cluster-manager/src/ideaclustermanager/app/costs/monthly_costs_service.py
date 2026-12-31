@@ -1,7 +1,6 @@
-"""Legacy calendar-month calculations reused by the scheduled personal collector.
+"""Calendar-month source reads reused by the scheduled personal collector.
 
-Personal API routes use the durable store; the process-local compatibility methods
-below are not used by the request path.
+Personal API routes use the durable store; this class only computes for the collector.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -15,13 +14,7 @@ from ideadatamodel import (
     constants,
     exceptions,
     locale,
-    GetMyCostsResult,
-    GetCostTickerResult,
-    GetMyCostsSummaryResult,
-    MyCostsAmount,
-    MyCostsMonth,
     MyCostsDisk,
-    MyCostsStorageShare,
     MyCostsJobs,
     MyCostsJobGroup,
     SocaAmount,
@@ -31,26 +24,11 @@ from ideadatamodel.reporting.job_cost import job_spend
 from ideasdk.aws.ec2_price_list import get_ec2_price_list
 from ideaclustermanager.app.costs.my_costs_service import MyCostsService, SESSION_FIELDS
 from ideaclustermanager.app.filesystem.storage_usage import StorageUsageService
-from ideaclustermanager.app.costs.storage_rates import daily_storage_rate
 from ideaclustermanager.app.metrics.storage_metrics_service import normalize_user
 
 CACHE_SECONDS = 3600
-PERIODS = frozenset({'wtd', 'mtd', 'qtd', 'ytd'})
 JOBS_NOTE = 'Compute estimates for jobs completed this month; disks and scratch storage are excluded.'
 DESKTOP_NOTE = 'Recorded session time × the instance on-demand rate. Stop and restart history may be incomplete.'
-DISKS_NOTE = (
-    'Disk size × monthly price × the fraction of this calendar month the disk has existed. '
-    'Stopped desktops keep paying for disks. Current inventory; deleted disks, snapshots, '
-    'extra IOPS and throughput are excluded.'
-)
-STORAGE_NOTE = (
-    "Each file system's daily rate estimate × your share of measured bytes. "
-    'ONTAP includes provisioned SSD, throughput, IOPS above 3 per GB and capacity-pool '
-    'bytes; EFS includes storage classes, excluding throughput and requests. '
-    'With a default user quota rule, users without files count as zero. '
-    'Complete home-folder measurements are used when volume usage is absent. '
-    'The latest usage share is also used for last month.'
-)
 AI_NOTE = (
     "Your share of each project's tokens × its AI spend in the same calendar month."
 )
@@ -73,129 +51,34 @@ def period_bounds(period, now, timezone):
     return start, local_now
 
 
+def month_fraction(start, end):
+    """
+    the months between two instants, for a GB-month rate. Each calendar month is
+    prorated by its own length, so week, quarter and year totals stay consistent across
+    unequal month lengths.
+    """
+    fraction = 0.0
+    cursor = start
+    while cursor < end:
+        month_start = cursor.floor('month')
+        month_end = month_start.shift(months=1)
+        segment_end = min(end, month_end)
+        fraction += (segment_end - cursor).total_seconds() / (
+            month_end - month_start
+        ).total_seconds()
+        cursor = segment_end
+    return fraction
+
+
 class MonthlyCostsService(MyCostsService):
     def __init__(self, context):
         super().__init__(context)
-        self._lock = threading.Lock()
-        self._cache = {}
-        self._ticker_cache = {}
-        self._pending = set()
         self._workers = ThreadPoolExecutor(
             max_workers=2, thread_name_prefix='personal-costs'
         )
         # Shared reads (including failures) are cached across all users of this process.
         self._reads = {}
         self._read_lock = threading.Lock()
-
-    def get_costs(self, username):
-        if not username:
-            raise exceptions.unauthorized_access()
-        timezone = self.context.config().get_string('cluster.timezone', 'UTC') or 'UTC'
-        month = arrow.utcnow().to(timezone).format('YYYY-MM')
-        key = (username, month)
-        with self._lock:
-            cached = self._cache.get(key)
-            if key not in self._pending and (
-                cached is None or time.monotonic() - cached[0] >= CACHE_SECONDS
-            ):
-                self._pending.add(key)
-                self._workers.submit(self._refresh, key)
-            if cached:
-                result = cached[1].model_copy(deep=True)
-                if key in self._pending:
-                    result.state = 'refreshing'
-                return result
-        return GetMyCostsResult(currency=locale.get_currency_code(), state='computing')
-
-    def get_ticker(self, username):
-        config = self.context.config()
-        if not config.get_bool('cluster-manager.web_portal.cost_ticker.enabled', False):
-            return GetCostTickerResult(enabled=False)
-        if not username:
-            raise exceptions.unauthorized_access()
-        period = config.get_string(
-            'cluster-manager.web_portal.cost_ticker.period', 'mtd'
-        )
-        if period not in PERIODS:
-            period = 'mtd'
-
-        # The billboard and MTD ticker are two projections of the same cached result.
-        if period == 'mtd':
-            costs = self.get_costs(username)
-            if costs.current is None:
-                return GetCostTickerResult(enabled=True, period='MTD')
-            return GetCostTickerResult(
-                enabled=True,
-                period='MTD',
-                total=costs.current.total,
-                currency=costs.currency,
-                as_of=costs.refreshed_at,
-            )
-
-        timezone = config.get_string('cluster.timezone', 'UTC') or 'UTC'
-        start, now = period_bounds(period, arrow.utcnow(), timezone)
-        key = (username, period, start.isoformat())
-        with self._lock:
-            cached = self._ticker_cache.get(key)
-            if key not in self._pending and (
-                cached is None or time.monotonic() - cached[0] >= CACHE_SECONDS
-            ):
-                self._pending.add(key)
-                self._workers.submit(self._refresh_ticker, key, start, now)
-            if cached:
-                return cached[1].model_copy(deep=True)
-        return GetCostTickerResult(enabled=True, period=period.upper())
-
-    def _refresh_ticker(self, key, start, end):
-        try:
-            period = self._month(key[0], start, end)
-            result = GetCostTickerResult(
-                enabled=True,
-                period=key[1].upper(),
-                total=period.total,
-                currency=locale.get_currency_code(),
-                as_of=end.isoformat(),
-            )
-        except Exception:
-            self.logger.exception('Personal cost ticker refresh failed')
-            result = None
-        with self._lock:
-            if result is not None:
-                self._ticker_cache[key] = (time.monotonic(), result)
-            self._pending.discard(key)
-
-    def _refresh(self, key):
-        try:
-            timezone = (
-                self.context.config().get_string('cluster.timezone', 'UTC') or 'UTC'
-            )
-            now = arrow.utcnow().to(timezone)
-            start = now.floor('month')
-            result = GetMyCostsResult(
-                currency=locale.get_currency_code(),
-                state='ready',
-                refreshed_at=now.isoformat(),
-                current=self._month(key[0], start, now),
-                previous=self._month(key[0], start.shift(months=-1), start),
-            )
-        except Exception:
-            self.logger.exception('Personal cost refresh failed')
-            result = GetMyCostsResult(
-                currency=locale.get_currency_code(), state='error'
-            )
-        with self._lock:
-            old = self._cache.get(key)
-            if result.state == 'error' and old and old[1].current:
-                result = old[1].model_copy(deep=True)
-                result.state = 'stale'
-            self._cache[key] = (time.monotonic(), result)
-            self._pending.discard(key)
-            # Bound old calendar windows without evicting active refreshes.
-            self._cache = {
-                k: v
-                for k, v in self._cache.items()
-                if k[1] == key[1] or k in self._pending
-            }
 
     def _remember(self, key, read):
         # Serialize shared misses so concurrent users do not pay for duplicate CE calls.
@@ -270,7 +153,8 @@ class MonthlyCostsService(MyCostsService):
 
         return self._remember(('billing', json.dumps(request, sort_keys=True)), read)
 
-    def _ai_project(self, username, project, start_date, end_date):
+    def _ai_project(self, username, project, start_date, end_date, dated=False):
+        # spend here is always read for these dates, so dated changes nothing
         # Reuse token apportionment, but bind spend to these exact dates, not 30 days.
         reader = MyCostsService(self.context)
 
@@ -300,96 +184,6 @@ class MonthlyCostsService(MyCostsService):
 
         reader._project_spend = spend
         return reader._ai_project(username, project, start_date, end_date)
-
-    def _month(self, username, start, end):
-        last_day = (
-            end.shift(microseconds=-1).format('YYYY-MM-DD')
-            if end == end.floor('month')
-            else end.format('YYYY-MM-DD')
-        )
-        jobs = self._compute_jobs(username, start, end)
-        desktops = self._desktops(username, start, end)
-        # Instance price helpers return USD; never relabel it as another currency.
-        try:
-            desktops.cost = self._convert(desktops.cost or 0)
-            for session in desktops.sessions or []:
-                if session.cost is not None:
-                    session.cost = self._convert(session.cost)
-        except ValueError:
-            desktops.is_unavailable = True
-        ai = self._ai(username, start.format('YYYY-MM-DD'), last_day)
-        disks, disk_unavailable = self._disks(username, start, end)
-        storage, storage_unavailable = self._storage(username, start, end)
-
-        def line(cost, missing, note):
-            return MyCostsAmount(
-                cost=None if missing else round(cost or 0, 4),
-                status='unavailable' if missing else 'ready',
-                note=note,
-            )
-
-        result = MyCostsMonth(
-            start_date=start.format('YYYY-MM-DD'),
-            end_date=last_day,
-            jobs=line(
-                jobs.cost,
-                jobs.is_unavailable or jobs.cost_unavailable or jobs.unpriced_jobs,
-                JOBS_NOTE,
-            ),
-            desktops=line(
-                desktops.cost,
-                # a desktop whose usage is unknown is left out and counted in the
-                # details; the line is unavailable only when every desktop is, as
-                # in the daily line and the page header
-                desktops.is_unavailable
-                or (desktops.unpriced_sessions or 0)
-                > (desktops.usage_unknown_sessions or 0)
-                or 0
-                < (desktops.session_count or 0)
-                <= (desktops.unpriced_sessions or 0),
-                DESKTOP_NOTE,
-            ),
-            ai=line(
-                ai.cost,
-                ai.is_unavailable or any(p.cost_unavailable for p in ai.projects or []),
-                AI_NOTE,
-            ),
-            desktop_disks=line(
-                sum(d.cost or 0 for d in disks), disk_unavailable, DISKS_NOTE
-            ),
-            shared_storage=line(
-                sum(s.cost or 0 for s in storage), storage_unavailable, STORAGE_NOTE
-            ),
-            disks=disks,
-            storage=storage,
-            details=GetMyCostsSummaryResult(
-                username=username,
-                window='calendar_month',
-                start_date=start.format('YYYY-MM-DD'),
-                end_date=last_day,
-                currency=locale.get_currency_code(),
-                jobs=jobs,
-                desktops=desktops,
-                ai=ai,
-            ),
-        )
-        if any(s.status == 'no_usage_data' for s in storage):
-            result.shared_storage.status = 'no_usage_data'
-        lines = [
-            result.jobs,
-            result.desktops,
-            result.ai,
-            result.desktop_disks,
-            result.shared_storage,
-        ]
-        result.incomplete = any(item.cost is None for item in lines)
-        # An incomplete total remains a labelled subtotal, never a misleading zero.
-        result.total = (
-            round(sum(item.cost for item in lines if item.cost is not None), 4)
-            if any(item.cost is not None for item in lines)
-            else None
-        )
-        return result
 
     def _desktop_hits(self, username, start_ms, end_ms, **kwargs):
         if not username:
@@ -623,19 +417,7 @@ class MonthlyCostsService(MyCostsService):
             rate = self._volume_price(volume['VolumeType'])
             cost = None
             if rate is not None:
-                # A GB-month rate is prorated within each calendar month. This keeps
-                # week, quarter and year totals consistent across unequal month lengths.
-                fraction = 0.0
-                cursor = disk_start
-                while cursor < end:
-                    month_start = cursor.floor('month')
-                    month_end = month_start.shift(months=1)
-                    segment_end = min(end, month_end)
-                    fraction += (segment_end - cursor).total_seconds() / (
-                        month_end - month_start
-                    ).total_seconds()
-                    cursor = segment_end
-                cost = volume['Size'] * rate * fraction
+                cost = volume['Size'] * rate * month_fraction(disk_start, end)
             rows.append(
                 MyCostsDisk(
                     volume_id=volume['VolumeId'],
@@ -692,101 +474,3 @@ class MonthlyCostsService(MyCostsService):
             cursor = result.paginator.cursor if result.paginator else None
             if not cursor:
                 return dict(users=users, measured_at=measured_at, skipped=skipped)
-
-    def _storage(self, username, start, end):
-        try:
-            config = self.context.config()
-            entries = config.get_config('shared-storage', default={}) or {}
-            if hasattr(entries, 'as_plain_ordered_dict'):
-                entries = entries.as_plain_ordered_dict()
-            filesystems = {}
-            for name, entry in entries.items():
-                if not isinstance(entry, dict) and not hasattr(entry, 'get'):
-                    continue
-                provider = entry.get('provider')
-                if provider not in (
-                    'efs',
-                    'fsx_netapp_ontap',
-                    'fsx_lustre',
-                    'fsx_windows_file_server',
-                ):
-                    continue
-                fs_id = (entry.get(provider) or {}).get('file_system_id')
-                if not fs_id:
-                    continue
-                filesystem = filesystems.setdefault(
-                    fs_id, dict(names=[], provider=provider)
-                )
-                filesystem['names'].append(name)
-            if not filesystems:
-                return [], False
-            collector = getattr(self.context, 'storage_metrics', None)
-            snapshots = collector.usage_by_filesystem() if collector else {}
-            cache = self._remember(('storage-rates',), dict)
-            rows = []
-            for fs_id, filesystem in filesystems.items():
-                snapshot = snapshots.get(fs_id)
-                # Older measurements must not silently masquerade as current usage.
-                if (
-                    snapshot
-                    and time.time() - float(snapshot.get('measured_at', 0)) > 86400
-                ):
-                    snapshot = None
-                if not snapshot or not snapshot.get('users'):
-                    snapshot = (
-                        self._remember(('home-usage',), self._home_usage)
-                        if 'data' in filesystem['names']
-                        else None
-                    )
-                users = (snapshot or {}).get('users', {})
-                used = users.get(
-                    normalize_user(username, None),
-                    0 if (snapshot or {}).get('zero_when_absent') else None,
-                )
-                total = (snapshot or {}).get('total_bytes', sum(users.values()))
-                share = used / total if used is not None and total > 0 else None
-                amount = 0
-                cursor = start
-                while cursor < end:
-                    daily = daily_storage_rate(
-                        self.context,
-                        filesystem['provider'],
-                        fs_id,
-                        cursor,
-                        capacity_pool_bytes=(snapshot or {}).get(
-                            'capacity_pool_bytes', 0
-                        ),
-                        cache=cache,
-                    )
-                    if daily is None:
-                        amount = None
-                        break
-                    next_day = cursor.floor('day').shift(days=1)
-                    segment_end = min(next_day, end)
-                    amount += daily * (segment_end - cursor).total_seconds() / 86400
-                    cursor = segment_end
-                cost = (
-                    amount * share if amount is not None and share is not None else None
-                )
-                if cost is not None:
-                    try:
-                        cost = self._convert(cost)
-                    except ValueError:
-                        cost = None
-                rows.append(
-                    MyCostsStorageShare(
-                        filesystem=', '.join(filesystem['names']),
-                        used_bytes=used,
-                        share=share,
-                        measured_at=(snapshot or {}).get('measured_at'),
-                        cost=None if cost is None else round(cost, 4),
-                        status='no_usage_data'
-                        if share is None
-                        else ('unavailable' if cost is None else 'ready'),
-                        note=STORAGE_NOTE,
-                    )
-                )
-            return rows, any(row.cost is None for row in rows)
-        except Exception:
-            self.logger.exception('Shared storage costs unavailable')
-            return [], True

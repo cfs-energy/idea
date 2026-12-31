@@ -15,7 +15,7 @@ from ideascheduler.app.app_protocols import JobSubmissionTrackerProtocol
 from ideadatamodel import SubmitJobResult
 from ideasdk.utils import Utils
 
-from cacheout import Cache
+from ideasdk.ttl_cache import Cache
 from typing import Optional, Union
 
 

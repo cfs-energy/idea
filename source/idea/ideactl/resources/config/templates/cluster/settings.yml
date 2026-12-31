@@ -12,14 +12,13 @@ aws:
   account_id: "{{ aws_account_id }}"
   dns_suffix: "{{ aws_dns_suffix }}"
   partition: "{{ aws_partition }}"
-  pricing_region: us-east-1
   region: "{{ aws_region }}"
 
 costs:
-  # job and desktop compute is priced at the public on-demand rate. set this to what the
-  # account actually pays as a share of it (e.g. 0.72 under savings plans) and every cost
-  # page shows the adjusted figure, labelled as such. 1.0 is list price. read by the
-  # scheduler when it prices a job and by cluster-manager for desktop hours; values outside
+  # used only where cost pages cannot read the Cost Explorer bill (cost collection off or
+  # unsupported, as in GovCloud, or a period the bill has no data for). job and desktop
+  # compute is then priced at the public on-demand rate times this, what the account pays as
+  # a share of it (e.g. 0.72 under savings plans). 1.0 is list price. values outside
   # 0 < x <= 1.5 are ignored. spot, ebs and file system storage are never scaled.
   compute_rate_multiplier: 1.0
 
@@ -105,7 +104,7 @@ network:
     {{ utils.to_yaml(vpc_gateway_endpoints) | indent(4) }}
   vpc_interface_endpoints:
     {{ utils.to_yaml(vpc_interface_endpoints) | indent(4) }}
-  # Some services used by IDEA don't support VPC endpoints (DynamoDB Streams, Cognito, Directory Service, Service Quota)
+  # IDEA uses no VPC endpoint for some services (DynamoDB Streams, Cognito, Directory Service, Service Quota)
   # https_proxy needs to be set to route traffic to these services if deploying in isolated subnets without a NAT gateway
   # https_proxy expected format is http://<hostname>:<port>
   https_proxy: ""
@@ -170,7 +169,8 @@ load_balancers:
       custom_dns_name: {{alb_custom_dns_name if alb_custom_dns_name else '~'}}
     # SSL/TLS Policy on External Load Balancer
     # For a list of policies - consult the documentation at https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html#describe-ssl-policies
-    ssl_policy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09
+    # TLS 1.3 only. For browsers that cannot use it, set ELBSecurityPolicy-TLS13-1-2-PQ-2025-09
+    ssl_policy: ELBSecurityPolicy-TLS13-1-3-PQ-2025-09
     # AWS WAF Configuration
     waf:
       enabled: {{alb_public | lower}}
@@ -239,6 +239,11 @@ backups:
     # The removal policy to apply to the vault.
     # Note that removing a vault that contains recovery points will fail.
     removal_policy: "DESTROY"
+
+    # Deny manual deletion of recovery points and vault modification by default.
+    # Scheduled backup plan lifecycle expiration still runs.
+    # Set to true and deploy the cluster module before deleting recovery points during teardown.
+    allow_manual_delete: false
 
   # backup plan configuration applicable for infrastructure nodes + (new) shared storage provisioned by IDEA across all modules
   # for eVDI nodes, refer to backup-plan configuration in eVDI settings.

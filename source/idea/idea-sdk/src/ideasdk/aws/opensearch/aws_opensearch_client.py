@@ -19,8 +19,9 @@ from ideasdk.aws.opensearch.opensearch_filters import (
 from ideasdk.protocols import SocaContextProtocol
 
 from typing import Optional, Dict, List
-from opensearchpy import OpenSearch, helpers
+from opensearchpy import OpenSearch, Urllib3AWSV4SignerAuth, helpers
 
+from ideadatamodel import exceptions
 from ideasdk.utils import Utils
 
 
@@ -38,10 +39,44 @@ class AwsOpenSearchClient:
         self.os_client = OpenSearch(
             hosts=[domain_endpoint],
             port=443,
+            http_auth=self._build_aws_auth(),
             use_ssl=True,
             verify_certs=True,
             pool_maxsize=10,
         )
+
+    def _build_aws_auth(self) -> Urllib3AWSV4SignerAuth:
+        """Build a SigV4 signer backed by the live boto3 credential provider.
+
+        Passing the unfrozen credentials object lets Urllib3AWSV4SignerAuth fetch
+        fresh frozen credentials on every request so rotated task-role tokens take
+        effect without restarting the client.
+        """
+        aws = self.context.aws()
+        region = aws.aws_region() if aws is not None else None
+        if not isinstance(region, str) or Utils.is_empty(region):
+            region = self.context.config().get_string(
+                'cluster.aws.region', required=True
+            )
+
+        session = getattr(aws, '_session', None) if aws is not None else None
+        get_credentials = getattr(session, 'get_credentials', None)
+        if callable(get_credentials):
+            credentials = get_credentials()
+        else:
+            profile = aws.aws_profile() if aws is not None else None
+            if not isinstance(profile, str) or Utils.is_empty(profile):
+                profile = None
+            credentials = Utils.create_boto_session(
+                aws_region=region, aws_profile=profile
+            ).get_credentials()
+
+        if credentials is None:
+            raise exceptions.general_exception(
+                'Unable to resolve AWS credentials for OpenSearch request signing'
+            )
+
+        return Urllib3AWSV4SignerAuth(credentials, region, 'es')
 
     def add_index_entry(self, index_name: str, doc_id: str, body: str, **kwargs):
         timeout = kwargs.get('timeout', '10s')

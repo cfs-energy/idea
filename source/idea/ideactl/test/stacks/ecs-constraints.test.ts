@@ -14,14 +14,10 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 
-import { requireCapture } from "../support/fixtures.ts";
 import {
-  CONFIG_FILE,
-  CONTEXT_FILE,
   ECS_CLUSTER,
   FIXTURE_CLUSTER,
   REGION,
-  SYNTH_READS_FILE,
   TARGET_GROUP_HASH,
   byType,
   cleanupWorkdirs,
@@ -33,10 +29,6 @@ import {
   type Json,
 } from "../support/ecs-harness.ts";
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS_FILE, CONTEXT_FILE],
-  "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-);
 
 after(cleanupWorkdirs);
 
@@ -244,9 +236,9 @@ test("every application service rolls its own failed deployment back", async () 
   const schedulerDeployment = scheduler?.["Properties"]["DeploymentConfiguration"] as Json;
   assert.equal(schedulerDeployment["MinimumHealthyPercent"], 0, "scheduler minimum healthy percent");
   assert.equal(schedulerDeployment["MaximumPercent"], 100, "scheduler replacement stops before it starts");
-  assert.equal(
-    scheduler?.["Properties"]["PlacementConstraints"],
-    undefined,
+  assert.deepEqual(
+    scheduler?.["Properties"]["PlacementConstraints"] ?? [],
+    [],
     "the one scheduler task carries no distinct-instance constraint",
   );
 

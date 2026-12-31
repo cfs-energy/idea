@@ -18,11 +18,8 @@ __all__ = (
     'CheckServiceQuotaResult',
     'EC2InstanceUnitPrice',
     'AwsProjectBudget',
-    'SocaAnonymousMetrics',
     'SESSendEmailRequest',
     'SESSendRawEmailRequest',
-    'AWSPartition',
-    'AWSRegion',
     'EC2PrefixList',
     'EC2PrefixListEntry',
     'CognitoUser',
@@ -38,7 +35,6 @@ from ideadatamodel.model_utils import ModelUtils
 from ideadatamodel import SocaBaseModel
 
 from typing import Optional, List, Dict
-from troposphere.cloudformation import AWSCustomObject
 from datetime import datetime
 
 
@@ -129,29 +125,11 @@ class AwsProjectBudget(SocaBaseModel):
     actual_spend: Optional[SocaAmount] = Field(default=None)
     forecasted_spend: Optional[SocaAmount] = Field(default=None)
     is_missing: Optional[bool] = Field(default=False)
-
-
-class SocaAnonymousMetrics(AWSCustomObject):
-    resource_type = 'Custom::SendAnonymousMetrics'
-    props = {
-        'ServiceToken': (str, True),
-        'DesiredCapacity': (str, True),
-        'InstanceType': (str, True),
-        'Efa': (str, True),
-        'ScratchSize': (str, True),
-        'RootSize': (str, True),
-        'SpotPrice': (str, True),
-        'BaseOS': (str, True),
-        'StackUUID': (str, True),
-        'KeepForever': (str, True),
-        'TerminateWhenIdle': (str, True),
-        'FsxLustre': (str, True),
-        'FsxLustreInfo': (dict, True),
-        'Dcv': (str, True),
-        'Version': (str, True),
-        'Misc': (str, True),
-        'Region': (str, True),
-    }
+    # DAILY, MONTHLY, QUARTERLY, ANNUALLY or CUSTOM, as AWS Budgets reports it
+    time_unit: Optional[str] = Field(default=None)
+    # the budget's whole time period (UTC dates), not its current budget period
+    time_period_start: Optional[str] = Field(default=None)
+    time_period_end: Optional[str] = Field(default=None)
 
 
 class SESSendEmailRequest(SocaBaseModel):
@@ -164,24 +142,6 @@ class SESSendEmailRequest(SocaBaseModel):
 
 class SESSendRawEmailRequest(SocaBaseModel):
     pass
-
-
-class AWSRegion(SocaBaseModel):
-    name: Optional[str] = Field(default=None)
-    region: Optional[str] = Field(default=None)
-
-
-class AWSPartition(SocaBaseModel):
-    name: Optional[str] = Field(default=None)
-    partition: Optional[str] = Field(default=None)
-    regions: List[AWSRegion]
-    dns_suffix: Optional[str] = Field(default=None)
-
-    def get_region(self, region: str) -> Optional[AWSRegion]:
-        for region_ in self.regions:
-            if region_.region == region:
-                return region_
-        return None
 
 
 class EC2PrefixListEntry(SocaBaseModel):
@@ -197,17 +157,6 @@ class EC2PrefixList(SocaBaseModel):
     state: Optional[str] = Field(default=None)
     entries: Optional[List[EC2PrefixListEntry]] = Field(default=None)
     address_family: Optional[str] = Field(default=None)
-
-    @staticmethod
-    def from_aws_result(result: Dict) -> 'EC2PrefixList':
-        return EC2PrefixList(
-            prefix_list_id=ModelUtils.get_value_as_string('PrefixListId', result),
-            prefix_list_name=ModelUtils.get_value_as_string('PrefixListName', result),
-            prefix_list_arn=ModelUtils.get_value_as_string('PrefixListArn', result),
-            state=ModelUtils.get_value_as_string('State', result),
-            address_family=ModelUtils.get_value_as_string('AddressFamily', result),
-            max_entries=ModelUtils.get_value_as_int('MaxEntries', result),
-        )
 
 
 class CognitoUserMFAOptions(SocaBaseModel):

@@ -1,13 +1,14 @@
 /**
- * Shared test harness: builds a throwaway `IdeaBaseStack` on the captured replay fixtures and
- * hands back a synthesized template, so each construct can be compared against the matching
- * resources of the live demo1 templates.
+ * Shared test harness: builds a throwaway `IdeaBaseStack` on the committed sample cluster and
+ * hands back a synthesized template.
  *
- * Fixtures under `tools/parity/{fixtures,live}` are gitignored, and every test that needs them
- * fails when they are absent.
+ * The sample cluster under `test/fixtures/sample-cluster` is synthetic: `values.yml` run through
+ * the day-zero rehearsal (`tools/day-zero/rehearse.ts --complete-reads --emit-inputs`), with each
+ * row a stack publishes given a shape-valid placeholder id, and the VPC lookup answered in
+ * `cdk.context.json`. Every account id, name and address in it is a documentation value.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,49 +21,22 @@ import { makeContext, type IdeaContext } from '../../src/cdk/constructs/base.ts'
 import { replaySynthReads } from '../../src/cdk/synth-reads.ts';
 import { ClusterConfig } from '../../src/config/cluster-config.ts';
 import { ideaVersion } from '../../src/version.ts';
-import { requireCapture } from '../support/fixtures.ts';
 
 export const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FIXTURES = join(PKG, 'tools', 'parity', 'fixtures', 'idea-demo1');
+export const FIXTURES = join(PKG, 'test', 'fixtures', 'sample-cluster');
 export const CONFIG_FILE = join(FIXTURES, 'cluster-settings.json');
 export const SYNTH_READS = join(FIXTURES, 'synth-reads.json');
 export const CONTEXT_FILE = join(FIXTURES, 'cdk.context.json');
 
-export const CLUSTER = 'idea-demo1';
+export const CLUSTER = 'sample-one';
 export const REGION = 'us-east-2';
-export const DEPLOYMENT_ID = '97999f4c-daaa-4813-b8ac-bd7abaedc26b';
+export const DEPLOYMENT_ID = '00000000-0000-4000-8000-000000000000';
 
 export type Json = Record<string, any>;
 
 export const readJson = (path: string): Json => JSON.parse(readFileSync(path, 'utf8')) as Json;
 
-requireCapture(
-  [CONFIG_FILE, SYNTH_READS, CONTEXT_FILE],
-  "node tools/parity/capture.ts --from-raw tools/parity/fixtures/idea-demo1/raw --out tools/parity/fixtures/idea-demo1",
-);
-
-export function liveTemplatePath(stack: string): string {
-  return join(PKG, 'tools', 'parity', 'live', `idea-demo1-${stack}.json`);
-}
-
-export function haveLive(stack: string): boolean {
-  return existsSync(liveTemplatePath(stack));
-}
-
-/** Require the live template used by a parity assertion. */
-export function requireLiveFixture(stack: string): void {
-  requireCapture(
-    [liveTemplatePath(stack)],
-    "node tools/parity/capture.ts --live --cluster idea-demo1 --region us-east-2",
-  );
-}
-
-/** The live resources, by logical ID. */
-export function liveResources(stack: string): Json {
-  return readJson(liveTemplatePath(stack)).Resources as Json;
-}
-
-/** The account the fixtures were captured in; it keys the `Vpc.fromLookup` context entry. */
+/** The sample cluster's account; it keys the `Vpc.fromLookup` context entry. */
 export function fixtureAccount(): string {
   const reads = readJson(SYNTH_READS);
   return (reads['sts:GetCallerIdentity:{}'] as Json).account as string;
@@ -87,7 +61,7 @@ export interface Harness {
 export interface HarnessOptions {
   moduleId: string;
   moduleName: string;
-  /** Cluster-settings scan file; defaults to the captured demo1 scan. */
+  /** Cluster-settings scan file; defaults to the sample cluster's. */
   configFile?: string;
 }
 
@@ -119,7 +93,7 @@ export function harness(options: HarnessOptions): Harness {
 const workdirs: string[] = [];
 
 /**
- * A copy of the demo1 cluster-settings scan with the named keys replaced (added when absent).
+ * A copy of the sample cluster-settings scan with the named keys replaced (added when absent).
  * `null` writes a DynamoDB NULL, which every getter reads as absent.
  */
 export function configWith(overrides: Record<string, string | number | boolean | null>): string {
@@ -155,4 +129,13 @@ export function configWith(overrides: Record<string, string | number | boolean |
 export function cleanup(): void {
   for (const workdir of workdirs) rmSync(workdir, { recursive: true, force: true });
   workdirs.length = 0;
+}
+
+/** The string rows of a cluster-settings scan file, by key. */
+export function settingsLookup(scanFile: string): (key: string) => string | undefined {
+  const values = new Map<string, string>();
+  for (const item of readJson(scanFile).Items as Json[]) {
+    if (typeof item.key?.S === 'string' && typeof item.value?.S === 'string') values.set(item.key.S, item.value.S);
+  }
+  return (key) => values.get(key);
 }

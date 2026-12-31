@@ -254,7 +254,7 @@ def test_every_ubuntu_package_install_runs_it():
     packages = Path(
         IDEA_BOOTSTRAP_DIR, '_templates/linux/system_packages.jinja2'
     ).read_text()
-    deb = packages[packages.index('apt install -yq $DEFAULT_PACKAGES_FOR_DEB') :]
+    deb = packages[packages.index('apt-get install -yq $DEFAULT_PACKAGES_FOR_DEB') :]
     assert f"{{% include '{TEMPLATE}' %}}" in deb.split('{% endif %}')[0]
 
 

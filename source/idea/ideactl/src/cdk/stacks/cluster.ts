@@ -17,7 +17,7 @@
  */
 
 import { WIDE_BROKER_CLIENT_RULE } from '../broker-rules.ts';
-import { CustomResource, Duration, RemovalPolicy } from 'aws-cdk-lib';
+import { CustomResource, Duration, Fn, RemovalPolicy } from 'aws-cdk-lib';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
@@ -44,7 +44,7 @@ import {
   SNSTopic,
 } from '../constructs/common.ts';
 import { PrivateHostedZone } from '../constructs/dns.ts';
-import { TLS_POLICY } from '../tls-policy.ts';
+import { EXTERNAL_TLS_POLICY, TLS_POLICY } from '../tls-policy.ts';
 import { ExistingVpc, lookupClusterS3Bucket } from '../constructs/existing-resources.ts';
 import {
   BastionHostSecurityGroup,
@@ -282,10 +282,60 @@ export class ClusterStack extends IdeaBaseStack {
     const backupVaultEncryptionKey = isEmpty(backupVaultKmsKeyId)
       ? undefined
       : kms.Key.fromKeyArn(this.stack, 'backup-vault-kms-key', kmsKeyArn(this.context, backupVaultKmsKeyId as string));
+    const allowManualDelete = this.config.getBool(
+      'cluster.backups.backup_vault.allow_manual_delete',
+      false,
+    );
+    let accessPolicy: iam.PolicyDocument | undefined;
+    if (!allowManualDelete) {
+      // CloudFormation must stay able to update or lift this policy when the operator changes
+      // allow_manual_delete and redeploys the cluster module. Scheduled plan lifecycle expiry runs
+      // inside AWS Backup and is not blocked by denying IAM principals backup:DeleteRecoveryPoint.
+      const cfnExecRole = this.stack.synthesizer.cloudFormationExecutionRole;
+      if (cfnExecRole === undefined) {
+        throw new Error(
+          'the backup vault policy needs the CloudFormation execution role of the stack synthesizer',
+        );
+      }
+      accessPolicy = new iam.PolicyDocument({
+        statements: [
+          new iam.PolicyStatement({
+            sid: 'DenyManualRecoveryPointDeletion',
+            effect: iam.Effect.DENY,
+            principals: [new iam.AnyPrincipal()],
+            actions: [
+              'backup:DeleteRecoveryPoint',
+              'backup:UpdateRecoveryPointLifecycle',
+              'backup:DisassociateRecoveryPoint',
+            ],
+            resources: ['*'],
+          }),
+          new iam.PolicyStatement({
+            sid: 'DenyVaultModification',
+            effect: iam.Effect.DENY,
+            principals: [new iam.AnyPrincipal()],
+            actions: [
+              'backup:DeleteBackupVault',
+              'backup:DeleteBackupVaultAccessPolicy',
+              'backup:PutBackupVaultAccessPolicy',
+              'backup:PutBackupVaultLockConfiguration',
+              'backup:DeleteBackupVaultLockConfiguration',
+              'backup:PutBackupVaultNotifications',
+              'backup:DeleteBackupVaultNotifications',
+            ],
+            resources: ['*'],
+            conditions: {
+              ArnNotEquals: { 'aws:PrincipalArn': Fn.sub(cfnExecRole) },
+            },
+          }),
+        ],
+      });
+    }
     const backupVault = new backup.BackupVault(this.stack, 'backup-vault', {
       backupVaultName: `${this.clusterName}-${this.moduleId}-backup-vault`,
       encryptionKey: backupVaultEncryptionKey,
       removalPolicy: removalPolicyByName(backupVaultRemovalPolicy),
+      accessPolicy,
     });
 
     // The immutable reference keeps BackupSelection from attaching the AWS Backup managed
@@ -481,10 +531,10 @@ export class ClusterStack extends IdeaBaseStack {
 
   /**
    * Anonymous telemetry is off and the handler now answers without sending anything. The function
-   * itself stays for one release: job stacks created before the upgrade carry a SendAnonymousData
-   * resource whose service token is this ARN, and a Delete against a missing service token wedges
-   * their teardown. Delete this method, the policy and the published
-   * `solution.solution_metrics_lambda_arn` row once no job stack carries that resource.
+   * itself stays: job stacks created before 26.09.1 can carry a SendAnonymousData resource whose
+   * service token is this ARN, and a Delete against a missing service token wedges their teardown.
+   * Delete this method, the policy and the published `solution.solution_metrics_lambda_arn` row
+   * once no job stack carries that resource.
    */
   buildSolutionMetricsLambda(): void {
     const lambdaName = 'solution-metrics';
@@ -847,7 +897,7 @@ export class ClusterStack extends IdeaBaseStack {
 
     this.externalAlbHttpsListener = new elbv2.CfnListener(this.externalAlb, 'https-listener', {
       port: 443,
-      sslPolicy: this.config.getString('cluster.load_balancers.external_alb.ssl_policy', DEFAULT_SSL_POLICY),
+      sslPolicy: this.config.getString('cluster.load_balancers.external_alb.ssl_policy', EXTERNAL_TLS_POLICY),
       loadBalancerArn: this.externalAlb.loadBalancerArn,
       protocol: 'HTTPS',
       certificates: [{ certificateArn: externalAcmCertificateArn }],

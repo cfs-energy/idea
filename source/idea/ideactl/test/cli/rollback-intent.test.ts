@@ -170,7 +170,7 @@ test("a failed deployment requests rollback and reaches a rollback terminal stat
   assert.equal(state.stackStatus(), "UPDATE_ROLLBACK_COMPLETE");
 });
 
-test("an explicit no-rollback request remains available for parity", async () => {
+test("an explicit no-rollback request remains available", async () => {
   const state = replay({ changes: [], failExecution: true });
 
   await assert.rejects(() => invoker(state.deps, false).deployThroughChangeSet(), /UPDATE_FAILED/);

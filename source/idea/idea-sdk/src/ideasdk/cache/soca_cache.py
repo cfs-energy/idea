@@ -18,8 +18,7 @@ from ideasdk.protocols import (
 )
 
 import typing as t
-from cacheout import CacheManager, LRUCache
-import sys
+from ideasdk.ttl_cache import LRUCache
 import logging
 
 CACHE_LONG_TERM = 'long_term'
@@ -59,12 +58,6 @@ class SocaCache(SocaCacheProtocol):
     @property
     def name(self) -> str:
         return self._name
-
-    @property
-    def size_in_bytes(self) -> int:
-        if not self._cache:
-            return 0
-        return sys.getsizeof(self._cache._cache)  # noqa
 
     @property
     def size(self) -> int:
@@ -107,16 +100,12 @@ class CacheProvider(CacheProviderProtocol):
         self._context = context
         self._logger = context.logger(name='cache_service')
         self.module_id = module_id
-        self._cache_manager: t.Optional[CacheManager] = None
+        self._cache_manager: t.Optional[t.Dict[str, LRUCache]] = None
         self._soca_cache_clients: t.Dict[str, SocaCache] = {}
         self._initialize()
 
     def _config(self) -> SocaConfig:
         return self._context.config()
-
-    def _is_cache_available(self, key) -> bool:
-        cache = self._get_cache(key=key)
-        return cache is not None
 
     def _get_cache(self, key) -> t.Optional[LRUCache]:
         if self._cache_manager is None:
@@ -170,7 +159,9 @@ class CacheProvider(CacheProviderProtocol):
         )
 
         if self._cache_manager is None and len(settings.keys()) > 0:
-            self._cache_manager = CacheManager(settings=settings, cache_class=LRUCache)
+            self._cache_manager = {
+                key: LRUCache(**options) for key, options in settings.items()
+            }
             self._init_client(CACHE_LONG_TERM)
             self._init_client(CACHE_SHORT_TERM)
 
@@ -192,11 +183,6 @@ class CacheProvider(CacheProviderProtocol):
     def publish_metrics(self):
         for cache in self._soca_cache_clients.values():
             cache.publish_metrics()
-
-    def _clear_all(self):
-        if self._cache_manager is None:
-            return
-        self._cache_manager.clear_all()
 
     def reload(self, name: str = None):
         self._initialize()

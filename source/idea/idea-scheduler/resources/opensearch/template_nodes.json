@@ -172,9 +172,6 @@
       "enable_system_metrics": {
         "type": "boolean"
       },
-      "enable_anonymous_metrics": {
-        "type": "boolean"
-      },
       "fsx_lustre": {
         "properties": {
           "enabled": {

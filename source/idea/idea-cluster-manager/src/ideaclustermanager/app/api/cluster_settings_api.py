@@ -70,8 +70,6 @@ USER_VISIBLE_MODULE_SETTINGS: Dict[str, List[str]] = {
         'cluster_name',
         'locale',
         'timezone',
-        # cost pages label compute as an on-demand estimate, and say when it is adjusted
-        'costs.compute_rate_multiplier',
     ],
     constants.MODULE_CLUSTER_MANAGER: [
         # feature flag only. the catalog is admin-only; a user's own allowed
@@ -639,6 +637,7 @@ class ClusterSettingsAPI(BaseAPI):
         self.validate_schedule_and_templates(module_id, request.settings)
         self.validate_bedrock_settings(module_id, request.settings)
         self.validate_reconcile_settings(module_id, request.settings)
+        self.validate_sso_settings(module_id, request.settings)
 
         # Convert nested settings to flat config entries
         config_entries = []
@@ -759,6 +758,15 @@ class ClusterSettingsAPI(BaseAPI):
                 raise exceptions.invalid_params(
                     f'{path}: enabled notifications require an existing email template'
                 )
+
+    def validate_sso_settings(self, module_id: str, settings: dict) -> None:
+        if self.catalog_module_name(module_id) != constants.MODULE_IDENTITY_PROVIDER:
+            return
+        cognito_settings = settings.get('cognito')
+        if not isinstance(cognito_settings, dict):
+            return
+        if cognito_settings.get('sso_enabled') is True:
+            self.context.accounts.idea_auth.ensure_sso_administrator_exists()
 
     def validate_reconcile_settings(self, module_id: str, settings: dict) -> None:
         if module_id != self.context.config().get_module_id(

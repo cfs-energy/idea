@@ -50,6 +50,12 @@ __all__ = (
     'SignOutResult',
     'GlobalSignOutRequest',
     'GlobalSignOutResult',
+    'IssueServiceTokenRequest',
+    'IssueServiceTokenResult',
+    'OpenLocalSignInRequest',
+    'OpenLocalSignInResult',
+    'CloseLocalSignInRequest',
+    'CloseLocalSignInResult',
     'CreateGroupRequest',
     'CreateGroupResult',
     'ModifyGroupRequest',
@@ -297,6 +303,7 @@ class ChangePasswordResult(SocaPayload):
 
 class ResetPasswordRequest(SocaPayload):
     username: Optional[str] = Field(default=None)
+    password: Optional[str] = Field(default=None)
 
 
 class ResetPasswordResult(SocaPayload):
@@ -338,6 +345,47 @@ class GlobalSignOutRequest(SocaPayload):
 
 class GlobalSignOutResult(SocaPayload):
     pass
+
+
+# IssueServiceToken
+
+
+class IssueServiceTokenRequest(SocaPayload):
+    client_id: Optional[str] = Field(default=None)
+    client_secret: Optional[str] = Field(default=None)
+    scopes: Optional[List[str]] = Field(default=None)
+
+
+class IssueServiceTokenResult(SocaPayload):
+    access_token: Optional[str] = Field(default=None)
+    expires_in: Optional[int] = Field(default=None)
+    token_type: Optional[str] = Field(default=None)
+    scope: Optional[str] = Field(default=None)
+
+
+# OpenLocalSignIn
+
+
+class OpenLocalSignInRequest(SocaPayload):
+    hours: Optional[float] = Field(default=None)
+    public_key: Optional[str] = Field(default=None)
+
+
+class OpenLocalSignInResult(SocaPayload):
+    username: Optional[str] = Field(default=None)
+    open_until: Optional[int] = Field(default=None)
+    readonly_directory: Optional[bool] = Field(default=None)
+
+
+# CloseLocalSignIn
+
+
+class CloseLocalSignInRequest(SocaPayload):
+    pass
+
+
+class CloseLocalSignInResult(SocaPayload):
+    closed: Optional[bool] = Field(default=None)
 
 
 # CreateGroup
@@ -770,6 +818,27 @@ OPEN_API_SPEC_ENTRIES_AUTH = [
         namespace='Auth.GlobalSignOut',
         request=GlobalSignOutRequest,
         result=GlobalSignOutResult,
+        is_listing=False,
+        is_public=False,
+    ),
+    IdeaOpenAPISpecEntry(
+        namespace='Auth.IssueServiceToken',
+        request=IssueServiceTokenRequest,
+        result=IssueServiceTokenResult,
+        is_listing=False,
+        is_public=False,
+    ),
+    IdeaOpenAPISpecEntry(
+        namespace='Accounts.OpenLocalSignIn',
+        request=OpenLocalSignInRequest,
+        result=OpenLocalSignInResult,
+        is_listing=False,
+        is_public=False,
+    ),
+    IdeaOpenAPISpecEntry(
+        namespace='Accounts.CloseLocalSignIn',
+        request=CloseLocalSignInRequest,
+        result=CloseLocalSignInResult,
         is_listing=False,
         is_public=False,
     ),

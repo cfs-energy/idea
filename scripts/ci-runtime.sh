@@ -9,9 +9,9 @@ mkdir -p "$NVM_DIR"
 # The installer and the loader it downloads come from a tag, which can move, so each runs only if
 # it is the reviewed file. A new nvm_version needs both checksums here.
 case "$NVM_VERSION" in
-  0.41.0)
-    NVM_INSTALL_SHA256=045932fe05f0d4247c946f2ec0ec4026dbfd8ce88a5f67ea28d8ea833227f48b
-    NVM_SH_SHA256=e7ffd3d192735da61e5eb04e68f1aca4a293af4cd0000864568d6de7aa8f6fc4
+  0.42.0)
+    NVM_INSTALL_SHA256=0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80
+    NVM_SH_SHA256=8c0bc6548cde57706635d080161aeb5c7bf90052a62f25f70e5a126a984d4280
     ;;
   *)
     echo "::error::No reviewed install.sh and nvm.sh checksums for nvm ${NVM_VERSION}; add them to scripts/ci-runtime.sh."

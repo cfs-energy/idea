@@ -12,6 +12,8 @@
  */
 
 import {
+    RebootSessionRequest,
+    RebootSessionResponse,
     CreateSessionRequest,
     CreateSessionResponse,
     GetSessionInfoRequest,
@@ -26,8 +28,6 @@ import {
     DeleteSessionResponse,
     ListSessionsRequest,
     ListSessionsResponse,
-    GetSessionScreenshotRequest,
-    GetSessionScreenshotResponse,
     StopSessionRequest,
     StopSessionResponse,
     ResumeSessionsRequest,
@@ -40,10 +40,6 @@ import {
     UpdateSoftwareStackResponse,
     DeleteSoftwareStackRequest,
     DeleteSoftwareStackResponse,
-    GetModuleInfoRequest,
-    GetModuleInfoResult,
-    RebootSessionRequest,
-    RebootSessionResponse,
     CreateSoftwareStackFromSessionRequest,
     CreateSoftwareStackFromSessionResponse,
     GetSessionConnectionInfoRequest,
@@ -86,23 +82,9 @@ export interface VirtualDesktopAdminClientProps extends IdeaBaseClientProps {
 
 class VirtualDesktopAdminClient extends IdeaBaseClient<VirtualDesktopAdminClientProps> {
 
-    getModuleInfo(): Promise<GetModuleInfoRequest> {
-        return this.apiInvoker.invoke_alt<GetModuleInfoRequest, GetModuleInfoResult>(
-            'App.GetModuleInfo',
-            {}
-        )
-    }
-
     createSession(req: CreateSessionRequest): Promise<CreateSessionResponse> {
         return this.apiInvoker.invoke_alt<CreateSessionRequest, CreateSessionResponse>(
             'VirtualDesktopAdmin.CreateSession',
-            req
-        )
-    }
-
-    updateSession(req: UpdateSessionRequest): Promise<UpdateSessionResponse> {
-        return this.apiInvoker.invoke_alt<UpdateSessionRequest, UpdateSessionResponse>(
-            'VirtualDesktopAdmin.UpdateSession',
             req
         )
     }
@@ -150,13 +132,6 @@ class VirtualDesktopAdminClient extends IdeaBaseClient<VirtualDesktopAdminClient
         )
     }
 
-    rebootSessions(req: RebootSessionRequest): Promise<RebootSessionResponse> {
-        return this.apiInvoker.invoke_alt<RebootSessionRequest, RebootSessionResponse>(
-            'VirtualDesktopAdmin.RebootSessions',
-            req
-        )
-    }
-
     resumeSessions(req: ResumeSessionsRequest): Promise<ResumeSessionsResponse> {
         return this.apiInvoker.invoke_alt<ResumeSessionsRequest, ResumeSessionsResponse>(
             'VirtualDesktopAdmin.ResumeSessions',
@@ -164,9 +139,9 @@ class VirtualDesktopAdminClient extends IdeaBaseClient<VirtualDesktopAdminClient
         )
     }
 
-    getSessionScreenshot(req: GetSessionScreenshotRequest): Promise<GetSessionScreenshotResponse> {
-        return this.apiInvoker.invoke_alt<GetSessionScreenshotRequest, GetSessionScreenshotResponse>(
-            'VirtualDesktopAdmin.GetSessionScreenshot',
+    rebootSessions(req: RebootSessionRequest): Promise<RebootSessionResponse> {
+        return this.apiInvoker.invoke_alt<RebootSessionRequest, RebootSessionResponse>(
+            'VirtualDesktopAdmin.RebootSessions',
             req
         )
     }
@@ -258,13 +233,6 @@ class VirtualDesktopAdminClient extends IdeaBaseClient<VirtualDesktopAdminClient
     listSessionPermissions(req: ListPermissionsRequest): Promise<ListPermissionsResponse> {
         return this.apiInvoker.invoke_alt<ListPermissionsRequest, ListPermissionsResponse>(
             'VirtualDesktopAdmin.ListSessionPermissions',
-            req
-        )
-    }
-
-    listSharedPermissions(req: ListPermissionsRequest): Promise<ListPermissionsResponse> {
-        return this.apiInvoker.invoke_alt<ListPermissionsRequest, ListPermissionsResponse>(
-            'VirtualDesktopAdmin.ListSharedPermissions',
             req
         )
     }

@@ -32,6 +32,7 @@ quic-listen-endpoints = ["0.0.0.0:8443"]
 web-listen-endpoints = ["0.0.0.0:8443"]
 cert-file = "${CERTS}/default_cert.pem"
 cert-key-file = "${CERTS}/default_key_pkcs8.pem"
+minimum-tls-version = "tls13"
 
 [health-check]
 bind-addr = "0.0.0.0"
@@ -43,6 +44,7 @@ tls-strict = false
 [resolver]
 url = "${IDEA_INTERNAL_ALB_ENDPOINT}:${BROKER_PORT}"
 tls-strict = false
+minimum-tls-version = "tls13"
 
 [web-resources]
 url = "http://localhost:80"

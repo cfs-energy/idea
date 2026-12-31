@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { describeExpiry, expiryDay, isBaseStack, VirtualDesktopSoftwareStacks } from './virtual-desktop-software-stacks';
+import { deleteBlockedReason, describeExpiry, expiryDay, isBaseStack, VirtualDesktopSoftwareStacks } from './virtual-desktop-software-stacks';
 import { expiryChange } from './forms/virtual-desktop-software-stack-edit-form';
 
 describe('the expiry column', () => {
@@ -14,7 +14,7 @@ describe('the expiry column', () => {
 
     it('gives only the date for one with time left', () => {
         const cell = describeExpiry({ effective_expires_on: '2027-01-15T12:00:00Z' });
-        expect(cell).toBe(new Date('2027-01-15T12:00:00Z').toLocaleDateString(undefined, { timeZone: 'UTC' }));
+        expect(cell).toBe('2027-01-15');
     });
 
     describe('shows the day that was typed, wherever the viewer is', () => {
@@ -34,8 +34,8 @@ describe('the expiry column', () => {
             process.env.TZ = viewer;
             // the zone took: this is the day a plain local format would show
             expect(new Date(stored).getDate()).toBe(dayOnTheirClock);
-            // 15 March as this viewer's locale writes a date
-            const typed = new Date(2027, 2, 15, 12).toLocaleDateString();
+            // 15 March, written the one way dates are written across the portal
+            const typed = '2027-03-15';
             expect(expiryDay(stored)).toBe(typed);
             expect(describeExpiry({ effective_expires_on: stored })).toBe(typed);
         });
@@ -107,4 +107,11 @@ it('enables or disables a stack by sending only its id, OS and status', async ()
     state.confirmAction.onConfirm();
     await vi.waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0][0]).toEqual({software_stack: {stack_id: 'ss-marker', base_os: 'amazonlinux2023', enabled: false}});
+});
+
+it('blocks delete when any selected stack is a base stack, not only the first', () => {
+    expect(deleteBlockedReason([{stack_id: 'ss-mine'}, {stack_id: 'ss-base-rocky9-x86-64'}])).toMatch(/ss-base-rocky9-x86-64/);
+    expect(deleteBlockedReason([{stack_id: 'ss-base-rocky9-x86-64'}])).toBeDefined();
+    expect(deleteBlockedReason([])).toBeDefined();
+    expect(deleteBlockedReason([{stack_id: 'ss-mine'}, {stack_id: 'ss-other'}])).toBeUndefined();
 });

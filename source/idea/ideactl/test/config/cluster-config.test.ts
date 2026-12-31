@@ -12,14 +12,12 @@ import {
   type ModuleInfo,
   type ScanPage,
 } from '../../src/config/cluster-config.ts';
-import { requireCapture } from '../support/fixtures.ts';
 
-const FIXTURES = fileURLToPath(new URL('../../tools/parity/fixtures/idea-demo1/raw/', import.meta.url));
-const SCAN = `${FIXTURES}cluster-settings.scan.json`;
-const MODULES = `${FIXTURES}modules.scan.json`;
-requireCapture([SCAN, MODULES], "node tools/parity/capture.ts --from-raw tools/parity/fixtures/idea-demo1/raw --out tools/parity/fixtures/idea-demo1");
+const FIXTURES = fileURLToPath(new URL('../fixtures/sample-cluster/', import.meta.url));
+const SCAN = `${FIXTURES}cluster-settings.json`;
+const MODULES = `${FIXTURES}modules.json`;
 
-function demo1(): ClusterConfig {
+function sample(): ClusterConfig {
   return ClusterConfig.fromFile(readFileSync(SCAN, 'utf-8'), readFileSync(MODULES, 'utf-8'));
 }
 
@@ -429,8 +427,8 @@ describe('ClusterConfig.fromDynamoDb', () => {
     assert.equal(config.getString('virtual-desktop-controller.nothing', 'fallback'), 'fallback');
     // the module-name -> module-id rewrite came from the scanned rows
     assert.equal(config.getRealKey('virtual-desktop-controller.late'), 'vdc.late');
-    // the decimal quirk applies to this read path as well
-    assert.deepEqual(config.getList('virtual-desktop-controller.numbers'), [1, [1, 2], 2, [1, 2]]);
+    // a numeric list comes back as stored on this read path as well
+    assert.deepEqual(config.getList('virtual-desktop-controller.numbers'), [1, 2]);
 
     assert.deepEqual(
       config.modules().map((module: ModuleInfo) => [module.module_id, module.title, module.deployment_priority]),
@@ -463,23 +461,19 @@ function dottedKeys(node: unknown, prefix = ''): string[] {
   return entries.flatMap(([key, value]) => dottedKeys(value, prefix === '' ? key : `${prefix}.${key}`));
 }
 
-describe('ClusterConfig against the demo1 cluster-settings scan', () => {
+describe('ClusterConfig against the sample cluster-settings scan', () => {
   it('getRealKey(virtual-desktop-controller.x) === vdc.x', () => {
-    assert.equal(demo1().getRealKey('virtual-desktop-controller.x'), 'vdc.x');
+    assert.equal(sample().getRealKey('virtual-desktop-controller.x'), 'vdc.x');
   });
 
-  it('getString(cluster.cluster_name) === idea-demo1', () => {
-    assert.equal(demo1().getString('cluster.cluster_name'), 'idea-demo1');
+  it('getString(cluster.cluster_name) === sample-one', () => {
+    assert.equal(sample().getString('cluster.cluster_name'), 'sample-one');
   });
 
   it('a NULL row returns the default, a real [] stays []', () => {
-    const config = demo1();
-    // vdc.dcv_session.network.private_subnets is stored NULL
-    assert.equal(config.get('virtual-desktop-controller.dcv_session.network.private_subnets'), undefined);
-    assert.deepEqual(
-      config.getList('virtual-desktop-controller.dcv_session.network.private_subnets', ['fallback']),
-      ['fallback'],
-    );
+    const config = sample();
+    // cluster.secretsmanager.kms_key_id is stored NULL
+    assert.equal(config.get('cluster.secretsmanager.kms_key_id'), undefined);
     assert.equal(config.getString('cluster.secretsmanager.kms_key_id', 'fallback'), 'fallback');
     // global-settings.custom_tags is stored as an empty L
     assert.deepEqual(config.getList('global-settings.custom_tags', ['fallback']), []);
@@ -489,8 +483,8 @@ describe('ClusterConfig against the demo1 cluster-settings scan', () => {
     const scan = JSON.parse(readFileSync(SCAN, 'utf-8')) as {
       Items: Array<{ key: { S: string }; value: Record<string, unknown> }>;
     };
-    assert.equal(scan.Items.length, 858);
-    const config = demo1();
+    assert.equal(scan.Items.length, 883);
+    const config = sample();
     const tree = config.get('.') as Record<string, unknown>;
     const loaded = new Set(dottedKeys(tree));
     let kept = 0;
@@ -502,14 +496,14 @@ describe('ClusterConfig against the demo1 cluster-settings scan', () => {
     }
     assert.equal(kept, scan.Items.length);
     assert.equal(config.getString('cluster.aws.region'), 'us-east-2');
-    assert.equal(config.getInt('virtual-desktop-controller.controller.autoscaling.volume_size'), 200);
+    assert.equal(config.getInt('analytics.opensearch.data_nodes'), 2);
     assert.equal(config.getBool('bastion-host.public'), true);
     assert.deepEqual(config.getList('cluster-manager.endpoints.external.path_patterns'), ['/cluster-manager/*']);
   });
 
   it('lists the modules table, enriched from the module metadata', () => {
-    const modules = demo1().modules();
-    assert.equal(modules.length, 11);
+    const modules = sample().modules();
+    assert.equal(modules.length, 12);
     const vdc = modules.find((module) => module.name === 'virtual-desktop-controller');
     assert.equal(vdc?.module_id, 'vdc');
     assert.equal(vdc?.title, 'eVDI');

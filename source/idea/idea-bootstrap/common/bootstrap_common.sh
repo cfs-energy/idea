@@ -101,12 +101,46 @@ function apt_update() {
   package_transaction apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=300 update
 }
 
+# AWS publishes RHEL images on kernels that only the Extended Update Support repositories carry once
+# the next minor release is out. The image ships that repository file disabled, and its entitlement
+# works, so read the one exact package from it. Nothing on the host is left enabled.
+function install_kernel_devel_from_eus() {
+  local kernel="${1}" repos="${YUM_REPOS_DIR:-/etc/yum.repos.d}" file minor extra status=0
+  # 6.12.0-211.78.1.el10_2.x86_64 is a 10.2 kernel
+  [[ "${kernel}" =~ \.el([0-9]+)_([0-9]+)\. ]] || return 1
+  minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+  for file in "${repos}"/redhat-rhui-eus.repo "${repos}"/redhat-rhui-eus.repo.disabled; do
+    [[ -f "${file}" ]] || continue
+    extra=$(mktemp -d) || return 1
+    # the host's own repositories follow the newest minor release; only this copy is pinned
+    sed "s/\$releasever/${minor}/g" "${file}" > "${extra}/idea-eus.repo"
+    package_transaction dnf "--setopt=reposdir=${repos},${extra}" --enablerepo='rhel-*-eus-rhui-rpms' \
+      install -y "kernel-devel-${kernel}" || status=$?
+    rm -rf "${extra}"
+    return "${status}"
+  done
+  return 1
+}
+
 # Exact packages can temporarily be missing while BaseOS and AppStream mirrors converge.
 function install_matching_kernel_devel() {
-  local kernel installed message
+  local kernel installed message makefile
   kernel=$(uname -r)
+  makefile="${KERNEL_SRC_DIR:-/usr/src/kernels}/${kernel}/Makefile"
+  if [[ -f "${makefile}" ]]; then
+    return 0
+  fi
+  # Neither miss is final, so both are marked the way the bake's log scan skips: the retries after
+  # them wait for the mirrors and record the failure if they give up.
+  (
+    trap - ERR EXIT
+    package_transaction dnf install -y "kernel-devel-${kernel}" || install_kernel_devel_from_eus "${kernel}"
+  ) 2>&1 | sed 's/^/[retried] /' || true
+  if [[ -f "${makefile}" ]]; then
+    return 0
+  fi
   if PACKAGE_RETRY_MISSING=yes package_transaction dnf --refresh install -y "kernel-devel-${kernel}" \
-      && [[ -f "${KERNEL_SRC_DIR:-/usr/src/kernels}/${kernel}/Makefile" ]]; then
+      && [[ -f "${makefile}" ]]; then
     return 0
   fi
   installed=$(rpm -qa kernel-devel | tr '\n' ' ')
@@ -116,6 +150,15 @@ function install_matching_kernel_devel() {
     printf '%s: %s\n' "${BAKE_STAGE}" "${message}" >> /var/lib/idea/bake-failed
   fi
   return 1
+}
+
+# For a driver the host can do without. A fresh base image can boot a kernel the repositories have
+# no -devel for yet: that must not fail an image bake, so no failure is recorded and the output is
+# marked the way the bake's log scan skips. The output goes straight through the pipe: the bake runs
+# under set -x, which would print a variable holding it, unmarked, line by line.
+function try_matching_kernel_devel() {
+  (trap - ERR EXIT; unset BAKE_STAGE; install_matching_kernel_devel) 2>&1 | sed 's/^/[retried] /'
+  return "${PIPESTATUS[0]}"
 }
 
 # A kernel without its initramfs does not boot: GRUB reports the file missing and the kernel panics

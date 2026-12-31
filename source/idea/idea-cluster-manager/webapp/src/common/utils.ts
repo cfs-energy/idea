@@ -18,20 +18,50 @@ import {
     SocaMemory, SocaAmount, SocaDateRange,
     SocaUserInputChoice, VirtualDesktopGPU, VirtualDesktopSchedule, VirtualDesktopScheduleType, User, VirtualDesktopTenancy
 } from "../client/data-model";
-import {IdeaFormFieldRegistry} from "../components/form-field";
-import {levelOf, likeForLike} from "../components/availability/availability";
-import {v4 as uuid} from "uuid"
-import {DateRangePickerProps} from "@cloudscape-design/components";
-import dot from "dot-object";
-import moment from "moment";
+import type {IdeaFormFieldRegistry} from "../components/form-field";
+import type {DateRangePickerProps} from "../ui/forms";
+import dot from "./dot";
+import {daysBetween} from "./dates";
 import IdeaException from "./exceptions";
 import {Constants} from "./constants";
+import {uuid} from "./uuid";
+import {formatMoney, formatSize} from "../ui/format";
 
 const TRUE_VALUES = ['true', 'yes', 'y']
 const FALSE_VALUES = ['false', 'no', 'n']
 
 
 type localeFormats = "browser" | "server"
+
+/** Soft-sunset base_os values mapped to their replacement; matches ideadatamodel.constants.SUNSET_BASEOS. */
+export const SUNSET_BASE_OS: Readonly<Record<string, string>> = {
+    rhel8: "rhel10",
+    rocky8: "rocky10",
+    ubuntu2204: "ubuntu2404",
+    windows2019: "windows2025",
+    windows2022: "windows2025",
+};
+
+export const SUNSET_BASE_OS_LIST: readonly string[] = Object.keys(SUNSET_BASE_OS);
+
+export function isSunsetBaseOs(baseOs?: string): boolean {
+    return Boolean(baseOs && Object.prototype.hasOwnProperty.call(SUNSET_BASE_OS, baseOs));
+}
+
+export function sunsetReplacement(baseOs?: string): string | undefined {
+    return baseOs ? SUNSET_BASE_OS[baseOs] : undefined;
+}
+
+export function sunsetReplacementTitle(baseOs?: string): string | undefined {
+    const replacement = sunsetReplacement(baseOs);
+    return replacement ? Utils.getOsTitle(replacement) : undefined;
+}
+
+function splitOsFamilyVersion(os: string): [string, number] {
+    const match = /^([a-z]+)(\d*)$/i.exec(os);
+    if (!match) return [os.toLowerCase(), 0];
+    return [match[1].toLowerCase(), match[2] ? Number(match[2]) : 0];
+}
 
 class Utils {
 
@@ -351,24 +381,16 @@ class Utils {
 
     static getFormattedMemory(memory?: SocaMemory): string {
         if (memory == null) {
-            return '-'
+            return '—'
         }
-        return `${memory.value}${memory.unit}`.toUpperCase()
+        return formatSize(memory.value, memory.unit)
     }
     static getFormattedAmount(amount?: SocaAmount): string {
         if (amount == null) {
-            return '-'
+            return '—'
         }
-        return `${amount.amount.toLocaleString(
-            Utils.getBrowserLocale(),
-            {
-                    style: 'currency',
-                    currency: 'USD', // This may not match the browser locale, but it is the pricing API values
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                }
-            )
-        }`
+        // the pricing API answers in USD whatever the browser locale
+        return formatMoney(amount.amount, 'USD')
     }
 
 
@@ -385,8 +407,9 @@ class Utils {
         }
         if (value.type === 'absolute') {
             return {
-                start: value.startDate,
-                end: value.endDate
+                // the date inputs hold local wall-clock time; the server reads a time with no offset as UTC
+                start: new Date(value.startDate).toISOString(),
+                end: new Date(value.endDate).toISOString()
             }
         } else {
             const amount = value.amount
@@ -443,7 +466,7 @@ class Utils {
             switch (gpu) {
                 case 'NO_GPU':
                     options.push({
-                        title: 'N/A',
+                        title: 'None',
                         value: 'NO_GPU'
                     })
                     break
@@ -475,147 +498,17 @@ class Utils {
         return choices
     }
 
-    static compare_instance_types = (a: any, b: any): number => {
-        let a_InstanceFamily = a.InstanceType.split('.')[0]
-        let b_InstanceFamily = b.InstanceType.split('.')[0]
-        if (a_InstanceFamily === b_InstanceFamily) {
-            // same instance family - determine sort
-            if (a.MemoryInfo.SizeInMiB === b.MemoryInfo.SizeInMiB) {
-                // Memory sizes are equal in the same family - sort by vCPU (least vCPU first)
-                return a.VCpuInfo.DefaultVCpus - b.VCpuInfo.DefaultVCpus
-            } else {
-                // Memory sizes are different - sort by memory (smallest memory first)
-                return a.MemoryInfo.SizeInMiB - b.MemoryInfo.SizeInMiB
-            }
-        } else {
-            // diff instance family - return alphabetical
-            return a_InstanceFamily.toLowerCase().localeCompare(b_InstanceFamily.toLowerCase(), undefined, {numeric: true});
-        }
-    }
-
-    static generateInstanceTypeListing(instanceTypes: any[] | undefined): SocaUserInputChoice[] {
-        if (instanceTypes === undefined)
-            return [{
-                title: 'No instance types available.',
-                disabled: true
-            }]
-
-        let bareMetalChoice: SocaUserInputChoice[] = []
-        let regularChoice: SocaUserInputChoice[] = []
-        let nvidiaGpuChoice: SocaUserInputChoice[] = []
-        let amdGpuChoice: SocaUserInputChoice[] = []
-        instanceTypes.sort(this.compare_instance_types)
-
-        instanceTypes.forEach((instanceType) => {
-            let memory
-            if (instanceType.MemoryInfo.SizeInMiB < 1024) {
-                memory = `${instanceType.MemoryInfo.SizeInMiB}MiB`
-            } else {
-                memory = `${Utils.asNumber(instanceType.MemoryInfo.SizeInMiB / 1024)}GiB`
-            }
-
-            let architectures = ''
-            instanceType.ProcessorInfo.SupportedArchitectures.forEach((arch: string) => {
-                architectures += arch + " | "
-            })
-            architectures = architectures.slice(0, -3)
-
-            let gpus = ''
-            let hasNvidiaGpu = false
-            let hasAmdGpu = false
-
-            instanceType?.GpuInfo?.Gpus?.forEach((gpuInfo: any) => {
-                gpus += gpuInfo.Manufacturer + ' | '
-                if (gpuInfo.Manufacturer === 'NVIDIA') {
-                    hasNvidiaGpu = true
-                } else if (gpuInfo.Manufacturer === 'AMD') {
-                    hasAmdGpu = true
-                }
-            })
-
-            if (gpus.length > 0) {
-                gpus = gpus.slice(0, -3)
-                gpus = ', GPU: ' + gpus
-            }
-
-            let description_value = `vCPUs: ${instanceType.VCpuInfo.DefaultVCpus}${gpus}, Memory: ${memory}, Arch: ${architectures}${instanceType.CurrentGeneration === false ? ', previous generation' : ''}`
-
-            const availability = levelOf(instanceType)
-            let instance_choice: SocaUserInputChoice = {
-                title: instanceType.InstanceType,
-                value: instanceType.InstanceType,
-                description: description_value,
-                disabled: false,
-                availability: availability,
-                suggestion: availability === 'unavailable' ? likeForLike(instanceType, instanceTypes)?.InstanceType : undefined
-            }
-
-            if (instanceType.BareMetal) {
-                bareMetalChoice.push(instance_choice)
-            } else if (hasNvidiaGpu) {
-                nvidiaGpuChoice.push(instance_choice)
-            } else if (hasAmdGpu) {
-                amdGpuChoice.push(instance_choice)
-            } else {
-                regularChoice.push(instance_choice)
-            }
-        })
-
-        // within each group: Available, Limited, not checked, Unavailable; otherwise as before
-        const rank: {[level: string]: number} = {available: 0, limited: 1, unavailable: 3}
-        const byAvailability = (a: SocaUserInputChoice, b: SocaUserInputChoice) =>
-            (rank[a.availability ?? ''] ?? 2) - (rank[b.availability ?? ''] ?? 2)
-        for (const group of [bareMetalChoice, regularChoice, nvidiaGpuChoice, amdGpuChoice]) {
-            group.sort(byAvailability)
-        }
-
-        let instanceTypeChoices: SocaUserInputChoice[] = []
-        if (regularChoice.length > 0) {
-            instanceTypeChoices.push({
-                'title': 'Regular',
-                'options': regularChoice
-            })
-        }
-
-        if (nvidiaGpuChoice.length > 0) {
-            instanceTypeChoices.push({
-                'title': 'GPU - NVIDIA',
-                'options': nvidiaGpuChoice
-            })
-        }
-
-        if (amdGpuChoice.length > 0) {
-            instanceTypeChoices.push({
-                'title': 'GPU - AMD',
-                'options': amdGpuChoice
-            })
-        }
-
-        if (bareMetalChoice.length > 0) {
-            instanceTypeChoices.push({
-                'title': 'Bare Metal',
-                'options': bareMetalChoice
-            })
-        }
-
-        if (instanceTypeChoices.length === 0) {
-            instanceTypeChoices.push({
-                title: 'No instance types available.',
-                disabled: true
-            })
-        }
-        return instanceTypeChoices
-    }
-
     static getSupportedOSChoices(osList: string[]): SocaUserInputChoice[] {
-        const options: SocaUserInputChoice[] = []
-        osList.forEach(os => {
-            options.push({
-                title: Utils.getOsTitle(os),
-                value: os
-            })
-        })
-        return options
+        const sorted = [...osList].sort((a, b) => {
+            const [famA, verA] = splitOsFamilyVersion(a);
+            const [famB, verB] = splitOsFamilyVersion(b);
+            if (famA !== famB) return famA.localeCompare(famB);
+            return verB - verA;
+        });
+        return sorted.map(os => ({
+            title: isSunsetBaseOs(os) ? `${Utils.getOsTitle(os)} (being retired)` : Utils.getOsTitle(os),
+            value: os
+        }));
     }
 
     static getTenancyChoices(): SocaUserInputChoice[] {
@@ -818,9 +711,7 @@ class Utils {
     }
 
     static getDaysBetween(date1: Date, date2: Date): number {
-        const m1 = moment(date1)
-        const m2 = moment(date2)
-        return m1.diff(m2, 'days')
+        return daysBetween(date1, date2)
     }
 
     static getUserGroupName(moduleId: string) {
@@ -1037,6 +928,11 @@ class Utils {
 
     static isSsoEnabled(): boolean {
         return typeof window.idea.app.sso !== 'undefined' && window.idea.app.sso
+    }
+
+    /** True only when the Cognito user pool issues tokens and can send password reset codes. */
+    static isForgotPasswordEnabled(): boolean {
+        return window.idea?.app?.forgot_password_enabled !== false
     }
 
     static getBrowserTimezoneId(): string {

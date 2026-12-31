@@ -12,7 +12,7 @@
  */
 
 import React, {Component} from "react";
-import {Box, Button, Header, Modal, SpaceBetween} from "@cloudscape-design/components";
+import {Box, Button, Modal, ModalFooterContext, sentenceCase, SpaceBetween} from "../../ui"
 
 export interface IdeaConfirmProps {
     title: string
@@ -21,6 +21,7 @@ export interface IdeaConfirmProps {
     cancelLabel?: string
     onCancel?: () => void
     confirmButtonVariant?: "primary" | "normal" | "link"
+    /** the danger button; left out, a destructive title (Delete, Remove, Terminate…) turns it on */
     dangerConfirm?: boolean
     children: React.ReactNode
 }
@@ -53,11 +54,13 @@ class IdeaConfirm extends Component<IdeaConfirmProps, IdeaConfirmState> {
         })
     }
 
+    // the confirm button repeats the title's verb ("Delete 1 file"); a title that is not an action gets "Continue"
     getConfirmLabel() {
         if (this.props.confirmLabel) {
             return this.props.confirmLabel
         }
-        return 'Yes'
+        const title = sentenceCase(this.props.title)
+        return ACTION_VERBS.test(title) ? title : 'Continue'
     }
 
     getCancelLabel() {
@@ -67,46 +70,40 @@ class IdeaConfirm extends Component<IdeaConfirmProps, IdeaConfirmState> {
         return 'Cancel'
     }
 
+    // a confirm whose action destroys or takes something away gets the danger button without asking
+    isDanger() {
+        return this.props.dangerConfirm ?? DESTRUCTIVE_VERBS.test(this.props.title)
+    }
+
     render() {
+        const danger = this.isDanger()
         return (
             <Modal visible={this.state.showModal}
+                   size="small"
                    onDismiss={() => {
                        this.hide()
                    }}
-                   header={
-                       <Header variant="h3">{this.props.title}</Header>
-                   }
+                   header={sentenceCase(this.props.title)}
                    footer={
                        <Box float="right">
+                           {/* the caller decides here: dangerConfirm={false} keeps a destructive-sounding label plain */}
+                           <ModalFooterContext.Provider value={false}>
                            <SpaceBetween size="xs" direction="horizontal">
                                <Button variant="link" onClick={() => {
                                    this.hide()
                                }}>{this.getCancelLabel()}</Button>
-
-                               {/* Render custom styled div with danger styling when dangerConfirm is true */}
-                               {this.props.dangerConfirm ?
-                                   (<div className="danger-confirm-button-container">
-                                       <Button
-                                           variant={this.props.confirmButtonVariant || "primary"}
-                                           onClick={() => {
-                                               this.hide()
-                                               if (this.props.onConfirm) {
-                                                   this.props.onConfirm()
-                                               }
-                                           }}
-                                       >{this.getConfirmLabel()}</Button>
-                                   </div>) :
-                                   (<Button
-                                       variant={this.props.confirmButtonVariant || "primary"}
-                                       onClick={() => {
-                                           this.hide()
-                                           if (this.props.onConfirm) {
-                                               this.props.onConfirm()
-                                           }
-                                       }}
-                                   >{this.getConfirmLabel()}</Button>)
-                               }
+                               <Button
+                                   variant={this.props.confirmButtonVariant || "primary"}
+                                   className={danger ? 'ui-btn--danger' : undefined}
+                                   onClick={() => {
+                                       this.hide()
+                                       if (this.props.onConfirm) {
+                                           this.props.onConfirm()
+                                       }
+                                   }}
+                               >{this.getConfirmLabel()}</Button>
                            </SpaceBetween>
+                           </ModalFooterContext.Provider>
                        </Box>
                    }
             >
@@ -115,5 +112,8 @@ class IdeaConfirm extends Component<IdeaConfirmProps, IdeaConfirmState> {
         )
     }
 }
+
+const ACTION_VERBS = /^(Delete|Remove|Terminate|Force|Stop|Hibernate|Reboot|Restart|Reset|Disable|Enable|Grant|Revoke|Resume|Clear|Refresh|Submit|Start|Cancel|Discard|Replace|Overwrite|Run|Apply|Save|Launch|Move|Rename|Restore)\b/i
+const DESTRUCTIVE_VERBS = /^(Delete|Remove|Terminate|Force|Reset|Disable|Revoke|Discard|Overwrite|Replace)\b/i
 
 export default IdeaConfirm

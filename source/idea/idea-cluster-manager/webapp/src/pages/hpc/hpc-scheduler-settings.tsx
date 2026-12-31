@@ -15,13 +15,13 @@ import {SettingsSection, SettingsSource} from '../cluster-admin/settings-section
 
 import React, {Component, RefObject} from "react";
 
-import {ColumnLayout, Container, Header} from "@cloudscape-design/components";
+import {ColumnLayout, Container, Header} from "../../ui";
 import IdeaForm from "../../components/form";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import {IdeaAppLayoutProps} from "../../components/app-layout";
 import {KeyValue} from "../../components/key-value";
 import {AppContext} from "../../common";
-import dot from "dot-object";
+import dot from "../../common/dot";
 import {EnabledDisabledStatusIndicator} from "../../components/common";
 import {Constants} from "../../common/constants";
 import Utils from "../../common/utils";

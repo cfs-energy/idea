@@ -41,6 +41,27 @@ import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 
 /** Stream family for the optional host daemon. */
 const STREAM_PREFIX_DATADOG = "datadog";
+
+/**
+ * Applied by the Datadog agent to every container's log lines before they leave the cluster. The
+ * Python services redact their own lines first (`ideasdk/logging/redaction.py`); this also covers
+ * the desktop broker, the gateway and the scheduler daemons. The agent reads RE2 patterns.
+ */
+export const LOG_REDACTION_RULES = [
+  { name: "idea_jwt", pattern: String.raw`\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*`, replace_placeholder: "*****" },
+  { name: "idea_authorization", pattern: String.raw`\b(Bearer|Basic|SSWS)\s+[A-Za-z0-9._~+/=-]{8,}`, replace_placeholder: "$1 *****" },
+  { name: "idea_signed_url", pattern: String.raw`(?i)(X-Amz-(?:Signature|Credential|Security-Token)=)[^&\s"']+`, replace_placeholder: "$1*****" },
+  {
+    name: "idea_named_secret",
+    pattern: String.raw`(?i)((?:password|passwd|passphrase|secret|secret_?access_?key|token|api_?key|private_?key)["']?\s*[=:]\s*["'])[^"']+`,
+    replace_placeholder: "$1*****",
+  },
+  {
+    name: "idea_named_secret_plain",
+    pattern: String.raw`(?i)((?:password|passwd|passphrase|secret|secret_?access_?key|token|api_?key|private_?key)=)[^\s,;&"']+`,
+    replace_placeholder: "$1*****",
+  },
+].map((rule) => ({ type: "mask_sequences", ...rule }));
 const NFS_MOUNT_OPTIONS = "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0";
 const LUSTRE_MOUNT_OPTIONS = "lustre defaults,noatime,flock,_netdev 0 0";
 /** Agent-created groups use `cluster.cloudwatch_logs.retention_in_days`, which defaults to 90. */
@@ -677,6 +698,7 @@ export class EcsStack extends IdeaBaseStack {
           // awslogs uses Docker's local cache; it does not write json-file logs.
           DD_LOGS_CONFIG_DOCKER_CONTAINER_USE_FILE: "false",
           DD_CONTAINER_EXCLUDE_LOGS: "name:datadog-container",
+          DD_LOGS_CONFIG_PROCESSING_RULES: JSON.stringify(LOG_REDACTION_RULES),
         } : {}),
       },
       image: ecs.ContainerImage.fromRegistry(this.datadogImage()),

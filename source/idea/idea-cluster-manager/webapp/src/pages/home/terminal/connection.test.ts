@@ -95,12 +95,13 @@ it.each([1000, 1006, 1011, 1012, 4001, 4002])('retries transient close %s with a
 it.each([
     ['UNAUTHORIZED_ACCESS', 'access-denied'], ['AUTH_INVALID_TOKEN', 'access-denied'],
     ['TERMINAL_TARGET_MISCONFIGURED', 'target-misconfigured'],
+    ['NOT_SUPPORTED', 'unsupported'],
     ['TERMINAL_TARGET_STOPPED', 'target-stopped'],
     ['TERMINAL_TARGET_ERROR', 'target-error'],
 ])('stops on permanent API error %s', async (errorCode, reason) => {
     vi.useFakeTimers(); const {connection, options} = setup();
     options.ticket.mockRejectedValue({errorCode}); connection.start(); await Promise.resolve();
-    expect(options.state).toHaveBeenLastCalledWith(reason.startsWith('target-') && reason !== 'target-misconfigured' ? 'ended' : 'denied', reason);
+    expect(options.state).toHaveBeenLastCalledWith(['target-stopped', 'target-error'].includes(reason) ? 'ended' : 'denied', reason);
     await vi.advanceTimersByTimeAsync(300000); connection.wake();
     expect(options.ticket).toHaveBeenCalledTimes(1); connection.stop();
 });

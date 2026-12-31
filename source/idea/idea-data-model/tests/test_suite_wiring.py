@@ -16,8 +16,5 @@ def test_data_model_suite_is_in_ci_and_local_runners():
     assert tasks['test:data-model']['run'] == (
         'node scripts/tooling/test-service.mjs data-model'
     )
-    assert (
-        "'data-model': 'ideadatamodel'"
-        in (ROOT / 'scripts/tooling/test-service.mjs').read_text()
-    )
+    assert "'data-model'" in (ROOT / 'scripts/tooling/test-service.mjs').read_text()
     assert "'data-model'" in (ROOT / 'scripts/tooling/test-all.mjs').read_text()

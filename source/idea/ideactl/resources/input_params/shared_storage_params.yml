@@ -360,10 +360,12 @@ SocaInputParamSpec:
       help_text: ~
       default: $first
       choices:
-        - title: Use NFSv4 Mount Options
-          value: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
-        - title: Use Amazon EFS Mount Helper (required for TLS 1.2 / encryption of data in transit)
+        - title: Use Amazon EFS Mount Helper (TLS encryption in transit)
+          value: "efs _netdev,noresvport,tls 0 0"
+        - title: Use Amazon EFS Mount Helper with IAM authorization (TLS + IAM)
           value: "efs _netdev,noresvport,tls,iam 0 0"
+        - title: Use NFSv4 Mount Options (no encryption in transit)
+          value: "nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0"
       tag: default
       markdown: ~
       validate:

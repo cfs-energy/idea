@@ -138,7 +138,11 @@ test('GovCloud Bedrock task policies fit IAM limits and preserve all template st
     const receipts = statements.filter((statement) => statement.Sid === 'NoticeDeliveryReceipts');
     assert.equal(receipts.length, 1);
     assert.deepEqual(receipts[0]!.Condition, { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': ['delivered'] } });
-    const outside = [...health, ...passwords, ...bucketWrites, ...receipts];
+    // and OpenSearch analytics search/scroll access, scoped to the cluster's domain
+    const opensearch = statements.filter((statement) => statement.Sid === 'OpenSearchAnalyticsAccess');
+    assert.equal(opensearch.length, 1);
+    assert.deepEqual([opensearch[0]!.Action].flat().sort(), ['es:ESHttpDelete', 'es:ESHttpGet', 'es:ESHttpPost', 'es:ESHttpPut']);
+    const outside = [...health, ...passwords, ...bucketWrites, ...receipts, ...opensearch];
     assert.deepEqual(normalize(statements.filter((statement) => !outside.includes(statement))), normalize(expected));
     console.log(`GovCloud task inline: ${inlineBytes}; managed: ${managed.map(size).join(', ')} bytes`);
   } finally {

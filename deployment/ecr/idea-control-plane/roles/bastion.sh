@@ -5,6 +5,12 @@ node /opt/idea/ideactl/dist/src/container/bastion.js
 unset IDEA_LDAP_CERTIFICATE
 install -d -m 0755 /run/sshd
 /opt/idea/roles/bastion_pam.sh /etc/pam.d/sshd
+# A process limit for each login, applied by pam_limits in password-auth. The container cannot raise
+# a limit, and pam_limits refuses the whole login if asked to, so a lower container limit stays as is.
+process_limit="$(ulimit -Hu)"
+if [[ "${process_limit}" == unlimited ]] || (( process_limit >= 4096 )); then
+  echo '* hard nproc 4096' > /etc/security/limits.d/90-idea-bastion.conf
+fi
 # Each user's tmux directory sits under a parent only root writes (TMUX_TMPDIR below), made at
 # login by the session hook, so no user can take another's name first as under the shared /tmp.
 # The wrapper falls back to tmux's default location, with a warning, if the hook could not.
@@ -24,6 +30,8 @@ AuthorizedKeysFile .ssh/authorized_keys
 StrictModes yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
+# sshd's defaults without the SHA-1 and 64-bit ones; every current client has a SHA-2 one
+MACs -hmac-sha1*,umac-64*
 LoginGraceTime 30
 MaxAuthTries 6
 PermitUserEnvironment no
@@ -129,11 +137,11 @@ fi
 # Site customizations, as compute nodes and desktops run theirs from the shared /apps file
 # system: tools users expect on the login node. It runs as root, so only a file root owns and no
 # one else can write (a desktop user with sudo can write to /apps). Any client of that file system
-# that has root can still replace it, so a site can pin it: with bastion-host.site_hook_sha256
-# configured (given to this task as IDEA_SITE_HOOK_SHA256) it runs only when its SHA-256 matches.
-# Without one it runs as before, with a warning that prints the value to set. Either way what
-# runs is the task-local copy whose SHA-256 was checked or printed. It gets two minutes, its output goes to the task log, and sshd
-# starts whatever it did.
+# that has root can still replace it, and this host serves everyone, so it runs only when its
+# SHA-256 is the one in bastion-host.site_hook_sha256 (given to this task as
+# IDEA_SITE_HOOK_SHA256). Without one it is skipped, and the log prints the value to set. What runs
+# is the task-local copy that was checked. It gets two minutes, its output goes to the task log,
+# and sshd starts whatever it did.
 SITE_HOOK="${IDEA_CLUSTER_HOME:-}/${IDEA_MODULE_ID:-bastion-host}/userdata_customizations.sh"
 if [[ -n "${IDEA_CLUSTER_HOME:-}" && -f "${SITE_HOOK}" ]]; then
   # stat -L: the file the hook path leads to is the one that runs
@@ -155,10 +163,7 @@ if [[ -n "${IDEA_CLUSTER_HOME:-}" && -f "${SITE_HOOK}" ]]; then
   elif [[ "${HOOK_UID}" != 0 ]] || (( 8#${HOOK_MODE:-777} & 8#022 )); then
     echo "skipping site hook ${SITE_HOOK}: it must be owned by root and writable by no one else (owner ${HOOK_UID:-unknown}, mode ${HOOK_MODE:-unknown})"
   elif [[ -z "${HOOK_WANT}" ]]; then
-    echo "WARNING: site hook ${SITE_HOOK} runs without a checksum; set bastion-host.site_hook_sha256 to ${HOOK_GOT} so only this content runs (set it again after each edit)"
-    echo "running site hook ${SITE_HOOK}"
-    # the copy whose SHA-256 is printed, not a second read of the shared file
-    HOOK_RUN="${HOOK_COPY}"
+    echo "WARNING: skipping site hook ${SITE_HOOK}: no checksum is configured. After checking the file, set bastion-host.site_hook_sha256 to ${HOOK_GOT} and redeploy the bastion (set it again after each edit)"
   elif [[ "${HOOK_GOT}" != "${HOOK_WANT}" ]]; then
     echo "skipping site hook ${SITE_HOOK}: its SHA-256 ${HOOK_GOT} is not the configured ${HOOK_WANT}"
   else

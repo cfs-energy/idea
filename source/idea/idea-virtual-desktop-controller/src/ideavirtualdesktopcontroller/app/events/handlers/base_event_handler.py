@@ -171,9 +171,6 @@ class BaseVirtualDesktopControllerEventHandler(
     def log_warning(self, message_id: str, message: str):
         self._logger.warning(f'[msg-id: {message_id}] {message}')
 
-    def log_critical(self, message_id: str, message: str):
-        self._logger.critical(f'[msg-id: {message_id}] {message}')
-
     def log_debug(self, message_id: str, message: str):
         self._logger.debug(f'[msg-id: {message_id}] {message}')
 
@@ -195,17 +192,6 @@ class BaseVirtualDesktopControllerEventHandler(
         if Utils.is_empty(sender_id) or len(sender_id) < 2:
             return None
         return sender_id[1]
-
-    def is_sender_dcv_host_role(self, sender_id: str) -> bool:
-        sender_id = self._retrieve_iam_role_id_from_sender(sender_id)
-        if Utils.is_empty(sender_id):
-            return False
-        return (
-            self.context.config().get_string(
-                'virtual-desktop-controller.dcv_host_role_id', required=True
-            )
-            == sender_id
-        )
 
     def is_sender_scheduled_event_lambda_role(self, sender_id: str) -> bool:
         sender_id = self._retrieve_iam_role_id_from_sender(sender_id)

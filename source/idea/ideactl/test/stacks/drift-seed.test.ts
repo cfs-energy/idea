@@ -55,7 +55,7 @@ const REPEAT = "node --test 'test/stacks/drift-seed.test.ts'";
 
 const SEQUENCE = [
   REPEAT,
-  "java -Djava.library.path=$HOME/.idea/lib/dynamodb-local/DynamoDBLocal_lib -jar $HOME/.idea/lib/dynamodb-local/DynamoDBLocal.jar -inMemory -port <free>",
+  "docker run -d --rm -p 127.0.0.1:<free>:8000 amazon/dynamodb-local",
   `ClusterConfigDb.open({ clusterName: "${CLUSTER}", awsRegion: "${REGION}", createDatabase: true })`,
   "db.syncModulesInDb(MODULES)",
   "db.syncClusterSettingsInDb(GENERATED except ADD keys)",
@@ -252,6 +252,7 @@ function phase3Deps(): UpgradeDeps {
   };
   return {
     ...base,
+    copySsoProvider: async () => {},
     ec2: {
       async describeImages() {
         return [
@@ -415,7 +416,6 @@ function summarizeSurvive(flags: boolean[]): string {
 
 function renderReport(input: {
   how: string;
-  java: string;
   edits: EditResult[];
   preview: PreviewResult[];
   findings: string[];
@@ -447,7 +447,6 @@ function renderReport(input: {
     "",
     "```",
     input.how,
-    `java: ${input.java}`,
     "```",
     "",
     "Seeding and upgrade writes, in order:",
@@ -727,7 +726,6 @@ test("upgrade settings sync matches the analysis prediction for every edit class
     REPORT,
     renderReport({
       how: local.how,
-      java: local.java,
       edits: measured.rows,
       preview: previewRows,
       findings,

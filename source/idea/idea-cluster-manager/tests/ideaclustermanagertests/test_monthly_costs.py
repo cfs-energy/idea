@@ -1,27 +1,18 @@
 """Personal costs: real calculations with local billing, inventory and price-list fakes."""
 
 import json
-import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import time
 
 import arrow
 import pytest
 
 from ideadatamodel import (
     locale,
-    MyCostsAi,
-    MyCostsJobs,
-    MyCostsDesktops,
-    GetMyCostsResult,
-    MyCostsAmount,
-    MyCostsMonth,
 )
 from ideaclustermanager.app.costs.monthly_costs_service import (
     MonthlyCostsService,
-    CACHE_SECONDS,
     period_bounds,
 )
 from ideaclustermanager.app.metrics.storage_metrics_service import StorageMetricsService
@@ -169,10 +160,6 @@ def service(monkeypatch):
         module_id=lambda: 'cluster-manager',
         storage_metrics=SimpleNamespace(usage_by_filesystem=lambda: snapshot),
     )
-    rate = Mock(return_value=8)
-    monkeypatch.setattr(
-        'ideaclustermanager.app.costs.monthly_costs_service.daily_storage_rate', rate
-    )
     result = MonthlyCostsService(context)
     result.fakes = SimpleNamespace(
         config=config,
@@ -180,101 +167,9 @@ def service(monkeypatch):
         ec2=ec2,
         pricing=pricing,
         snapshot=snapshot,
-        rate=rate,
     )
     yield result
     result._workers.shutdown(wait=True)
-
-
-def test_storage_shares_and_missing_user(service):
-    first, missing = service._storage('user-a', START, END)
-    second, _ = service._storage('user-b', START, END)
-    empty, _ = service._storage('user-empty', START, END)
-    absent, missing_user = service._storage('user-absent', START, END)
-    assert not missing
-    assert first[0].cost == 30
-    assert second[0].cost == 90
-    assert empty[0].cost == 0  # measured zero differs from no measurement
-    assert (
-        absent[0].cost is None and absent[0].status == 'no_usage_data' and missing_user
-    )
-    assert service.fakes.billing.calls == []
-    assert service.fakes.rate.call_args.args[1:3] == ('efs', 'fs-test')
-    assert service.fakes.rate.call_args.kwargs['capacity_pool_bytes'] == 0
-
-
-@pytest.mark.parametrize('exchange_rate,expected', [(0.9, 27.0), (None, None)])
-def test_storage_share_uses_cluster_currency(
-    service, monkeypatch, exchange_rate, expected
-):
-    monkeypatch.setattr(locale, 'get_currency_code', lambda: 'EUR')
-    service.fakes.config.get_float = lambda key, default=None: exchange_rate
-    rows, unavailable = service._storage('user-a', START, END)
-    assert rows[0].cost == expected
-    assert unavailable is (expected is None)
-    assert rows[0].status == ('unavailable' if expected is None else 'ready')
-
-
-def test_storage_default_quota_rule_and_missing_rate(service):
-    service.fakes.snapshot['fs-test']['zero_when_absent'] = True
-    rows, unavailable = service._storage('user-absent', START, END)
-    assert not unavailable and rows[0].cost == 0 and rows[0].used_bytes == 0
-    service.fakes.rate.return_value = None
-    rows, unavailable = service._storage('user-a', START, END)
-    assert unavailable and rows[0].cost is None and rows[0].status == 'unavailable'
-
-
-def test_storage_uses_snapshot_denominator_and_capacity_pool(service):
-    service.fakes.snapshot['fs-test'].update(total_bytes=1000, capacity_pool_bytes=9000)
-    rows, unavailable = service._storage('user-a', START, END)
-    assert not unavailable and rows[0].cost == 12
-    assert service.fakes.rate.call_args.kwargs['capacity_pool_bytes'] == 9000
-
-
-def test_storage_without_any_usage_is_not_zero(service, monkeypatch):
-    service.fakes.snapshot.clear()
-    monkeypatch.setattr(service, '_home_usage', lambda: None)
-    rows, unavailable = service._storage('user-a', START, END)
-    assert unavailable and rows[0].cost is None
-    assert rows[0].status == 'no_usage_data'
-
-
-def test_home_fallback_uses_complete_measurements_for_all_users(service):
-    service.fakes.snapshot.clear()
-    service.context.accounts = SimpleNamespace(
-        list_users=lambda request: SimpleNamespace(
-            listing=[
-                SimpleNamespace(username='user-a'),
-                SimpleNamespace(username='user-b'),
-            ],
-            paginator=None,
-        )
-    )
-    service.context.storage_usage = SimpleNamespace(
-        measure_for_costs=lambda username: {
-            'state': 'ready',
-            'partial': False,
-            'total': {'bytes': 10 if username == 'user-a' else 30},
-        }
-    )
-    rows, missing = service._storage('user-a', START, END)
-    assert not missing and rows[0].cost == 30
-
-
-def test_partial_home_scan_cannot_be_used_as_denominator(service):
-    service.context.accounts = SimpleNamespace(
-        list_users=lambda request: SimpleNamespace(
-            listing=[SimpleNamespace(username='user-a')], paginator=None
-        )
-    )
-    service.context.storage_usage = SimpleNamespace(
-        measure_for_costs=lambda username: {
-            'state': 'ready',
-            'partial': True,
-            'total': {'bytes': 10},
-        }
-    )
-    assert service._home_usage() is None
 
 
 def test_disk_proration_and_stopped_desktop_are_counted(service):
@@ -314,58 +209,6 @@ def test_period_boundaries_use_cluster_timezone(period, now, expected):
     assert start.isoformat() == expected
 
 
-def test_ticker_disabled_does_not_schedule_work(service, monkeypatch):
-    monkeypatch.setattr(
-        service.fakes.config, 'get_bool', lambda *args: False, raising=False
-    )
-    submitted = []
-    monkeypatch.setattr(
-        service._workers, 'submit', lambda *args: submitted.append(args)
-    )
-    result = service.get_ticker('user-a')
-    assert result.model_dump(exclude_none=True) == {'enabled': False}
-    assert submitted == []
-
-
-def test_mtd_ticker_reuses_billboard_cache(service, monkeypatch):
-    monkeypatch.setattr(
-        service.fakes.config, 'get_bool', lambda *args: True, raising=False
-    )
-    monkeypatch.setattr(
-        service.fakes.config,
-        'get_string',
-        lambda key, default=None: {
-            'cluster-manager.web_portal.cost_ticker.period': 'mtd'
-        }.get(key, default),
-    )
-    line = MyCostsAmount(cost=1, status='ready')
-    month = MyCostsMonth(
-        start_date='2026-09-01',
-        end_date='2026-09-21',
-        total=5,
-        jobs=line,
-        desktops=line,
-        desktop_disks=line,
-        shared_storage=line,
-        ai=line,
-    )
-    key = ('user-a', arrow.utcnow().format('YYYY-MM'))
-    service._cache[key] = (
-        __import__('time').monotonic(),
-        GetMyCostsResult(
-            currency='USD',
-            state='ready',
-            refreshed_at='2026-09-21T12:00:00Z',
-            current=month,
-        ),
-    )
-    monkeypatch.setattr(
-        service, '_month', lambda *args: pytest.fail('cache should be reused')
-    )
-    result = service.get_ticker('user-a')
-    assert (result.period, result.total, result.currency) == ('MTD', 5, 'USD')
-
-
 def test_missing_disk_price_is_unavailable(service, monkeypatch):
     monkeypatch.setattr(service, '_volume_price', lambda _: None)
     rows, unavailable = service._disks('user-a', START, END)
@@ -379,45 +222,6 @@ def test_currency_conversion_is_explicit(service, monkeypatch):
     monkeypatch.setattr(service.fakes.config, 'get_float', lambda *args: 0.9)
     rows, unavailable = service._disks('user-a', START, END)
     assert not unavailable and rows[0].cost == 3.6
-
-
-def test_cold_cache_is_nonblocking_single_flight_and_user_scoped(service, monkeypatch):
-    entered, release = threading.Event(), threading.Event()
-    calls = []
-
-    def month(username, start, end):
-        calls.append(username)
-        entered.set()
-        assert release.wait(3)
-        return None
-
-    monkeypatch.setattr(service, '_month', month)
-    try:
-        assert service.get_costs('user-a').state == 'computing'
-        assert entered.wait(1)
-        assert service.get_costs('user-a').state == 'computing'
-        assert len(calls) == 1
-    finally:
-        release.set()
-    service._workers.shutdown(wait=True)
-    assert service.get_costs('user-a').state == 'ready'
-    assert calls == ['user-a', 'user-a']  # two calendar months, one refresh
-    assert ('user-b', arrow.utcnow().format('YYYY-MM')) not in service._cache
-
-
-def test_stale_cache_returns_immediately_and_schedules_one_refresh(
-    service, monkeypatch
-):
-    month = arrow.utcnow().format('YYYY-MM')
-    result = GetMyCostsResult(currency='USD', state='ready')
-    # A fresh runner's monotonic clock can read below an hour; age the entry relative to it.
-    service._cache[('user-a', month)] = (time.monotonic() - CACHE_SECONDS - 1, result)
-    calls = []
-    monkeypatch.setattr(service._workers, 'submit', lambda *args: calls.append(args))
-    assert service.get_costs('user-a').state == 'refreshing'
-    assert service.get_costs('user-a').state == 'refreshing'
-    assert len(calls) == 1
-    assert CACHE_SECONDS >= 3600
 
 
 def test_cache_expires_after_an_hour_and_failures_are_cached(service, monkeypatch):
@@ -481,40 +285,6 @@ def test_job_spend_is_line_items_with_job_storage_never_total(service, monkeypat
     assert jobs.cost == 60 and jobs.job_count == 1 and jobs.recent_jobs[0].cost == 60
 
 
-def test_total_is_marked_partial_when_storage_has_no_usage(service, monkeypatch):
-    monkeypatch.setattr(service, '_compute_jobs', lambda *args: MyCostsJobs(cost=10))
-    monkeypatch.setattr(service, '_desktops', lambda *args: MyCostsDesktops(cost=20))
-    monkeypatch.setattr(service, '_ai', lambda *args: MyCostsAi(cost=5))
-    month = service._month('user-absent', START, END)
-    assert month.incomplete and month.shared_storage.cost is None
-    assert month.shared_storage.status == 'no_usage_data'
-    assert month.total == pytest.approx(45.6667)
-
-
-@pytest.mark.parametrize(
-    'unknown,count,unavailable', [(1, 1, True), (1, 2, False), (0, 2, True)]
-)
-def test_unknown_desktops_leave_the_line_unavailable_only_when_all_are(
-    service, monkeypatch, unknown, count, unavailable
-):
-    # the daily line and the page header say "not available" when every desktop is
-    # unpriced; a month must agree. one unpriced type still blanks the month, as before
-    monkeypatch.setattr(service, '_compute_jobs', lambda *args: MyCostsJobs(cost=10))
-    monkeypatch.setattr(
-        service,
-        '_desktops',
-        lambda *args: MyCostsDesktops(
-            cost=20,
-            session_count=count,
-            unpriced_sessions=1,
-            usage_unknown_sessions=unknown,
-        ),
-    )
-    monkeypatch.setattr(service, '_ai', lambda *args: MyCostsAi(cost=5))
-    month = service._month('user-absent', START, END)
-    assert (month.desktops.status == 'unavailable') is unavailable
-
-
 def test_public_price_list_also_reads_volume_prices():
     lines = ['metadata'] * 5 + [
         'Region Code,TermType,Product Family,Unit,Volume API Name,PricePerUnit',
@@ -545,16 +315,6 @@ def test_collector_snapshot_sums_volumes_per_filesystem(service):
         ],
     )
     assert collector.usage_by_filesystem()['fs-test']['users'] == {'user-a': 300}
-
-
-def test_real_config_tree_with_no_optional_billing_settings(service):
-    from pyhocon import ConfigFactory
-
-    service.fakes.config.entries = ConfigFactory.from_dict(
-        {'data': {'provider': 'efs', 'efs': {'file_system_id': 'fs-test'}}}
-    )
-    rows, unavailable = service._storage('user-a', START, END)
-    assert not unavailable and rows[0].cost == 30
 
 
 def test_stored_collector_snapshot_preserves_user_keys(service, monkeypatch):

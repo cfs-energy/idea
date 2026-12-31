@@ -159,6 +159,17 @@ def test_explicit_spot_compute_is_never_scaled():
     assert compute.unit_price.amount == pytest.approx(0.1)
 
 
+def test_with_the_cost_explorer_bill_rows_stay_at_list_rate(monkeypatch):
+    """the bill scales rows where the cluster keeps it, so the rate is not priced in"""
+    monkeypatch.setattr(
+        'ideascheduler.app.aws.pricing_helper.list_rate_multiplier',
+        lambda config, partition, logger=None: 1.0,
+    )
+    bom = rated_helper(0.72).compute_estimated_bom_cost()
+    assert ec2_line(bom).unit_price.amount == pytest.approx(0.1)
+    assert 'adjusted' not in ec2_line(bom).title
+
+
 @pytest.mark.parametrize('multiplier,expected', [(0.7, 0.07), (1.0, 0.1), (1.5, 0.1)])
 @pytest.mark.parametrize('mixed', [False, True])
 def test_spot_fallback_is_capped_at_scaled_on_demand(multiplier, expected, mixed):

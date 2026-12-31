@@ -17,7 +17,7 @@ Deleting Analytics stack (if using OpenSearch) will take at least 20 minutes
 {% endhint %}
 
 {% hint style="warning" %}
-\--delete-backups will also delete any backups stored on AWS Backups.&#x20;
+`--delete-backups` removes recovery points stored in AWS Backup. By default, the backup vault policy denies manual recovery point deletion. Before running with `--delete-backups`, set `Key=cluster.backups.backup_vault.allow_manual_delete,Type=bool,Value=true` with `ideactl config set` and deploy the `cluster` module to lift the vault policy.
 {% endhint %}
 
 ```bash

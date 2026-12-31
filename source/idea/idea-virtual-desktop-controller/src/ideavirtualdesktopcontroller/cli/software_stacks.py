@@ -334,6 +334,11 @@ def merge_software_stacks(file, dry_run, **kwargs):
     # Process each base OS in the config
     for base_os in VirtualDesktopBaseOS:
         base_os_value = base_os.value
+        if base_os_value in constants.SUNSET_BASEOS:
+            logger.info(
+                f'Skipping sunset base_os: {base_os_value} during software stack merge.'
+            )
+            continue
         os_config = stack_configs.get(base_os_value)
 
         if Utils.is_empty(os_config):

@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from "react";
-import {Box, ExpandableSection, Table} from "@cloudscape-design/components";
+import {Box, ExpandableSection, Table} from "../../ui";
 import {QueueSummary} from "../../client/data-model";
 import {AppContext} from "../../common";
 

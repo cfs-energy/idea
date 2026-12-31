@@ -14,7 +14,10 @@ from ideaclustermanager.app.accounts.ad_automation_agent import (
     ADAutomationAgent,
     AD_RESET_PASSWORD_LOCK_KEY,
 )
-from ideaclustermanager.app.accounts.ldapclient import abstract_ldap_client
+from ideaclustermanager.app.accounts.ldapclient import (
+    abstract_ldap_client,
+    active_directory_client,
+)
 from ideaclustermanager.app.accounts.ldapclient.ldap_client_factory import (
     build_ldap_client,
 )
@@ -119,6 +122,13 @@ def directory(monkeypatch):
         return conn
 
     monkeypatch.setattr(abstract_ldap_client.ldap, 'initialize', initialize)
+    monkeypatch.setattr(
+        active_directory_client,
+        'kinit',
+        lambda principal, password, tickets, timeout: (
+            None if password == state.password else 'kinit: Password incorrect'
+        ),
+    )
 
     def build():
         client = build_ldap_client(context)

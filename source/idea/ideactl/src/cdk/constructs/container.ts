@@ -19,6 +19,7 @@ import * as ecs from "aws-cdk-lib/aws-ecs";
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as logs from "aws-cdk-lib/aws-logs";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 
 import type { IdeaContext } from "./base.ts";
 import { addCommonTags, addNagSuppression } from "./base.ts";
@@ -180,6 +181,21 @@ export function grantInjectedSecret(scope: ContainerScope, role: iam.IRole, secr
       "kms:EncryptionContext:SecretARN": secretArn,
     } },
   }));
+}
+
+/**
+ * The internal load balancer's certificate (the self-signed one the cluster stack issues, or the
+ * operator's), handed to a task as `IDEA_INTERNAL_ALB_CERTIFICATE_PEM` so its clients verify the
+ * load balancer. The public part only; the key stays with the load balancer.
+ */
+export function internalAlbCertificate(scope: ContainerScope, executionRole: iam.IRole, component: string): ecs.Secret {
+  const arn = scope.ctx.config.getString(
+    "cluster.load_balancers.internal_alb.certificates.certificate_secret_arn", undefined, { required: true },
+  ) as string;
+  grantInjectedSecret(scope, executionRole, arn);
+  return ecs.Secret.fromSecretsManager(
+    secretsmanager.Secret.fromSecretCompleteArn(scope.stack, `${component}-internal-alb-certificate-secret`, arn),
+  );
 }
 
 export interface TaskRoleInput {
@@ -440,6 +456,46 @@ export function adoptedLogDriver(
 ): ecs.LogDriver {
   const logGroup = logs.LogGroup.fromLogGroupName(scope.stack, constructId, logGroupName);
   return ecs.LogDrivers.awsLogs({ logGroup, streamPrefix });
+}
+
+/** One size-limited tmpfs scratch mount for a container with a read-only root filesystem. */
+export interface ScratchTmpfsMount {
+  containerPath: string;
+  sizeMiB: number;
+}
+
+/** ECS Exec starts an agent inside the container, and it needs somewhere to write its state and logs. */
+const EXEC_AGENT_MOUNTS: readonly ScratchTmpfsMount[] = [
+  { containerPath: '/var/lib/amazon', sizeMiB: 16 },
+  { containerPath: '/var/log/amazon', sizeMiB: 16 },
+];
+
+/**
+ * Size-limited `tmpfs` mounts for a read-only container root filesystem.
+ * Scratch files count against container memory, so callers reserve the configured
+ * memory and raise `memoryLimitMiB` by the returned `totalMiB`.
+ */
+export function scratchLinuxParameters(
+  scope: Construct,
+  constructId: string,
+  mounts: readonly ScratchTmpfsMount[],
+  initProcessEnabled = false,
+): { linuxParameters: ecs.LinuxParameters; totalMiB: number } {
+  const linuxParameters = new ecs.LinuxParameters(
+    scope,
+    constructId,
+    initProcessEnabled ? { initProcessEnabled: true } : undefined,
+  );
+  let totalMiB = 0;
+  for (const mount of [...mounts, ...EXEC_AGENT_MOUNTS]) {
+    linuxParameters.addTmpfs({
+      containerPath: mount.containerPath,
+      size: mount.sizeMiB,
+      mountOptions: [ecs.TmpfsMountOption.NOSUID, ecs.TmpfsMountOption.NODEV],
+    });
+    totalMiB += mount.sizeMiB;
+  }
+  return { linuxParameters, totalMiB };
 }
 
 /**

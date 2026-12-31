@@ -20,6 +20,18 @@ class ClusterFileBrowserAPI(FileBrowserAPI):
             context.storage_usage = StorageUsageService(context)
         self.storage_usage = context.storage_usage
 
+    @property
+    def file_operations(self):
+        return getattr(self.context, 'file_operations', None)
+
+    def _require_file_operations(self):
+        service = self.file_operations
+        if service is None:
+            raise exceptions.general_exception(
+                'File operations service is not initialized.'
+            )
+        return service
+
     def has_ontap_storage(self, collector) -> bool:
         if collector is not None:
             return collector.has_ontap_storage()
@@ -36,6 +48,80 @@ class ClusterFileBrowserAPI(FileBrowserAPI):
             return False
 
     def invoke(self, context):
+        if context.namespace == 'FileBrowser.TrashFiles':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            payload = context.request_payload or {}
+            context.success(
+                self._require_file_operations().trash_files(
+                    context.get_username(),
+                    payload.get('paths'),
+                )
+            )
+            return
+        if context.namespace == 'FileBrowser.ListTrash':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            context.success(
+                self._require_file_operations().list_trash(context.get_username())
+            )
+            return
+        if context.namespace == 'FileBrowser.RestoreTrash':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            payload = context.request_payload or {}
+            context.success(
+                self._require_file_operations().restore_trash(
+                    context.get_username(),
+                    payload.get('ids'),
+                )
+            )
+            return
+        if context.namespace == 'FileBrowser.StartOperation':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            payload = context.request_payload or {}
+            context.success(
+                self._require_file_operations().start_operation(
+                    username=context.get_username(),
+                    kind=payload.get('kind'),
+                    request_id=payload.get('request_id'),
+                    sources=payload.get('sources'),
+                    ids=payload.get('ids'),
+                    destination=payload.get('destination'),
+                    on_conflict=payload.get('on_conflict'),
+                )
+            )
+            return
+        if context.namespace == 'FileBrowser.ListOperations':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            context.success(
+                self._require_file_operations().list_operations(context.get_username())
+            )
+            return
+        if context.namespace == 'FileBrowser.CancelOperation':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            payload = context.request_payload or {}
+            context.success(
+                self._require_file_operations().cancel_operation(
+                    context.get_username(),
+                    payload.get('operation_id'),
+                )
+            )
+            return
+        if context.namespace == 'FileBrowser.DismissOperation':
+            if not context.is_authorized_user():
+                raise exceptions.unauthorized_access()
+            payload = context.request_payload or {}
+            context.success(
+                self._require_file_operations().dismiss_operation(
+                    context.get_username(),
+                    payload.get('operation_id'),
+                )
+            )
+            return
         if context.namespace == 'FileBrowser.DeleteFolder':
             if not context.is_authorized_user():
                 raise exceptions.unauthorized_access()

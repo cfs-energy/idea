@@ -77,6 +77,8 @@ You will be asked to enter a name, description and other parameters specific to 
 
 You will also need to specify which IDEA Projects are authorized to use this image. Refer to[projects-management.md](../../cluster-manager/projects-management.md "mention") for more information on IDEA Projects.
 
+Set **GPU** to NVIDIA or AMD for a stack people should run on GPU instances. A stack with a GPU offers only sizes with that maker's GPU, and a stack without one offers no GPU sizes. To add a GPU version of a stack you already have, clone it and change **GPU**.
+
 {% hint style="warning" %}
 Storage Size (GB) must match the size of the EBS volumes attached at the time of the image creation
 {% endhint %}
@@ -95,6 +97,19 @@ Administrators can enable or disable Software Stacks to control their availabili
 2. Click "**Actions**" and select "**Enable**" or "**Disable**"
 
 Disabled Software Stacks will not appear in the user's selection when creating a new Virtual Desktop.
+
+#### Retiring operating systems (soft sunset)
+
+Red Hat Enterprise Linux 8 (`rhel8`), Rocky Linux 8 (`rocky8`), Ubuntu 22.04 (`ubuntu2204`), Windows Server 2019 (`windows2019`), and Windows Server 2022 (`windows2022`) are being retired. Existing desktops on these systems keep working (start, stop, resize, reschedule, share, connect, and delete are unaffected), and existing stacks stay listed for administrators, marked **No new desktops (being retired)**, but they are hidden from the launch picker and new desktops are refused by default. The monthly image pipeline also skips them unless allowed.
+
+To allow or stop new desktops on existing stacks:
+
+1. Select one or more Software Stacks on a retiring OS in the Software Stacks table.
+2. Click **Actions** and choose **Allow new desktops** (confirming the retiring OS and its replacement) or **Stop new desktops**.
+
+You can also change **Allow new desktops on this older system** (`allow_sunset_os`) from **Actions > Edit stack** or the stack's detail page.
+
+When creating a new software stack (directly, by cloning, or from an existing desktop) on a retiring OS, turn on **Allow new desktops on this older system** (`allow_sunset_os: true`) to create it.
 
 #### Delete Software Stacks
 

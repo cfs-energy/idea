@@ -14,7 +14,7 @@
 import LocalStorageService from "./local-storage-service";
 import {User} from "../client/data-model";
 import IdeaException from "../common/exceptions";
-import {clearSignedOut, markSignedOut} from "../common/session-return";
+import {clearSignedOut, markSignedOut, rememberReturnPath} from "../common/session-return";
 import {AUTH_LOGIN_CHALLENGE, AUTH_PASSWORD_RESET_REQUIRED, UNAUTHORIZED_ACCESS} from "../common/error-codes";
 import Utils from "../common/utils";
 import {JwtTokenClaims} from "../common/token-utils";
@@ -366,8 +366,9 @@ class AuthService {
         })
     }
 
-    confirmForgotPassword(verificationCode: string, password: string): Promise<boolean> {
-        const username = this.props.localStorage.getItem(KEY_FORGOT_PASSWORD_USERNAME)
+    /** The username is the one the forgot-password step stored; a person who opened this step without it types it. */
+    confirmForgotPassword(verificationCode: string, password: string, typedUsername?: string): Promise<boolean> {
+        const username = this.props.localStorage.getItem(KEY_FORGOT_PASSWORD_USERNAME) || typedUsername?.trim() || null
         if (username == null) {
             return Promise.resolve(false)
         }
@@ -405,6 +406,15 @@ class AuthService {
             this.clearReporting()
             if (!Utils.isSsoEnabled()) {
                 this.logger.debug('SSO is not defined or not enabled.')
+                return false
+            }
+
+            // Administrator password sign-in must stay reachable when the identity provider is down.
+            const rawHash = typeof window.location?.hash === "string"
+                ? window.location.hash
+                : (window.location?.href?.includes("#") ? `#${window.location.href.split("#")[1]}` : "")
+            const hashPath = rawHash.replace(/^#/, "").split(/[?#]/)[0]
+            if (hashPath === "/auth/administrator") {
                 return false
             }
 
@@ -461,6 +471,8 @@ class AuthService {
             return true
         })
         if (!explicit && (!guardSaved || this.autoSsoDisabled)) return Promise.resolve(false)
+        // the automatic redirect leaves before any route renders, so the page asked for is kept here
+        rememberReturnPath((window.location.hash ?? '').replace(/^#/, ''), false)
         window.location.href = window.idea.app.sso_url
         // Navigation replaces this page; do not trigger callers' logout/login routing meanwhile.
         return new Promise<boolean>(() => {})

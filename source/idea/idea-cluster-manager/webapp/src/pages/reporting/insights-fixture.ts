@@ -11,7 +11,7 @@ export const insightsFixture = (): ReportingInsights => ({
         by_user: [{name: 'scientist-a', cost: '1524.22', count: 3, share_pct: 100}], by_project: [{name: 'Project Cedar', cost: '1524.22', count: 3, share_pct: 100}],
         by_queue: [{name: 'compute', cost: '1524.22', count: 3, share_pct: 100}], by_instance_family: [{name: 'c6i', cost: '1524.22', count: 3, share_pct: 100}],
         daily_by_project: [{date: '2026-09-29', project: 'Project Cedar', cost: '1524.22'}], costliest: [exampleJob], least_efficient: [exampleJob]},
-    desktops: {cost: '10.00', hours: 3.5, count: 1, by_user: [{name: 'scientist-a', cost: '10.00', count: null, share_pct: 100}], by_project: [{name: 'Project Cedar', cost: '10.00', count: null, share_pct: 100}], daily_top_users: [{date: '2026-09-29', user: 'scientist-a', cost: '10.00'}],
+    desktops: {cost: '10.00', hours: 30, count: 1, by_user: [{name: 'scientist-a', cost: '10.00', count: null, share_pct: 100}], by_project: [{name: 'Project Cedar', cost: '10.00', count: null, share_pct: 100}], daily_top_users: [{date: '2026-09-29', user: 'scientist-a', cost: '10.00'}],
         desktops_with_activity: 1, checked_hours: 20, idle_hours: 12, idle_cost: '4.00', idle_by_user: [{name: 'scientist-a', cost: '4.00', count: null, share_pct: 100}],
         idle_by_project: [{name: 'Project Cedar', cost: '4.00', count: null, share_pct: 100}], least_efficient: [exampleDesktop]},
     storage: {cost: '5.50', used_bytes: 2 ** 40, by_user: [{name: 'scientist-a', bytes: 2 ** 40, cost: '5.50'}], tier_daily: [{date: '2026-09-29', tier: 'ssd', bytes: 2 ** 30}, {date: '2026-09-29', tier: 'capacity_pool', bytes: 2 ** 40}]},

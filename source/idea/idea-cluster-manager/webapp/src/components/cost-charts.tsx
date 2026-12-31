@@ -1,5 +1,4 @@
-import React from 'react';
-import {Box, Container, ExpandableSection, Grid, Header, LineChart, SpaceBetween} from '@cloudscape-design/components';
+import {Box, Container, ExpandableSection, Grid, Header, LineChart, SpaceBetween} from "../ui"
 import {calendarDays, colorByName, date, money as formatMoney} from '../pages/reporting/reporting-format';
 import InsightsTable from '../pages/reporting/insights-table';
 import {Missing} from '../pages/reporting/insights-components';
@@ -25,12 +24,6 @@ export const dailySeries = (current: MyCostsDaily[] = [], previous: MyCostsDaily
     {title: 'Last month', color: colorByName('Last month'), type: 'line' as const, data: dailyPoints(previous, previousPeriod?.start_date, previousPeriod?.end_date), valueFormatter: (value: number) => money(value, currency)},
     {title: 'This month', color: colorByName('This month'), type: 'line' as const, data: dailyPoints(current, currentPeriod?.start_date, currentPeriod?.end_date), valueFormatter: (value: number) => money(value, currency)}
 ];
-// Axis ticks keep enough digits to stay distinct when the whole range is cents.
-export const tickMoney = (max: number, currency: string) => {
-    const digits = max < 0.1 ? 4 : max < 1 ? 3 : 2;
-    return (value: number) => new Intl.NumberFormat(undefined, {style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits}).format(value);
-};
-export const missingDays = (days: MyCostsDaily[] = []) => days.filter(d => d.amount == null).map(d => d.day).join(', ');
 export const missingSummary = (days: MyCostsDaily[] = []) => { const n = days.filter(d => d.amount == null).length; return n === 0 ? '' : n === days.length ? `No data for any of the ${days.length} days` : `${n} of ${days.length} days without data`; };
 export function DailyCostCharts({costs}: {costs: GetMyCostsResult | null}) {
     const currency = costs?.currency || 'USD';
@@ -47,7 +40,7 @@ export function DailyCostCharts({costs}: {costs: GetMyCostsResult | null}) {
                             xScaleType="time" yScaleType="linear" xTitle="Date"
                             xTickFormatter={value => new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', month: 'short', day: 'numeric', ...(costs?.current?.start_date?.slice(0, 4) !== (costs?.previous?.start_date ?? costs?.current?.start_date)?.slice(0, 4) ? {year: 'numeric' as const} : {})}).format(value)} yTitle={currency}
                             yTickFormatter={value => money(value, currency)} height={200}
-                            hideFilter={true} hideLegend={false} ariaLabel={`${label}: daily costs, this month and last month`}
+                            hideLegend={false} ariaLabel={`${label}: daily costs, this month and last month`}
                             detailPopoverSeriesContent={({series, x, y}) => {
                                 const day = (series.title === 'This month' ? current : previous).find(d => d.date === x.toISOString().slice(0, 10));
                                 return {key: `${series.title} · ${day?.date ? date(day.date, costs?.timezone ?? 'UTC') : date(x.toISOString().slice(0, 10), 'UTC')}`, value: money(y, currency)};

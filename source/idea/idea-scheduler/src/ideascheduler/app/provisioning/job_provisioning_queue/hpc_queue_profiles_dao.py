@@ -99,6 +99,9 @@ class HpcQueueProfilesDAO:
         queue_profile.image_pinned = Utils.get_value_as_bool(
             'image_pinned', db_queue_profile, False
         )
+        queue_profile.allow_sunset_os = Utils.get_value_as_bool(
+            'allow_sunset_os', db_queue_profile, False
+        )
 
         queue_management_params = SocaQueueManagementParams()
         queue_profile.queue_management_params = queue_management_params
@@ -236,9 +239,6 @@ class HpcQueueProfilesDAO:
         default_job_params.enable_system_metrics = Utils.get_value_as_bool(
             'param_enable_system_metrics', db_queue_profile
         )
-        default_job_params.enable_anonymous_metrics = Utils.get_value_as_bool(
-            'param_enable_anonymous_metrics', db_queue_profile
-        )
         default_job_params.compute_stack = Utils.get_value_as_string(
             'param_compute_stack', db_queue_profile
         )
@@ -330,6 +330,8 @@ class HpcQueueProfilesDAO:
             db_queue_profile['stack_uuid'] = queue_profile.stack_uuid
         if queue_profile.image_pinned is not None:
             db_queue_profile['image_pinned'] = queue_profile.image_pinned
+        if queue_profile.allow_sunset_os is not None:
+            db_queue_profile['allow_sunset_os'] = queue_profile.allow_sunset_os
 
         queue_management_params = queue_profile.queue_management_params
         if queue_management_params is not None:
@@ -468,10 +470,6 @@ class HpcQueueProfilesDAO:
             if job_params.enable_system_metrics is not None:
                 db_queue_profile['param_enable_system_metrics'] = (
                     job_params.enable_system_metrics
-                )
-            if job_params.enable_anonymous_metrics is not None:
-                db_queue_profile['param_enable_anonymous_metrics'] = (
-                    job_params.enable_anonymous_metrics
                 )
             if job_params.compute_stack is not None:
                 db_queue_profile['param_compute_stack'] = job_params.compute_stack

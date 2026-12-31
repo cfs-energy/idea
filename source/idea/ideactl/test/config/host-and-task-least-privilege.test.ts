@@ -280,6 +280,13 @@ describe('service and host grants a host shell or service task does not need', (
   });
 
   for (const [template, moduleId] of [['scheduler.yml', 'scheduler'], ['virtual-desktop-controller.yml', 'vdc']] as const) {
+    it(`${template} reads the owner and groups an API token is checked against`, () => {
+      const readable = granting(render(template, moduleId), 'dynamodb:GetItem').flatMap((statement) => asList(statement.Resource));
+      for (const table of ['cluster-manager.api-tokens', 'accounts.users', 'accounts.groups']) {
+        assert.ok(readable.includes(`arn:aws:dynamodb:us-east-2:${ACCOUNT}:table/${CLUSTER}.${table}`), table);
+      }
+    });
+
     it(`${template} records a token's use and writes no other token attribute`, () => {
       const found = granting(render(template, moduleId), 'dynamodb:UpdateItem')
         .filter((statement) => asList(statement.Resource).some((arn) => arn.includes('api-tokens')));

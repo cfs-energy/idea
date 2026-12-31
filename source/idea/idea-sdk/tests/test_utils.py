@@ -382,3 +382,31 @@ def test_utils_convert_custom_tags_to_key_value_pairs():
     assert tags['k1'] == 'v1'
     assert 'k 3' in tags
     assert tags['k 3'] == 'v 3'
+
+
+def test_short_uuid_keeps_the_shortuuid_form(monkeypatch):
+    import uuid as uuid_module
+
+    from ideasdk.utils.utils import SHORT_UUID_ALPHABET
+
+    # the value shortuuid 1.0 gave for this uuid: job_uid keeps one form across releases
+    fixed = uuid_module.UUID('3f2b9c1e-7a4d-4e5f-9b2c-0d1e2f3a4b5c')
+    monkeypatch.setattr(uuid_module, 'uuid4', lambda: fixed)
+    assert Utils.short_uuid() == 'DFed4ooV2YwEeJUDU3iQvj'
+    monkeypatch.setattr(uuid_module, 'uuid4', lambda: uuid_module.UUID(int=0))
+    assert Utils.short_uuid() == '2' * 22
+    monkeypatch.undo()
+    values = {Utils.short_uuid() for _ in range(50)}
+    assert len(values) == 50
+    assert all(len(v) == 22 and set(v) <= set(SHORT_UUID_ALPHABET) for v in values)
+
+
+def test_ascii_table_boxes_left_aligned_rows_under_the_header():
+    assert Utils.ascii_table(['Name', 'Value'], [['a', 1], ['long name', 2.5]]) == (
+        '+-------------------+\n'
+        '| Name      | Value |\n'
+        '|-----------+-------|\n'
+        '| a         | 1     |\n'
+        '| long name | 2.5   |\n'
+        '+-------------------+'
+    )

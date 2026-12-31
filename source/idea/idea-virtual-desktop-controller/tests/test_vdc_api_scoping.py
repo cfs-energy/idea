@@ -20,12 +20,11 @@ from ideavirtualdesktopcontroller.app.api.virtual_desktop_dcv_api import (
 
 MODULE_ID = 'vdc'
 
-# namespaces deliberately left denying app tokens: the first three resolve or record the
+# namespaces deliberately left denying app tokens: the first two resolve or record the
 # caller's own username, which an app token does not carry, and the re-index pair is
 # operator maintenance with no machine-to-machine caller.
 ELEVATED_ONLY_NAMESPACES = [
     'VirtualDesktopAdmin.GetSessionConnectionInfo',
-    'VirtualDesktopAdmin.GetSessionScreenshot',
     'VirtualDesktopAdmin.SetSessionCleanupExemption',
     'VirtualDesktopAdmin.ReIndexUserSessions',
     'VirtualDesktopAdmin.ReIndexSoftwareStacks',

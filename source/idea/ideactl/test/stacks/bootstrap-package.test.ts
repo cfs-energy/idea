@@ -23,11 +23,11 @@ import {
   buildAndUploadBootstrapPackage,
   uploadBootstrapPackage
 } from "../../src/cli/bootstrap-package.ts";
-import { requireCapture } from "../support/fixtures.ts";
+import { requireFixtures } from "../support/fixtures.ts";
 import { BOOTSTRAP_SOURCE, templateContext } from "./bootstrap-oracle-context.ts";
 import { readRawTarArchive, readTarArchive } from "./tar.ts";
 
-requireCapture(
+requireFixtures(
   [BOOTSTRAP_SOURCE],
   "Restore the bootstrap source tree before running bootstrap package tests",
 );

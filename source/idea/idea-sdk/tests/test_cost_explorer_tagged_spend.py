@@ -228,3 +228,47 @@ def test_nothing_is_asked_of_a_partition_that_has_no_cost_explorer():
         is None
     )
     assert cost_explorer.requests == []
+
+
+def test_a_dated_window_is_read_daily_for_those_days_and_cached_apart():
+    cost_explorer = StubCostExplorer(
+        {'ResultsByTime': [{'Groups': [group(BEDROCK_SERVICE, '4.0')]}]}
+    )
+    aws_util = StubAWSUtil(cost_explorer)
+
+    spend = aws_util.cost_explorer_get_tagged_service_spend(
+        tag_key=TAG_KEY,
+        tag_value=TAG_VALUE,
+        start_date='2024-02-01',
+        end_date='2024-02-29',
+    )
+    assert spend == {BEDROCK_SERVICE: pytest.approx(4.0)}
+    request = cost_explorer.requests[0]
+    assert request['Granularity'] == 'DAILY'
+    assert request['TimePeriod'] == {'Start': '2024-02-01', 'End': '2024-03-01'}
+    aws_util.cost_explorer_get_tagged_service_spend(
+        tag_key=TAG_KEY,
+        tag_value=TAG_VALUE,
+        start_date='2024-02-01',
+        end_date='2024-02-29',
+    )
+    aws_util.cost_explorer_get_tagged_service_spend(
+        tag_key=TAG_KEY, tag_value=TAG_VALUE
+    )
+    # the same dates are answered from the cache; month to date is its own read
+    assert len(cost_explorer.requests) == 2
+
+
+def test_a_dated_window_is_not_read_outside_the_commercial_partition():
+    cost_explorer = StubCostExplorer()
+    aws_util = StubAWSUtil(cost_explorer, partition='aws-us-gov')
+    assert (
+        aws_util.cost_explorer_get_tagged_service_spend(
+            tag_key=TAG_KEY,
+            tag_value=TAG_VALUE,
+            start_date='2024-02-01',
+            end_date='2024-02-29',
+        )
+        is None
+    )
+    assert cost_explorer.requests == []

@@ -1,5 +1,6 @@
 """Run bootstrap failure paths with fake commands, never host packages or AWS."""
 
+import re
 import os
 import json
 from pathlib import Path
@@ -246,6 +247,63 @@ install_matching_kernel_devel
         assert 'kernel-devel-6.12.0-211.64.1' in result.stdout
 
 
+@pytest.mark.parametrize('suffix', ['', '.disabled'])
+def test_matching_kernel_devel_from_extended_support(tmp_path, suffix):
+    """AWS's RHEL image can run a kernel only the EUS repositories publish"""
+    kernel = '6.12.0-211.78.1.el10_2.x86_64'
+    repos = tmp_path / 'repos'
+    repos.mkdir()
+    eus = repos / f'redhat-rhui-eus.repo{suffix}'
+    source = (
+        '[rhel-10-baseos-eus-rhui-rpms]\n'
+        'mirrorlist=https://rhui/eus/rhel10/rhui/$releasever/$basearch/os\n'
+        'enabled=0\n'
+    )
+    eus.write_text(source)
+    script = f'''source "{COMMON}"
+uname() {{ echo {kernel}; }}
+sleep() {{ echo "$1" >> "{tmp_path}/sleeps"; }}
+dnf() {{
+  echo "$*" >> "{tmp_path}/calls"
+  local dir
+  dir=$(sed -n 's/.*reposdir=[^,]*,\\([^ ]*\\).*/\\1/p' <<< "$*")
+  if [[ -n "$dir" ]]; then
+    echo "$dir" > "{tmp_path}/extra"
+    cp "$dir"/*.repo "{tmp_path}/pinned"
+    mkdir -p "{tmp_path}/kernels/{kernel}"
+    touch "{tmp_path}/kernels/{kernel}/Makefile"
+    return 0
+  fi
+  echo 'Error: Unable to find a match: kernel-devel-{kernel}'
+  return 1
+}}
+YUM_REPOS_DIR="{repos}"
+KERNEL_SRC_DIR="{tmp_path}/kernels"
+install_matching_kernel_devel && install_matching_kernel_devel
+'''
+    result = subprocess.run(
+        ['bash', '-c', script], text=True, capture_output=True, timeout=10
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = (tmp_path / 'calls').read_text().splitlines()
+    # the normal repositories, then extended support, then nothing: the second call has the tree
+    assert len(calls) == 2
+    assert calls[1].endswith(f' install -y kernel-devel-{kernel}')
+    assert '--enablerepo=rhel-*-eus-rhui-rpms' in calls[1]
+    assert '/rhui/10.2/$basearch/os' in (tmp_path / 'pinned').read_text()
+    assert not (tmp_path / 'sleeps').exists()
+    # nothing is left behind or enabled on the host
+    assert not Path((tmp_path / 'extra').read_text().strip()).exists()
+    assert [f.name for f in repos.iterdir()] == [eus.name]
+    assert eus.read_text() == source
+    # the bake's log scan must not read the first miss as the failure
+    assert all(
+        line.startswith('[retried] ')
+        for line in result.stdout.splitlines()
+        if 'Error' in line
+    )
+
+
 @pytest.mark.parametrize(
     'base_os', ['rhel8', 'rocky8', 'rhel9', 'rocky9', 'rhel10', 'rocky10']
 )
@@ -256,7 +314,7 @@ def test_el_module_builds_require_matching_devel(base_os):
     ]:
         text = render(template, base_os=base_os, lustre=False)
         usb = text[text.index('if ! modinfo eveusb') :]
-        assert usb.index('install_matching_kernel_devel ||') < usb.index(
+        assert usb.index('_matching_kernel_devel') < usb.index(
             'DCV_USB_DRIVER_INSTALLER'
         )
     gpu = render(
@@ -301,7 +359,8 @@ apt_update
 )
 def test_ubuntu_entry_paths_refresh_before_install(base_os, template):
     text = render(f'_templates/linux/{template}.jinja2', base_os=base_os)
-    assert text.index('apt_update || log_warning') < text.index('apt install')
+    install = re.search(r'apt(-get)? install', text)
+    assert install and text.index('apt_update || log_warning') < install.start()
 
 
 @pytest.mark.parametrize('substitution', [True, False])

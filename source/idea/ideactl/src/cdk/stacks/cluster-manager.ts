@@ -22,9 +22,11 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 import { ArnBuilder } from '../../config/arn-builder.ts';
+import { REMOVE_USER_POOL_CONTEXT, hasUserPool } from '../../config/user-pool-access.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
 import { IdeaCodeAsset } from '../code-asset.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { acknowledgeForScan, addCommonTags, addNagSuppression, kmsKeyArn } from '../constructs/base.ts';
 import {
   CustomResourceProvider,
@@ -51,6 +53,7 @@ import {
   grantInjectedSecret,
   healthCheckGrace,
   roleSizing,
+  scratchLinuxParameters,
   serviceArn,
   taskRoleName,
   type ContainerScope,
@@ -77,9 +80,9 @@ const SQS_VISIBILITY_SECONDS = 30;
 export class ClusterManagerStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   readonly arnBuilder: ArnBuilder;
-  readonly userPool: cognito.IUserPool;
+  readonly userPool: cognito.IUserPool | undefined;
 
-  oauth2ClientSecret!: OAuthClientIdAndSecret;
+  oauth2ClientSecret: OAuthClientIdAndSecret | undefined;
   jwtSigningSecret!: secretsmanager.CfnSecret;
   terminalCA!: secretsmanager.CfnSecret;
   clusterTasksSqsQueue!: SQSQueue;
@@ -109,11 +112,14 @@ export class ClusterManagerStack extends IdeaBaseStack {
     this.cluster = new ExistingSocaCluster(this.context, this.stack);
     this.arnBuilder = new ArnBuilder(this.context.config);
 
-    this.userPool = this.lookupUserPool();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    if (!removingPool && hasUserPool(this.context.config)) {
+      this.userPool = this.lookupUserPool();
+      this.buildOauth2Client(this.userPool);
+      this.buildAccessControlGroups(this.userPool);
+    }
 
-    this.buildOauth2Client();
     this.buildJwtSigningSecret();
-    this.buildAccessControlGroups(this.userPool);
     this.buildSqsQueues();
     this.buildTerminalCA();
     this.buildProjectRoleBoundary();
@@ -142,8 +148,8 @@ export class ClusterManagerStack extends IdeaBaseStack {
     return `${this.clusterName}-${this.moduleId}`;
   }
 
-  buildOauth2Client(): void {
-    const resourceServer = this.userPool.addResourceServer('resource-server', {
+  buildOauth2Client(userPool: cognito.IUserPool): void {
+    const resourceServer = userPool.addResourceServer('resource-server', {
       identifier: this.moduleId,
       scopes: [
         new cognito.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Allow Read Access' }),
@@ -155,7 +161,7 @@ export class ClusterManagerStack extends IdeaBaseStack {
       'cluster-manager.oauth2_client.refresh_token_validity_hours',
       24,
     );
-    const client = this.userPool.addClient(`${this.moduleId}-client`, {
+    const client = userPool.addClient(`${this.moduleId}-client`, {
       accessTokenValidity: Duration.hours(1),
       authFlows: { adminUserPassword: true },
       generateSecret: true,
@@ -215,7 +221,7 @@ export class ClusterManagerStack extends IdeaBaseStack {
       },
     );
     // cdk-nag raises AwsSolutions-SMG4 here (no rotation schedule). No deployed template carries a
-    // suppression for it and parity keeps it that way, so the scan alone is told why.
+    // suppression for it and the template stays that way, so the scan alone is told why.
     acknowledgeForScan(this.jwtSigningSecret, [
       { rule_id: 'AwsSolutions-SMG4', reason: 'The signing key is rotated by redeploying the module; Secrets Manager rotation would invalidate live tokens.' },
     ]);
@@ -558,6 +564,8 @@ export class ClusterManagerStack extends IdeaBaseStack {
         : actions.some((action) => /^(iam|bedrock):/.test(action)) ? 'projects' : 'application';
       groups[group]!.push(iam.PolicyStatement.fromJson(statement));
     }
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) groups['application']!.push(openSearchStatement);
     const taskPolicies = Object.entries(groups).filter(([, statements]) => statements.length > 0).map(([group, statements]) => {
       const policy = new iam.ManagedPolicy(this.stack, `cluster-manager-task-${group}-policy`, {
         description: `Cluster-manager task ${group} permissions`,
@@ -594,18 +602,29 @@ export class ClusterManagerStack extends IdeaBaseStack {
       taskRole,
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}`;
+    const scratch = scratchLinuxParameters(this.stack, 'cluster-manager-linux-parameters', [
+      { containerPath: '/tmp', sizeMiB: 128 },
+      { containerPath: '/run', sizeMiB: 32 },
+      { containerPath: '/root', sizeMiB: 16 },
+    ]);
     const container = taskDefinition.addContainer('cluster-manager-container', {
       ...applicationContainerSettings('cluster-manager'),
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'cluster-manager'),
-      environment: commonEnvironment(scope, {
-        role: 'cluster-manager',
-        moduleId: this.moduleId,
-        moduleName: MODULE_CLUSTER_MANAGER,
-      }),
+      environment: {
+        ...commonEnvironment(scope, {
+          role: 'cluster-manager',
+          moduleId: this.moduleId,
+          moduleName: MODULE_CLUSTER_MANAGER,
+        }),
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
       image: containerImage(scope),
+      linuxParameters: scratch.linuxParameters,
       logging: adoptedLogDriver(scope, 'cluster-manager-log-group', logGroupName, STREAM_PREFIX_APPLICATION),
-      memoryLimitMiB: sizing.memory,
+      memoryReservationMiB: sizing.memory,
+      memoryLimitMiB: sizing.memory + scratch.totalMiB,
+      readonlyRootFilesystem: true,
     });
     container.addPortMappings({ containerPort: 8443, protocol: ecs.Protocol.TCP });
     addStorageMounts(scope, taskDefinition, container, "cluster-manager");
@@ -724,8 +743,12 @@ export class ClusterManagerStack extends IdeaBaseStack {
       // drops the VPC-wide rule checks for it (deployment-helper refuseAnalyticsAheadOfServices).
       ...(this.openSearchIngress === undefined ? {} : { opensearch_ingress_rule: this.openSearchIngress.ref }),
       deployment_id: this.deploymentId,
-      client_id: this.oauth2ClientSecret.clientId.ref,
-      client_secret: this.oauth2ClientSecret.clientSecret.ref,
+      ...(this.oauth2ClientSecret === undefined
+        ? {}
+        : {
+            client_id: this.oauth2ClientSecret.clientId.ref,
+            client_secret: this.oauth2ClientSecret.clientSecret.ref,
+          }),
       security_group_id: this.clusterManagerSecurityGroup.securityGroupId,
       task_queue_url: this.clusterTasksSqsQueue.queueUrl,
       task_queue_arn: this.clusterTasksSqsQueue.queueArn,

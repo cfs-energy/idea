@@ -57,19 +57,6 @@ class ControllerQueueMonitorService(SocaService):
             return
         self._events_utils.publish_user_disabled_event(username=username)
 
-    def _handle_scheduled_event(self, message_id: str, message_body: dict):
-        detail_type = Utils.get_value_as_string('detail-type', message_body, None)
-        if detail_type != 'Scheduled Event':
-            self._logger.error(
-                f'[msg-id: {message_id}] Invalid detail type from scheduled event.. {detail_type}'
-            )
-            return
-
-        self._logger.info(f'[msg-id: {message_id}] Publishing scheduled event message')
-        self._events_utils.publish_scheduled_event(
-            time=Utils.get_value_as_string('time', message_body)
-        )
-
     def _poll_and_process_queue(self):
         response = (
             self.context.aws()

@@ -1,23 +1,14 @@
 # Shared Python runtime for the three control-plane services.
-pytz
 arrow
 pydantic
 PyYAML
-orjson
 Click
 botocore
 # held on 1.43: 1.44 changes the default retry mode
 boto3<1.44
 requests
-requests-unixsocket
-questionary
 rich
 pyhocon
-sh
-cacheout
-validators
-fastcounter
-blinker
 troposphere
 # opensearch-py>=3.1 hard-depends on opensearch-protobufs, pulling grpcio+protobuf
 # (measured +21MB unzipped) for a gRPC transport this codebase never constructs;
@@ -29,16 +20,10 @@ Jinja2>=3.1.6
 certifi
 cryptography
 PyJWT
-shortuuid
-dataset
 prometheus-client
-python-dynamodb-lock
 sanic
 websockets
 python-ldap
 ldappool
-# shortcut: held at 1.7.4; 1.9.x is a new upstream (notypecheck fork) released 2026-11-23 and hashes ldap passwords, review it before moving
-passlib==1.7.4
-prettytable
 # exact: the browser terminal's SSH client, so it changes only in its own reviewed update
-asyncssh==2.24.1
+asyncssh==2.24.2

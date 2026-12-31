@@ -10,7 +10,7 @@
 #  and limitations under the License.
 
 from ideasdk.protocols import SocaContextProtocol, MetricsServiceProtocol
-from ideasdk.metrics import FastWriteCounter, MetricTimer
+from ideasdk.metrics import FastWriteCounter
 from ideasdk.utils import Utils
 from ideadatamodel import constants
 
@@ -107,35 +107,6 @@ class BaseMetrics:
             return True
         else:
             return False
-
-    def get_dimension_value(self, name):
-        d = [item for item in self.dimensions if item['Name'] == name]
-        if d:
-            return d[0]['Value']
-        else:
-            return None
-
-    def get_required_dimension_value(self, name):
-        d = [item for item in self.required_dimensions if item['Name'] == name]
-        if d:
-            return d[0]['Value']
-        else:
-            return None
-
-    def with_timer(self, timer):
-        self.timers[timer] = MetricTimer()
-        return self
-
-    def without_timer(self, timer):
-        if timer in self.timers.keys():
-            del self.timers[timer]
-        return self
-
-    def get_timer(self, timer):
-        if timer in self.timers.keys():
-            return self.timers[timer]
-        else:
-            return None
 
     def push_dimensions(self):
         self.dimension_stack.append(self.dimensions)

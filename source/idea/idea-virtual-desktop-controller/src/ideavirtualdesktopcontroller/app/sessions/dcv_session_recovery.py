@@ -162,6 +162,7 @@ class DcvSessionRecovery:
         else:
             session.state = VirtualDesktopSessionState.ERROR
             session.failure_reason = f'Your desktop instance is {state} and its session cannot be recovered. Contact your administrator.'
+            self.db.history_db.close_runs(session)
         self.save(session)
         return True
 
@@ -181,9 +182,7 @@ class DcvSessionRecovery:
             session.failure_reason = INSTANCE_UNHEALTHY_MESSAGE
             self.save(session)
             return
-        if now < session.recovery_next_attempt_at or (
-            now < session.recovery_deadline and not session.recovery_pending_create
-        ):
+        if now < session.recovery_next_attempt_at:
             return
         # Discover an accepted create even if the controller died before saving its id.
         entries = self.broker.describe_sessions_for_host(session)

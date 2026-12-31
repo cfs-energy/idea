@@ -15,7 +15,7 @@ from ideasdk.utils.error_redaction import redact_aws_identifiers
 from ideadatamodel import exceptions, errorcodes, EC2InstanceType
 
 from typing import Dict, Optional, Set, List
-from cacheout import Cache
+from ideasdk.ttl_cache import Cache
 from threading import RLock
 import botocore.exceptions
 

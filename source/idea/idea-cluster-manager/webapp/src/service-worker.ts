@@ -14,8 +14,6 @@
 /// <reference lib="webworker" />
 /* eslint-disable no-restricted-globals */
 
-import {clientsClaim} from 'workbox-core'
-import 'workbox-precaching'
 import {IdeaAuthenticationContext, isSameOrigin} from "./common/authentication-context";
 import {Constants} from "./common/constants";
 
@@ -24,15 +22,10 @@ const IDEA_AUTH_CONTEXT = new IdeaAuthenticationContext({
     sessionManagement: 'in-memory'
 })
 
-clientsClaim()
-
-// precaching disabled
-// eslint-disable-next-line no-restricted-globals, @typescript-eslint/no-unused-vars
-const _ignored = self.__WB_MANIFEST;
-
-setInterval(() => {
-    IDEA_AUTH_CONTEXT.isLoggedIn();
-}, 1000 * 60 * 5);
+// A token broker and nothing else: no fetch handler, no cache, no offline. It holds the session in
+// memory so every tab shares one sign-in and the refresh token never reaches page script.
+// Take over open tabs as soon as this worker activates (what workbox's clientsClaim() did).
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
 
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type) {
@@ -91,21 +84,6 @@ self.addEventListener('message', (event) => {
                 IDEA_AUTH_CONTEXT.logout().then(status => {
                     event.ports[0].postMessage({
                         status: status
-                    })
-                }).catch(error => {
-                    event.ports[0].postMessage({
-                        error: error
-                    })
-                })
-                break
-            case Constants.ServiceWorker.IDEA_HTTP_FETCH:
-                IDEA_AUTH_CONTEXT.fetch(
-                    event.data.options.url,
-                    event.data.options.options,
-                    (typeof event.data.options.isPublic !== 'undefined') ? event.data.options.isPublic : false
-                ).then(response => {
-                    event.ports[0].postMessage({
-                        response: response
                     })
                 }).catch(error => {
                     event.ports[0].postMessage({

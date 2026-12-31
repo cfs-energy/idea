@@ -120,6 +120,8 @@ setting() {
 MARKER="${PBS_HOME}/.idea-server-configured"
 if [[ "${PBS_CREATE}" == 1 && ! -f "${MARKER}" ]]; then
   log "applying the scheduler's PBS server configuration"
+  # shortcut: anonymous_metrics stays defined so job scripts that still pass
+  # -l anonymous_metrics= are accepted; remove it in the release after 26.12.2.
   cat > "${PBS_HOME}/server_priv/resourcedef" <<'RESOURCEDEF'
 anonymous_metrics type=string
 availability_zone type=string

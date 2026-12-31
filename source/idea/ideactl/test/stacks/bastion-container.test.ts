@@ -232,6 +232,19 @@ for (const [what, keys] of [
   });
 }
 
+test('the bastion task role restricts its DynamoDB KMS grant to DynamoDB via kms:ViaService', () => {
+  const resources = resourcesOf(synthBastion({ 'cluster.dynamodb.kms_key_id': 'table-key-id' }));
+  const role = byType(resources, 'AWS::IAM::Role').find(([, resource]) => resource.Properties.RoleName.includes('bastion-host-task-role'))!;
+  const statements = byType(resources, 'AWS::IAM::Policy').filter(([, policy]) => policy.Properties.Roles.some((entry: any) => entry.Ref === role[0]))
+    .flatMap(([, policy]) => policy.Properties.PolicyDocument.Statement);
+  const tableKey = statements.filter((entry: any) => JSON.stringify(entry.Resource).includes('table-key-id'));
+  assert.equal(tableKey.length, 1, JSON.stringify(statements));
+  assert.deepEqual(tableKey[0].Action, ['kms:Decrypt', 'kms:GenerateDataKey']);
+  const viaService = tableKey[0].Condition?.StringEquals?.['kms:ViaService'];
+  assert.ok(viaService, JSON.stringify(tableKey[0]));
+  assert.match(JSON.stringify(viaService), /dynamodb\./);
+});
+
 for (const digest of [undefined, 'a'.repeat(64)]) {
   test(`the bastion task carries the configured site hook digest (${digest === undefined ? 'unset' : 'set'})`, () => {
     const resources = resourcesOf(synthBastion(digest === undefined ? {} : { 'bastion-host.site_hook_sha256': digest }));
@@ -246,3 +259,9 @@ for (const digest of ['not-a-digest', 'a'.repeat(63)]) {
     assert.throws(() => synthBastion({ 'bastion-host.site_hook_sha256': digest }), /must be empty or a 64-character hex SHA-256/);
   });
 }
+
+test('bastion scratch folders have a size limit on top of the memory kept for sessions', () => {
+  const container = one(resourcesOf(synthBastion()), 'AWS::ECS::TaskDefinition')[1].Properties.ContainerDefinitions[0];
+  assert.deepEqual(container.LinuxParameters.Tmpfs.map((entry: any) => [entry.ContainerPath, entry.Size]), [['/tmp', 1024], ['/var/tmp', 1024]]);
+  assert.equal(container.Memory, container.MemoryReservation + 2048);
+});

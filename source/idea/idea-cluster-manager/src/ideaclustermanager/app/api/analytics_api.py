@@ -36,21 +36,53 @@ class AnalyticsAPI(BaseAPI):
     def __init__(self, context: ideaclustermanager.AppContext):
         self.context = context
 
+    ALLOWED_QUERY_KEYS = frozenset({'index', 'body'})
+    FORBIDDEN_BODY_KEYS = frozenset({'index', 'indices', '_index', 'indices_boost'})
+    MAX_BODY_DEPTH = 32
+
+    @classmethod
+    def _reject_cross_index_body(cls, value, depth: int = 0) -> None:
+        if depth > cls.MAX_BODY_DEPTH:
+            raise exceptions.invalid_params('query body is nested too deeply')
+        if isinstance(value, dict):
+            for key, nested in value.items():
+                if isinstance(key, str) and key.lower() in cls.FORBIDDEN_BODY_KEYS:
+                    raise exceptions.unauthorized_access(
+                        'Cross-index query clauses are not permitted'
+                    )
+                cls._reject_cross_index_body(nested, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                cls._reject_cross_index_body(item, depth + 1)
+
     def opensearch_query(self, context: ApiInvocationContext):
         """
         Send Raw ElasticSearch Query and Search Request
         """
         request = context.get_request_payload_as(OpenSearchQueryRequest)
-        if Utils.is_empty(request.data):
+        if not isinstance(request.data, dict) or Utils.is_empty(request.data):
             raise exceptions.invalid_params('data is required')
+
+        extra_keys = set(request.data.keys()) - self.ALLOWED_QUERY_KEYS
+        if extra_keys:
+            raise exceptions.invalid_params('data accepts only the index and body keys')
+
         alias = self.context.config().get_string(
             f'{constants.MODULE_VIRTUAL_DESKTOP_CONTROLLER}.opensearch.dcv_session.alias'
         )
         if Utils.is_empty(alias) or request.data.get('index') != alias:
             raise exceptions.unauthorized_access()
 
+        search_kwargs = {'index': alias}
+        if 'body' in request.data:
+            body = request.data['body']
+            if not isinstance(body, dict):
+                raise exceptions.invalid_params('body must be a JSON object')
+            self._reject_cross_index_body(body)
+            search_kwargs['body'] = body
+
         result = self.context.analytics_service().os_client.os_client.search(
-            **request.data
+            **search_kwargs
         )
 
         context.success(OpenSearchQueryResult(data=result))

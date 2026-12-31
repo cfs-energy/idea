@@ -208,3 +208,52 @@ def test_a_first_sign_in_keeps_its_password_when_marking_the_email_fails():
     )
     assert result.auth is not None
     pool.password_updated.assert_called_once_with('user')
+
+
+@pytest.mark.parametrize(
+    'control, refusals, written',
+    [
+        ('544', 0, [b'512']),
+        # disabled stays disabled
+        ('546', 0, [b'514']),
+        # the domain controller has not seen the new password yet
+        ('544', 2, [b'512'] * 3),
+        ('512', 0, []),
+        # never accepted: logged, and the password change still stands
+        ('544', 99, None),
+    ],
+)
+def test_a_password_change_makes_the_account_require_one(
+    monkeypatch, control, refusals, written
+):
+    import ldap
+    from ideaclustermanager.app.accounts.ldapclient import active_directory_client
+
+    now = [0.0]
+    monkeypatch.setattr(
+        active_directory_client,
+        'time',
+        Mock(
+            monotonic=lambda: now[0],
+            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+        ),
+    )
+    client = object.__new__(active_directory_client.ActiveDirectoryClient)
+    client.context = Mock()
+    client.context.config().get_string.return_value = 'aws_managed_activedirectory'
+    client.logger = Mock()
+    client.options = Mock(directory_id='d-1')
+    client.build_user_dn = lambda username: f'cn={username}'
+    client.get_user = Mock(return_value={'user_account_control': int(control)})
+    client.modify_s = Mock(
+        side_effect=[ldap.UNWILLING_TO_PERFORM()] * refusals + [None]
+    )
+    client.change_password('user', 'marker')
+    client.context.aws().ds().reset_user_password.assert_called_once()
+    values = [call.args[1][0][2][0] for call in client.modify_s.call_args_list]
+    if written is None:
+        client.logger.warning.assert_called_once()
+        assert now[0] <= 12
+    else:
+        assert values == written
+        client.logger.warning.assert_not_called()

@@ -16,7 +16,7 @@ Apps and Data use Amazon EFS. FSx for Lustre is not supported for either: the co
 * For Scale-Out computing workloads, additional Applications (eg. OpenMPI or IntelMPI, Python, Solvers etc) can be installed on shared-storage, and can be leveraged by Compute Nodes.
 * Default Configuration:
   * Apps storage is mounted on **/apps** mount path, and is configurable.
-  * Amazon EFS is used as the default storage provider for Apps storage.
+  * Amazon EFS is used as the default storage provider for Apps storage, mounted over TLS with `efs _netdev,noresvport,tls 0 0` on new clusters.
   * A custom CloudWatch monitoring rules and Lambda function is deployed for EFS Apps storage volumes, which help monitor the throughput of the file system and dynamically adjust the throughput mode to **provisioned** or **bursting**.
 
 #### Data
@@ -25,7 +25,7 @@ Apps and Data use Amazon EFS. FSx for Lustre is not supported for either: the co
 * Additional directories for project/group level file shares can be created on Data Storage.
 * Default Configuration:
   * Data storage is mounted on **/data** mount path, and is configurable.
-  * Amazon EFS is used as default storage provider for Apps.
+  * Amazon EFS is used as default storage provider for Data storage, mounted over TLS with `efs _netdev,noresvport,tls 0 0` on new clusters.
   * To save cost, EFS Lifecycle policy is set to move data to Infrequently Accessed storage class after **30 days.**
 
 ## Scope
@@ -372,7 +372,32 @@ Removing a file system from IDEA won't trigger a file system deletion. Make sure
 
 ### Amazon EFS
 
-New EFS Configuration
+#### Encryption in transit
+
+New clusters configure Amazon EFS shares (`apps`, `data`, and newly added EFS shares) with `mount_options: "efs _netdev,noresvport,tls 0 0"`:
+
+* **Linux hosts** (virtual desktops, compute nodes, and AMI builders) install `amazon-efs-utils` and mount through the EFS mount helper (`efs-proxy`). The mount helper supplies `nfsvers=4.1`, `rsize=1048576`, `wsize=1048576`, `hard`, `timeo=600`, `retrans=2`, and `noresvport` automatically alongside TLS encryption in transit.
+* **Control-plane containers** (`bastion-host`, `cluster-manager`, `scheduler`, and `virtual-desktop-controller` ECS tasks) read `tls` from `shared-storage.<name>.mount_options` and set `transitEncryption: ENABLED` on each EFS task volume.
+* **IAM mount authorization (`iam`) is omitted by default.** Adding `iam` changes mount authorization on existing or restricted file systems and requires `elasticfilesystem:ClientMount`, `elasticfilesystem:ClientWrite`, and `elasticfilesystem:ClientRootAccess` on every mounting role (including `project-role-boundary` for project-scoped hosts). Add `iam` only after granting those permissions.
+
+##### Enabling EFS TLS on an existing cluster
+
+`upgrade-cluster` never overwrites a stored `shared-storage.<name>.mount_options` value. To enable EFS encryption in transit on an existing cluster:
+
+1. Set `mount_options` for each EFS share (for example `apps` and `data`):
+
+```bash
+ideactl config set \
+  shared-storage.apps.mount_options="efs _netdev,noresvport,tls 0 0" \
+  shared-storage.data.mount_options="efs _netdev,noresvport,tls 0 0" \
+  --cluster-name <CLUSTER_NAME> \
+  --aws-region <REGION>
+```
+
+2. Deploy every control-plane module that mounts the share (`bastion-host`, `cluster-manager`, `scheduler`, and `virtual-desktop-controller`). Each deployment updates the module's ECS task definition with `transitEncryption: ENABLED` and rolls the ECS service, so control-plane tasks remount over TLS automatically.
+3. For Linux EC2 hosts (virtual desktops and compute nodes), the updated setting takes effect on **new** hosts only. Hosts already mounted keep their existing plain NFSv4 mount in `/etc/fstab` until they are replaced or remounted by hand: stop processes with open files on the mount, confirm `amazon-efs-utils` is installed, update the `/etc/fstab` entry to `efs _netdev,noresvport,tls,nodev 0 0`, unmount the share, and run `mount -a`. If you bake custom desktop or compute AMIs and baked them before any EFS share existed on the cluster, re-bake them so `amazon-efs-utils` is present on boot.
+
+#### New EFS Configuration
 
 ```
 demo:
@@ -381,7 +406,7 @@ demo:
   scope:
   - cluster
   mount_dir: /demo
-  mount_options: nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0
+  mount_options: efs _netdev,noresvport,tls 0 0
   efs:
     kms_key_id: ~
     encrypted: true
@@ -403,7 +428,7 @@ demo:
   scope:
     - cluster
   mount_dir: /demo
-  mount_options: nfs4 nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport 0 0
+  mount_options: efs _netdev,noresvport,tls 0 0
   efs:
     use_existing_fs: true
     file_system_id: fs-05b067d4a78e0fb29

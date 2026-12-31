@@ -125,3 +125,65 @@ def test_another_module_administrator_is_refused():
             ['scheduler-administrators-module-group'],
             {'index': ALIAS, 'body': BODY},
         )
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'params': {'index': 'other-index'}},
+        {'headers': {'x-custom': '1'}},
+        {'ignore': [404]},
+        {'q': '*:*'},
+        {'routing': 'shard-1'},
+    ],
+)
+def test_extra_top_level_keys_are_refused(extra):
+    env = environment()
+    with pytest.raises(exceptions.SocaException):
+        query(env, ['administrators'], {'index': ALIAS, 'body': BODY, **extra})
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        {
+            'query': {
+                'bool': {
+                    'filter': [
+                        {
+                            'terms': {
+                                'owner': {
+                                    'index': 'sample-other-index',
+                                    'id': 'doc-1',
+                                    'path': 'users',
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            'query': {
+                'percolate': {
+                    'field': 'query',
+                    'index': 'sample-other-index',
+                    'id': 'doc-1',
+                }
+            }
+        },
+        {
+            'query': {
+                'more_like_this': {
+                    'like': [{'_index': 'sample-other-index', '_id': 'doc-1'}]
+                }
+            }
+        },
+        {'query': {'indices': {'indices': ['sample-other-index'], 'query': {}}}},
+        {'indices_boost': [{'sample-other-index': 1.5}]},
+    ],
+)
+def test_cross_index_query_bodies_are_refused(body):
+    env = environment()
+    with pytest.raises(exceptions.SocaException):
+        query(env, ['administrators'], {'index': ALIAS, 'body': body})

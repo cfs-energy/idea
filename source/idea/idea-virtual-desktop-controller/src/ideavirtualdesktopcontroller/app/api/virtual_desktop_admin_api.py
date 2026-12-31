@@ -24,8 +24,6 @@ from ideadatamodel import (
     BatchCreateSessionResponse,
     GetSessionConnectionInfoRequest,
     GetSessionConnectionInfoResponse,
-    GetSessionScreenshotRequest,
-    GetSessionScreenshotResponse,
     UpdateSessionRequest,
     UpdateSessionResponse,
     SetSessionCleanupExemptionRequest,
@@ -144,8 +142,8 @@ APP_TOKEN_NAMESPACE_ACCESS: Dict[str, str] = {
 }
 
 
-# an update naming only these changes the stack's status alone
-STATUS_ONLY_STACK_FIELDS = {'stack_id', 'base_os', 'enabled'}
+# an update naming only these changes the stack's status or sunset override alone
+STATUS_ONLY_STACK_FIELDS = {'stack_id', 'base_os', 'enabled', 'allow_sunset_os'}
 
 
 # the identity tags written only at launch, which no project tag may replace
@@ -181,7 +179,6 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
             'VirtualDesktopAdmin.StopSessions': self.stop_sessions,
             'VirtualDesktopAdmin.RebootSessions': self.reboot_sessions,
             'VirtualDesktopAdmin.ResumeSessions': self.resume_sessions,
-            'VirtualDesktopAdmin.GetSessionScreenshot': self.get_session_screenshots,
             'VirtualDesktopAdmin.GetSessionConnectionInfo': self.get_session_connection_info,
             'VirtualDesktopAdmin.CreateSoftwareStack': self.create_software_stack,
             'VirtualDesktopAdmin.UpdateSoftwareStack': self.update_software_stack,
@@ -409,7 +406,9 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
                 return
             session = self.complete_create_session_request(session, context)
             session.is_launched_by_admin = True
-            session = self.session_utils.create_session(session)
+            session = self.session_utils.create_session(
+                session, progress=self.launch_progress(context)
+            )
             if Utils.is_empty(session.failure_reason):
                 context.success(CreateSessionResponse(session=session))
             else:
@@ -432,7 +431,9 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
 
         session = self.complete_create_session_request(session, context)
         session.is_launched_by_admin = True
-        session = self.session_utils.create_session(session)
+        session = self.session_utils.create_session(
+            session, progress=self.launch_progress(context)
+        )
         if Utils.is_empty(session.failure_reason):
             context.success(CreateSessionResponse(session=session))
         else:
@@ -467,34 +468,6 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
             BatchCreateSessionResponse(success=valid_sessions, failed=failed_sessions)
         )
 
-    def get_session_screenshots(self, context: ApiInvocationContext):
-        screenshots = context.get_request_payload_as(
-            GetSessionScreenshotRequest
-        ).screenshots
-        valid_screenshots = []
-        fail_list = []
-
-        for screenshot in screenshots:
-            screenshot, is_valid = self.validate_get_session_screenshot_request(
-                screenshot
-            )
-            if is_valid:
-                valid_screenshots.append(screenshot)
-            else:
-                fail_list.append(screenshot)
-
-        valid_screenshots = self.complete_get_session_screenshots_request(
-            valid_screenshots, context
-        )
-        success_list, fail_list_response = self._get_session_screenshots(
-            valid_screenshots
-        )
-        fail_list.extend(fail_list_response)
-
-        context.success(
-            GetSessionScreenshotResponse(success=success_list, failed=fail_list)
-        )
-
     def get_software_stack_info(self, context: ApiInvocationContext):
         stack_id = context.get_request_payload_as(GetSoftwareStackInfoRequest).stack_id
         if Utils.is_empty(stack_id):
@@ -505,7 +478,9 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
 
         context.success(
             GetSoftwareStackInfoResponse(
-                software_stack=self._get_software_stack_info(stack_id)
+                software_stack=self._annotate_software_stack(
+                    self._get_software_stack_info(stack_id)
+                )
             )
         )
 
@@ -716,11 +691,11 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
         new_software_stack = context.get_request_payload_as(
             UpdateSoftwareStackRequest
         ).software_stack
-        # a request naming only the stack and its status changes the status alone, so a
-        # toggle sent from an older listing cannot restore that listing's other fields
+        # a request naming only the stack and its status or sunset override changes those alone,
+        # so a toggle sent from an older listing cannot restore that listing's other fields
         if (
             new_software_stack is not None
-            and 'enabled' in new_software_stack.model_fields_set
+            and ({'enabled', 'allow_sunset_os'} & new_software_stack.model_fields_set)
             and new_software_stack.model_fields_set <= STATUS_ONLY_STACK_FIELDS
         ):
             self._set_software_stack_status(context, new_software_stack)
@@ -827,6 +802,8 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
 
         if new_software_stack.image_pinned is not None:
             old_software_stack.image_pinned = new_software_stack.image_pinned
+        if new_software_stack.allow_sunset_os is not None:
+            old_software_stack.allow_sunset_os = new_software_stack.allow_sunset_os
 
         # Explicitly handle allowed_instance_types, including empty lists
         # This ensures that when users clear all instance types, the change persists
@@ -911,6 +888,7 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
                 ).project
             )
         new_software_stack.projects = ss_projects
+        self._annotate_software_stack(new_software_stack)
 
         context.success(UpdateSoftwareStackResponse(software_stack=new_software_stack))
 
@@ -1293,13 +1271,10 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
     def _set_software_stack_status(
         self, context: ApiInvocationContext, request: VirtualDesktopSoftwareStack
     ):
-        if (
-            Utils.is_any_empty(request.stack_id, request.base_os)
-            or request.enabled is None
+        if Utils.is_any_empty(request.stack_id, request.base_os) or (
+            request.enabled is None and request.allow_sunset_os is None
         ):
-            request.failure_reason = (
-                'software_stack.stack_id, base_os and enabled are required'
-            )
+            request.failure_reason = 'software_stack.stack_id, base_os, and enabled or allow_sunset_os are required'
             context.fail(
                 message=request.failure_reason,
                 error_code=errorcodes.INVALID_PARAMS,
@@ -1307,8 +1282,10 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
             )
             return
         try:
-            software_stack = self.software_stack_db.set_enabled(
-                request, request.enabled
+            software_stack = self.software_stack_db.set_status_fields(
+                request,
+                enabled=request.enabled,
+                allow_sunset_os=request.allow_sunset_os,
             )
         except ClientError as e:
             if e.response['Error']['Code'] != 'ConditionalCheckFailedException':
@@ -1322,6 +1299,7 @@ class VirtualDesktopAdminAPI(VirtualDesktopAPI):
                 payload=UpdateSoftwareStackResponse(software_stack=request),
             )
             return
+        self._annotate_software_stack(software_stack)
         context.success(UpdateSoftwareStackResponse(software_stack=software_stack))
 
     def create_software_stack(self, context: ApiInvocationContext):

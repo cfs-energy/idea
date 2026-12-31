@@ -13,7 +13,7 @@ import ideascheduler
 from ideasdk.service import SocaService
 from ideasdk.utils import Utils
 
-from ideadatamodel import exceptions, errorcodes
+from ideadatamodel import constants, exceptions, errorcodes
 from ideadatamodel.scheduler import (
     HpcQueueProfile,
     SocaQueueManagementParams,
@@ -249,8 +249,43 @@ class HpcQueueProfilesService(SocaService, HpcQueueProfilesServiceProtocol):
         for queue in queue_profile.queues:
             self.context.cache().short_term().delete(f'queue-profile.queue.{queue}')
 
+    @staticmethod
+    def _refuse_sunset_base_os(
+        queue_profile: HpcQueueProfile,
+        existing: Optional[HpcQueueProfile] = None,
+    ) -> None:
+        base_os = (
+            queue_profile.default_job_params.base_os
+            if queue_profile.default_job_params is not None
+            else None
+        )
+        base_os = getattr(base_os, 'value', base_os) or ''
+        replacement = constants.SUNSET_BASEOS.get(base_os)
+        if replacement is None:
+            return
+        if existing is not None:
+            existing_os = (
+                existing.default_job_params.base_os
+                if existing.default_job_params is not None
+                else None
+            )
+            existing_os = getattr(existing_os, 'value', existing_os) or ''
+            if existing_os == base_os:
+                return
+        allow = (
+            queue_profile.allow_sunset_os
+            if queue_profile.allow_sunset_os is not None
+            else (existing.allow_sunset_os if existing is not None else False)
+        )
+        if not allow:
+            raise exceptions.invalid_params(
+                f'{base_os} is no longer offered for new queue profiles. '
+                f'Choose {replacement}, or set allow_sunset_os to true to use it anyway.'
+            )
+
     def create_queue_profile(self, queue_profile: HpcQueueProfile) -> HpcQueueProfile:
         self.validate_and_sanitize_queue_profile(queue_profile)
+        self._refuse_sunset_base_os(queue_profile)
 
         existing = self.queue_profile_dao.get_queue_profile_by_name(queue_profile.name)
         if existing is not None:
@@ -405,6 +440,8 @@ class HpcQueueProfilesService(SocaService, HpcQueueProfilesServiceProtocol):
         )
         if existing_queue_profile is None:
             raise exceptions.invalid_params('queue_profile not found')
+
+        self._refuse_sunset_base_os(queue_profile, existing_queue_profile)
 
         db_updates = self.queue_profile_dao.convert_to_db(queue_profile)
 

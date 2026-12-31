@@ -59,8 +59,8 @@ function build(name) {
     env = env.includes('REACT_APP_IDEA_RELEASE_VERSION=') ? env.replace(/^REACT_APP_IDEA_RELEASE_VERSION=.*$/m, setting) : `${env}\n${setting}\n`;
     writeFileSync(envFile, env);
     if (process.env.IDEA_SKIP_WEB_BUILD !== '1') {
-      run('yarn', ['install', '--frozen-lockfile'], { cwd: web });
-      run('yarn', ['build'], { cwd: web });
+      run('npm', ['ci', '--strict-allow-scripts', '--no-audit', '--no-fund'], { cwd: web });
+      run('npm', ['run', 'build'], { cwd: web });
     }
     if (!existsSync(join(web, 'build'))) throw new Error('Web build is missing');
     copy(join(web, 'build'), join(output, 'webapp'));

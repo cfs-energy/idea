@@ -22,8 +22,11 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 import { ArnBuilder } from '../../config/arn-builder.ts';
 import type { ClusterConfig } from '../../config/cluster-config.ts';
+import { isEmpty } from '../../config/cluster-config.ts';
+import { IDEA_SIGNING_KEY_ARN_KEY, REMOVE_USER_POOL_CONTEXT, hasUserPool } from '../../config/user-pool-access.ts';
 import type { StackBuildProps } from '../app.ts';
 import { IdeaBaseStack } from '../base-stack.ts';
+import { openSearchTaskStatement } from '../constructs/analytics.ts';
 import { IDEA_TAG_CLUSTER_NAME, IDEA_TAG_MODULE_ID, IDEA_TAG_MODULE_NAME } from '../constructs/base.ts';
 import { InstanceProfile, ManagedPolicy, Policy, Role, SQSQueue } from '../constructs/common.ts';
 import {
@@ -43,12 +46,19 @@ import {
   containerImage,
   dockerLabels,
   grantInjectedSecret,
+  internalAlbCertificate,
   healthCheckGrace,
   roleSizing,
   taskStartAllowance,
   type ContainerScope,
 } from '../constructs/container.ts';
-import { OAuthClientIdAndSecret } from '../constructs/directory-service.ts';
+import {
+  buildLocalServiceClient,
+  buildServiceTokenClient,
+  OAuthClientIdAndSecret,
+  serviceTokenApi,
+  serviceTokenSettings,
+} from '../constructs/directory-service.ts';
 import {
   ExistingSocaCluster
 } from '../constructs/existing-resources.ts';
@@ -78,10 +88,14 @@ function requiredList(config: ClusterConfig, key: string): string[] {
 export class SchedulerStack extends IdeaBaseStack {
   readonly cluster: ExistingSocaCluster;
   readonly arnBuilder: ArnBuilder;
-  readonly userPool: cognito.IUserPool;
+  readonly userPool: cognito.IUserPool | undefined;
   private readonly schedulerHostname: string;
 
-  oauth2ClientSecret!: OAuthClientIdAndSecret;
+  oauth2ClientSecret: OAuthClientIdAndSecret | undefined;
+  serviceTokenClient: { readonly clientId: { readonly ref: string }; readonly clientSecret: { readonly ref: string } } | undefined;
+  private serviceTokenScopes: string[] | undefined;
+  /** Service tokens come from the Cognito API, not the user pool domain. */
+  private readonly tokenApi: boolean;
   /** Managed policies attached to the scheduler task role; see `buildIamRoles`. */
   schedulerManagedPolicies!: ManagedPolicy[];
   computeNodeRole!: Role;
@@ -99,7 +113,7 @@ export class SchedulerStack extends IdeaBaseStack {
   private containerTaskRole?: iam.Role;
   private containerTargetGroups: elbv2.ApplicationTargetGroup[] = [];
 
-  constructor(props: StackBuildProps) {
+  constructor(props: StackBuildProps, tokenApi = false) {
     super({
       scope: props.app,
       ctx: props.ctx,
@@ -108,6 +122,7 @@ export class SchedulerStack extends IdeaBaseStack {
       terminationProtection: props.terminationProtection,
       env: props.env,
     });
+    this.tokenApi = tokenApi;
 
     const hostname = this.context.config.getString('scheduler.hostname', undefined, {
       moduleId: this.moduleId,
@@ -117,12 +132,17 @@ export class SchedulerStack extends IdeaBaseStack {
     this.cluster = new ExistingSocaCluster(this.context, this.stack);
     this.arnBuilder = new ArnBuilder(this.context.config);
 
-    this.userPool = this.lookupUserPool();
+    const removingPool = String(this.stack.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+    if (!removingPool && hasUserPool(this.context.config)) {
+      this.userPool = this.lookupUserPool();
+    }
 
     // the host hooks' checksums are read by the compute node and bake bootstraps; refuse a bad one here
     checkSiteHookSettings(this.context.config, this.stack, HOST_SITE_HOOK_KEYS.scheduler);
     this.buildOauth2Client();
-    this.buildAccessControlGroups(this.userPool);
+    if (this.userPool !== undefined) {
+      this.buildAccessControlGroups(this.userPool);
+    }
     this.buildSqsQueue();
     this.buildIamRoles();
     this.buildSecurityGroups();
@@ -148,6 +168,26 @@ export class SchedulerStack extends IdeaBaseStack {
   }
 
   buildOauth2Client(): void {
+    const scopes = [
+      `${this.moduleId}/read`,
+      `${this.moduleId}/write`,
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`,
+      // compute image validation creates its service user and hidden project
+      // (Accounts.CreateUser, Projects.CreateProject) on a cluster without the desktop
+      // controller; the cluster manager has no narrower scope for that
+      `${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`,
+    ];
+    const hasIdeaSigningKey = !isEmpty(this.context.config.getString(IDEA_SIGNING_KEY_ARN_KEY));
+
+    if (this.userPool === undefined) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_SCHEDULER,
+      });
+      this.serviceTokenScopes = scopes;
+      return;
+    }
+
     const resourceServer = this.userPool.addResourceServer('resource-server', {
       identifier: this.moduleId,
       scopes: [
@@ -162,15 +202,7 @@ export class SchedulerStack extends IdeaBaseStack {
       idTokenValidity: Duration.hours(1),
       oAuth: {
         flows: { clientCredentials: true },
-        scopes: [
-          cognito.OAuthScope.custom(`${this.moduleId}/read`),
-          cognito.OAuthScope.custom(`${this.moduleId}/write`),
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/read`),
-          // compute image validation creates its service user and hidden project
-          // (Accounts.CreateUser, Projects.CreateProject) on a cluster without the desktop
-          // controller; the cluster manager has no narrower scope for that
-          cognito.OAuthScope.custom(`${this.context.config.moduleId(MODULE_CLUSTER_MANAGER)}/write`),
-        ],
+        scopes: scopes.map((scope) => cognito.OAuthScope.custom(scope)),
       },
       refreshTokenValidity: Duration.days(30),
       userPoolClientName: this.moduleId,
@@ -188,6 +220,23 @@ export class SchedulerStack extends IdeaBaseStack {
       client.userPoolClientId,
       clientSecret,
     );
+    this.serviceTokenClient = buildServiceTokenClient(this.context, this.stack, {
+      userPoolId: this.userPool.userPoolId,
+      moduleId: this.moduleId,
+      moduleName: MODULE_SCHEDULER,
+      scopes,
+      resourceServers: [resourceServer],
+      tokenApi: this.tokenApi,
+    });
+    if (this.serviceTokenClient === undefined && hasIdeaSigningKey) {
+      this.serviceTokenClient = buildLocalServiceClient(this.context, this.stack, {
+        moduleId: this.moduleId,
+        moduleName: MODULE_SCHEDULER,
+      });
+    }
+    if (hasIdeaSigningKey) {
+      this.serviceTokenScopes = scopes;
+    }
   }
 
   buildIamRoles(): void {
@@ -422,6 +471,8 @@ export class SchedulerStack extends IdeaBaseStack {
       }));
       grantInjectedSecret(scope, taskRole, datadogSecretArn);
     }
+    const openSearchStatement = openSearchTaskStatement(this.context.config);
+    if (openSearchStatement !== undefined) taskRole.addToPrincipalPolicy(openSearchStatement);
     const executionRole = buildExecutionRole(
       scope,
       'scheduler-task-execution-role',
@@ -433,6 +484,7 @@ export class SchedulerStack extends IdeaBaseStack {
     });
     const logGroupName = `/${this.clusterName}/${this.moduleId}`;
     const container = taskDefinition.addContainer('scheduler-container', {
+      secrets: { IDEA_INTERNAL_ALB_CERTIFICATE_PEM: internalAlbCertificate(scope, executionRole, 'scheduler') },
       cpu: sizing.cpu,
       dockerLabels: dockerLabels(scope, 'scheduler'),
       environment: {
@@ -703,8 +755,18 @@ export class SchedulerStack extends IdeaBaseStack {
       clusterSettings['service_name'] = this.containerServiceName;
     }
 
-    clusterSettings['client_id'] = this.oauth2ClientSecret.clientId.ref;
-    clusterSettings['client_secret'] = this.oauth2ClientSecret.clientSecret.ref;
+    if (this.oauth2ClientSecret !== undefined) {
+      clusterSettings['client_id'] = this.oauth2ClientSecret.clientId.ref;
+      clusterSettings['client_secret'] = this.oauth2ClientSecret.clientSecret.ref;
+    }
+    Object.assign(
+      clusterSettings,
+      serviceTokenSettings(
+        this.serviceTokenClient as OAuthClientIdAndSecret | undefined,
+        this.userPool === undefined ? undefined : this.tokenApi,
+        this.serviceTokenScopes,
+      ),
+    );
     clusterSettings['security_group_id'] = this.schedulerSecurityGroup.securityGroupId;
     clusterSettings['compute_node_security_group_ids'] = [this.computeNodeSecurityGroup.securityGroupId];
     clusterSettings['compute_node_iam_role_arn'] = this.computeNodeRole.roleArn;
@@ -726,6 +788,10 @@ export class SchedulerStack extends IdeaBaseStack {
   }
 }
 
-export function buildStack(props: StackBuildProps): void {
-  new SchedulerStack(props);
+export async function buildStack(props: StackBuildProps): Promise<void> {
+  const removingPool = String(props.app.node.tryGetContext(REMOVE_USER_POOL_CONTEXT) ?? '') === 'true';
+  const tokenApi = !removingPool && hasUserPool(props.ctx.config)
+    ? await serviceTokenApi(props.ctx, props.app)
+    : false;
+  new SchedulerStack(props, tokenApi);
 }

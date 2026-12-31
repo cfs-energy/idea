@@ -20,17 +20,14 @@ test('P-11 P-52 P-55 P-56: ECS-only guidance names the recovery release and exis
   assert.match(commands, /ecs-control-plane\.md#spend-and-storage/);
 });
 
-test('P-65: ECS generation and parity tooling no longer advertise a host switch', () => {
+test('P-65: ECS generation no longer advertises a host switch', () => {
   assert.doesNotMatch(read('src/config/generator.ts'), /if \(containers/);
   assert.doesNotMatch(read('src/config/values.ts'), /g\.enableEcs\(\) &&|and enable_ecs = true/);
-  assert.doesNotMatch(read('tools/parity/upgrade-dry-run.ts'), /enable-ecs/);
 });
 
-
-test('R3-A-7: the retired host scheduler oracle cannot run in private parity', () => {
+test('R3-A-7: the retired host scheduler oracle stays deleted', () => {
   assert.equal(existsSync(join(pkg, 'test/stacks/scheduler-oracle.test.ts')), false);
-  assert.match(read('test/stacks/ecs-sunset-parity.test.ts'), /all eleven ECS module templates match/);
-  assert.match(read('scripts/private-parity.sh'), /test\/\*\*\/\*\.test\.ts/);
+  assert.match(read('test/stacks/ecs-template-baseline.test.ts'), /all eleven ECS module templates match/);
 });
 
 test('S-26 S-27: completion guidance and replace targets match ECS-only behavior', () => {

@@ -10,7 +10,12 @@
 #  and limitations under the License.
 
 import ideasdk.app
-from ideasdk.auth import TokenService, TokenServiceOptions
+from ideasdk.auth import (
+    TokenService,
+    TokenServiceOptions,
+    is_idea_token_issuer,
+    service_token_options,
+)
 from ideadatamodel import constants
 from ideasdk.server import SocaServerOptions
 from ideasdk.client import (
@@ -93,11 +98,12 @@ class SchedulerApp(ideasdk.app.SocaApp):
 
     def app_initialize(self):
         group_name_helper = GroupNameHelper(self.context)
+        cognito_required = not is_idea_token_issuer(self.context.config())
         provider_url = self.context.config().get_string(
-            'identity-provider.cognito.provider_url', required=True
+            'identity-provider.cognito.provider_url', required=cognito_required
         )
         domain_url = self.context.config().get_string(
-            'identity-provider.cognito.domain_url', required=True
+            'identity-provider.cognito.domain_url'
         )
         administrators_group_name = group_name_helper.get_cluster_administrators_group()
         managers_group_name = group_name_helper.get_cluster_managers_group()
@@ -105,10 +111,10 @@ class SchedulerApp(ideasdk.app.SocaApp):
             constants.MODULE_CLUSTER_MANAGER
         )
         client_id = self.context.config().get_secret(
-            'scheduler.client_id', required=True
+            'scheduler.client_id', required=cognito_required
         )
         client_secret = self.context.config().get_secret(
-            'scheduler.client_secret', required=True
+            'scheduler.client_secret', required=cognito_required
         )
 
         self.context.token_service = TokenService(
@@ -121,8 +127,12 @@ class SchedulerApp(ideasdk.app.SocaApp):
                 client_credentials_scope=[f'{cluster_manager_module_id}/read'],
                 administrators_group_name=administrators_group_name,
                 managers_group_name=managers_group_name,
+                **service_token_options(
+                    self.context.config(), constants.MODULE_SCHEDULER
+                ),
             ),
         )
+        self.context.token_service.check_service_token()
 
         # clients
         internal_endpoint = self.context.config().get_cluster_internal_endpoint()

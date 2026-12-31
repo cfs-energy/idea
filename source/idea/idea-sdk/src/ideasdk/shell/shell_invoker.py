@@ -11,14 +11,11 @@
 
 from ideasdk.utils import Utils
 
-from typing import List, Optional, Dict, Callable, AnyStr, Union
+from typing import List, Optional, Dict, Callable, AnyStr
 from subprocess import CompletedProcess
 import os
 import pwd
 import subprocess
-import signal
-from threading import RLock
-import time
 
 StreamOutputCallback = Callable[[AnyStr], None]
 
@@ -97,89 +94,6 @@ class ShellInvocationResult:
             else:
                 command = ' '.join(command)
         return command
-
-
-class StreamInvocationProcess:
-    def __init__(
-        self,
-        cmd: Union[List[str], str],
-        callback: StreamOutputCallback,
-        cwd: Optional[str] = None,
-        shell=False,
-        text=True,
-        env: Optional[Dict] = None,
-        start_new_session=False,
-        stop_signal=signal.SIGINT,
-        ignore_keyboard_interrupt=False,
-    ):
-        self._cmd = cmd
-        self._callback = callback
-        self._cwd = cwd
-        self._shell = shell
-        self._text = text
-        self._env = env
-        self._start_new_session = start_new_session
-        self._stop_signal = stop_signal
-        self._ignore_keyboard_interrupt = ignore_keyboard_interrupt
-
-        self._lock = RLock()
-        self._process: Optional[subprocess.Popen] = None
-        self._is_stop_signaled = False
-
-    @property
-    def process(self) -> subprocess.Popen:
-        assert self._process is not None
-        return self._process
-
-    @property
-    def stop_signal(self) -> int:
-        return self._stop_signal
-
-    def send_signal(self, sig: int):
-        assert self._process is not None
-        self._process.send_signal(sig)
-
-    def send_stop_signal(self):
-        assert self._process is not None
-        with self._lock:
-            if self.is_stop_signaled:
-                return
-            self.send_signal(self.stop_signal)
-            self._is_stop_signaled = True
-
-    def send_kill_signal(self):
-        self.send_signal(signal.SIGKILL)
-
-    @property
-    def is_stop_signaled(self) -> bool:
-        return self._is_stop_signaled
-
-    def start_streaming(self) -> int:
-        self._process = subprocess.Popen(
-            args=self._cmd,
-            shell=self._shell,
-            text=self._text,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            cwd=self._cwd,
-            env=self._env,
-            start_new_session=self._start_new_session,
-            encoding='utf-8',
-        )
-        for line in iter(self.process.stdout.readline, ''):
-            try:
-                self._callback(line)
-            except KeyboardInterrupt as e:
-                if self._ignore_keyboard_interrupt:
-                    pass
-                raise e
-        while self.process.poll() is None:
-            time.sleep(0.01)
-        return self.process.poll()
-
-    def wait(self, timeout=None) -> int:
-        assert self._process is not None
-        return self._process.wait(timeout)
 
 
 class ShellInvoker:
@@ -304,26 +218,3 @@ class ShellInvoker:
                 self._logger.error(response)
 
         return response
-
-    def invoke_stream(
-        self,
-        cmd: Union[List[str], str],
-        callback: StreamOutputCallback,
-        shell=False,
-        text=True,
-        env: Optional[Dict] = None,
-        start_new_session=False,
-        stop_signal=signal.SIGINT,
-        ignore_keyboard_interrupt=False,
-    ):
-        return StreamInvocationProcess(
-            cmd=cmd,
-            cwd=self.cwd,
-            callback=callback,
-            shell=shell,
-            text=text,
-            env=env,
-            start_new_session=start_new_session,
-            stop_signal=stop_signal,
-            ignore_keyboard_interrupt=ignore_keyboard_interrupt,
-        )

@@ -28,6 +28,10 @@ from ideadatamodel import (
     ModifyUserResult,
     DeleteUserRequest,
     DeleteUserResult,
+    OpenLocalSignInRequest,
+    OpenLocalSignInResult,
+    CloseLocalSignInRequest,
+    CloseLocalSignInResult,
 )
 from ideaclustermanager.cli import build_cli_context
 from ideasdk.utils import Utils
@@ -37,6 +41,7 @@ from ideaclustermanager.cli.cli_utils import ClusterManagerUtils
 from rich.table import Table
 import click
 import csv
+from datetime import datetime, timezone
 
 
 @click.group()
@@ -154,7 +159,13 @@ def list_users():
 @accounts.command(context_settings=constants.CLICK_SETTINGS)
 @click.option('--username', required=True, help='The Username')
 @click.option('--email', required=True, help='Email Address')
-@click.option('--password', help='Password (Required when setting email-verified)')
+@click.option(
+    '--password',
+    prompt=True,
+    prompt_required=False,
+    hide_input=True,
+    help='Password (Required when setting email-verified). Without a value, asks for it',
+)
 @click.option('--uid', help='UID')
 @click.option('--gid', help='GID')
 @click.option(
@@ -168,12 +179,19 @@ def list_users():
 def create_user(**kwargs):
     """
     create new user account
+
+    Without --sudo, the account can use the portal, desktops and jobs.
     """
+    context = build_cli_context()
+    sudo = Utils.get_value_as_bool('sudo', kwargs, False)
     request = {
         'user': {
             'username': Utils.get_value_as_string('username', kwargs),
             'email': Utils.get_value_as_string('email', kwargs),
-            'sudo': Utils.get_value_as_bool('sudo', kwargs, False),
+            'sudo': sudo,
+            'additional_groups': []
+            if sudo
+            else ClusterManagerUtils.module_users_groups(context),
             'password': Utils.get_value_as_string('password', kwargs),
             'uid': Utils.get_value_as_int('uid', kwargs),
             'gid': Utils.get_value_as_int('gid', kwargs),
@@ -181,7 +199,6 @@ def create_user(**kwargs):
         'email_verified': Utils.get_value_as_bool('email_verified', kwargs, False),
     }
 
-    context = build_cli_context()
     result = context.unix_socket_client.invoke_alt(
         namespace='Accounts.CreateUser',
         payload=CreateUserRequest(**request),
@@ -393,9 +410,7 @@ def batch_create_users(
 
     if not force:
         context.print(user_table)
-        continue_deployment = context.prompt(
-            'Are you sure you want to add these users?'
-        )
+        continue_deployment = click.confirm('Are you sure you want to add these users?')
         if not continue_deployment:
             for new_user in new_users:
                 status_table.add_row(
@@ -410,3 +425,75 @@ def batch_create_users(
 
     create_users_response = ClusterManagerUtils.create_users(new_users, context)
     ClusterManagerUtils.print_create_user_status(create_users_response, context)
+
+
+def _administrator_sign_in_url(context) -> str:
+    try:
+        config = context.config()
+        endpoint = config.get_cluster_external_endpoint()
+        if Utils.is_empty(endpoint):
+            return ''
+        context_path = (
+            config.get_string('cluster-manager.web_resources_context_path', '/') or '/'
+        ).rstrip('/')
+        return f'{endpoint.rstrip("/")}{context_path}/#/auth/administrator'
+    except Exception:
+        return ''
+
+
+@accounts.command(name='open-local-sign-in', context_settings=constants.CLICK_SETTINGS)
+@click.option(
+    '--hours',
+    required=True,
+    type=float,
+    help='Hours to keep cluster administrator local sign-in open',
+)
+@click.option(
+    '--public-key',
+    help='Key that seals the new password. idea-admin.sh local-sign-in open passes it',
+)
+def open_local_sign_in(hours: float, public_key: str):
+    """
+    Open a temporary local sign-in window for the cluster administrator.
+    """
+    context = build_cli_context(cluster_config=True)
+    try:
+        result = context.unix_socket_client.invoke_alt(
+            namespace='Accounts.OpenLocalSignIn',
+            payload=OpenLocalSignInRequest(hours=hours, public_key=public_key),
+            result_as=OpenLocalSignInResult,
+        )
+    except exceptions.SocaException as e:
+        context.error(e.message)
+        raise SystemExit(1)
+
+    until = datetime.fromtimestamp(int(result.open_until), tz=timezone.utc).strftime(
+        '%Y-%m-%d %H:%M:%S UTC'
+    )
+    context.print(f'Local sign-in is open for {result.username} until {until}.')
+    sign_in_url = _administrator_sign_in_url(context)
+    if sign_in_url:
+        context.print(f'Sign in at: {sign_in_url}')
+    if result.readonly_directory:
+        context.print(
+            'The directory is read-only. Use the directory password for this account.'
+        )
+
+
+@accounts.command(name='close-local-sign-in', context_settings=constants.CLICK_SETTINGS)
+def close_local_sign_in():
+    """
+    Close the cluster administrator local sign-in window at once.
+    """
+    context = build_cli_context()
+    try:
+        context.unix_socket_client.invoke_alt(
+            namespace='Accounts.CloseLocalSignIn',
+            payload=CloseLocalSignInRequest(),
+            result_as=CloseLocalSignInResult,
+        )
+    except exceptions.SocaException as e:
+        context.error(e.message)
+        raise SystemExit(1)
+
+    context.print('Local sign-in is closed.')

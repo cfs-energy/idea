@@ -211,10 +211,6 @@ def owner_project_refusal(
     return ADMIN_OWNER_LEFT_PROJECT_MESSAGE if for_admin else OWNER_LEFT_PROJECT_MESSAGE
 
 
-def owner_in_desktop_project(context, session: VirtualDesktopSession) -> bool:
-    return owner_project_refusal(context, session) is None
-
-
 def desktop_cleanup_table_name(context) -> str:
     """where the cluster manager records that a deletion notice was sent"""
     return f'{context.cluster_name()}.{context.module_id()}.desktop-cleanup'
@@ -368,10 +364,14 @@ class VirtualDesktopSessionUtils:
                 )
         self._dcv_health_cursor = result.cursor
 
-    def create_session(self, session: VirtualDesktopSession) -> VirtualDesktopSession:
+    def create_session(
+        self, session: VirtualDesktopSession, progress=None
+    ) -> VirtualDesktopSession:
         # request has been validated and everything.
         try:
-            session.server = self._server_utils.provision_host_for_session(session)
+            session.server = self._server_utils.provision_host_for_session(
+                session, progress=progress
+            )
         except exceptions.SocaException as e:
             # the plain reason built while provisioning. str() would prefix the error code.
             session.failure_reason = e.message
@@ -744,6 +744,9 @@ class VirtualDesktopSessionUtils:
                 f'could not release host {session.server.instance_id} of session '
                 f'{session.idea_session_id}: {Utils.get_value_as_string("ERROR", response)}'
             )
+            return
+        # ERROR alone does not end a run, a desktop can come back from it. this host cannot.
+        self._session_db.history_db.close_runs(session)
 
     def _capture_failed_host(
         self, session: VirtualDesktopSession, failure_reason: str

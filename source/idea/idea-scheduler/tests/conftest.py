@@ -82,7 +82,7 @@ def context(monkeypatch):
         self._cache_refresh_interval = 43200  # 12 hours
         self._cache_last_refresh = Utils.current_time()
         # Create a simple cache-like object that returns the mock instance types
-        from cacheout import Cache
+        from ideasdk.ttl_cache import Cache
 
         self._cache = Cache(maxsize=512, ttl=1296000)  # 15 days TTL
         from threading import RLock

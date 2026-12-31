@@ -33,6 +33,7 @@ from ideadatamodel import (
     SocaFilter,
     SocaListingPayload,
     SocaPaginator,
+    constants,
 )
 from ideadatamodel.virtual_desktop.virtual_desktop_model import (
     VirtualDesktopGPU,
@@ -221,6 +222,11 @@ class VirtualDesktopSoftwareStackDB(VirtualDesktopNotifiableDB, OpenSearchableDB
             software_stacks_seen = set()
             # Handle base_os as enum member - use the VALUE (not name)
             base_os_value = base_os.value
+            if base_os_value in constants.SUNSET_BASEOS:
+                self._logger.info(
+                    f'Skipping sunset base_os: {base_os_value} during base stack seeding.'
+                )
+                continue
             self._logger.info(
                 f'Processing base_os enum: {base_os}, value: {base_os_value}'
             )
@@ -534,6 +540,11 @@ class VirtualDesktopSoftwareStackDB(VirtualDesktopNotifiableDB, OpenSearchableDB
                 db_entry,
                 False,
             ),
+            allow_sunset_os=Utils.get_value_as_bool(
+                software_stacks_constants.SOFTWARE_STACK_DB_ALLOW_SUNSET_OS_KEY,
+                db_entry,
+                False,
+            ),
             owner=Utils.get_value_as_string(
                 software_stacks_constants.SOFTWARE_STACK_DB_OWNER_KEY, db_entry
             ),
@@ -565,6 +576,9 @@ class VirtualDesktopSoftwareStackDB(VirtualDesktopNotifiableDB, OpenSearchableDB
         )
         index_dict.setdefault(
             software_stacks_constants.SOFTWARE_STACK_DB_OWNER_KEY, None
+        )
+        index_dict.setdefault(
+            software_stacks_constants.SOFTWARE_STACK_DB_ALLOW_SUNSET_OS_KEY, False
         )
 
         project_ids = Utils.get_value_as_list(
@@ -687,6 +701,10 @@ class VirtualDesktopSoftwareStackDB(VirtualDesktopNotifiableDB, OpenSearchableDB
         if software_stack.image_pinned is not None:
             db_dict[software_stacks_constants.SOFTWARE_STACK_DB_IMAGE_PINNED_KEY] = (
                 software_stack.image_pinned
+            )
+        if software_stack.allow_sunset_os is not None:
+            db_dict[software_stacks_constants.SOFTWARE_STACK_DB_ALLOW_SUNSET_OS_KEY] = (
+                software_stack.allow_sunset_os
             )
 
         # only when set: a row from before these fields stays as it was
@@ -908,23 +926,39 @@ class VirtualDesktopSoftwareStackDB(VirtualDesktopNotifiableDB, OpenSearchableDB
     ) -> VirtualDesktopSoftwareStack:
         """writes only the status, so an edit or promotion made since the caller listed the
         stack stays."""
+        return self.set_status_fields(software_stack, enabled=bool(enabled))
+
+    def set_status_fields(
+        self,
+        software_stack: VirtualDesktopSoftwareStack,
+        enabled: Optional[bool] = None,
+        allow_sunset_os: Optional[bool] = None,
+    ) -> VirtualDesktopSoftwareStack:
+        """writes only the status or sunset override fields sent, leaving every other field as stored."""
         k = software_stacks_constants
+        sets = ['#upd = :upd']
+        names = {
+            '#upd': k.SOFTWARE_STACK_DB_UPDATED_ON_KEY,
+            '#id': k.SOFTWARE_STACK_DB_RANGE_KEY,
+        }
+        values: Dict[str, object] = {':upd': Utils.current_time_ms()}
+        if enabled is not None:
+            sets.append('#enabled = :enabled')
+            names['#enabled'] = k.SOFTWARE_STACK_DB_ENABLED_KEY
+            values[':enabled'] = bool(enabled)
+        if allow_sunset_os is not None:
+            sets.append('#sunset = :sunset')
+            names['#sunset'] = k.SOFTWARE_STACK_DB_ALLOW_SUNSET_OS_KEY
+            values[':sunset'] = bool(allow_sunset_os)
         result = self._table.update_item(
             Key={
                 k.SOFTWARE_STACK_DB_HASH_KEY: software_stack.base_os,
                 k.SOFTWARE_STACK_DB_RANGE_KEY: software_stack.stack_id,
             },
-            UpdateExpression='SET #enabled = :enabled, #upd = :upd',
+            UpdateExpression=f'SET {", ".join(sets)}',
             ConditionExpression='attribute_exists(#id)',
-            ExpressionAttributeNames={
-                '#enabled': k.SOFTWARE_STACK_DB_ENABLED_KEY,
-                '#upd': k.SOFTWARE_STACK_DB_UPDATED_ON_KEY,
-                '#id': k.SOFTWARE_STACK_DB_RANGE_KEY,
-            },
-            ExpressionAttributeValues={
-                ':enabled': bool(enabled),
-                ':upd': Utils.current_time_ms(),
-            },
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
             ReturnValues='ALL_NEW',
         )
         new_entry = result['Attributes']

@@ -3,7 +3,10 @@ Statement:
   - Effect: Allow
     Action:
       - dynamodb:GetItem
-    Resource: '{{ context.arns.get_ddb_table_arn("accounts.users") }}'
+    Resource:
+      - '{{ context.arns.get_ddb_table_arn("accounts.users") }}'
+      # an API token carries no groups; its owner's are looked up on each check
+      - '{{ context.arns.get_ddb_table_arn("accounts.groups") }}'
 
   - Effect: Allow
     Action:
@@ -22,10 +25,12 @@ Statement:
       ForAllValues:StringEquals:
         dynamodb:Attributes: [token_id, last_used_on]
 
+  {% if context.config.get_string('identity-provider.cognito.user_pool_id') %}
   - Effect: Allow
     Action:
       - cognito-idp:AdminListGroupsForUser
     Resource: '{{ context.arns.user_pool_arn }}'
+  {% endif %}
 
   # Read-only describes and the cluster configuration tables are in scheduler-read-only.yml, and the
   # compute image pipeline in scheduler-image-pipeline.yml: both render into managed policies on the

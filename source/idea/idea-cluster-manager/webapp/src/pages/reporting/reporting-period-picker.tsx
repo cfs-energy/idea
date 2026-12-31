@@ -1,4 +1,4 @@
-import {DateRangePicker, DateRangePickerProps, FormField, Select, SpaceBetween} from '@cloudscape-design/components';
+import {DateRangePicker, DateRangePickerProps, FormField, SegmentedControl} from '../../ui';
 import {ReportingPeriod, ReportingSummaryRequest} from '../../client/reporting-model';
 
 export const REPORTING_PERIODS = [
@@ -26,20 +26,24 @@ export function validateReportingPeriod(period: ReportingSummaryRequest, timezon
     if (timezone && end > clusterDate(timezone)) return 'Future dates are not available in the cluster timezone.';
 }
 
-export default function ReportingPeriodPicker({value, timezone, onChange}: {
+// The period lives in the URL (period, start_date, end_date); this only reads and asks to change it.
+export default function ReportingPeriodPicker({value, timezone, onChange, customOnly = false}: {
     value: ReportingSummaryRequest;
+    /** only the custom dates: the presets live in a menu elsewhere */
+    customOnly?: boolean;
     timezone?: string;
     onChange: (value: ReportingSummaryRequest) => void;
 }) {
     const range: DateRangePickerProps.Value | null = value.start_date && value.end_date ? {type: 'absolute', startDate: value.start_date, endDate: value.end_date} : null;
-    return <SpaceBetween size="s">
-        <FormField label="Reporting period" description={timezone ? `Dates in ${timezone}; choose up to 366 days, including the end date.` : 'Choose the period to explore.'}>
-            <div style={{width: '18ch'}}><Select selectedOption={REPORTING_PERIODS.find(option => option.value === value.period)!} options={REPORTING_PERIODS}
-                onChange={({detail}) => onChange({period: detail.selectedOption.value as ReportingPeriod})}/></div>
-        </FormField>
-        {value.period === 'custom' && <FormField label="Custom dates" constraintText={datesPicked(value) ? undefined : 'Pick a start and end date.'} errorText={datesPicked(value) ? validateReportingPeriod(value, timezone) : undefined}>
-            <DateRangePicker dateOnly rangeSelectorMode="absolute-only" relativeOptions={[]} value={range} ariaLabel="Custom reporting dates"
-                placeholder="Start date — end date" showClearButton={false}
+    return <div className="costs-period">
+        {!customOnly && <FormField>
+            <SegmentedControl label="Reporting period" selectedId={value.period} options={REPORTING_PERIODS.map(option => ({id: option.value, text: option.label}))}
+                onChange={({detail}) => onChange({period: detail.selectedId as ReportingPeriod})}/>
+        </FormField>}
+        {value.period === 'custom' && <FormField label="Custom dates" description={`${timezone ? `Dates in ${timezone}. ` : ''}Up to 366 days, including the end date.`}
+            constraintText={datesPicked(value) ? undefined : 'Pick a start and end date.'} errorText={datesPicked(value) ? validateReportingPeriod(value, timezone) : undefined}>
+            <DateRangePicker dateOnly rangeSelectorMode="absolute-only" value={range} ariaLabel="Custom reporting dates" showClearButton={false}
+                maxDate={timezone ? clusterDate(timezone) : undefined}
                 isDateEnabled={date => !timezone || `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` <= clusterDate(timezone)}
                 dateDisabledReason={() => 'Future dates are not available.'}
                 isValidRange={range => {
@@ -48,8 +52,7 @@ export default function ReportingPeriodPicker({value, timezone, onChange}: {
                 }}
                 onChange={({detail}) => {
                     if (detail.value?.type === 'absolute') onChange({period: 'custom', start_date: detail.value.startDate, end_date: detail.value.endDate});
-                }}
-                i18nStrings={{applyButtonLabel: 'Apply', cancelButtonLabel: 'Cancel', startDateLabel: 'Start date', endDateLabel: 'End date', nextMonthAriaLabel: 'Next month', previousMonthAriaLabel: 'Previous month', todayAriaLabel: 'Today'}}/>
+                }}/>
         </FormField>}
-    </SpaceBetween>;
+    </div>;
 }

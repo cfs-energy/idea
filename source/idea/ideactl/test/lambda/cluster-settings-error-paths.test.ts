@@ -5,7 +5,7 @@ import type { CfnResponse, CfnResponseSender } from "../../src/lambda/commons/cf
 import type { ClusterSettingsDynamoDb, ClusterSettingsEvent } from "../../src/lambda/idea_custom_resource_update_cluster_settings/index.ts";
 import { createHandler } from "../../src/lambda/idea_custom_resource_update_cluster_settings/index.ts";
 
-// Error-path parity with the Python handler.
+// Error paths match the Python handler.
 const context = { logStreamName: "synthetic-log-stream" };
 
 function run(event: ClusterSettingsEvent): Promise<{

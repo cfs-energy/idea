@@ -464,11 +464,11 @@ package_config:
           url: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-x86_64.tgz
           sha256sum: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-x86_64.tgz.sha256sum
         ubuntu2404:
-          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-x86_64.tgz
-          sha256sum: 4694071af44270952e375aceeddf402e90aaa110b2c586ae973aa3e503d907e7
+          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-x86_64.tgz
+          sha256sum: 13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3
         ubuntu2604:
-          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-x86_64.tgz
-          sha256sum: 92765147dc09f1b2a6c08c7d35fc81f7cad810dcd43d0a5fb6c8cc244094afde
+          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-x86_64.tgz
+          sha256sum: f3060526bd2a27d15929bf963a719ef68633603fe223f472f429f7ad6eb18fa7
     aarch64:
       linux:
         al2023:
@@ -487,11 +487,11 @@ package_config:
           url: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-aarch64.tgz
           sha256sum: https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2204-aarch64.tgz.sha256sum
         ubuntu2404:
-          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2404-aarch64.tgz
-          sha256sum: 8010ea95cfa6b11c2904e37ad50bd1d7d19040f2631eca9099a023e65aa7c65e
+          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2404-aarch64.tgz
+          sha256sum: 2038b380dd1d64d3d0a53a9503300610026b404047ad233e06c8b909b3246ebe
         ubuntu2604:
-          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-25174-ubuntu2604-aarch64.tgz
-          sha256sum: 589431ebd3818ec7b14a8c61e6cf18caf1fe4af34fa60993f6f80059d082be17
+          url: https://d1uj6qtbmh3dt5.cloudfront.net/2026.0/Servers/nice-dcv-2026.0-26285-ubuntu2604-aarch64.tgz
+          sha256sum: 68647c4230fab98ca5e4fdbf65fd86880516985f3b3c98c40d55946428603b29
     agent:
       x86_64:
         linux:

@@ -544,6 +544,7 @@ After the ECS stack deploys, a configured directory provider checks the host poo
 | `--skip-release-image-check` | no | none | no |
 | `--skip-global-settings-update` | no | none | no |
 | `--disable-eol-stacks-in-use` | no | none | no |
+| `--migration-mode` | no | none | no |
 
 Module stacks of one deployment priority deploy together (the scheduler beside the desktop stack, the four settings-only stacks after `cluster` together); groups still run in priority order. On an upgrade, a deployed bastion deploys with the scheduler and desktop stacks, after the cluster manager, and a deployed analytics module deploys with the settings-only stacks once every deployed cluster manager, scheduler and desktop controller publishes its own OpenSearch rule (otherwise it follows them). `--max-parallel` bounds the stacks of one group in flight. When a stack fails, the others of its group finish, nothing else starts, values.yml is saved to the cluster bucket, and the error names every failed stack. Lines from stacks deploying together are prefixed with the stack name. `--serial` keeps the earlier groups (analytics and the bastion each on their own). `--no-optimize-deployment` deploys one stack at a time. Each phase and stack prints a timestamp and its elapsed time, and the run ends with a timing table.
 
@@ -598,7 +599,7 @@ Delete a cluster. Bootstrap, databases, backups, and log groups stay unless thei
 
 ## `delete-backups`
 
-Delete completed or expired recovery points in `<cluster>-cluster-backup-vault`.
+Delete completed or expired recovery points in `<cluster>-cluster-backup-vault`. Set `cluster.backups.backup_vault.allow_manual_delete` to `true` (`Type=bool`) and deploy the `cluster` module first to lift the default vault protection policy.
 
 **Usage:** `ideactl delete-backups [options]`
 
@@ -621,7 +622,7 @@ No command-specific options. **Example:** `ideactl sso -h`
 
 ## `sso show-idp-info`
 
-Print the Cognito redirect URL, and for SAML the entity id.
+Print the redirect URL to register at the identity provider, and for SAML the entity id. With `identity-provider.cognito.block_public_access` on, OIDC prints the portal's own redirect URL too, and on a cluster without the public sign-in domain only that one.
 
 **Usage:** `ideactl sso show-idp-info [options]`
 
@@ -635,6 +636,110 @@ Print the Cognito redirect URL, and for SAML the entity id.
 **Reads:** DynamoDB identity-provider keys. **Changes:** nothing. **Example:** `ideactl sso show-idp-info --cluster-name sample-cluster --aws-region us-east-2 --provider-type OIDC`
 
 `--provider-type` must be `SAML` or `OIDC` (case is folded for the check, then compared as given for the URL path). Help has no description text for this command or its flags.
+
+## `sso confirm-callback`
+
+Confirm that the OIDC identity provider accepts the portal's own redirect URL. The portal then runs single sign-on itself; the user pool's public sign-in domain stays until `sso remove-domain`.
+
+**Usage:** `ideactl sso confirm-callback [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--undo` | no | off | no |
+
+**Reads:** cluster config, Cognito users. **Changes:** `cognito.sso_callback_confirmed`. It cannot check the identity provider: register the URL there first. It refuses when the cluster is not on this release, does not use OIDC, or has two enabled accounts, other than the administrator, with one email address. `--undo` goes back to the public sign-in domain while it still exists.
+
+**Example:** `ideactl sso confirm-callback --cluster-name sample-cluster --aws-region us-east-2`
+
+## `sso remove-domain`
+
+Remove the user pool's public sign-in domain once nothing uses it. `upgrade-cluster` does the same at its end.
+
+**Usage:** `ideactl sso remove-domain [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+
+**Reads:** cluster config, and the checks of `verify-cluster`. **Changes:** deploys the identity-provider stack without the domain. If anything still needs the domain it changes nothing, prints what is left to do, and exits 0.
+
+**Example:** `ideactl sso remove-domain --cluster-name sample-cluster --aws-region us-east-2`
+
+## `sso remove-user-pool`
+
+Remove the Cognito user pool and its per-module Cognito clients after migration run 2 is verified.
+
+**Usage:** `ideactl sso remove-user-pool [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--force` | no | none | no |
+
+**Reads:** cluster config, and the checks of `verify-cluster`. **Changes:** deploys module stacks without Cognito clients, deploys `identity-provider` without the user pool, and clears retired Cognito setting rows.
+
+**Example:** `ideactl sso remove-user-pool --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in`
+
+Open, close, or check the cluster administrator local sign-in window. Subcommands: `open`, `close`, `status`.
+
+**Usage:** `ideactl local-sign-in [options] [command]`
+
+No command-specific options.
+
+## `local-sign-in open`
+
+Open the cluster administrator local sign-in window by running `accounts open-local-sign-in` inside the running cluster-manager container through ECS Exec. The new password is encrypted to a key made for this run and shown only here, because sessions in the container are recorded.
+
+**Usage:** `ideactl local-sign-in open [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--hours <hours>` | yes | none | yes |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in open --hours 2 --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in close`
+
+Close the cluster administrator local sign-in window immediately by running `accounts close-local-sign-in` inside the running cluster-manager container through ECS Exec.
+
+**Usage:** `ideactl local-sign-in close [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in close --cluster-name sample-cluster --aws-region us-east-2`
+
+## `local-sign-in status`
+
+Read `identity-provider.local_sign_in.open_until` and print whether the local sign-in window is open.
+
+**Usage:** `ideactl local-sign-in status [options]`
+
+| Flag | Value | Default | Required |
+| --- | --- | --- | --- |
+| `--cluster-name <cluster-name>` | yes | none | yes |
+| `--aws-region <aws-region>` | yes | none | yes |
+| `--aws-profile <aws-profile>` | yes | none | no |
+| `--module-set <module-set>` | yes | `"default"` | no |
+
+**Example:** `ideactl local-sign-in status --cluster-name sample-cluster --aws-region us-east-2`
 
 ## `sso configure`
 
@@ -663,7 +768,7 @@ Create or update the Cognito identity provider and app client, store the client 
 | `--saml-metadata-url <url>` | yes | none | no |
 | `--saml-metadata-file <file>` | yes | none | no |
 
-**Reads:** cluster config, optional SAML metadata file. **Changes:** Cognito IdP and user pool client, Secrets Manager secret `<cluster>-sso-client-secret`, identity-provider settings keys. OIDC requires client id, secret, and issuer. SAML requires metadata URL or file. Invalid SSO input is printed to stdout and the command still exits 0.
+**Reads:** cluster config, optional SAML metadata file. **Changes:** Cognito IdP and user pool client, Secrets Manager secret `<cluster>-sso-client-secret`, identity-provider settings keys. OIDC requires client id, secret, and issuer. SAML requires metadata URL or file. Invalid SSO input is printed to stdout and the command still exits 0. SAML is refused on a cluster without the user pool's public sign-in domain.
 
 **Example:** `ideactl sso configure --cluster-name sample-cluster --aws-region us-east-2 --provider-name ExampleIdp --provider-type OIDC --provider-email-attribute email --oidc-client-id example-client --oidc-client-secret example-secret --oidc-issuer https://idp.example.invalid`
 

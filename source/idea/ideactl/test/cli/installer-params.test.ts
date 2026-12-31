@@ -22,7 +22,6 @@ import {
 import { ScriptedPromptDriver } from "../../src/cli/prompts.ts";
 import { configGenerate } from "../../src/cli/commands/config.ts";
 import type { Deps } from "../../src/cli/cdk-invoker.ts";
-import { optionalFixtures } from "../support/fixtures.ts";
 
 const IDENTITY: InstallerIdentity = {
   accountId: "123456789012",
@@ -115,7 +114,6 @@ describe("installer parameters", () => {
       aws_partition: "aws",
       aws_region: "us-east-2",
       cluster_name: "idea-sample",
-      administrator_email: "admin@example.invalid",
       vpc_cidr_block: "192.0.2.0/24",
       ssh_key_pair_name: "sample-key",
       cluster_access: "client-ip",
@@ -250,7 +248,6 @@ describe("installer parameters", () => {
       ["VPC CIDR required", newNetworkAnswers({ vpc_cidr_block: "" })],
       ["client address required", newNetworkAnswers({ client_ip: "" })],
       ["prefix list required", newNetworkAnswers({ cluster_access: "prefix-list", prefix_list_ids: "" })],
-      ["email expression", newNetworkAnswers({ administrator_email: "not-an-email" })],
       ["client CIDR expression", newNetworkAnswers({ client_ip: "999.0.0.1" })],
       ["VPC CIDR expression", newNetworkAnswers({ vpc_cidr_block: "192.0.2.0/17" })],
       ["minimum", newNetworkAnswers({ volume_size: 19 })],
@@ -342,25 +339,6 @@ describe("installer parameters", () => {
       await assert.rejects(run({ ...existing, ...overrides }, { existingResources: true }), InstallerValidationError);
     }
   });
-
-  const root = new URL("../../tools/parity/fixtures/installer/", import.meta.url);
-  const fixtures = [
-    "new-network.values.yml",
-    "existing-network.values.yml",
-    "conditional.values.yml",
-  ];
-  const runCapturedFixtureCoverage = optionalFixtures(
-    fixtures.map((name) => new URL(name, root).pathname),
-    "Regenerate installer values captures from the source flow",
-  );
-
-  it("compares replay fixtures with the values shape captured from the source flow", { skip: !runCapturedFixtureCoverage }, () => {
-    for (const name of fixtures) {
-      const file = new URL(name, root);
-      const captured = yaml.load(readFileSync(file, "utf-8"));
-      assert.equal(typeof captured, "object", `${name} is a YAML map`);
-    }
-  });
 });
 
 it("the installer does not offer FSx for Lustre for the apps or data storage", async () => {
@@ -374,5 +352,32 @@ it("the installer does not offer FSx for Lustre for the apps or data storage", a
   };
   for (const name of ["storage_apps_provider", "storage_data_provider"]) {
     assert.deepEqual(find(params, name).choices.map((choice: any) => choice.value), ["efs"], name);
+  }
+});
+
+it("the installer does not offer sunset base OS values, while values files still accept them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { load } = await import("js-yaml");
+  const { EOL_BASEOS, SUNSET_BASEOS, SUPPORTED_OS } = await import("../../src/config/values.ts");
+
+  assert.deepEqual(SUNSET_BASEOS, {
+    rhel8: "rhel10",
+    rocky8: "rocky10",
+    ubuntu2204: "ubuntu2404",
+    windows2019: "windows2025",
+    windows2022: "windows2025",
+  });
+
+  const params = load(readFileSync(new URL("../../resources/input_params/install_params.yml", import.meta.url), "utf8")) as any;
+  const find = (node: any, name: string): any => {
+    if (Array.isArray(node)) { for (const item of node) { const hit = find(item, name); if (hit) return hit; } }
+    else if (node && typeof node === "object") { if (node.name === name && Array.isArray(node.choices)) return node; for (const value of Object.values(node)) { const hit = find(value, name); if (hit) return hit; } }
+    return undefined;
+  };
+  const choices: string[] = find(params, "base_os").choices.map((choice: any) => choice.value);
+  for (const os of Object.keys(SUNSET_BASEOS)) {
+    assert.ok(!choices.includes(os), `installer must not offer ${os}`);
+    assert.equal(EOL_BASEOS[os], undefined, `${os} must not be EOL`);
+    assert.ok(SUPPORTED_OS.includes(os), `values files must still accept ${os}`);
   }
 });

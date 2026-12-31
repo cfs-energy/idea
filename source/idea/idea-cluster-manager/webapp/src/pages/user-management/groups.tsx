@@ -17,16 +17,19 @@ import React, {Component, RefObject} from "react";
 import IdeaForm from "../../components/form";
 import {AppContext} from "../../common";
 import {User, Group} from "../../client/data-model";
+import {choiceLabel} from "../cluster-admin/catalog-settings-section";
 import IdeaListView from "../../components/list-view";
 import IdeaSplitPanel from "../../components/split-panel";
 import {USER_TABLE_COLUMN_DEFINITIONS} from "./users";
+import {TaskFailureStatus} from "./group-cell";
+import {moduleTitle} from "../cluster-admin/cluster-services";
 import Utils from "../../common/utils";
 import {listAllUsersInGroups} from "../../common/paging";
 import IdeaConfirm from "../../components/modals";
 import {AccountsClient} from "../../client";
 import {IdeaSideNavigationProps} from "../../components/side-navigation";
 import IdeaAppLayout, {IdeaAppLayoutProps} from "../../components/app-layout";
-import {StatusIndicator, Box} from "@cloudscape-design/components";
+import {StatusIndicator, Box} from "../../ui";
 import {withRouter} from "../../navigation/navigation-utils";
 
 export interface GroupsProps extends IdeaAppLayoutProps, IdeaSideNavigationProps {
@@ -38,6 +41,16 @@ export interface GroupsState {
     groupSelected: boolean
     userInGroupSelected: boolean
     memberCount?: number
+}
+
+const CLUSTER_GROUPS: Record<string, string> = {'administrators-cluster-group': 'Cluster administrators', 'managers-cluster-group': 'Cluster managers'};
+/** A readable title for the groups IDEA creates itself (their stored titles are generated, e.g. "Users for Module: scheduler, ModuleId: scheduler");
+ * project and personal groups keep the title someone gave them. */
+export function groupTitle(group: Pick<Group, 'name' | 'title'>): string {
+    const name = group.name ?? ''
+    const module = /^(.+)-(administrators|users)-module-group$/.exec(name)
+    if (module) return `${moduleTitle(module[1])} ${module[2]}`
+    return CLUSTER_GROUPS[name] ?? group.title ?? name
 }
 
 /** The list is read a page at a time, and this count sees the first page. */
@@ -118,7 +131,8 @@ class Groups extends Component<GroupsProps, GroupsState> {
             <IdeaForm ref={this.createGroupForm}
                       name="add-user-group"
                       modal={true}
-                      title={"Add New Group"}
+                      title="Create group"
+                      primaryCtaTitle="Create group"
                       onSubmit={() => {
                           if (!this.getCreateGroupForm().validate()) {
                               return
@@ -153,10 +167,10 @@ class Groups extends Component<GroupsProps, GroupsState> {
                           },
                           {
                               name: 'name',
-                              title: 'Group Name',
+                              title: 'Group name',
                               data_type: 'str',
                               param_type: 'text',
-                              help_text: 'Group name cannot contain white spaces or special characters. (hyphens [-] are ok)',
+                              help_text: 'Lowercase letters, digits and hyphens.',
                               validate: {
                                   required: true,
                                   regex: GROUP_OR_PROJECT_NAME_PATTERN,
@@ -165,10 +179,10 @@ class Groups extends Component<GroupsProps, GroupsState> {
                           },
                           {
                               name: 'group_type',
-                              title: 'Group Type',
+                              title: 'Type',
                               data_type: 'str',
                               param_type: 'select',
-                              help_text: 'Select the group type. (Only Project group type creation is supported at the moment)',
+                              help_text: 'New groups are project groups.',
                               choices: [
                                   {
                                       title: 'Project',
@@ -188,13 +202,13 @@ class Groups extends Component<GroupsProps, GroupsState> {
     buildEnableDisableGroupConfirmModal() {
         let message
         if (this.isSelectedGroupEnabled()) {
-            message = 'Are you sure you want to disable group: '
+            message = 'Members lose the access this group gives them. Disable '
         } else {
-            message = 'Are you sure you want to enable group: '
+            message = 'Members get back the access this group gives them. Enable '
         }
         return (
             <IdeaConfirm ref={this.deleteGroupConfirmModal}
-                         title={(this.isSelectedGroupEnabled()) ? 'Disable Group' : 'Enable Group'}
+                         title={(this.isSelectedGroupEnabled()) ? 'Disable group' : 'Enable group'}
                          onConfirm={() => {
                              const groupName = this.getSelected()!.name!
                              if (this.isSelectedGroupEnabled()) {
@@ -208,7 +222,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                                              items: [
                                                  {
                                                      type: 'success',
-                                                     content: `Group: ${groupName} disabled successfully.`,
+                                                     content: `Disabled group ${groupName}.`,
                                                      dismissible: true
                                                  }
                                              ]
@@ -220,7 +234,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                                          items: [
                                              {
                                                  type: 'error',
-                                                 content: `Failed to disable group: ${error.message}`,
+                                                 content: `Could not disable group: ${error.message}`,
                                                  dismissible: true
                                              }
                                          ]
@@ -237,7 +251,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                                              items: [
                                                  {
                                                      type: 'success',
-                                                     content: `Group: ${groupName} enabled successfully.`,
+                                                     content: `Enabled group ${groupName}.`,
                                                      dismissible: true
                                                  }
                                              ]
@@ -249,7 +263,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                                          items: [
                                              {
                                                  type: 'error',
-                                                 content: `Failed to enable group: ${error.message}`,
+                                                 content: `Could not enable group: ${error.message}`,
                                                  dismissible: true
                                              }
                                          ]
@@ -258,7 +272,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                              }
                          }}
             >
-                {message} <Box variant="strong">{this.getSelected()?.name}</Box> ?
+                {message}<Box variant="strong">{this.getSelected()?.name}</Box>?
             </IdeaConfirm>
         )
     }
@@ -266,7 +280,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
     buildRemoveUserFromGroupConfirmModal() {
         return (
             <IdeaConfirm ref={this.removeUserFromGroupConfirmModal}
-                         title="Remove Users from Group"
+                         title="Remove from group"
                          onConfirm={() => {
                              const groupName = this.getSelected()!.name!
                              const usernames: string[] = []
@@ -283,11 +297,11 @@ class Groups extends Component<GroupsProps, GroupsState> {
                                      this.getUserListing().fetchRecords()
                                  })
                              }).catch(error => {
-                                 this.getUserListing().setFlashMessage(`Failed to remove users from group: ${error.message}`, 'error')
+                                 this.getUserListing().setFlashMessage(`Could not remove from group: ${error.message}`, 'error')
                              })
                          }}
             >
-                Are you sure you want to remove below users from group: <Box variant="strong">{this.getSelected()?.name}</Box> ?
+                These people leave <Box variant="strong">{this.getSelected()?.name}</Box> and lose the access it gives them:
                 <ul>
                     {this.getUserListing()?.getSelectedItems<User>().map((user => {
                         return <li key={user.username}>{user.username}</li>
@@ -311,21 +325,21 @@ class Groups extends Component<GroupsProps, GroupsState> {
                 csvFilename={`idea_groups_export_${new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').split('Z')[0]}.csv`}
                 primaryAction={{
                     id: 'create-group',
-                    text: 'Create Group',
+                    text: 'Create group',
                     onClick: () => {
                         this.getCreateGroupForm().showModal()
                     }
                 }}
-                secondaryActionsDisabled={!this.isSelected()}
-                secondaryActions={[
+                // the one action needs a group to act on: it appears with the selection, as Actions does on Users
+                secondaryActions={this.isSelected() ? [
                     {
                         id: 'enable-disable-group',
-                        text: (this.isSelectedGroupEnabled()) ? 'Disable Group' : 'Enable group',
+                        text: (this.isSelectedGroupEnabled()) ? 'Disable group' : 'Enable group',
                         onClick: () => {
                             this.getEnableDisableGroupConfirmModal().show()
                         }
                     }
-                ]}
+                ] : []}
                 showPaginator={true}
                 showFilters={true}
                 filters={[
@@ -375,36 +389,39 @@ class Groups extends Component<GroupsProps, GroupsState> {
                 onFetchRecords={() => {
                     return AppContext.get().client().accounts().listGroups({
                         paginator: this.getListing().getPaginator(),
-                        filters: this.getListing().getFilters()
+                        filters: this.getListing().getFilters(),
+                        sort_by: this.getListing().getSortBy()
                     })
                 }}
                 columnDefinitions={[
                     {
                         id: 'title',
-                        header: 'Title',
-                        cell: e => e.title,
+                        header: 'Group',
+                        // the name sits under the title, so a mid-size screen keeps type and status in view
+                        cell: e => <span className="ui-table__stack"><span>{groupTitle(e)}</span><span className="mono ui-table__stack-sub">{e.name}</span></span>,
                         sortingField: 'title'
                     },
                     {
                         id: 'name',
-                        header: 'Group Name',
-                        cell: e => e.name,
+                        header: 'Group name',
+                        // shown under the title; kept for the CSV export
+                        hiddenByDefault: true,
+                        cell: e => <span className="mono admin-id">{e.name}</span>,
                         sortingField: 'name'
                     },
                     {
                         id: 'group_type',
                         header: 'Type',
-                        cell: e => e.group_type,
+                        cell: e => e.group_type ? choiceLabel(e.group_type) : '—',
                         sortingField: 'group_type'
                     },
                     {
                         id: 'enabled',
                         header: 'Status',
-                        cell: e => e.last_task_failure ?
-                            <StatusIndicator type="error" iconAriaLabel="Error">
-                                {e.last_task_failure.task}: {e.last_task_failure.message} ({new Date(e.last_task_failure.at).toLocaleString()})
-                            </StatusIndicator> : (e.enabled) ? <StatusIndicator type="success">Enabled</StatusIndicator> :
-                            <StatusIndicator type="stopped">Disabled</StatusIndicator>,
+                        cardLabel: false,
+                        nowrap: true,
+                        cell: e => e.last_task_failure ? <TaskFailureStatus failure={e.last_task_failure}/>
+                            : e.enabled ? <StatusIndicator type="success">Enabled</StatusIndicator> : <StatusIndicator type="stopped">Disabled</StatusIndicator>,
                         sortingComparator: (a, b) => {
                             const valueA = a.enabled ? 1 : 0;
                             const valueB = b.enabled ? 1 : 0;
@@ -414,12 +431,14 @@ class Groups extends Component<GroupsProps, GroupsState> {
                     {
                         id: 'gid',
                         header: 'GID',
-                        cell: e => e.gid,
-                        sortingField: 'gid'
+                        cell: e => <span className="mono">{e.gid ?? '—'}</span>,
+                        sortingField: 'gid',
+                        hideBelow: 760
                     }
                 ]}
-                defaultSortingColumn="name"
-                defaultSortingDescending={false}
+                // the server orders every group (a real cluster has hundreds), so a header sort is right across pages
+                serverSort={{columns: {title: 'title', name: 'name', group_type: 'group_type', enabled: 'enabled', gid: 'gid'}, defaultColumn: 'title'}}
+                cardColumns={['title', 'group_type', 'enabled']}
             />
         )
     }
@@ -427,22 +446,25 @@ class Groups extends Component<GroupsProps, GroupsState> {
     buildSplitPanelContent() {
         return (this.isSelected() &&
             <IdeaSplitPanel
-                title={`Users in ${this.getSelected()?.name}${this.state.memberCount == null ? '' : ` (${memberCountLabel(this.state.memberCount)})`}`}
+                title={`Members of ${this.getSelected() ? groupTitle(this.getSelected()!) : ''}${this.state.memberCount == null ? '' : ` (${memberCountLabel(this.state.memberCount)})`}`}
             >
                 <IdeaListView
                     ref={this.userListing}
+                    // the panel title names the group and counts its members
+                    title="Members"
+                    hideTitle={true}
                     variant={'embedded'}
                     stickyHeader={false}
                     enableExportToCsv={true}
                     csvFilename={() => `users_in_${this.getSelected()?.name}_export_${new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').split('Z')[0]}.csv`}
-                    primaryAction={{
+                    // destructive, so not the copper primary; it appears once someone is picked
+                    secondaryActions={this.isUserInGroupSelected() ? [{
                         id: 'remove-from-group',
-                        text: 'Remove from Group',
+                        text: 'Remove from group',
                         onClick: () => {
                             this.getRemoveUserFromGroupConfirmModal().show()
                         }
-                    }}
-                    primaryActionDisabled={!this.isUserInGroupSelected()}
+                    }] : []}
                     onFetchRecords={() => {
                         if (this.getSelected() == null) {
                             return Promise.resolve({})
@@ -460,6 +482,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                         this.setState({memberCount: listing.length, userInGroupSelected: false})
                     }}
                     columnDefinitions={USER_TABLE_COLUMN_DEFINITIONS}
+                    cardColumns={['username', 'email', 'enabled']}
                 />
             </IdeaSplitPanel>)
     }
@@ -468,9 +491,6 @@ class Groups extends Component<GroupsProps, GroupsState> {
         return (
             <IdeaAppLayout
                 ideaPageId={this.props.ideaPageId}
-                toolsOpen={this.props.toolsOpen}
-                tools={this.props.tools}
-                onToolsChange={this.props.onToolsChange}
                 onPageChange={this.props.onPageChange}
                 sideNavHeader={this.props.sideNavHeader}
                 sideNavItems={this.props.sideNavItems}
@@ -483,7 +503,7 @@ class Groups extends Component<GroupsProps, GroupsState> {
                         href: '#/'
                     },
                     {
-                        text: 'Cluster Management',
+                        text: 'Cluster management',
                         href: '#/cluster/status'
                     },
                     {

@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { vi } from 'vitest';
-import { ToastContainer } from 'react-toastify';
+import { Toasts } from '../../ui';
 import FileBrowser from './file-browser';
 import { describeListingFailure, normalizePathInput, pathSegments, scrollTrailToEnd } from './file-browser-path';
 import { initTestAppContext } from '../../test-support';
@@ -30,9 +30,6 @@ function entry(name: string, overrides: { is_dir?: boolean } = {}) {
 
 const PAGE_PROPS = {
     ideaPageId: 'file-browser',
-    toolsOpen: false,
-    tools: null,
-    onToolsChange: () => {},
     onPageChange: () => {},
     sideNavHeader: { text: 'IDEA', href: '#/' },
     sideNavItems: [],
@@ -63,7 +60,7 @@ function renderFileBrowser(options: { listing?: any[]; cwd?: string } = {}) {
     const rendered = render(
         <MemoryRouter initialEntries={['/']}>
             <UrlProbe />
-            <ToastContainer />
+            <Toasts />
             <FileBrowser {...PAGE_PROPS} />
         </MemoryRouter>
     );

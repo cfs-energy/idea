@@ -15,14 +15,27 @@ from ideadatamodel import exceptions, errorcodes, constants
 
 from ideaclustermanager.app.accounts.ldapclient.abstract_ldap_client import (
     AbstractLDAPClient,
+    DEFAULT_LDAP_CONNECTION_TIMEOUT,
     LdapClientOptions,
 )
+from ideaclustermanager.app.accounts.ldapclient.sealed_connection import (
+    SealedConnector,
+    kinit,
+)
 
+from functools import partial
 from typing import Dict, Optional
 import ldap  # noqa
+import os
+import re
+import tempfile
 from ldap.filter import escape_filter_chars
 import time
 from typing import List
+
+
+# userAccountControl bit PASSWD_NOTREQD
+PASSWORD_NOT_REQUIRED = 0x20
 
 
 class PasswordRefused(Exception):
@@ -133,6 +146,72 @@ class ActiveDirectoryClient(AbstractLDAPClient):
 
     def build_samaccountname_filterstr(self, username: str) -> str:
         return f'(&{self.ldap_user_filterstr}(sAMAccountName={escape_filter_chars(username)}))'
+
+    def verify_password(self, username: str, password: str) -> bool:
+        """
+        A simple bind sends the password itself, so it is used only over TLS. Without
+        TLS, which is how AWS Managed AD runs unless a certificate is added to it, the
+        password is checked with Kerberos, which never puts it on the network.
+        """
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().verify_password(username, password)
+        if (
+            not isinstance(password, str)
+            or len(password) == 0
+            or any(character in password for character in '\r\n\0')
+            or re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', username or '') is None
+        ):
+            return False
+        return self._kerberos_accepts(username, password)
+
+    @property
+    def _bind_timeout(self) -> float:
+        return Utils.get_as_float(
+            self.options.connection_timeout, DEFAULT_LDAP_CONNECTION_TIMEOUT
+        )
+
+    def _kerberos_accepts(self, username: str, password: str) -> bool:
+        # shortcut: proves the password to whatever answers as the domain controller, as the
+        # bind did; checking the controller too needs a keytab, add one if the network is shared
+        with tempfile.TemporaryDirectory(prefix='idea-krb5-') as folder:
+            try:
+                refused = kinit(
+                    f'{username}@{self.domain_name.upper()}',
+                    password,
+                    os.path.join(folder, 'tickets'),
+                    self._bind_timeout,
+                )
+            except ldap.SERVER_DOWN as error:
+                self.logger.error(f'Kerberos check failed: {error}')
+                raise
+        return refused is None
+
+    def connector_class(self):
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().connector_class()
+        return partial(
+            SealedConnector, domain=self.domain_name, bind_timeout=self._bind_timeout
+        )
+
+    def root_password_binds(self, password: str) -> bool:
+        if self.ldap_uri.lower().startswith('ldaps://'):
+            return super().root_password_binds(password)
+        return self._kerberos_accepts(self.ldap_root_username, password)
+
+    def resolve_user_bind_dn(self, username: str) -> Optional[str]:
+        try:
+            results = self.search_s(
+                base=self.ldap_user_base,
+                filterstr=self.build_samaccountname_filterstr(username=username),
+                attrlist=['dn'],
+                trace=False,
+            )
+        except ldap.NO_SUCH_OBJECT:
+            return None
+        dns = [dn for dn, _ in results if dn]
+        if len(dns) != 1:
+            return None
+        return dns[0]
 
     def build_nestedgroup_membership_filterstr(
         self, username: str, groupname: str
@@ -246,11 +325,53 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 )
             except self.context.aws().ds().exceptions.InvalidPasswordException:
                 raise PasswordRefused() from None
+            self._require_password(username, wait_seconds=10)
         else:
             raise exceptions.soca_exception(
                 error_code=errorcodes.VALIDATION_FAILED,
                 message=f'Unable to update password. Active Directory provider is unsupported: {ad_provider}',
             )
+
+    def _require_password(self, username: str, wait_seconds: float = 0):
+        """
+        Clears "password not required", which Active Directory sets on an account added
+        without a password. It refuses until the account has one, and a password set
+        through the directory service reaches the other domain controllers some seconds
+        later. A refusal is only logged: the next password or account change tries again.
+        """
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                user = self.get_user(username, trace=False) or {}
+                control = int(user.get('user_account_control') or 0)
+                if not control & PASSWORD_NOT_REQUIRED:
+                    return
+                self.modify_s(
+                    self.build_user_dn(username),
+                    [
+                        (
+                            ldap.MOD_REPLACE,
+                            'userAccountControl',
+                            [Utils.to_bytes(str(control & ~PASSWORD_NOT_REQUIRED))],
+                        )
+                    ],
+                )
+                return
+            except Exception as error:
+                # the password or account change this follows has already succeeded
+                # only a domain controller that has not seen the password is worth asking again
+                if (
+                    not isinstance(
+                        error, (ldap.UNWILLING_TO_PERFORM, ldap.CONSTRAINT_VIOLATION)
+                    )
+                    or time.monotonic() >= deadline
+                ):
+                    self.logger.warning(
+                        'the directory still allows this account to have no password: '
+                        f'{type(error).__name__}'
+                    )
+                    return
+            time.sleep(2)
 
     def create_service_account(self, username: str, password: str) -> Dict:
         user_principal_name = f'{username}@{self.domain_name}'
@@ -323,7 +444,11 @@ class ActiveDirectoryClient(AbstractLDAPClient):
 
         if existing:
             user_attrs = [
-                ('mail', [Utils.to_bytes(email)]),
+                *(
+                    [('mail', [Utils.to_bytes(email)])]
+                    if Utils.is_not_empty(email)
+                    else []
+                ),
                 ('uidNumber', [Utils.to_bytes(str(uid))]),
                 ('gidNumber', [Utils.to_bytes(str(gid))]),
                 ('loginShell', [Utils.to_bytes(login_shell)]),
@@ -343,7 +468,11 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 ('displayName', [Utils.to_bytes(username)]),
                 ('givenName', [Utils.to_bytes(username)]),
                 ('sn', [Utils.to_bytes(username)]),
-                ('mail', [Utils.to_bytes(email)]),
+                *(
+                    [('mail', [Utils.to_bytes(email)])]
+                    if Utils.is_not_empty(email)
+                    else []
+                ),
                 ('sAMAccountName', [Utils.to_bytes(username)]),
                 ('userPrincipalName', [Utils.to_bytes(user_principal_name)]),
                 ('cn', [Utils.to_bytes(username)]),
@@ -361,6 +490,7 @@ class ActiveDirectoryClient(AbstractLDAPClient):
                 modify_user_attr.insert(0, ldap.MOD_REPLACE)
                 modify_user_attrs.append(tuple(modify_user_attr))
             self.modify_s(user_dn, modify_user_attrs)
+            self._require_password(username)
         else:
             self.add_s(user_dn, user_attrs)
 

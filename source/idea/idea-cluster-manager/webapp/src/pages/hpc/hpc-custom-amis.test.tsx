@@ -1,6 +1,5 @@
 import {act, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import {MemoryRouter} from 'react-router-dom';
 import HpcCustomAmis, {toRowFilter} from './hpc-custom-amis';
 import {initTestAppContext} from '../../test-support';
@@ -16,7 +15,7 @@ const COMPUTE: ImageBuildRecord = {kind: 'compute', base_os: 'rocky9', architect
 const renderPage = (onFlashbarChange = vi.fn()) => {
     render(
         <MemoryRouter>
-            <HpcCustomAmis ideaPageId="hpc-custom-amis" toolsOpen={false} tools={null} onToolsChange={() => {}} onPageChange={() => {}}
+            <HpcCustomAmis ideaPageId="hpc-custom-amis" onPageChange={() => {}}
                 sideNavHeader={{text: 'IDEA', href: '#/'}} sideNavItems={[]} onSideNavChange={() => {}}
                 onFlashbarChange={onFlashbarChange} flashbarItems={[]}/>
         </MemoryRouter>
@@ -45,12 +44,25 @@ const prime = (desktop: ImageBuildRecord[] = [ROCKY, UBUNTU], compute: ImageBuil
 };
 
 const rowOf = (text: string) => screen.getAllByText(text)[0].closest('tr')!;
+// a row's actions live in its own menu
+const openRowMenu = async (text: string) => {
+    await userEvent.click(within(rowOf(text)).getByRole('button', {name: /^Actions for /}));
+    return screen.getByRole('menu');
+};
+const rowAction = async (text: string, action: string) => userEvent.click(within(await openRowMenu(text)).getByRole('menuitem', {name: action}));
 
 describe('images page', () => {
 
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('titles each row with the OS name the rest of the portal uses, not its raw id', async () => {
+        prime([{...ROCKY, base_os: 'amazonlinux2023'}], []);
+        renderPage();
+        expect((await screen.findAllByText('Amazon Linux 2023')).length).toBeGreaterThan(0);
+        expect(screen.queryByText('amazonlinux2023')).toBeNull();
     });
 
     it('renders every status in plain words', async () => {
@@ -79,22 +91,29 @@ describe('images page', () => {
         expect(screen.getByText('Baking: checking (step 3 of 5)')).toBeInTheDocument();
         expect(screen.getByText('Baking: test-launching (step 4 of 5)')).toBeInTheDocument();
         expect(screen.getByText('Baking: switching new launches (step 5 of 5)')).toBeInTheDocument();
-        expect(screen.getByText('Failed: Desktop did not reach Ready in 5 minutes – still on ami-prev')).toBeInTheDocument();
+        // a failure is one line; its reason, the image still in use and the log open from Why
+        expect(within(rowOf('os-failed')).getByText('Failed')).toBeInTheDocument();
+        expect(screen.queryByText('Desktop did not reach Ready in 5 minutes')).toBeNull();
+        await userEvent.click(within(rowOf('os-failed')).getByRole('button', {name: 'Why'}));
+        expect(await screen.findByText('Desktop did not reach Ready in 5 minutes')).toBeInTheDocument();
+        expect(screen.getByText(/^New launches still use/)).toHaveTextContent('New launches still use ami-prev.');
         expect(screen.getByRole('link', {name: /View log/})).toHaveAttribute('href', 'https://logs.example/x');
+        await userEvent.keyboard('{Escape}');
         expect(screen.getByText(/^Waiting for capacity – retry /)).toBeInTheDocument();
-        expect(screen.getByText('Pinned to ami-held')).toBeInTheDocument();
+        expect(screen.getAllByText('ami-held', {selector: '.mono'}).some(id => /Pinned to ami-held/.test(id.parentElement?.textContent ?? ''))).toBe(true);
         expect(within(rowOf('os-rowpin')).getByText('Pinned')).toBeInTheDocument();
-        expect(within(rowOf('os-rowpin')).getByRole('button', {name: 'Unpin'})).toBeInTheDocument();
+        expect(within(await openRowMenu('os-rowpin')).getByRole('menuitem', {name: 'Unpin'})).toBeInTheDocument();
+        await userEvent.keyboard('{Escape}');
         expect(screen.getByText('Unsupported in this region')).toBeInTheDocument();
     });
 
     it('refreshes selected rows by key, split per module', async () => {
         const mocks = prime();
         const flash = renderPage();
-        await screen.findByText('ubuntu2404');
+        await screen.findByText('Ubuntu 24.04');
 
-        await userEvent.click(within(rowOf('ubuntu2404')).getByRole('checkbox'));
-        await userEvent.click(within(rowOf('arm64 · CPU')).getByRole('checkbox'));
+        await userEvent.click(within(rowOf('Ubuntu 24.04')).getByRole('checkbox'));
+        await userEvent.click(within(rowOf('Compute · arm64 · CPU')).getByRole('checkbox'));
         await userEvent.click(screen.getByRole('button', {name: 'Refresh and validate selected'}));
         expect(await screen.findByText(/test-launches a desktop or a job from it/)).toBeInTheDocument();
         expect(screen.getByText(/Rows already in progress are skipped/)).toBeInTheDocument();
@@ -109,7 +128,7 @@ describe('images page', () => {
     it('refreshes all with all, a filtered view with the filter, and free text with the shown keys', async () => {
         const mocks = prime();
         renderPage();
-        await screen.findByText('ubuntu2404');
+        await screen.findByText('Ubuntu 24.04');
 
         await userEvent.click(screen.getByRole('button', {name: 'Refresh and validate all'}));
         await userEvent.click(screen.getByRole('button', {name: 'Refresh and validate'}));
@@ -117,11 +136,10 @@ describe('images page', () => {
         expect(mocks.refreshCompute).toHaveBeenCalledWith({all: true});
 
         // OS family = rocky, kind = desktop: one service-side filter on the desktop module only
-        const selects = createWrapper().findAllMultiselects();
-        for (const [index, value] of [[0, 'desktop'], [1, 'rocky']] as const) {
-            act(() => selects[index].openDropdown());
-            act(() => selects[index].selectOptionByValue(value));
-            act(() => selects[index].closeDropdown());
+        for (const [filter, option] of [['Kind', 'Desktop'], ['OS family', 'Rocky Linux']] as const) {
+            await userEvent.click(screen.getByRole('button', {name: filter}));
+            await userEvent.click(screen.getByRole('option', {name: option}));
+            await userEvent.keyboard('{Escape}');
         }
         mocks.refreshDesktop.mockClear();
         mocks.refreshCompute.mockClear();
@@ -148,7 +166,7 @@ describe('images page', () => {
         ]});
         mocks.refreshCompute.mockResolvedValue({results: [{outcome: 'baked_today', row: {base_os: 'rocky9', architecture: 'arm64'}}]});
         const flash = renderPage();
-        await screen.findByText('ubuntu2404');
+        await screen.findByText('Ubuntu 24.04');
 
         await userEvent.click(screen.getByRole('button', {name: 'Refresh and validate all'}));
         expect(await screen.findByText(/An image already baked today is skipped/)).toBeInTheDocument();
@@ -156,16 +174,16 @@ describe('images page', () => {
         await vi.waitFor(() => expect(flash).toHaveBeenCalled());
         expect(mocks.refreshDesktop).toHaveBeenCalledWith({all: true});
         expect(flash.mock.calls[0][0].items[0].content).toBe('Queued 1, already in progress 0, skipped 1 (pinned, unsupported or not found).'
-            + ' Already updated today, skipped: rocky9 x86_64, rocky9 arm64. An image is baked at most once a day; Force rebake bakes it again.');
+            + ' Already updated today, skipped: Rocky Linux 9 x86_64, Rocky Linux 9 arm64. An image is baked at most once a day; Force rebake bakes it again.');
     });
 
     it('force rebakes a row or a selection after a confirmation, for administrators only', async () => {
         const mocks = prime();
         vi.spyOn(mocks.context.auth(), 'getGroups').mockReturnValue(['administrators-cluster-group']);
         renderPage();
-        await screen.findByText('ubuntu2404');
+        await screen.findByText('Ubuntu 24.04');
 
-        await userEvent.click(within(rowOf('ubuntu2404')).getByRole('button', {name: 'Force rebake'}));
+        await rowAction('Ubuntu 24.04', 'Force rebake');
         expect(await screen.findByText(/bakes these again even if they were baked today/)).toBeInTheDocument();
         expect(mocks.refreshDesktop).not.toHaveBeenCalled();
         const confirm = screen.getAllByRole('button', {name: 'Force rebake'});
@@ -174,8 +192,8 @@ describe('images page', () => {
             .toHaveBeenCalledWith({rows: [{kind: 'desktop', base_os: 'ubuntu2404', architecture: 'x86_64', variant: 'nvidia'}], force: true}));
 
         mocks.refreshDesktop.mockClear();
-        await userEvent.click(within(rowOf('ubuntu2404')).getByRole('checkbox'));
-        await userEvent.click(within(rowOf('arm64 · CPU')).getByRole('checkbox'));
+        await userEvent.click(within(rowOf('Ubuntu 24.04')).getByRole('checkbox'));
+        await userEvent.click(within(rowOf('Compute · arm64 · CPU')).getByRole('checkbox'));
         await userEvent.click(screen.getByRole('button', {name: 'Force rebake selected'}));
         expect(await screen.findByText('Force rebake 2 selected images')).toBeInTheDocument();
         const again = screen.getAllByRole('button', {name: 'Force rebake'});
@@ -189,8 +207,8 @@ describe('images page', () => {
         const mocks = prime();
         vi.spyOn(mocks.context.auth(), 'getGroups').mockReturnValue(['managers-cluster-group']);
         renderPage();
-        await screen.findByText('ubuntu2404');
-        expect(screen.queryByRole('button', {name: 'Force rebake'})).toBeNull();
+        await screen.findByText('Ubuntu 24.04');
+        expect(within(await openRowMenu('Ubuntu 24.04')).queryByRole('menuitem', {name: 'Force rebake'})).toBeNull();
         expect(screen.queryByRole('button', {name: 'Force rebake selected'})).toBeNull();
     });
 
@@ -208,29 +226,29 @@ describe('images page', () => {
         const rollback = vi.spyOn(vda, 'rollbackImage').mockResolvedValue({});
         const pin = vi.spyOn(vda, 'setImagePinned').mockResolvedValue({});
         renderPage();
-        await screen.findByText('ubuntu2404');
+        await screen.findByText('Ubuntu 24.04');
 
-        await userEvent.click(within(rowOf('rocky9')).getByRole('button', {name: 'Roll back'}));
+        await rowAction('Rocky Linux 9', 'Roll back');
         expect(await screen.findByText(/pauses|paused until the next manual refresh/)).toBeInTheDocument();
         expect(screen.getByText(/to the previous validated image, ami-rocky-old/)).toBeInTheDocument();
         const buttons = screen.getAllByRole('button', {name: 'Roll back'});
         await userEvent.click(buttons[buttons.length - 1]);
         await vi.waitFor(() => expect(rollback).toHaveBeenCalledWith({row: {kind: 'desktop', base_os: 'rocky9', architecture: 'x86_64', variant: 'cpu'}}));
 
-        await userEvent.click(within(rowOf('rocky9')).getByRole('button', {name: 'Pin'}));
-        await userEvent.click(within(rowOf('ubuntu2404')).getByRole('button', {name: 'Unpin'}));
+        await rowAction('Rocky Linux 9', 'Pin');
+        await rowAction('Ubuntu 24.04', 'Unpin');
         expect(pin).toHaveBeenCalledWith({row: {kind: 'desktop', base_os: 'rocky9', architecture: 'x86_64', variant: 'cpu'}, pinned: true});
         expect(pin).toHaveBeenCalledWith({row: {kind: 'desktop', base_os: 'ubuntu2404', architecture: 'x86_64', variant: 'nvidia'}, pinned: false});
         // a row with no previous image has nothing to roll back to
-        expect(within(rowOf('ubuntu2404')).getByRole('button', {name: 'Roll back'})).toBeDisabled();
+        expect(within(await openRowMenu('Ubuntu 24.04')).getByRole('menuitem', {name: 'Roll back'})).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('shows the checks behind a row', async () => {
         prime([{...ROCKY, source_ami: 'ami-vendor', trigger: 'monthly', requested_by: 'system', attempts: 2,
             checks: [{name: 'lustre_module', ok: true, seconds: 3}, {name: 'dcv_session', ok: false, detail: 'no session listed', seconds: 41}]}], []);
         renderPage();
-        await screen.findByText('rocky9');
-        await userEvent.click(screen.getByRole('button', {name: 'Details'}));
+        await screen.findByText('Rocky Linux 9');
+        await rowAction('Rocky Linux 9', 'Details');
         expect(await screen.findByText('ami-vendor')).toBeInTheDocument();
         expect(screen.getByText('monthly')).toBeInTheDocument();
         expect(screen.getByText('no session listed')).toBeInTheDocument();
@@ -246,8 +264,8 @@ describe('images page', () => {
             .toHaveTextContent(/^Checks for new vendor images: First Sunday of each month at 02:00 \(America\/New_York\) · last run .+ · next run .+$/));
 
         await userEvent.click(screen.getByRole('button', {name: 'Edit'}));
-        createWrapper().findModal()!.findContent().findSelect()!.openDropdown();
-        act(() => createWrapper().findModal()!.findContent().findSelect()!.selectOptionByValue('5'));
+        await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: /^Hour/}));
+        await userEvent.click(screen.getByRole('option', {name: '05:00'}));
         await userEvent.click(screen.getByRole('button', {name: 'Save'}));
         await vi.waitFor(() => expect(update).toHaveBeenCalledWith({schedule: {enabled: true, day: 'first sunday', hour: 5}}));
         expect(mocks.getSchedule).toHaveBeenCalledTimes(2);
@@ -278,7 +296,7 @@ describe('images page', () => {
             schedule: {enabled: true, day: 'first sunday', hour: 2}, next_run_on: '2026-10-04T06:00:00Z'
         });
         renderPage();
-        expect(await screen.findByText('arm64 · CPU')).toBeInTheDocument();
+        expect(await screen.findByText('Compute · arm64 · CPU')).toBeInTheDocument();
         expect(mocks.listDesktop).not.toHaveBeenCalled();
         // the schedule is read from the scheduler and cannot be edited there
         expect(await screen.findByTestId('schedule-line')).toBeInTheDocument();
@@ -358,8 +376,8 @@ describe('custom images tab', () => {
         const mocks = primeCustom({listing: [COMPUTE_ROW, noneRow], supported_base_os: ['rocky9', 'rocky10']}, []);
         renderPage();
         await openCustom();
-        expect(await screen.findByText('rocky9')).toBeInTheDocument();
-        expect(screen.queryByText('rocky10')).not.toBeInTheDocument();
+        expect(await screen.findByText('Rocky Linux 9')).toBeInTheDocument();
+        expect(screen.queryByText('Rocky Linux 10')).not.toBeInTheDocument();
         await userEvent.click(screen.getByTestId('add-image'));
         await clickModalBuild();
         expect(mocks.buildCompute).toHaveBeenCalledWith(expect.objectContaining({base_os: 'rocky10', architecture: 'x86_64'}));
@@ -369,7 +387,7 @@ describe('custom images tab', () => {
         const mocks = primeCustom({listing: [COMPUTE_ROW], supported_base_os: ['rocky9']}, []);
         renderPage();
         await openCustom();
-        await screen.findByText('rocky9');
+        await screen.findByText('Rocky Linux 9');
         await userEvent.click(screen.getByTestId('add-image'));
         expect(await screen.findByText('arm64')).toBeInTheDocument();
         await clickModalBuild();

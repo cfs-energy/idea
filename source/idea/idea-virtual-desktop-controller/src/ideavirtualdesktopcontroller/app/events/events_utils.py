@@ -47,15 +47,6 @@ class EventsUtils:
             )
         )
 
-    def publish_scheduled_event(self, time: str):
-        self.context.events_client.publish_event(
-            event=VirtualDesktopEvent(
-                event_group_id='SCHEDULED_EVENT',
-                event_type=VirtualDesktopEventType.SCHEDULED_EVENT,
-                detail={'time': time},
-            )
-        )
-
     def publish_idea_session_software_stack_updated_event(
         self, idea_session_id: str, idea_session_owner: str, new_software_stack: Dict
     ):
@@ -298,22 +289,6 @@ class EventsUtils:
                 detail={
                     'idea_session_id': idea_session_id,
                     'idea_session_owner': idea_session_owner,
-                },
-            )
-        )
-
-    def publish_idea_session_terminate_event(
-        self, idea_session_id: str, idea_session_owner: str, force: bool = False
-    ):
-        self.context.events_client.publish_event(
-            event=VirtualDesktopEvent(
-                event_group_id=idea_session_id,
-                event_type=VirtualDesktopEventType.IDEA_SESSION_TERMINATE_EVENT,
-                detail={
-                    'idea_session_id': idea_session_id,
-                    'idea_session_owner': idea_session_owner,
-                    'timestamp': Utils.current_time_ms(),
-                    'force': force,
                 },
             )
         )

@@ -541,7 +541,9 @@ describe("role scripts and host bootstrap calls are allowed for their roles", ()
           if (seen.has(action)) continue;
           seen.add(action);
           const granted = statements.some((statement) => list(statement.Action).some((pattern: string) => glob(pattern, action, true)));
-          if (!granted && featureGated[`${role} ${action}`] === undefined) denied.push(`${role} ${action} (${file})`);
+          // Cognito user-pool grants are omitted on new clusters (no user_pool_id); upgraded clusters grant them while the pool exists.
+          const cognitoOnlyOnUpgradedCluster = role === "-cluster-manager-task-role-" && prefix === "cognito-idp";
+          if (!granted && !cognitoOnlyOnUpgradedCluster && featureGated[`${role} ${action}`] === undefined) denied.push(`${role} ${action} (${file})`);
         }
       }
       assert.ok(seen.size > 10, `${role}: the scan found only ${seen.size} calls; did the package paths move?`);

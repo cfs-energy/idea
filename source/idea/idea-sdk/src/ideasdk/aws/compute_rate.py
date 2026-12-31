@@ -2,14 +2,17 @@
 the effective compute rate: what this account pays per on-demand instance hour as a share of
 the public list rate, for savings plans and reserved instances the price list cannot see.
 
-one cluster-level key, read by the scheduler when it prices a job and by cluster-manager when
-it prices desktop hours, so both apply the same number. it scales on-demand instance hours
-only: spot is already the rate paid, and ebs, fsx and every other line stay at list rate.
+a fallback for clusters whose cost pages cannot read the Cost Explorer bill (GovCloud, or
+cost collection off). where the bill is kept it prices jobs and desktops and this rate is
+only applied to a period the bill has no data for. it scales on-demand instance hours only:
+spot is already the rate paid, and ebs, fsx and every other line stay at list rate.
 """
 
 import logging
 import math
 import threading
+
+from ideadatamodel import constants
 
 COMPUTE_RATE_MULTIPLIER_KEY = 'cluster.costs.compute_rate_multiplier'
 MAX_COMPUTE_RATE_MULTIPLIER = 1.5
@@ -63,3 +66,30 @@ def compute_rate_multiplier(config, logger=None) -> float:
 def compute_rate_label(multiplier: float) -> str:
     """the short suffix shown beside an adjusted figure, e.g. 'adjusted (×0.72)'."""
     return f'adjusted (×{multiplier:g})'
+
+
+def cost_explorer_enabled(config, partition) -> bool:
+    """
+    whether cluster-manager's cost metrics run keeps the Cost Explorer bill: cost metrics
+    on, the dogstatsd provider and the commercial partition.
+    """
+    try:
+        module_id = config.get_module_id(constants.MODULE_CLUSTER_MANAGER)
+        return bool(
+            config.get_bool(f'{module_id}.metrics.cost.enabled', False)
+            and config.get_string('metrics.provider', None) == 'dogstatsd'
+            and partition == 'aws'
+        )
+    except Exception:
+        return False
+
+
+def list_rate_multiplier(config, partition, logger=None) -> float:
+    """
+    the rate priced into job and desktop rows when they are written. without the bill it is
+    the effective rate, as before 26.12.2. with the bill rows stay at list rate: the bill
+    scales them, and a period without bill data applies the rate when it is read.
+    """
+    if cost_explorer_enabled(config, partition):
+        return 1.0
+    return compute_rate_multiplier(config, logger)

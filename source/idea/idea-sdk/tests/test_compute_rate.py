@@ -58,3 +58,34 @@ def test_invalid_value_is_ignored_and_logged_once(monkeypatch):
 
 def test_label():
     assert compute_rate_label(0.72) == 'adjusted (×0.72)'
+
+
+def settings(multiplier, cost_enabled, provider='dogstatsd'):
+    values = {
+        'cluster-manager.metrics.cost.enabled': cost_enabled,
+        'metrics.provider': provider,
+        'cluster.costs.compute_rate_multiplier': multiplier,
+    }
+    config = Mock()
+    config.get_module_id = lambda name: name
+    config.get_bool = lambda key, default=None: values.get(key, default)
+    config.get_string = lambda key, default=None: values.get(key, default)
+    config.get = lambda key, default=None: values.get(key, default)
+    return config
+
+
+@pytest.mark.parametrize(
+    'cost_enabled,provider,partition,expected',
+    [
+        (True, 'dogstatsd', 'aws', 1.0),  # the bill scales rows, so they stay at list
+        (False, 'dogstatsd', 'aws', 0.72),
+        (True, 'cloudwatch', 'aws', 0.72),
+        (True, 'dogstatsd', 'aws-us-gov', 0.72),
+    ],
+)
+def test_rate_priced_into_rows_only_without_the_bill(
+    cost_enabled, provider, partition, expected
+):
+    config = settings(0.72, cost_enabled, provider)
+    assert compute_rate.list_rate_multiplier(config, partition) == expected
+    assert compute_rate.cost_explorer_enabled(config, partition) == (expected == 1.0)

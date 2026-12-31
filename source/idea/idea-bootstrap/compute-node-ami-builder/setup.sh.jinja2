@@ -89,6 +89,7 @@ systemctl enable --now amazon-ssm-agent
 {% endif %}
 
 {% include '_templates/linux/epel_repo.jinja2' %}
+{% include '_templates/linux/universe.jinja2' %}
 
 {# an image carries efs-utils whenever the cluster has an EFS share, whatever its scope: the
    hosts it serves may be in a project or queue profile the bake is not #}

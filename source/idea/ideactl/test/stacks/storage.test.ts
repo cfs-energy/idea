@@ -1,6 +1,6 @@
 /**
- * `constructs/storage.ts` against the live `shared-storage` template, plus the FSx for
- * Lustre branch (no live coverage) and the RETAIN removal policy.
+ * `constructs/storage.ts` on the sample cluster's two EFS file systems, plus the FSx for Lustre
+ * branch and the RETAIN removal policy.
  */
 
 import assert from 'node:assert/strict';
@@ -10,12 +10,10 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
 import { ExistingSocaCluster } from '../../src/cdk/constructs/existing-resources.ts';
 import { AmazonEFS, FSxForLustre } from '../../src/cdk/constructs/storage.ts';
-import { cleanup, configWith, harness, liveResources, requireLiveFixture } from '../support/construct-harness.ts';
+import { CLUSTER, cleanup, configWith, harness } from '../support/construct-harness.ts';
 import type { Json } from '../support/construct-harness.ts';
 
 after(cleanup);
-
-requireLiveFixture('shared-storage');
 
 /**
  * The shared-storage stack builds its security group with `SharedStorageSecurityGroup`; a
@@ -40,19 +38,69 @@ function buildStorage(configFile?: string): { resources: Json; ctx: ReturnType<t
   return { resources: h.template().Resources as Json, ctx: h.ctx };
 }
 
-describe('AmazonEFS', () => {
-  const live = liveResources('shared-storage');
-  const efsLogicalIds = Object.entries(live)
-    .filter(([, resource]) => String((resource as Json).Type).startsWith('AWS::EFS::'))
-    .map(([logicalId]) => logicalId);
+const PRIVATE_SUBNETS = ['subnet-0b000000000000000', 'subnet-0b000000000000001', 'subnet-0b000000000000002'];
+const MOUNT_TARGETS: Record<string, string[]> = {
+  appsstorageefs: [
+    'appsstorageefsappsstorageefsmounttarget1C84B9898',
+    'appsstorageefsappsstorageefsmounttarget28A944E76',
+    'appsstorageefsappsstorageefsmounttarget33B69C4FB',
+  ],
+  datastorageefs: [
+    'datastorageefsdatastorageefsmounttarget1FD7BFB76',
+    'datastorageefsdatastorageefsmounttarget298D72046',
+    'datastorageefsdatastorageefsmounttarget3E03986E1',
+  ],
+};
 
-  test('every file system and mount target matches the deployed template', () => {
+describe('AmazonEFS', () => {
+  test('two file systems and six mount targets, under their logical ids', () => {
     const { resources } = buildStorage();
-    assert.equal(efsLogicalIds.length, 8, 'expected 2 file systems and 6 mount targets');
-    for (const logicalId of efsLogicalIds) {
-      assert.ok(resources[logicalId] !== undefined, `missing logical id: ${logicalId}`);
-      assert.deepEqual(resources[logicalId], live[logicalId], `mismatch on ${logicalId}`);
+    const efsLogicalIds = Object.entries(resources)
+      .filter(([, resource]) => String((resource as Json).Type).startsWith('AWS::EFS::'))
+      .map(([logicalId]) => logicalId)
+      .sort();
+    assert.deepEqual(efsLogicalIds, Object.entries(MOUNT_TARGETS).flatMap(([fs, targets]) => [fs, ...targets]).sort());
+
+    for (const [fileSystem, targets] of Object.entries(MOUNT_TARGETS)) {
+      targets.forEach((logicalId, index) => {
+        assert.deepEqual(resources[logicalId].Properties, {
+          FileSystemId: { Ref: fileSystem },
+          SecurityGroups: [{ 'Fn::GetAtt': ['sharedstoragesecuritygroup68537F4D', 'GroupId'] }],
+          SubnetId: PRIVATE_SUBNETS[index],
+        });
+      });
     }
+  });
+
+  test('the file system is encrypted, mount-target only, and tagged for the cluster backup plan', () => {
+    const { resources } = buildStorage();
+    assert.deepEqual(resources.appsstorageefs.Properties, {
+      Encrypted: true,
+      FileSystemPolicy: {
+        Version: '2012-10-17',
+        Id: 'efs-prevent-anonymous-access-policy',
+        Statement: [
+          {
+            Sid: 'efs-statement',
+            Effect: 'Allow',
+            Principal: { AWS: '*' },
+            Action: [
+              'elasticfilesystem:ClientRootAccess',
+              'elasticfilesystem:ClientWrite',
+              'elasticfilesystem:ClientMount',
+            ],
+            Condition: { Bool: { 'elasticfilesystem:AccessedViaMountTarget': 'true' } },
+          },
+        ],
+      },
+      FileSystemTags: [
+        { Key: 'idea:BackupPlan', Value: `${CLUSTER}-cluster` },
+        { Key: 'idea:ClusterName', Value: CLUSTER },
+        { Key: 'Name', Value: `${CLUSTER}-apps-storage-efs` },
+      ],
+      PerformanceMode: 'generalPurpose',
+      ThroughputMode: 'bursting',
+    });
   });
 
   test('mount targets are children of the file system, one per private subnet', () => {
@@ -65,9 +113,9 @@ describe('AmazonEFS', () => {
       .filter((path) => path.includes('apps-storage-efs'))
       .sort();
     assert.deepEqual(appsPaths, [
-      'idea-demo1-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-1',
-      'idea-demo1-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-2',
-      'idea-demo1-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-3',
+      `${CLUSTER}-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-1`,
+      `${CLUSTER}-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-2`,
+      `${CLUSTER}-shared-storage/apps-storage-efs/apps-storage-efs-mount-target-3`,
     ]);
   });
 
@@ -99,7 +147,7 @@ describe('AmazonEFS', () => {
     ]);
   });
 
-  test('cloudwatch_monitoring: true builds nothing (the Python branch is dead code)', () => {
+  test('cloudwatch_monitoring: true builds nothing (the alarm branch is dead code)', () => {
     const { ctx, resources } = buildStorage();
     assert.equal(ctx.config.getBool('shared-storage.apps.efs.cloudwatch_monitoring'), true);
     const types = new Set(Object.values(resources).map((resource) => (resource as Json).Type));
@@ -159,9 +207,9 @@ describe('FSxForLustre', () => {
       PerUnitStorageThroughput: 100,
     });
     assert.deepEqual(fileSystem.Properties.Tags, [
-      { Key: 'idea:BackupPlan', Value: 'idea-demo1-cluster' },
-      { Key: 'idea:ClusterName', Value: 'idea-demo1' },
-      { Key: 'Name', Value: 'idea-demo1-scratch-storage-fsx-lustre' },
+      { Key: 'idea:BackupPlan', Value: `${CLUSTER}-cluster` },
+      { Key: 'idea:ClusterName', Value: CLUSTER },
+      { Key: 'Name', Value: `${CLUSTER}-scratch-storage-fsx-lustre` },
     ]);
     assert.equal(fileSystem.DeletionPolicy, undefined);
   });
@@ -176,7 +224,7 @@ describe('FSxForLustre', () => {
     assert.deepEqual(fileSystem.Properties.LustreConfiguration, { DeploymentType: 'SCRATCH_2' });
   });
 
-  test('HDD drops drive_cache_type, because Python reads it as an int', () => {
+  test('HDD drops drive_cache_type, because it is read as an int', () => {
     const fileSystem = buildLustre({
       deployment_type: 'PERSISTENT_1',
       storage_type: 'HDD',

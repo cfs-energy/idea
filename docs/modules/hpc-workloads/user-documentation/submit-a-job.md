@@ -27,12 +27,12 @@ Things to know before you start
 {% endhint %}
 
 {% hint style="success" %}
-IDEA supports multiple way to submit jobs:
+IDEA supports multiple ways to submit jobs:
 
-* Regular `qsub` (see below)
-* Script Workbench: [script-workbench.md](script-workbench.md "mention") for web-based script editing and submission
-* Web based job submission: [create-web-based-job-submission-workflows.md](../admin-documentation/create-web-based-job-submission-workflows.md "mention")
-* HTTP Rest API: ([apis.md](../../../first-time-users/access-your-idea-cluster/apis.md "mention"))
+* **Submit job** (web forms): pick a configured application form under **My jobs** → **Submit job**, choose your project and specs-first machine size, run a check, and submit.
+* **Write script**: [script-workbench.md](script-workbench.md "mention") for editing, checking, saving, and submitting PBS scripts directly in the portal.
+* **Regular `qsub`** (see below) from a virtual desktop or SSH session.
+* **HTTP REST API**: [apis.md](../../../first-time-users/access-your-idea-cluster/apis.md "mention").
 {% endhint %}
 
 To get started, either deploy a Linux virtual desktop [virtual-desktop-interfaces](../../virtual-desktop-interfaces/ "mention") or connect to the Bastion host via [ssh.md](../../../first-time-users/access-your-idea-cluster/ssh.md "mention")

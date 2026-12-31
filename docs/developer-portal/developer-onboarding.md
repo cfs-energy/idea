@@ -76,9 +76,8 @@ applies fixes and stops for review when a file changes.
 
 After installing development requirements, use `mise run test:data-model`, `test:sdk`,
 `test:cluster-manager`, `test:scheduler`, `test:virtual-desktop-controller`, or
-`test:web-portal`. These legacy suites use Corretto 17; select it with
-`MISE_ENV=legacy mise install` and `MISE_ENV=legacy mise run test:sdk`.
-For ideactl, run `npm ci` in `source/idea/ideactl`, then use `mise run ideactl:build`
+`test:web-portal`. No Java is needed: cluster-manager's DynamoDB is moto, and the
+ideactl DynamoDB tests run `amazon/dynamodb-local` in Docker. For ideactl, run `npm ci` in `source/idea/ideactl`, then use `mise run ideactl:build`
 and `mise run ideactl:checks` from the repository root.
 
 ## Development commands
@@ -119,16 +118,15 @@ mise run build
 mise run package
 ```
 
-Service tests retain `--keywords`, repeated `--params key=value`, `--capture-output`,
-and `--cov-report`. Pass additional pytest arguments after `--`.
-The portal task accepts Yarn test arguments.
+Service tests retain `--keywords`, repeated `--params key=value` and `--capture-output`.
+Pass additional pytest arguments after `--`.
+The portal task passes extra arguments to vitest.
 
 Use `mise run req:update --name dev` for one lock, `--upgrade` for all dependencies,
 or `--package-name NAME` for one dependency. `--check` recompiles in a temporary
-directory and fails on any byte difference or orphan lock. The compiler remains
-mise-pinned pip-tools to preserve the existing lock format; macOS uses the pinned
-Python Linux container, so Docker must be running. `--container` forces the same
-path on Linux. Renovate uses this task too. Install dependencies directly with
+directory and fails on any byte difference or orphan lock. The compiler is the
+mise-pinned `uv pip compile`, which resolves for Linux from any host, so macOS needs
+no container. Renovate uses this task too. Install dependencies directly with
 `uv pip install --require-hashes -r requirements/dev.txt` in the active virtual environment.
 
 Invoke's unused remote workstation helpers, release-export wrappers and encoded

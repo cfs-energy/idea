@@ -27,23 +27,104 @@ import {
 } from "../form-field";
 
 import React, {Component} from "react";
-import Container from "@cloudscape-design/components/container";
-import Header from "@cloudscape-design/components/header";
-import Button from "@cloudscape-design/components/button";
-import ColumnLayout from "@cloudscape-design/components/column-layout";
-import Box from "@cloudscape-design/components/box";
-import {WizardProps} from "@cloudscape-design/components/wizard";
-import Wizard from "@cloudscape-design/components/wizard";
+import {Alert, Box, Button, ColumnLayout, Container, cx, fire, Header, SpaceBetween} from "../../ui"
+import type {NonCancelableEventHandler} from "../../ui"
 import IdeaFormReviewField from "../form-review-field";
-import {v4 as uuid} from "uuid"
-import dot from "dot-object";
-
-
-import {SpaceBetween} from "@cloudscape-design/components";
+import dot from "../../common/dot";
+import "./wizard.css";
 
 import {GetParamChoicesRequest, GetParamChoicesResult, SocaUserInputModuleMetadata} from "../../client/data-model";
 import {IdeaFormFieldStateChangeEventHandler, IdeaFormFieldLifecycleEventHandler, IdeaFormFieldSyncAPI} from "../form-field";
 import {IdeaFormFieldCustomActionProvider} from "../form-field/form-field";
+
+// The props pages already pass (they came from Cloudscape's Wizard).
+export declare namespace WizardProps {
+    type NavigationReason = 'next' | 'previous' | 'step' | 'skip'
+    interface NavigateDetail {requestedStepIndex: number; reason: NavigationReason}
+    interface Step {
+        title: string
+        description?: React.ReactNode
+        info?: React.ReactNode
+        isOptional?: boolean
+        content: React.ReactNode
+        errorText?: React.ReactNode
+    }
+    interface I18nStrings {
+        stepNumberLabel?: (stepNumber: number) => string
+        collapsedStepsLabel?: (stepNumber: number, stepsCount: number) => string
+        skipToButtonLabel?: (step: Step, stepNumber: number) => string
+        navigationAriaLabel?: string
+        errorIconAriaLabel?: string
+        cancelButton?: string
+        previousButton?: string
+        nextButton?: string
+        submitButton?: string
+        optional?: string
+    }
+}
+
+export interface WizardProps {
+    steps: ReadonlyArray<WizardProps.Step>
+    i18nStrings?: WizardProps.I18nStrings
+    activeStepIndex?: number
+    isLoadingNextStep?: boolean
+    onNavigate?: NonCancelableEventHandler<WizardProps.NavigateDetail>
+    onSubmit?: NonCancelableEventHandler
+    onCancel?: NonCancelableEventHandler
+}
+
+/**
+ * Steps down the side (a row above the form on phone), one step's form at a time. A step already
+ * passed can be reopened from the list; going forward is only by Next, which the caller validates.
+ */
+export function Wizard({steps, i18nStrings = {}, activeStepIndex = 0, isLoadingNextStep, onNavigate, onSubmit, onCancel}: WizardProps) {
+    const stepLabel = i18nStrings.stepNumberLabel ?? ((stepNumber: number) => `Step ${stepNumber}`)
+    const active = steps[activeStepIndex]
+    const last = activeStepIndex === steps.length - 1
+    const heading = React.useRef<HTMLHeadingElement>(null)
+    const mounted = React.useRef(false)
+    // a new step starts at its heading, for keyboard and screen reader users alike
+    React.useEffect(() => {
+        if (mounted.current) heading.current?.focus()
+        mounted.current = true
+    }, [activeStepIndex])
+    if (!active) return null
+    return <div className="idea-wizard">
+        <nav className="idea-wizard__steps" aria-label={i18nStrings.navigationAriaLabel ?? 'Steps'}>
+            <p className="idea-wizard__collapsed mono">{(i18nStrings.collapsedStepsLabel ?? ((stepNumber, stepsCount) => `Step ${stepNumber} of ${stepsCount}`))(activeStepIndex + 1, steps.length)}</p>
+            <ol>
+                {steps.map((step, index) => {
+                    const label = <>
+                        <span className="idea-wizard__number">{stepLabel(index + 1)}{step.isOptional && <span className="idea-wizard__optional"> - {i18nStrings.optional ?? 'optional'}</span>}</span>
+                        <span className="idea-wizard__name">{step.title}</span>
+                    </>
+                    return <li key={index} className={cx('idea-wizard__step', index === activeStepIndex && 'idea-wizard__step--active', index < activeStepIndex && 'idea-wizard__step--done')}
+                               aria-current={index === activeStepIndex ? 'step' : undefined}>
+                        {index < activeStepIndex
+                            ? <button type="button" disabled={isLoadingNextStep} onClick={() => fire(onNavigate, {requestedStepIndex: index, reason: 'step'})}>{label}</button>
+                            : <span>{label}</span>}
+                    </li>
+                })}
+            </ol>
+        </nav>
+        <form className="idea-wizard__form" onSubmit={event => event.preventDefault()}>
+            <div>
+                <h2 ref={heading} tabIndex={-1} className="idea-wizard__title">{active.title}{active.isOptional && <span className="idea-wizard__optional"> - {i18nStrings.optional ?? 'optional'}</span>} {active.info}</h2>
+                {active.description && <p className="idea-wizard__description">{active.description}</p>}
+            </div>
+            {active.errorText && <Alert type="error" statusIconAriaLabel={i18nStrings.errorIconAriaLabel ?? 'Error'}>{active.errorText}</Alert>}
+            <div className="idea-wizard__content">{active.content}</div>
+            <div className="idea-wizard__actions">
+                <Button variant="link" onClick={() => fire(onCancel, {})}>{i18nStrings.cancelButton ?? 'Cancel'}</Button>
+                {activeStepIndex > 0 && <Button disabled={isLoadingNextStep} onClick={() => fire(onNavigate, {requestedStepIndex: activeStepIndex - 1, reason: 'previous'})}>{i18nStrings.previousButton ?? 'Previous'}</Button>}
+                <Button variant="primary" loading={isLoadingNextStep}
+                        onClick={() => last ? fire(onSubmit, {}) : fire(onNavigate, {requestedStepIndex: activeStepIndex + 1, reason: 'next'})}>
+                    {last ? i18nStrings.submitButton ?? 'Submit' : i18nStrings.nextButton ?? 'Next'}
+                </Button>
+            </div>
+        </form>
+    </div>
+}
 
 export interface IdeaWizardProps {
     module: SocaUserInputModuleMetadata
@@ -361,18 +442,13 @@ class IdeaWizard extends Component<IdeaWizardProps, IdeaWizardState> {
 
             let meta = this.getParamMeta(name)
             if (meta?.param_type === 'select') {
-                let options = state.options
+                // a stored value that is no longer among the choices shows as itself, not as nothing
+                const options: any[] = state.options ?? []
+                const labelOf = (value: string) => options.find(option => option.value === value)?.label ?? value
                 if (meta.multiple) {
-                    let values = state.stringArrayVal()
-                    let labels: string[] = []
-                    options.forEach((option: any) => {
-                        if (values.includes(option.value)) {
-                            labels.push(option.label)
-                        }
-                    })
-                    return labels
+                    return state.stringArrayVal().map(labelOf)
                 } else {
-                    return state.selectedOption.label
+                    return state.selectedOption?.label ?? labelOf(state.stringVal())
                 }
             }
 
@@ -432,7 +508,7 @@ class IdeaWizard extends Component<IdeaWizardProps, IdeaWizardState> {
                                     <Button onClick={() => this.setActiveStep(index)}>
                                         Edit
                                     </Button>
-                                } key={uuid()}>
+                                }>
                             {section.title}
                         </Header>
                         <Box>
@@ -453,7 +529,7 @@ class IdeaWizard extends Component<IdeaWizardProps, IdeaWizardState> {
                         <Button onClick={() => this.setActiveStep(index)}>
                             Edit
                         </Button>
-                    } key={uuid()}>
+                    }>
                         {section.title}
                     </Header>
                 }>
@@ -673,15 +749,7 @@ class IdeaWizard extends Component<IdeaWizardProps, IdeaWizardState> {
     render() {
         return (
             <Wizard
-                i18nStrings={{
-                    stepNumberLabel: this.props.wizard.i18nStrings!.stepNumberLabel,
-                    collapsedStepsLabel: this.props.wizard.i18nStrings!.collapsedStepsLabel,
-                    cancelButton: this.props.wizard.i18nStrings!.cancelButton,
-                    previousButton: this.props.wizard.i18nStrings!.previousButton,
-                    nextButton: this.props.wizard.i18nStrings!.nextButton,
-                    submitButton: this.props.wizard.i18nStrings!.submitButton,
-                    optional: this.props.wizard.i18nStrings!.optional
-                }}
+                i18nStrings={this.props.wizard.i18nStrings}
                 onNavigate={({detail}) => this.onNavigate(detail)}
                 onSubmit={() => this.onSubmit()}
                 onCancel={() => this.onCancel()}

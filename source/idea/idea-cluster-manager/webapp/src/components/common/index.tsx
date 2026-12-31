@@ -11,7 +11,7 @@
  * and limitations under the License.
  */
 
-import {Box, Button, Popover, SpaceBetween, StatusIndicator} from "@cloudscape-design/components";
+import {Box, Button, Popover, SpaceBetween, StatusIndicator} from "../../ui"
 import Utils from "../../common/utils";
 import React from "react";
 import {Project} from "../../client/data-model";
@@ -31,6 +31,8 @@ export function EnabledDisabledStatusIndicator(props: EnabledDisabledStatusIndic
 export interface CopyToClipBoardProps {
     text: string
     feedback?: string
+    /** the icon button's name; say what is copied when the row doesn't */
+    label?: string
 }
 export function CopyToClipBoard(props: CopyToClipBoardProps) {
     return (<Popover
@@ -40,7 +42,7 @@ export function CopyToClipBoard(props: CopyToClipBoardProps) {
         dismissButton={false}
         content={Utils.isNotEmpty(props.feedback) && <StatusIndicator type="success">{props.feedback}</StatusIndicator>}
     >
-        <Button variant={"inline-icon"} onClick={() => Utils.copyToClipBoard(props.text)} iconName={"copy"}/>
+        <Button variant={"inline-icon"} ariaLabel={props.label ?? 'Copy'} onClick={() => Utils.copyToClipBoard(props.text)} iconName={"copy"}/>
     </Popover>)
 }
 

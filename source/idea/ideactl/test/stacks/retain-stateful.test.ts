@@ -2,20 +2,13 @@
  * An update that forces a replacement must never be able to delete state.
  *
  * The list of stateful CloudFormation types is written out here, in full, rather than imported
- * from the source. That is the point of this file: the parity gate derives its expectation from
- * the same predicate the synthesis uses, so a type dropped from that predicate moves both sides
- * together and the gate stays green while the resource loses its protection. These assertions do
- * not move with it.
+ * from the source, so a type dropped from the predicate the synthesis uses fails these assertions
+ * instead of silently losing its protection.
  *
- * The list is what the three captured clusters actually contain and have never had replaced, plus
- * the two types the toolkit stack contains. Add to it when a stack starts building a new kind of
- * stateful resource.
+ * Add to the list when a stack starts building a new kind of stateful resource.
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 
 import { App, Aspects, CfnResource, RemovalPolicy, Stack } from 'aws-cdk-lib';
@@ -23,15 +16,10 @@ import { App, Aspects, CfnResource, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import { RetainStatefulOnUpdateReplace } from '../../src/cdk/app.ts';
 import { isStatefulType } from '../../src/cdk/stateful.ts';
 import { isStatefulType as guardIsStatefulType } from '../../src/cli/cdk-invoker.ts';
-import { intendedDriftFor } from '../../tools/parity/intended-drift.ts';
-
-const PKG = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const LIVE = join(PKG, 'tools', 'parity', 'live');
-const CLUSTER = 'idea-test1';
 
 /**
- * Every resource type in the captured clusters that holds state, or that lives in a namespace
- * whose members do. Written by hand from the captures, not generated.
+ * Every resource type the stacks build that holds state, or that lives in a namespace whose
+ * members do. Written by hand, not generated.
  */
 const STATEFUL_TYPES = [
   'AWS::Backup::BackupPlan',
@@ -70,11 +58,10 @@ const STATEFUL_TYPES = [
 ];
 
 /**
- * Types the captures also contain that this set deliberately leaves alone. Most hold nothing at
- * all. The two that are replaced routinely, the compute instance and the target group, are here
- * for a different reason: three years of deployment history on the real clusters shows an upgrade
- * replacing them about twenty times per cluster, so a Retain would leave twenty orphaned instances
- * and their volumes behind and bill for all of them. That is litter rather than protection.
+ * Types the stacks also build that this set deliberately leaves alone. Most hold nothing at all.
+ * The two that are replaced routinely, the compute instance and the target group, are here for a
+ * different reason: upgrades replace them often, so a Retain would leave orphaned instances and
+ * their volumes behind and bill for all of them. That is litter rather than protection.
  */
 const STATELESS_TYPES = [
   'AWS::AutoScaling::AutoScalingGroup',
@@ -109,12 +96,12 @@ function synthTypes(types: readonly string[], removalPolicy?: RemovalPolicy): Js
 }
 
 describe('the stateful classification', () => {
-  test('every stateful type in the captures is classified stateful', () => {
+  test('every listed stateful type is classified stateful', () => {
     const missed = STATEFUL_TYPES.filter((type) => !isStatefulType(type));
     assert.deepEqual(missed, [], `these types hold state and the predicate says they do not: ${missed.join(', ')}`);
   });
 
-  test('no stateless type in the captures is classified stateful', () => {
+  test('no listed stateless type is classified stateful', () => {
     const over = STATELESS_TYPES.filter((type) => isStatefulType(type));
     assert.deepEqual(over, [], `these types hold nothing and the predicate says they do: ${over.join(', ')}`);
   });
@@ -180,40 +167,6 @@ describe('RetainStatefulOnUpdateReplace', () => {
   });
 });
 
-describe('the recorded templates', () => {
-  const stacks = [
-    'analytics',
-    'bastion-host',
-    'cluster',
-    'cluster-manager',
-    'directoryservice',
-    'identity-provider',
-    'metrics',
-    'scheduler',
-    'shared-storage',
-    'vdc',
-  ];
-  const cluster = 'idea-demo1';
-  const files = stacks.map((stack) => [stack, join(LIVE, `${cluster}-${stack}.json`)] as const);
-  const present = files.filter(([, file]) => existsSync(file));
-
-  test('every stateful resource in every recorded template is itemised as intended drift', { skip: present.length === 0 && 'no captured templates' }, () => {
-    const unnamed: string[] = [];
-    for (const [stack, file] of present) {
-      const template = JSON.parse(readFileSync(file, 'utf8')) as Json;
-      const drift = intendedDriftFor(cluster, stack, template);
-      const named = new Set((drift?.differences ?? []).map((difference) => difference.path));
-      for (const [id, resource] of Object.entries(template.Resources as Json)) {
-        const typed = resource as Json;
-        if (!STATEFUL_TYPES.includes(String(typed.Type))) continue;
-        if (typed.UpdateReplacePolicy === 'Retain') continue;
-        if (!named.has(`Resources.${id}.UpdateReplacePolicy`)) unnamed.push(`${stack}/${id} (${String(typed.Type)})`);
-      }
-    }
-    assert.deepEqual(unnamed, [], `stateful and neither retained nor itemised: ${unnamed.join(', ')}`);
-  });
-});
-
 describe('a deployed stack', () => {
   test('the attributes are not resource properties, so nothing is handed to the provider', () => {
     // The two attributes live beside Properties, never inside it. That is why adding one to a
@@ -226,5 +179,3 @@ describe('a deployed stack', () => {
     assert.equal(resource.Properties?.DeletionPolicy, undefined);
   });
 });
-
-export { CLUSTER };
