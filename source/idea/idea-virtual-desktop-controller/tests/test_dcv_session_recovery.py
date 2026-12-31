@@ -159,6 +159,25 @@ def test_backoff_and_three_failed_recoveries_survive_new_handlers(recovery):
     assert recovery.broker.create_session.call_count == 3
 
 
+def test_created_session_is_ready_as_soon_as_the_broker_says_so(recovery):
+    recovery.check()
+    recovery.check()
+    recovery.now[0] += 60000
+    recovery.check()
+    recovery.broker.create_session.assert_called_once()
+    # not up yet: the validation window still holds off a second create
+    recovery.now[0] += 60000
+    recovery.check()
+    assert recovery.store[0].state == 'INITIALIZING'
+    recovery.broker.describe_sessions_for_host.return_value = [
+        {'id': 'new-dcv', 'state': 'READY'}
+    ]
+    recovery.now[0] += 60000
+    recovery.check()
+    assert recovery.store[0].state == 'READY'
+    recovery.broker.create_session.assert_called_once()
+
+
 def test_lost_create_response_is_adopted_after_restart(recovery):
     recovery.check()
     recovery.check()
@@ -170,9 +189,6 @@ def test_lost_create_response_is_adopted_after_restart(recovery):
     recovery.broker.describe_sessions_for_host.return_value = [
         {'id': 'accepted-dcv', 'state': 'READY'}
     ]
-    recovery.check()
-    assert recovery.store[0].state == 'INITIALIZING'
-    recovery.now[0] += 180000
     recovery.check()
     assert recovery.store[0].dcv_session_id == 'accepted-dcv'
     assert recovery.store[0].state == 'READY'

@@ -144,6 +144,7 @@ and this project adheres to [Calendar Versioning](https://calver.org/).
 * Pub/sub listeners are held weakly, so a dropped subscriber is collected.
 * A desktop that fails while starting stops adding cost when its instance is released. Before, its recorded run stayed open until someone deleted the failed desktop, which overstated that desktop's hours and cost and pushed every other desktop's cost below its real share of the bill.
 * An API request that fails unexpectedly now always returns an error code.
+* Starting a stopped desktop is faster. The portal waited a fixed three minutes after creating the desktop's session before it looked whether the session was ready; it now checks right away.
 
 ### Removed
 
